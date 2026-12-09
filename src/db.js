@@ -135,11 +135,35 @@ function setConfig(chave, valor) {
 
 // ---- Dados iniciais: categorias pedidas e configurações padrão ----
 
-const countCategorias = db.prepare('SELECT COUNT(*) AS n FROM categorias').get().n;
-if (countCategorias === 0) {
-  const inserir = db.prepare('INSERT INTO categorias (nome) VALUES (?)');
-  inserir.run('Rações para Cães');
-  inserir.run('Rações para Gatos');
+// As 10 categorias da vitrine, sempre na mesma ordem. Bancos antigos
+// só tinham as duas primeiras: as que faltam são criadas por nome
+// (nunca duplicadas nem reordenadas), sem tocar no que já existe.
+const CATEGORIAS_INICIAIS = [
+  'Rações para Cães',
+  'Rações para Gatos',
+  'Brinquedos',
+  'Rações para Outros Animais',
+  'Saúde e Veterinária',
+  'Agropecuária e Jardim',
+  'Petiscos e Ossos',
+  'Higiene e Beleza',
+  'Acessórios',
+  'Outros',
+];
+
+const inserirCategoria = db.prepare(
+  'INSERT OR IGNORE INTO categorias (nome) VALUES (?)'
+);
+for (const nome of CATEGORIAS_INICIAIS) inserirCategoria.run(nome);
+
+// Resolve o nome da categoria para o id, criando-a se não existir
+// (por exemplo, uma categoria nova vinda do seed).
+function categoriaId(nome) {
+  if (typeof nome !== 'string' || !nome.trim()) return null;
+  const limpo = nome.trim();
+  const row = db.prepare('SELECT id FROM categorias WHERE nome = ?').get(limpo);
+  if (row) return row.id;
+  return inserirCategoria.run(limpo).lastInsertRowid;
 }
 
 for (const [chave, valor] of Object.entries(PADROES)) {
@@ -152,9 +176,10 @@ for (const [chave, valor] of Object.entries(PADROES)) {
 // Na primeira execução, com a tabela de produtos vazia, o servidor
 // importa sozinho o arquivo data/produtos-seed.json (gerado a partir
 // da planilha da loja — ver README, seção "Importação dos produtos").
-// Produtos que já existem (pelo nome) são pulados, então rodar de
-// novo não duplica nada. Se o seed não existir ou estiver inválido,
-// o servidor segue normalmente com o catálogo vazio.
+// A categoria de cada produto do seed vira categoria_id (criada se
+// não existir). Produtos que já existem (pelo nome) são pulados, então
+// rodar de novo não duplica nada. Se o seed não existir ou estiver
+// inválido, o servidor segue normalmente com o catálogo vazio.
 
 function importarSeedProdutos() {
   const countProdutos = db.prepare('SELECT COUNT(*) AS n FROM produtos').get().n;
@@ -180,7 +205,7 @@ function importarSeedProdutos() {
   const inserir = db.prepare(
     `INSERT INTO produtos (nome, descricao, preco, preco_promocional,
        categoria_id, imagem, estoque, ativo)
-     VALUES (?, '', ?, NULL, NULL, ?, ?, ?)`
+     VALUES (?, '', ?, NULL, ?, ?, ?, ?)`
   );
   let inseridos = 0;
   try {
@@ -193,6 +218,7 @@ function importarSeedProdutos() {
       inserir.run(
         p.nome.trim(),
         Number(p.preco),
+        categoriaId(p.categoria),
         typeof p.imagem === 'string' ? p.imagem : '',
         estoque,
         p.ativo ? 1 : 0,
@@ -216,4 +242,4 @@ importarSeedProdutos();
 // O catálogo começa vazio de propósito quando não há seed: os produtos
 // são os da loja e devem ser cadastrados na área do lojista.
 
-module.exports = { db, getConfig, getAllConfig, setConfig };
+module.exports = { db, getConfig, getAllConfig, setConfig, categoriaId };

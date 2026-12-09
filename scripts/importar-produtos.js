@@ -4,9 +4,12 @@
 //   node scripts/importar-produtos.js [caminho-do-seed]
 // Padrão: data/produtos-seed.json (ao lado de data/loja.db).
 //
-// O que faz: lê o seed (nome, preco, estoque, ativo, imagem) e insere
-// os produtos cujo nome ainda não existe no banco. Produtos que já
-// existem são pulados — rodar de novo não duplica nada.
+// O que faz: lê o seed (nome, preco, estoque, ativo, imagem,
+// categoria) e insere os produtos cujo nome ainda não existe no
+// banco, resolvendo a categoria para categoria_id (criada se não
+// existir). Produtos que já existem são pulados — rodar de novo não
+// duplica nada — mas, se um produto existente estiver sem categoria,
+// a categoria dele é atualizada a partir do seed.
 // Respeita DB_PATH/UPLOADS_DIR do .env como o servidor.
 //
 // O servidor também importa esse seed sozinho na primeira execução,
@@ -30,27 +33,41 @@ if (!Array.isArray(produtos)) {
   process.exit(1);
 }
 
-const { db } = require('../src/db');
+const { db, categoriaId } = require('../src/db');
 
-const existe = db.prepare('SELECT 1 FROM produtos WHERE nome = ?');
+const existe = db.prepare('SELECT id, categoria_id FROM produtos WHERE nome = ?');
 const inserir = db.prepare(
   `INSERT INTO produtos (nome, descricao, preco, preco_promocional,
      categoria_id, imagem, estoque, ativo)
-   VALUES (?, '', ?, NULL, NULL, ?, ?, ?)`
+   VALUES (?, '', ?, NULL, ?, ?, ?, ?)`
+);
+const atualizarCategoria = db.prepare(
+  'UPDATE produtos SET categoria_id = ? WHERE id = ?'
 );
 
 let inseridos = 0;
 let pulados = 0;
+let categoriasAtualizadas = 0;
 try {
   db.exec('BEGIN');
   for (const p of produtos) {
     if (typeof p.nome !== 'string' || !p.nome.trim()) { pulados++; continue; }
     if (typeof p.preco !== 'number' || !(p.preco > 0)) { pulados++; continue; }
-    if (existe.get(p.nome)) { pulados++; continue; }
+    const atual = existe.get(p.nome);
+    if (atual) {
+      // Já existe: não duplica, mas completa a categoria se faltar.
+      if (atual.categoria_id == null && typeof p.categoria === 'string' && p.categoria.trim()) {
+        atualizarCategoria.run(categoriaId(p.categoria), atual.id);
+        categoriasAtualizadas++;
+      }
+      pulados++;
+      continue;
+    }
     const estoque = Number.isFinite(Number(p.estoque)) ? Math.trunc(Number(p.estoque)) : 0;
     inserir.run(
       p.nome.trim(),
       Number(p.preco),
+      categoriaId(p.categoria),
       typeof p.imagem === 'string' ? p.imagem : '',
       estoque,
       p.ativo ? 1 : 0,
@@ -67,4 +84,5 @@ try {
 const total = db.prepare('SELECT COUNT(*) AS n FROM produtos').get().n;
 console.log(`Seed: ${produtos.length} produtos.`);
 console.log(`Inseridos: ${inseridos}. Já existiam (pulados): ${pulados}.`);
+console.log(`Categorias completadas em produtos existentes: ${categoriasAtualizadas}.`);
 console.log(`Total de produtos no banco: ${total}.`);
