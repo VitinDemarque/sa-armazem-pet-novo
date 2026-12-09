@@ -188,3 +188,42 @@ faça um pedido como convidado e confira se a mensagem chega no WhatsApp da loja
 O que não pode ser perdido: **`data/loja.db`** (produtos, clientes, pedidos e
 configurações) e a pasta **`uploads/`** (fotos dos produtos). Copie os dois juntos
 e com frequência. O código, por outro lado, está todo neste repositório.
+
+## Importação dos produtos (planilha da loja)
+
+O catálogo inicial veio da planilha da loja (`PRODUTOS_-ARMAZEM_PET.xls`,
+3.895 linhas) e está no arquivo **`data/produtos-seed.json`** — ele vai para
+o Git, diferente do banco, para o site já nascer com os produtos.
+
+Regras aplicadas na importação:
+
+- Só foram usados **nome, preço e quantidade em estoque**. Código de
+  barras, código interno, categoria, descrição e as outras colunas da
+  planilha foram ignoradas.
+- **Estoque mínimo de 10:** todo produto com estoque zerado, negativo ou
+  abaixo de 10 ficou com 10 no estoque.
+- **126 linhas ficaram fora** por estarem sem preço (preço zerado),
+  incluindo as linhas de "EXCLUIR", que são marcação interna da planilha.
+- **68 produtos** estavam marcados como inativos na planilha e entraram
+  como inativos: não aparecem na vitrine até o lojista ativá-los.
+- Resultado: **3.769 produtos**, sendo **2.853 com foto** e **916 sem foto**.
+
+As fotos foram buscadas na internet, uma por produto, e o endereço da
+foto fica salvo no campo `imagem` de cada produto. As fotos são
+carregadas do site de origem; produtos sem foto continuam sem foto e
+podem receber uma foto depois, na área do lojista. Fotos com menos de
+800px no lado maior tiveram uma versão maior procurada quando existia.
+
+**Na VPS (ou em qualquer instalação nova), o seed é importado sozinho
+na primeira execução**, quando a tabela de produtos ainda está vazia
+(ver `src/db.js`). Depois disso o banco é a fonte da verdade: apagar
+produtos no site não apaga o seed, e o seed não reimporta sozinho.
+
+Para importar ou reimportar manualmente (só entra o que ainda não
+existe no banco, pelo nome — rodar de novo não duplica nada):
+
+```bash
+node scripts/importar-produtos.js
+# ou, com outro arquivo de seed:
+node scripts/importar-produtos.js caminho/para/outro-seed.json
+```

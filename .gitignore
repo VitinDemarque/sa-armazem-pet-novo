@@ -4,7 +4,10 @@ node_modules/
 # Banco de dados local (SQLite) — cada instalação tem o seu
 *.db
 *.db-journal
-data/
+data/*
+# Exceção: o seed do catálogo (gerado da planilha da loja) VAI para o
+# Git, para o site já nascer com os produtos na primeira execução.
+!data/produtos-seed.json
 
 # Fotos dos produtos enviadas pelo lojista
 uploads/*

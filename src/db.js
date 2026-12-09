@@ -126,7 +126,72 @@ for (const [chave, valor] of Object.entries(PADROES)) {
   }
 }
 
-// O catálogo começa vazio de propósito: os produtos são os da loja
-// e devem ser cadastrados na área do lojista.
+// ---- Importação automática do catálogo (seed) ----
+// Na primeira execução, com a tabela de produtos vazia, o servidor
+// importa sozinho o arquivo data/produtos-seed.json (gerado a partir
+// da planilha da loja — ver README, seção "Importação dos produtos").
+// Produtos que já existem (pelo nome) são pulados, então rodar de
+// novo não duplica nada. Se o seed não existir ou estiver inválido,
+// o servidor segue normalmente com o catálogo vazio.
+
+function importarSeedProdutos() {
+  const countProdutos = db.prepare('SELECT COUNT(*) AS n FROM produtos').get().n;
+  if (countProdutos > 0) return 0;
+
+  const candidatos = [
+    path.join(path.dirname(DB_PATH), 'produtos-seed.json'),
+    path.join(__dirname, '..', 'data', 'produtos-seed.json'),
+  ];
+  const seedPath = candidatos.find((p) => fs.existsSync(p));
+  if (!seedPath) return 0;
+
+  let produtos;
+  try {
+    produtos = JSON.parse(fs.readFileSync(seedPath, 'utf-8'));
+    if (!Array.isArray(produtos)) throw new Error('seed não é um array');
+  } catch (err) {
+    console.error(`Seed de produtos inválido (${seedPath}): ${err.message}`);
+    return 0;
+  }
+
+  const existe = db.prepare('SELECT 1 FROM produtos WHERE nome = ?');
+  const inserir = db.prepare(
+    `INSERT INTO produtos (nome, descricao, preco, preco_promocional,
+       categoria_id, imagem, estoque, ativo)
+     VALUES (?, '', ?, NULL, NULL, ?, ?, ?)`
+  );
+  let inseridos = 0;
+  try {
+    db.exec('BEGIN');
+    for (const p of produtos) {
+      if (typeof p.nome !== 'string' || !p.nome.trim()) continue;
+      if (typeof p.preco !== 'number' || !(p.preco > 0)) continue;
+      if (existe.get(p.nome)) continue;
+      const estoque = Number.isFinite(Number(p.estoque)) ? Math.trunc(Number(p.estoque)) : 0;
+      inserir.run(
+        p.nome.trim(),
+        Number(p.preco),
+        typeof p.imagem === 'string' ? p.imagem : '',
+        estoque,
+        p.ativo ? 1 : 0,
+      );
+      inseridos++;
+    }
+    db.exec('COMMIT');
+  } catch (err) {
+    try { db.exec('ROLLBACK'); } catch { /* já sem transação */ }
+    console.error(`Falha ao importar o seed de produtos: ${err.message}`);
+    return 0;
+  }
+  if (inseridos > 0) {
+    console.log(`Catálogo importado do seed: ${inseridos} produtos.`);
+  }
+  return inseridos;
+}
+
+importarSeedProdutos();
+
+// O catálogo começa vazio de propósito quando não há seed: os produtos
+// são os da loja e devem ser cadastrados na área do lojista.
 
 module.exports = { db, getConfig, getAllConfig, setConfig };
