@@ -110,6 +110,57 @@ function filtrarCategoria(id) {
   carregarProdutos();
 }
 
+// Carrossel de categorias: setas para passar para o lado e arrastar com o
+// dedo ou o mouse. O clique numa categoria continua funcionando: só vira
+// arraste quando o dedo/mouse move mais de 6px.
+(function ligarCarrosselCategorias() {
+  const trilho = document.getElementById('categorias');
+  const anterior = document.getElementById('seta-cat-anterior');
+  const proxima = document.getElementById('seta-cat-proxima');
+  if (!trilho || !anterior || !proxima) return;
+
+  function atualizarSetas() {
+    const cabeTudo = trilho.scrollWidth <= trilho.clientWidth + 2;
+    anterior.hidden = cabeTudo;
+    proxima.hidden = cabeTudo;
+    anterior.disabled = trilho.scrollLeft <= 0;
+    proxima.disabled = trilho.scrollLeft >= trilho.scrollWidth - trilho.clientWidth - 2;
+  }
+
+  anterior.addEventListener('click', () => trilho.scrollBy({ left: -260, behavior: 'smooth' }));
+  proxima.addEventListener('click', () => trilho.scrollBy({ left: 260, behavior: 'smooth' }));
+  trilho.addEventListener('scroll', atualizarSetas, { passive: true });
+  window.addEventListener('resize', atualizarSetas);
+
+  let arrastando = false;
+  let moveu = false;
+  let inicioX = 0;
+  let inicioScroll = 0;
+  trilho.addEventListener('pointerdown', (e) => {
+    arrastando = true;
+    moveu = false;
+    inicioX = e.clientX;
+    inicioScroll = trilho.scrollLeft;
+  });
+  trilho.addEventListener('pointermove', (e) => {
+    if (!arrastando) return;
+    const dx = e.clientX - inicioX;
+    if (Math.abs(dx) > 6) moveu = true;
+    if (moveu) trilho.scrollLeft = inicioScroll - dx;
+  });
+  const parar = () => { arrastando = false; };
+  trilho.addEventListener('pointerup', parar);
+  trilho.addEventListener('pointercancel', parar);
+  trilho.addEventListener('click', (e) => {
+    if (moveu) { e.stopPropagation(); e.preventDefault(); moveu = false; }
+  }, true);
+
+  // As categorias são desenhadas depois (renderCategorias), então as setas
+  // são recalculadas sempre que a lista muda.
+  new MutationObserver(atualizarSetas).observe(trilho, { childList: true });
+  atualizarSetas();
+})();
+
 function renderProdutos() {
   const el = document.getElementById('produtos');
   document.getElementById('produtos-vazio').hidden = produtos.length > 0;
