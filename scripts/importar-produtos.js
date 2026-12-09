@@ -35,19 +35,23 @@ if (!Array.isArray(produtos)) {
 
 const { db, categoriaId } = require('../src/db');
 
-const existe = db.prepare('SELECT id, categoria_id FROM produtos WHERE nome = ?');
+const existe = db.prepare('SELECT id, categoria_id, descricao FROM produtos WHERE nome = ?');
 const inserir = db.prepare(
   `INSERT INTO produtos (nome, descricao, preco, preco_promocional,
      categoria_id, imagem, estoque, ativo)
-   VALUES (?, '', ?, NULL, ?, ?, ?, ?)`
+   VALUES (?, ?, ?, NULL, ?, ?, ?, ?)`
 );
 const atualizarCategoria = db.prepare(
   'UPDATE produtos SET categoria_id = ? WHERE id = ?'
+);
+const atualizarDescricao = db.prepare(
+  'UPDATE produtos SET descricao = ? WHERE id = ?'
 );
 
 let inseridos = 0;
 let pulados = 0;
 let categoriasAtualizadas = 0;
+let descricoesAtualizadas = 0;
 try {
   db.exec('BEGIN');
   for (const p of produtos) {
@@ -55,10 +59,14 @@ try {
     if (typeof p.preco !== 'number' || !(p.preco > 0)) { pulados++; continue; }
     const atual = existe.get(p.nome);
     if (atual) {
-      // Já existe: não duplica, mas completa a categoria se faltar.
+      // Já existe: não duplica, mas completa a categoria e a descrição se faltarem.
       if (atual.categoria_id == null && typeof p.categoria === 'string' && p.categoria.trim()) {
         atualizarCategoria.run(categoriaId(p.categoria), atual.id);
         categoriasAtualizadas++;
+      }
+      if ((!atual.descricao || !atual.descricao.trim()) && typeof p.descricao === 'string' && p.descricao.trim()) {
+        atualizarDescricao.run(p.descricao, atual.id);
+        descricoesAtualizadas++;
       }
       pulados++;
       continue;
@@ -66,6 +74,7 @@ try {
     const estoque = Number.isFinite(Number(p.estoque)) ? Math.trunc(Number(p.estoque)) : 0;
     inserir.run(
       p.nome.trim(),
+      typeof p.descricao === 'string' ? p.descricao : '',
       Number(p.preco),
       categoriaId(p.categoria),
       typeof p.imagem === 'string' ? p.imagem : '',
@@ -85,4 +94,5 @@ const total = db.prepare('SELECT COUNT(*) AS n FROM produtos').get().n;
 console.log(`Seed: ${produtos.length} produtos.`);
 console.log(`Inseridos: ${inseridos}. Já existiam (pulados): ${pulados}.`);
 console.log(`Categorias completadas em produtos existentes: ${categoriasAtualizadas}.`);
+console.log(`Descrições completadas em produtos existentes: ${descricoesAtualizadas}.`);
 console.log(`Total de produtos no banco: ${total}.`);

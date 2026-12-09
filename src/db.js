@@ -71,6 +71,20 @@ db.exec(`
     criado_em TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
   );
 
+  -- Variações de um produto (ex.: a mesma ração em 1kg e 15kg, ou a
+  -- mesma bota nas numerações 37, 38, 39 e nas cores amarela e escura).
+  -- Cada variação tem o próprio preço e o próprio estoque. Produtos
+  -- sem variação usam o preço e o estoque da tabela de produtos.
+  -- O CREATE TABLE IF NOT EXISTS roda a cada início do servidor, então
+  -- bancos antigos ganham a tabela sozinhos na primeira execução nova.
+  CREATE TABLE IF NOT EXISTS variantes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    produto_id INTEGER NOT NULL REFERENCES produtos(id) ON DELETE CASCADE,
+    rotulo TEXT NOT NULL,
+    preco REAL NOT NULL,
+    estoque INTEGER NOT NULL DEFAULT 0
+  );
+
   CREATE TABLE IF NOT EXISTS pedidos (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     cliente_id INTEGER REFERENCES clientes(id) ON DELETE SET NULL,
@@ -223,7 +237,7 @@ function importarSeedProdutos() {
   const inserir = db.prepare(
     `INSERT INTO produtos (nome, descricao, preco, preco_promocional,
        categoria_id, imagem, estoque, ativo)
-     VALUES (?, '', ?, NULL, ?, ?, ?, ?)`
+     VALUES (?, ?, ?, NULL, ?, ?, ?, ?)`
   );
   let inseridos = 0;
   try {
@@ -235,6 +249,7 @@ function importarSeedProdutos() {
       const estoque = Number.isFinite(Number(p.estoque)) ? Math.trunc(Number(p.estoque)) : 0;
       inserir.run(
         p.nome.trim(),
+        typeof p.descricao === 'string' ? p.descricao : '',
         Number(p.preco),
         categoriaId(p.categoria),
         typeof p.imagem === 'string' ? p.imagem : '',
