@@ -55,13 +55,6 @@ function abrirConta() { mostrar(false, true, false); atualizarConta(); }
 async function mostrarAdmin() {
   mostrar(false, false, true);
   if (tokenAdmin()) { await entrarPainelAdmin(); }
-  else {
-    try {
-      const st = await api('/api/admin/status');
-      document.getElementById('admin-setup-card').hidden = st.tem_admin;
-      document.getElementById('admin-login-card').hidden = !st.tem_admin;
-    } catch (e) { toast(e.message); }
-  }
 }
 
 // ---------------------------------------------------------------------------
@@ -440,17 +433,18 @@ function sairCliente() {
 // ---------------------------------------------------------------------------
 // Área do lojista
 // ---------------------------------------------------------------------------
-async function setupAdmin(event) {
+// Pedido de acesso de lojista: não cria conta nenhuma — só envia o
+// pedido para o administrador total aprovar.
+async function solicitarAcesso(event) {
   event.preventDefault();
   try {
-    const r = await api('/api/admin/primeiro-acesso', { metodo: 'POST', corpo: {
-      nome: document.getElementById('setup-nome').value,
-      email: document.getElementById('setup-email').value,
-      senha: document.getElementById('setup-senha').value,
+    await api('/api/admin/solicitar-acesso', { metodo: 'POST', corpo: {
+      nome: document.getElementById('sol-nome').value,
+      email: document.getElementById('sol-email').value,
+      senha: document.getElementById('sol-senha').value,
     }});
-    localStorage.setItem('token_admin', r.token);
-    toast('Conta do lojista criada!');
-    entrarPainelAdmin();
+    toast('Pedido enviado! O administrador total precisa aprovar seu acesso antes de você entrar.');
+    event.target.reset();
   } catch (e) { toast(e.message); }
 }
 
@@ -476,12 +470,15 @@ function sairAdmin() {
 async function entrarPainelAdmin() {
   try {
     const eu = await api('/api/admin/eu', { token: tokenAdmin() });
+    window._adminEu = eu;
     document.getElementById('admin-auth').hidden = true;
     document.getElementById('admin-panel').hidden = false;
-    document.getElementById('admin-quem').textContent = `— ${eu.nome}`;
+    document.getElementById('admin-quem').textContent =
+      `— ${eu.nome}${eu.papel === 'total' ? ' (Administrador total)' : ''}`;
     await abaAdmin('produtos');
   } catch (e) {
     localStorage.removeItem('token_admin');
+    window._adminEu = null;
     toast(e.message);
     mostrarAdmin();
   }
@@ -713,11 +710,66 @@ async function salvarConfig(event) {
 }
 
 async function carregarEquipe() {
+  const eu = window._adminEu || {};
+  const ehTotal = eu.papel === 'total';
+  document.getElementById('solicitacoes-card').hidden = !ehTotal;
+  document.getElementById('equipe-adicionar-card').hidden = !ehTotal;
+
   const equipe = await api('/api/admin/equipe', { token: tokenAdmin() });
   document.getElementById('lista-equipe').innerHTML = equipe.map((a) => `
     <div class="item-lista">
-      <div><strong>${esc(a.nome)}</strong><br><small class="muted">${esc(a.email)}</small></div>
+      <div>
+        <strong>${esc(a.nome)}</strong>
+        <span class="etiqueta">${a.papel === 'total' ? 'Administrador total' : 'Lojista'}</span>
+        <br><small class="muted">${esc(a.email)}</small>
+      </div>
+      <div class="acoes">
+        ${ehTotal && a.id !== eu.id
+          ? `<button class="btn-small perigo" type="button" onclick="removerLojista(${a.id}, '${esc(a.nome)}')">Remover</button>`
+          : ''}
+      </div>
     </div>`).join('');
+
+  if (ehTotal) {
+    const solicitacoes = await api('/api/admin/solicitacoes', { token: tokenAdmin() });
+    const pendentes = solicitacoes.filter((s) => s.status === 'pendente');
+    document.getElementById('lista-solicitacoes').innerHTML = pendentes.length === 0
+      ? '<p class="muted">Nenhum pedido pendente.</p>'
+      : pendentes.map((s) => `
+        <div class="item-lista">
+          <div><strong>${esc(s.nome)}</strong><br><small class="muted">${esc(s.email)}</small></div>
+          <div class="acoes">
+            <button class="btn-small" type="button" onclick="aprovarSolicitacao(${s.id})">Aprovar</button>
+            <button class="btn-small perigo" type="button" onclick="recusarSolicitacao(${s.id})">Recusar</button>
+          </div>
+        </div>`).join('');
+  }
+}
+
+async function aprovarSolicitacao(id) {
+  try {
+    await api(`/api/admin/solicitacoes/${id}/aprovar`, { metodo: 'POST', token: tokenAdmin() });
+    toast('Acesso aprovado! O novo lojista já pode entrar.');
+    await carregarEquipe();
+  } catch (e) { toast(e.message); }
+}
+
+async function recusarSolicitacao(id) {
+  if (!confirm('Recusar este pedido de acesso?')) return;
+  try {
+    await api(`/api/admin/solicitacoes/${id}/recusar`, { metodo: 'POST', token: tokenAdmin() });
+    toast('Pedido recusado.');
+    await carregarEquipe();
+  } catch (e) { toast(e.message); }
+}
+
+async function removerLojista(id, nome) {
+  if (!confirm(`Remover o lojista ${nome}? Ele não vai mais conseguir entrar.`)) return;
+  try {
+    await api(`/api/admin/equipe/${id}`, { metodo: 'DELETE', token: tokenAdmin() });
+    toast('Lojista removido.');
+    await carregarEquipe();
+  } catch (e) { toast(e.message); }
 }
 
 async function adicionarLojista(event) {

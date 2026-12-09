@@ -31,6 +31,18 @@ db.exec(`
     nome TEXT NOT NULL,
     email TEXT NOT NULL UNIQUE,
     senha_hash TEXT NOT NULL,
+    papel TEXT NOT NULL DEFAULT 'lojista', -- 'total' (administrador total) ou 'lojista'
+    criado_em TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+  );
+
+  -- Pedidos de acesso de lojista: quem pede NÃO vira lojista sozinho.
+  -- O pedido fica 'pendente' até o administrador total aprovar ou recusar.
+  CREATE TABLE IF NOT EXISTS solicitacoes_acesso (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    nome TEXT NOT NULL,
+    email TEXT NOT NULL UNIQUE,
+    senha_hash TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pendente', -- 'pendente', 'aprovado' ou 'recusado'
     criado_em TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
   );
 
@@ -77,6 +89,16 @@ db.exec(`
     valor TEXT NOT NULL
   );
 `);
+
+// ---- Migração: papel do administrador (bancos criados antes dessa regra) ----
+// Bancos antigos têm a tabela `admins` sem a coluna `papel`. Nesse caso,
+// cria a coluna e promove o administrador mais antigo (a conta do dono
+// da loja, criada primeiro) a administrador total.
+const colunasAdmins = db.prepare('PRAGMA table_info(admins)').all().map((c) => c.name);
+if (!colunasAdmins.includes('papel')) {
+  db.exec(`ALTER TABLE admins ADD COLUMN papel TEXT NOT NULL DEFAULT 'lojista'`);
+  db.exec(`UPDATE admins SET papel = 'total' WHERE id = (SELECT MIN(id) FROM admins)`);
+}
 
 // ---- Configurações da loja (chave/valor) ----
 

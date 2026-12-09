@@ -54,17 +54,33 @@ function exigirCliente(req, res, next) {
 }
 
 // Exige login de LOJISTA (admin). Coloca os dados em req.admin.
+// O papel é lido do banco a cada requisição (não só do token), para
+// que uma mudança de papel valha imediatamente, mesmo com token antigo.
 function exigirAdmin(req, res, next) {
   const token = lerToken(req);
   if (!token) return res.status(401).json({ erro: 'Área restrita ao lojista. Faça login.' });
   try {
     const dados = verificarToken(token);
     if (dados.tipo !== 'admin') throw new Error('tipo errado');
-    req.admin = dados;
+    const { db } = require('./db');
+    const admin = db.prepare('SELECT id, nome, email, papel FROM admins WHERE id = ?').get(dados.id);
+    if (!admin) throw new Error('admin inexistente');
+    req.admin = { id: admin.id, nome: admin.nome, email: admin.email, papel: admin.papel || 'lojista' };
     next();
   } catch {
     return res.status(401).json({ erro: 'Sessão inválida ou expirada. Faça login novamente.' });
   }
 }
 
-module.exports = { hashSenha, confereSenha, gerarToken, verificarToken, exigirCliente, exigirAdmin };
+// Exige login de ADMINISTRADOR TOTAL. Só ele aprova pedidos de acesso,
+// adiciona e remove lojistas. Coloca os dados em req.admin.
+function exigirAdminTotal(req, res, next) {
+  exigirAdmin(req, res, () => {
+    if (req.admin.papel !== 'total') {
+      return res.status(403).json({ erro: 'Só o administrador total pode fazer isso.' });
+    }
+    next();
+  });
+}
+
+module.exports = { hashSenha, confereSenha, gerarToken, verificarToken, exigirCliente, exigirAdmin, exigirAdminTotal };

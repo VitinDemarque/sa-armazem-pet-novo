@@ -43,15 +43,31 @@ Edite o `.env` para mudar a porta, o WhatsApp da loja e, principalmente, o `JWT_
 (segredo dos logins — gere um valor longo e aleatório; sem ele, todo mundo é deslogado
 a cada reinício do servidor). O arquivo `.env` nunca vai para o Git.
 
-## Primeiro acesso do lojista
+## Administrador total e acesso de lojista
 
-Não existe nenhuma conta padrão (por segurança, nenhuma senha vem pronta no código).
+Ninguém cria conta de lojista sozinho pela página do site — senão
+qualquer um poderia entrar dizendo que é lojista. O fluxo é:
 
-1. Abra o site e clique em **"Área do lojista"** no rodapé.
-2. Como ainda não existe nenhum lojista, aparece o formulário **"Primeiro acesso"**.
-3. Crie a conta com nome, e-mail e senha (mín. 6 caracteres). Guarde bem a senha.
-4. Depois disso, o "Primeiro acesso" some: novos lojistas só são criados por um lojista
-   existente, na aba **"Equipe da loja"**.
+1. **O dono da loja cria o administrador total no terminal do servidor**
+   (só quem tem acesso ao servidor consegue fazer isso):
+   ```bash
+   node scripts/criar-admin-total.js --nome "Vitin" --email vitim@exemplo.com --senha "senha-forte"
+   ```
+   O script recusa se já existir um administrador total. Guarde bem a senha.
+2. **Quem quer ser lojista pede acesso** na página: abra o site, clique em
+   **"Área do lojista"** no rodapé e preencha **"Solicitar acesso de lojista"**.
+   O pedido fica pendente — quem pediu **não consegue entrar** enquanto
+   não for aprovado.
+3. **O administrador total aprova (ou recusa)** na aba **"Equipe da loja"**,
+   na seção "Pedidos de acesso pendentes". Quem foi aprovado vira lojista
+   e já pode entrar com e-mail e senha.
+4. Só o administrador total pode **adicionar lojistas direto, aprovar ou
+   recusar pedidos e remover lojistas**. Lojistas comuns veem a equipe,
+   mas não têm esses botões. Não é possível remover o último administrador
+   total nem a própria conta.
+
+Se a loja já tinha lojistas antes desta regra, o lojista mais antigo vira
+o administrador total automaticamente na primeira vez que o servidor roda.
 
 ## Como cadastrar produtos
 
@@ -128,7 +144,9 @@ preços do banco — o navegador nunca define o valor.
 │   └── loja.db        # Banco de dados SQLite (ignorado pelo Git)
 ├── scripts/
 │   ├── deploy.sh      # Atualizar o site na VPS sem apagar dados e fotos
-│   └── backup.sh      # Backup de data/ e uploads/ com a data no nome
+│   ├── backup.sh      # Backup de data/ e uploads/ com a data no nome
+│   ├── criar-admin-total.js  # Criar o administrador total (terminal do servidor)
+│   └── importar-produtos.js  # Importar/reimportar o catálogo do seed
 ├── .env.example       # Modelo de configuração (PORT, JWT_SECRET, DB_PATH, UPLOADS_DIR)
 └── package.json
 ```
@@ -142,13 +160,17 @@ preços do banco — o navegador nunca define o valor.
 | `POST /api/auth/registro` e `/api/auth/login` | Conta do cliente |
 | `GET /api/auth/eu` e `GET /api/pedidos` | Dados e pedidos do cliente logado |
 | `POST /api/pedidos` | Criar pedido (convidado ou cliente logado) |
-| `POST /api/admin/primeiro-acesso` | Criar o primeiro lojista (só se não houver nenhum) |
+| `POST /api/admin/solicitar-acesso` | Pedir acesso de lojista (fica pendente até o administrador total aprovar) |
 | `POST /api/admin/login` | Login do lojista |
 | `POST/PUT/DELETE /api/admin/produtos` | Produtos (com foto) — só lojista (`GET /api/admin/produtos` lista todos, inclusive inativos) |
 | `POST/PUT/DELETE /api/admin/categorias` | Categorias — só lojista |
 | `GET /api/admin/pedidos` e `PATCH /api/admin/pedidos/:id` | Pedidos e mudança de status — só lojista |
 | `GET/PUT /api/admin/config` | Taxa de entrega, frete grátis, pagamentos e WhatsApp — só lojista |
-| `GET/POST /api/admin/equipe` | Lojistas da equipe — só lojista |
+| `GET/POST /api/admin/equipe` | Lojistas da equipe — listar (lojista), adicionar (só administrador total) |
+| `DELETE /api/admin/equipe/:id` | Remover lojista — só administrador total (não remove a si mesmo nem o último total) |
+| `GET /api/admin/solicitacoes` | Pedidos de acesso — só administrador total |
+| `POST /api/admin/solicitacoes/:id/aprovar` | Aprovar pedido e criar a conta de lojista — só administrador total |
+| `POST /api/admin/solicitacoes/:id/recusar` | Recusar pedido — só administrador total |
 
 ## Como colocar online
 

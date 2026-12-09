@@ -7,7 +7,7 @@ const fs = require('node:fs');
 const express = require('express');
 const multer = require('multer');
 const { db, getAllConfig, setConfig } = require('./src/db');
-const { hashSenha, confereSenha, gerarToken, exigirCliente, exigirAdmin } = require('./src/auth');
+const { hashSenha, confereSenha, gerarToken, exigirCliente, exigirAdmin, exigirAdminTotal } = require('./src/auth');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -235,27 +235,41 @@ app.get('/api/pedidos', exigirCliente, (req, res) => {
 // ---------------------------------------------------------------------------
 // Área do lojista (admin)
 // ---------------------------------------------------------------------------
-app.get('/api/admin/status', (_req, res) => {
-  const total = db.prepare('SELECT COUNT(*) AS n FROM admins').get().n;
-  res.json({ tem_admin: total > 0 });
-});
+// NENHUMA rota pública cria conta de administrador. Quem quer ser lojista
+// pede acesso (POST /api/admin/solicitar-acesso) e só entra depois que o
+// administrador total aprovar. O administrador total é criado pelo dono
+// da loja no terminal do servidor: node scripts/criar-admin-total.js
 
-// Criar o PRIMEIRO admin. Só funciona enquanto não existir nenhum admin.
-// Não existe nenhuma conta padrão: o lojista cria a dele no 1º acesso.
-app.post('/api/admin/primeiro-acesso', (req, res) => {
-  const total = db.prepare('SELECT COUNT(*) AS n FROM admins').get().n;
-  if (total > 0) return erro(res, 403, 'A loja já tem um lojista. Peça a um lojista existente para criar sua conta em "Equipe da loja".');
+// Pedido de acesso de lojista: só grava o pedido como pendente. Quem
+// pediu NÃO consegue fazer login enquanto o administrador total não aprovar.
+app.post('/api/admin/solicitar-acesso', (req, res) => {
   const { nome, email, senha } = req.body;
   if (!nome || !email || !senha) return erro(res, 400, 'Informe nome, e-mail e senha.');
   if (String(senha).length < 6) return erro(res, 400, 'A senha precisa ter pelo menos 6 caracteres.');
   const emailNormalizado = String(email).trim().toLowerCase();
-  const r = db.prepare('INSERT INTO admins (nome, email, senha_hash) VALUES (?, ?, ?)')
-    .run(nome.trim(), emailNormalizado, hashSenha(senha));
-  const admin = db.prepare('SELECT * FROM admins WHERE id = ?').get(r.lastInsertRowid);
-  res.status(201).json({
-    token: gerarToken({ tipo: 'admin', id: admin.id, nome: admin.nome, email: admin.email }),
-    admin: adminPublico(admin),
-  });
+  if (db.prepare('SELECT 1 FROM admins WHERE email = ?').get(emailNormalizado)) {
+    return erro(res, 409, 'Já existe um lojista com este e-mail.');
+  }
+  const pedido = db.prepare('SELECT * FROM solicitacoes_acesso WHERE email = ?').get(emailNormalizado);
+  if (pedido && pedido.status === 'pendente') {
+    return erro(res, 409, 'Já existe um pedido de acesso pendente com este e-mail. Aguarde a aprovação do administrador total.');
+  }
+  if (pedido && pedido.status === 'aprovado') {
+    return erro(res, 409, 'Este e-mail já teve o acesso aprovado. Faça login.');
+  }
+  if (pedido) {
+    // Pedido recusado antes: reabre o pedido com os dados novos.
+    db.prepare(
+      `UPDATE solicitacoes_acesso SET nome = ?, senha_hash = ?, status = 'pendente',
+       criado_em = datetime('now', 'localtime') WHERE id = ?`
+    ).run(nome.trim(), hashSenha(senha), pedido.id);
+  } else {
+    db.prepare(
+      `INSERT INTO solicitacoes_acesso (nome, email, senha_hash, status)
+       VALUES (?, ?, ?, 'pendente')`
+    ).run(nome.trim(), emailNormalizado, hashSenha(senha));
+  }
+  res.status(201).json({ ok: true, mensagem: 'Pedido enviado. O administrador total precisa aprovar seu acesso antes de você entrar.' });
 });
 
 app.post('/api/admin/login', (req, res) => {
@@ -266,7 +280,7 @@ app.post('/api/admin/login', (req, res) => {
     return erro(res, 401, 'E-mail ou senha incorretos.');
   }
   res.json({
-    token: gerarToken({ tipo: 'admin', id: admin.id, nome: admin.nome, email: admin.email }),
+    token: gerarToken({ tipo: 'admin', id: admin.id, nome: admin.nome, email: admin.email, papel: admin.papel || 'lojista' }),
     admin: adminPublico(admin),
   });
 });
@@ -423,13 +437,52 @@ app.put('/api/admin/config', exigirAdmin, (req, res) => {
   res.json(getAllConfig());
 });
 
-// Equipe da loja (admin): listar e adicionar outros lojistas
-app.get('/api/admin/equipe', exigirAdmin, (_req, res) => {
-  const linhas = db.prepare('SELECT id, nome, email, criado_em FROM admins ORDER BY nome').all();
+// Pedidos de acesso (só o administrador total vê e decide)
+app.get('/api/admin/solicitacoes', exigirAdminTotal, (_req, res) => {
+  const linhas = db.prepare(
+    `SELECT id, nome, email, status, criado_em FROM solicitacoes_acesso
+     ORDER BY CASE status WHEN 'pendente' THEN 0 ELSE 1 END, criado_em DESC, id DESC`
+  ).all();
   res.json(linhas);
 });
 
-app.post('/api/admin/equipe', exigirAdmin, (req, res) => {
+// Aprovar: cria a conta de lojista ativa a partir do pedido.
+app.post('/api/admin/solicitacoes/:id/aprovar', exigirAdminTotal, (req, res) => {
+  const pedido = db.prepare('SELECT * FROM solicitacoes_acesso WHERE id = ?').get(req.params.id);
+  if (!pedido) return erro(res, 404, 'Pedido não encontrado.');
+  if (pedido.status !== 'pendente') return erro(res, 409, 'Este pedido já foi decidido.');
+  if (db.prepare('SELECT 1 FROM admins WHERE email = ?').get(pedido.email)) {
+    return erro(res, 409, 'Já existe um lojista com este e-mail.');
+  }
+  db.exec('BEGIN');
+  try {
+    const r = db.prepare('INSERT INTO admins (nome, email, senha_hash, papel) VALUES (?, ?, ?, \'lojista\')')
+      .run(pedido.nome, pedido.email, pedido.senha_hash);
+    db.prepare(`UPDATE solicitacoes_acesso SET status = 'aprovado' WHERE id = ?`).run(pedido.id);
+    db.exec('COMMIT');
+    res.status(201).json(db.prepare('SELECT id, nome, email, papel, criado_em FROM admins WHERE id = ?').get(r.lastInsertRowid));
+  } catch (err) {
+    try { db.exec('ROLLBACK'); } catch { /* já sem transação */ }
+    return erro(res, 500, 'Não foi possível aprovar o pedido.');
+  }
+});
+
+app.post('/api/admin/solicitacoes/:id/recusar', exigirAdminTotal, (req, res) => {
+  const pedido = db.prepare('SELECT * FROM solicitacoes_acesso WHERE id = ?').get(req.params.id);
+  if (!pedido) return erro(res, 404, 'Pedido não encontrado.');
+  if (pedido.status !== 'pendente') return erro(res, 409, 'Este pedido já foi decidido.');
+  db.prepare(`UPDATE solicitacoes_acesso SET status = 'recusado' WHERE id = ?`).run(pedido.id);
+  res.json({ ok: true });
+});
+
+// Equipe da loja (admin): listar (todos os lojistas veem) e gerenciar
+// (adicionar e remover: só o administrador total).
+app.get('/api/admin/equipe', exigirAdmin, (_req, res) => {
+  const linhas = db.prepare('SELECT id, nome, email, papel, criado_em FROM admins ORDER BY papel DESC, nome').all();
+  res.json(linhas);
+});
+
+app.post('/api/admin/equipe', exigirAdminTotal, (req, res) => {
   const { nome, email, senha } = req.body;
   if (!nome || !email || !senha) return erro(res, 400, 'Informe nome, e-mail e senha.');
   if (String(senha).length < 6) return erro(res, 400, 'A senha precisa ter pelo menos 6 caracteres.');
@@ -437,9 +490,22 @@ app.post('/api/admin/equipe', exigirAdmin, (req, res) => {
   if (db.prepare('SELECT 1 FROM admins WHERE email = ?').get(emailNormalizado)) {
     return erro(res, 409, 'Já existe um lojista com este e-mail.');
   }
-  const r = db.prepare('INSERT INTO admins (nome, email, senha_hash) VALUES (?, ?, ?)')
+  const r = db.prepare('INSERT INTO admins (nome, email, senha_hash, papel) VALUES (?, ?, ?, \'lojista\')')
     .run(nome.trim(), emailNormalizado, hashSenha(senha));
-  res.status(201).json(db.prepare('SELECT id, nome, email, criado_em FROM admins WHERE id = ?').get(r.lastInsertRowid));
+  res.status(201).json(db.prepare('SELECT id, nome, email, papel, criado_em FROM admins WHERE id = ?').get(r.lastInsertRowid));
+});
+
+app.delete('/api/admin/equipe/:id', exigirAdminTotal, (req, res) => {
+  const id = Number(req.params.id);
+  if (id === req.admin.id) return erro(res, 403, 'Você não pode remover a sua própria conta.');
+  const alvo = db.prepare('SELECT * FROM admins WHERE id = ?').get(id);
+  if (!alvo) return erro(res, 404, 'Lojista não encontrado.');
+  if (alvo.papel === 'total') {
+    const totalTotais = db.prepare(`SELECT COUNT(*) AS n FROM admins WHERE papel = 'total'`).get().n;
+    if (totalTotais <= 1) return erro(res, 403, 'Não é possível remover o último administrador total.');
+  }
+  db.prepare('DELETE FROM admins WHERE id = ?').run(id);
+  res.json({ ok: true });
 });
 
 // ---------------------------------------------------------------------------

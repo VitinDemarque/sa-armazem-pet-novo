@@ -145,18 +145,8 @@
       </div>
     </header>
     <main class="container">
-      <!-- Login / primeiro acesso -->
+      <!-- Login / solicitar acesso -->
       <div id="admin-auth" class="narrow">
-        <div class="card" id="admin-setup-card" hidden>
-          <h3>Primeiro acesso — criar o lojista</h3>
-          <p class="muted">Ainda não existe nenhum lojista. Crie a primeira conta de administrador da loja. Guarde bem a senha: não existe conta padrão.</p>
-          <form onsubmit="setupAdmin(event)">
-            <label>Nome <input type="text" id="setup-nome" required></label>
-            <label>E-mail <input type="email" id="setup-email" required></label>
-            <label>Senha (mín. 6 caracteres) <input type="password" id="setup-senha" minlength="6" required></label>
-            <button class="btn-primary" type="submit">Criar conta do lojista</button>
-          </form>
-        </div>
         <div class="card" id="admin-login-card">
           <h3>Login do lojista</h3>
           <p class="muted">Área restrita: só quem tem conta de lojista vê e altera a loja.</p>
@@ -164,6 +154,16 @@
             <label>E-mail <input type="email" id="admin-email" required></label>
             <label>Senha <input type="password" id="admin-senha" required></label>
             <button class="btn-primary" type="submit">Entrar</button>
+          </form>
+        </div>
+        <div class="card" id="admin-solicitar-card">
+          <h3>Solicitar acesso de lojista</h3>
+          <p class="muted">Ainda não tem conta? Envie seu pedido. Ele só vale depois que o <strong>administrador total</strong> da loja aprovar — ninguém cria conta de lojista sozinho por aqui.</p>
+          <form onsubmit="solicitarAcesso(event)">
+            <label>Nome <input type="text" id="sol-nome" required></label>
+            <label>E-mail <input type="email" id="sol-email" required></label>
+            <label>Senha (mín. 6 caracteres) <input type="password" id="sol-senha" minlength="6" required></label>
+            <button class="btn-primary" type="submit">Enviar pedido de acesso</button>
           </form>
         </div>
       </div>
@@ -236,9 +236,14 @@
         </div>
 
         <div id="aba-equipe" class="aba" hidden>
-          <div class="card">
+          <div class="card" id="solicitacoes-card" hidden>
+            <h3>Pedidos de acesso pendentes</h3>
+            <p class="muted">Só o administrador total aprova ou recusa. Quem foi aprovado vira lojista e já pode entrar.</p>
+            <div id="lista-solicitacoes"></div>
+          </div>
+          <div class="card" id="equipe-adicionar-card" hidden>
             <h3>Adicionar lojista</h3>
-            <p class="muted">Só lojistas entram aqui. A nova conta poderá alterar produtos, pedidos e configurações.</p>
+            <p class="muted">Só o administrador total adiciona lojistas direto. A nova conta poderá alterar produtos, pedidos e configurações.</p>
             <form onsubmit="adicionarLojista(event)">
               <label>Nome <input type="text" id="eq-nome" required></label>
               <label>E-mail <input type="email" id="eq-email" required></label>
