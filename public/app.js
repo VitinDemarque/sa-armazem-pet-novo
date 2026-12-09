@@ -1,0 +1,679 @@
+// S/A Armazém Pet — frontend (JS puro, sem build).
+// Consome a API do backend (mesma origem). Carrinho fica no navegador
+// (localStorage); pedidos, produtos e contas ficam no banco do servidor.
+'use strict';
+
+const BRL = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
+const fmt = (v) => BRL.format(Number(v) || 0);
+
+let config = { taxa_entrega: 7, frete_gratis_acima: 100, formas_pagamento: ['Pix'], whatsapp: '5532988532033' };
+let categorias = [];
+let produtos = [];
+let categoriaFiltro = '';
+let carrinho = JSON.parse(localStorage.getItem('carrinho') || '[]');
+
+const tokenCliente = () => localStorage.getItem('token_cliente');
+const tokenAdmin = () => localStorage.getItem('token_admin');
+
+// ---------------------------------------------------------------------------
+// Utilidades
+// ---------------------------------------------------------------------------
+function toast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.hidden = false;
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => { el.hidden = true; }, 3500);
+}
+
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+async function api(caminho, { metodo = 'GET', corpo = null, token = null, form = null } = {}) {
+  const headers = {};
+  if (corpo) headers['Content-Type'] = 'application/json';
+  if (token) headers['Authorization'] = `Bearer ${token}`;
+  const res = await fetch(caminho, {
+    method: metodo,
+    headers,
+    body: form || (corpo ? JSON.stringify(corpo) : null),
+  });
+  const dados = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(dados.erro || 'Erro ao falar com o servidor.');
+  return dados;
+}
+
+function mostrar(idLoja, idConta, idAdmin) {
+  document.getElementById('view-loja').hidden = !idLoja;
+  document.getElementById('view-conta').hidden = !idConta;
+  document.getElementById('view-admin').hidden = !idAdmin;
+  window.scrollTo(0, 0);
+}
+function mostrarLoja() { mostrar(true, false, false); }
+function abrirConta() { mostrar(false, true, false); atualizarConta(); }
+async function mostrarAdmin() {
+  mostrar(false, false, true);
+  if (tokenAdmin()) { await entrarPainelAdmin(); }
+  else {
+    try {
+      const st = await api('/api/admin/status');
+      document.getElementById('admin-setup-card').hidden = st.tem_admin;
+      document.getElementById('admin-login-card').hidden = !st.tem_admin;
+    } catch (e) { toast(e.message); }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Carga inicial: configurações, categorias e produtos
+// ---------------------------------------------------------------------------
+async function carregarTudo() {
+  try {
+    config = await api('/api/config');
+    document.getElementById('topbar').textContent =
+      `Entrega grátis em Muriaé para compras acima de ${fmt(config.frete_gratis_acima)}`;
+    document.getElementById('info-taxa').textContent = fmt(config.taxa_entrega);
+    document.getElementById('info-gratis').textContent = fmt(config.frete_gratis_acima);
+    document.getElementById('link-whatsapp').href = `https://wa.me/${config.whatsapp}`;
+    const sel = document.getElementById('ck-pagamento');
+    sel.innerHTML = config.formas_pagamento.map((f) => `<option>${esc(f)}</option>`).join('');
+  } catch (e) { console.error(e); }
+
+  categorias = await api('/api/categorias').catch(() => []);
+  renderCategorias();
+  await carregarProdutos();
+  atualizarCarrinho();
+  atualizarBotaoConta();
+}
+
+async function carregarProdutos() {
+  const busca = document.getElementById('busca').value.trim();
+  const params = new URLSearchParams();
+  if (busca) params.set('busca', busca);
+  if (categoriaFiltro) params.set('categoria', categoriaFiltro);
+  produtos = await api('/api/produtos?' + params.toString()).catch(() => []);
+  renderProdutos();
+}
+
+function buscar() { carregarProdutos(); }
+document.getElementById('busca').addEventListener('keydown', (e) => { if (e.key === 'Enter') buscar(); });
+
+function renderCategorias() {
+  const el = document.getElementById('categorias');
+  const todas = [{ id: '', nome: 'Todas' }, ...categorias];
+  el.innerHTML = todas.map((c) => `
+    <button type="button" class="categoria ${String(categoriaFiltro) === String(c.id) ? 'selecionada' : ''}"
+            onclick="filtrarCategoria('${c.id}')">
+      <span class="circulo">${esc(c.nome.trim().charAt(0).toUpperCase())}</span>
+      <span>${esc(c.nome)}</span>
+    </button>`).join('');
+}
+
+function filtrarCategoria(id) {
+  categoriaFiltro = id;
+  document.getElementById('titulo-produtos').textContent =
+    id ? (categorias.find((c) => String(c.id) === String(id))?.nome || 'Produtos') : 'Nossos produtos';
+  renderCategorias();
+  carregarProdutos();
+}
+
+function renderProdutos() {
+  const el = document.getElementById('produtos');
+  document.getElementById('produtos-vazio').hidden = produtos.length > 0;
+  el.innerHTML = produtos.map((p) => {
+    const preco = p.preco_promocional != null ? p.preco_promocional : p.preco;
+    const promocao = p.preco_promocional != null;
+    return `
+    <article class="produto">
+      ${p.imagem ? `<img src="${esc(p.imagem)}" alt="${esc(p.nome)}" loading="lazy">`
+                 : `<div class="sem-foto">S/A Armazém Pet</div>`}
+      <div class="produto-body">
+        <h3>${esc(p.nome)}</h3>
+        ${p.descricao ? `<p class="desc">${esc(p.descricao)}</p>` : ''}
+        ${promocao ? `<span class="preco-antigo">${fmt(p.preco)}</span>` : ''}
+        <span class="preco">${fmt(preco)}${promocao ? '<span class="etiqueta">PROMOÇÃO</span>' : ''}</span>
+        <button class="btn-primary" type="button" onclick="adicionarAoCarrinho(${p.id})">Adicionar ao carrinho</button>
+      </div>
+    </article>`;
+  }).join('');
+}
+
+// ---------------------------------------------------------------------------
+// Carrinho
+// ---------------------------------------------------------------------------
+function salvarCarrinho() {
+  localStorage.setItem('carrinho', JSON.stringify(carrinho));
+  atualizarCarrinho();
+}
+
+function adicionarAoCarrinho(id) {
+  const item = carrinho.find((i) => i.produto_id === id);
+  if (item) item.quantidade += 1;
+  else carrinho.push({ produto_id: id, quantidade: 1 });
+  salvarCarrinho();
+  toast('Produto adicionado ao carrinho.');
+}
+
+function alterarQtd(id, delta) {
+  const item = carrinho.find((i) => i.produto_id === id);
+  if (!item) return;
+  item.quantidade += delta;
+  if (item.quantidade <= 0) carrinho = carrinho.filter((i) => i.produto_id !== id);
+  salvarCarrinho();
+}
+
+function subtotalCarrinho() {
+  return carrinho.reduce((soma, item) => {
+    const p = produtos.find((x) => x.id === item.produto_id);
+    if (!p) return soma;
+    return soma + (p.preco_promocional != null ? p.preco_promocional : p.preco) * item.quantidade;
+  }, 0);
+}
+
+function taxaEntrega(subtotal, tipo = 'entrega') {
+  if (tipo === 'retirada') return 0;
+  return subtotal >= config.frete_gratis_acima ? 0 : config.taxa_entrega;
+}
+
+function atualizarCarrinho() {
+  const qtd = carrinho.reduce((s, i) => s + i.quantidade, 0);
+  document.getElementById('cart-count').textContent = qtd;
+
+  const subtotal = subtotalCarrinho();
+  const falta = Math.max(0, config.frete_gratis_acima - subtotal);
+  document.getElementById('frete-msg').textContent = falta > 0
+    ? `Faltam ${fmt(falta)} para o frete grátis em Muriaé.`
+    : 'Você ganhou frete grátis em Muriaé!';
+  document.getElementById('frete-barra').style.width =
+    Math.min(100, (subtotal / config.frete_gratis_acima) * 100) + '%';
+
+  const el = document.getElementById('carrinho-itens');
+  el.innerHTML = carrinho.length === 0
+    ? '<p class="muted">Seu carrinho está vazio.</p>'
+    : carrinho.map((item) => {
+      const p = produtos.find((x) => x.id === item.produto_id);
+      if (!p) return '';
+      const preco = p.preco_promocional != null ? p.preco_promocional : p.preco;
+      return `
+      <div class="carrinho-item">
+        ${p.imagem ? `<img src="${esc(p.imagem)}" alt="">` : ''}
+        <span class="nome">${esc(p.nome)}<br><small class="muted">${fmt(preco)} cada</small></span>
+        <span class="qtd">
+          <button type="button" onclick="alterarQtd(${p.id}, -1)" aria-label="Diminuir">−</button>
+          ${item.quantidade}
+          <button type="button" onclick="alterarQtd(${p.id}, 1)" aria-label="Aumentar">+</button>
+        </span>
+        <strong>${fmt(preco * item.quantidade)}</strong>
+      </div>`;
+    }).join('');
+
+  document.getElementById('carrinho-subtotal').textContent = fmt(subtotal);
+  document.getElementById('carrinho-frete').textContent = 'calculado no checkout';
+  document.getElementById('carrinho-total').textContent = fmt(subtotal);
+}
+
+function abrirCarrinho() {
+  atualizarCarrinho();
+  document.getElementById('carrinho').hidden = false;
+  document.getElementById('drawer-backdrop').hidden = false;
+}
+function fecharCarrinho() {
+  document.getElementById('carrinho').hidden = true;
+  document.getElementById('drawer-backdrop').hidden = true;
+}
+
+// ---------------------------------------------------------------------------
+// Checkout
+// ---------------------------------------------------------------------------
+function abrirCheckout() {
+  if (carrinho.length === 0) { toast('Seu carrinho está vazio.'); return; }
+  fecharCarrinho();
+  const subtotal = subtotalCarrinho();
+  const tipo = document.querySelector('input[name="tipo_entrega"]:checked').value;
+  const frete = taxaEntrega(subtotal, tipo);
+  document.getElementById('ck-subtotal').textContent = fmt(subtotal);
+  document.getElementById('ck-frete').textContent = frete === 0 ? 'Grátis' : fmt(frete);
+  document.getElementById('ck-total').textContent = fmt(subtotal + frete);
+  document.getElementById('checkout-aviso-conta').hidden = !!tokenCliente();
+  alternarEndereco();
+  document.getElementById('checkout-backdrop').hidden = false;
+  // Pré-preenche com os dados da conta, quando logado.
+  if (tokenCliente()) {
+    api('/api/auth/eu', { token: tokenCliente() }).then((c) => {
+      document.getElementById('ck-nome').value = c.nome || '';
+      document.getElementById('ck-telefone').value = c.telefone || '';
+      document.getElementById('ck-endereco').value = c.endereco || '';
+      document.getElementById('ck-numero').value = c.numero || '';
+      document.getElementById('ck-bairro').value = c.bairro || '';
+    }).catch(() => {});
+  }
+}
+function fecharCheckout() { document.getElementById('checkout-backdrop').hidden = true; }
+
+function alternarEndereco() {
+  const tipo = document.querySelector('input[name="tipo_entrega"]:checked').value;
+  const campos = document.getElementById('ck-endereco-campos');
+  campos.style.display = tipo === 'retirada' ? 'none' : 'block';
+  document.getElementById('ck-endereco').required = tipo === 'entrega';
+  document.getElementById('ck-bairro').required = tipo === 'entrega';
+  const subtotal = subtotalCarrinho();
+  const frete = taxaEntrega(subtotal, tipo);
+  document.getElementById('ck-frete').textContent = frete === 0 ? 'Grátis' : fmt(frete);
+  document.getElementById('ck-total').textContent = fmt(subtotal + frete);
+}
+
+async function finalizarPedido(event) {
+  event.preventDefault();
+  const tipo = document.querySelector('input[name="tipo_entrega"]:checked').value;
+  const corpo = {
+    cliente_nome: document.getElementById('ck-nome').value.trim(),
+    telefone: document.getElementById('ck-telefone').value.trim(),
+    tipo_entrega: tipo,
+    endereco: document.getElementById('ck-endereco').value.trim(),
+    numero: document.getElementById('ck-numero').value.trim(),
+    bairro: document.getElementById('ck-bairro').value.trim(),
+    cidade: document.getElementById('ck-cidade').value.trim() || 'Muriaé',
+    pagamento: document.getElementById('ck-pagamento').value,
+    itens: carrinho.map((i) => ({ produto_id: i.produto_id, quantidade: i.quantidade })),
+  };
+  try {
+    const pedido = await api('/api/pedidos', { metodo: 'POST', corpo, token: tokenCliente() });
+    carrinho = [];
+    salvarCarrinho();
+    fecharCheckout();
+    mostrarConfirmacao(pedido);
+  } catch (e) { toast(e.message); }
+}
+
+// ---------------------------------------------------------------------------
+// Confirmação + WhatsApp
+// ---------------------------------------------------------------------------
+function mensagemWhatsApp(pedido) {
+  const linhas = [
+    'Olá! Quero fazer um pedido na S/A Armazém Pet:',
+    '',
+    `Pedido nº ${pedido.id}`,
+    `Nome: ${pedido.cliente_nome}`,
+    `Telefone: ${pedido.telefone}`,
+  ];
+  if (pedido.tipo_entrega === 'retirada') {
+    linhas.push('Entrega: Retirada na loja');
+  } else {
+    linhas.push('Entrega: Entrega em Muriaé');
+    linhas.push(`Endereço: ${pedido.endereco}, ${pedido.numero} - ${pedido.bairro}, ${pedido.cidade}`);
+  }
+  linhas.push(`Pagamento: ${pedido.pagamento}`, '', 'Itens:');
+  for (const item of pedido.itens) {
+    linhas.push(`- ${item.quantidade}x ${item.nome} — ${fmt(item.preco * item.quantidade)}`);
+  }
+  linhas.push(
+    '',
+    `Subtotal: ${fmt(pedido.subtotal)}`,
+    `Taxa de entrega: ${pedido.taxa_entrega === 0 ? 'Grátis' : fmt(pedido.taxa_entrega)}`,
+    `Total: ${fmt(pedido.total)}`
+  );
+  return linhas.join('\n');
+}
+
+function mostrarConfirmacao(pedido) {
+  document.getElementById('conf-numero').textContent = `#${pedido.id}`;
+  document.getElementById('conf-resumo').innerHTML = `
+    <div class="linha"><span>Subtotal</span><strong>${fmt(pedido.subtotal)}</strong></div>
+    <div class="linha"><span>Entrega</span><strong>${pedido.taxa_entrega === 0 ? 'Grátis' : fmt(pedido.taxa_entrega)}</strong></div>
+    <div class="linha total"><span>Total</span><strong>${fmt(pedido.total)}</strong></div>
+    <div class="linha"><span>Pagamento</span><strong>${esc(pedido.pagamento)}</strong></div>`;
+  const url = `https://wa.me/${config.whatsapp}?text=${encodeURIComponent(mensagemWhatsApp(pedido))}`;
+  document.getElementById('btn-whatsapp').href = url;
+  document.getElementById('confirmacao-backdrop').hidden = false;
+}
+function fecharConfirmacao() {
+  document.getElementById('confirmacao-backdrop').hidden = true;
+  mostrarLoja();
+  carregarProdutos();
+}
+
+// ---------------------------------------------------------------------------
+// Conta do cliente
+// ---------------------------------------------------------------------------
+function atualizarBotaoConta() {
+  const logado = !!tokenCliente();
+  document.getElementById('btn-conta').textContent = logado ? 'Minha conta' : 'Entrar / Criar conta';
+}
+
+async function atualizarConta() {
+  const logado = !!tokenCliente();
+  document.getElementById('conta-login').hidden = logado;
+  document.getElementById('conta-logada').hidden = !logado;
+  if (!logado) return;
+  try {
+    const c = await api('/api/auth/eu', { token: tokenCliente() });
+    document.getElementById('conta-nome').textContent = `Olá, ${c.nome}!`;
+    document.getElementById('conta-email').textContent = c.email;
+    const pedidos = await api('/api/pedidos', { token: tokenCliente() });
+    document.getElementById('meus-pedidos').innerHTML = pedidos.length === 0
+      ? '<p class="muted">Você ainda não fez nenhum pedido.</p>'
+      : pedidos.map((p) => `
+        <div class="item-lista">
+          <div>
+            <strong>Pedido #${p.id}</strong> — <span class="status ${esc(p.status)}">${esc(p.status)}</span><br>
+            <small class="muted">${esc(p.criado_em)} · ${esc(p.pagamento)} · ${p.tipo_entrega === 'retirada' ? 'Retirada na loja' : 'Entrega em Muriaé'}</small>
+            <ul class="pedido-itens">${p.itens.map((i) => `<li>${i.quantidade}x ${esc(i.nome)}</li>`).join('')}</ul>
+          </div>
+          <strong>${fmt(p.total)}</strong>
+        </div>`).join('');
+  } catch (e) {
+    localStorage.removeItem('token_cliente');
+    atualizarConta();
+    toast(e.message);
+  }
+}
+
+async function loginCliente(event) {
+  event.preventDefault();
+  try {
+    const r = await api('/api/auth/login', { metodo: 'POST', corpo: {
+      email: document.getElementById('login-email').value,
+      senha: document.getElementById('login-senha').value,
+    }});
+    localStorage.setItem('token_cliente', r.token);
+    toast(`Bem-vindo(a), ${r.cliente.nome}!`);
+    atualizarBotaoConta();
+    atualizarConta();
+  } catch (e) { toast(e.message); }
+}
+
+async function registrarCliente(event) {
+  event.preventDefault();
+  try {
+    const r = await api('/api/auth/registro', { metodo: 'POST', corpo: {
+      nome: document.getElementById('reg-nome').value,
+      email: document.getElementById('reg-email').value,
+      telefone: document.getElementById('reg-telefone').value,
+      senha: document.getElementById('reg-senha').value,
+    }});
+    localStorage.setItem('token_cliente', r.token);
+    toast('Conta criada com sucesso!');
+    atualizarBotaoConta();
+    atualizarConta();
+  } catch (e) { toast(e.message); }
+}
+
+function sairCliente() {
+  localStorage.removeItem('token_cliente');
+  atualizarBotaoConta();
+  atualizarConta();
+}
+
+// ---------------------------------------------------------------------------
+// Área do lojista
+// ---------------------------------------------------------------------------
+async function setupAdmin(event) {
+  event.preventDefault();
+  try {
+    const r = await api('/api/admin/primeiro-acesso', { metodo: 'POST', corpo: {
+      nome: document.getElementById('setup-nome').value,
+      email: document.getElementById('setup-email').value,
+      senha: document.getElementById('setup-senha').value,
+    }});
+    localStorage.setItem('token_admin', r.token);
+    toast('Conta do lojista criada!');
+    entrarPainelAdmin();
+  } catch (e) { toast(e.message); }
+}
+
+async function loginAdmin(event) {
+  event.preventDefault();
+  try {
+    const r = await api('/api/admin/login', { metodo: 'POST', corpo: {
+      email: document.getElementById('admin-email').value,
+      senha: document.getElementById('admin-senha').value,
+    }});
+    localStorage.setItem('token_admin', r.token);
+    entrarPainelAdmin();
+  } catch (e) { toast(e.message); }
+}
+
+function sairAdmin() {
+  localStorage.removeItem('token_admin');
+  document.getElementById('admin-panel').hidden = true;
+  document.getElementById('admin-auth').hidden = false;
+  mostrarAdmin();
+}
+
+async function entrarPainelAdmin() {
+  try {
+    const eu = await api('/api/admin/eu', { token: tokenAdmin() });
+    document.getElementById('admin-auth').hidden = true;
+    document.getElementById('admin-panel').hidden = false;
+    document.getElementById('admin-quem').textContent = `— ${eu.nome}`;
+    await abaAdmin('produtos');
+  } catch (e) {
+    localStorage.removeItem('token_admin');
+    toast(e.message);
+    mostrarAdmin();
+  }
+}
+
+async function abaAdmin(aba) {
+  document.querySelectorAll('.tab[data-tab]').forEach((b) =>
+    b.classList.toggle('active', b.dataset.tab === aba));
+  for (const nome of ['produtos', 'categorias', 'pedidos', 'config', 'equipe']) {
+    document.getElementById(`aba-${nome}`).hidden = nome !== aba;
+  }
+  if (aba === 'produtos') await carregarAdminProdutos();
+  if (aba === 'categorias') await carregarAdminCategorias();
+  if (aba === 'pedidos') await carregarAdminPedidos();
+  if (aba === 'config') await carregarAdminConfig();
+  if (aba === 'equipe') await carregarEquipe();
+}
+
+async function carregarAdminProdutos() {
+  const [cats, todos] = await Promise.all([
+    api('/api/categorias'),
+    api('/api/admin/produtos', { token: tokenAdmin() }),
+  ]);
+  document.getElementById('prod-categoria').innerHTML =
+    '<option value="">Sem categoria</option>' +
+    cats.map((c) => `<option value="${c.id}">${esc(c.nome)}</option>`).join('');
+  document.getElementById('lista-produtos-admin').innerHTML = todos.length === 0
+    ? '<p class="muted">Nenhum produto cadastrado ainda.</p>'
+    : todos.map((p) => `
+      <div class="item-lista">
+        <div>
+          <strong>${esc(p.nome)}</strong>
+          ${p.preco_promocional != null ? `<span class="preco-antigo">${fmt(p.preco)}</span> ` : ''}
+          <strong>${fmt(p.preco_promocional != null ? p.preco_promocional : p.preco)}</strong>
+          <small class="muted"> · ${esc(p.categoria_nome || 'sem categoria')} · estoque ${p.estoque} · ${p.ativo ? 'ativo' : 'inativo'}</small>
+        </div>
+        <div class="acoes">
+          <button class="btn-small" type="button" onclick="editarProduto(${p.id})">Editar</button>
+          <button class="btn-small perigo" type="button" onclick="excluirProduto(${p.id})">Excluir</button>
+        </div>
+      </div>`).join('');
+  window._produtosAdmin = todos;
+}
+
+function limparFormProduto() {
+  document.getElementById('form-produto').reset();
+  document.getElementById('prod-id').value = '';
+  document.getElementById('prod-ativo').checked = true;
+  document.getElementById('form-produto-titulo').textContent = 'Adicionar produto';
+  document.getElementById('prod-imagem-atual').textContent = '';
+}
+
+function editarProduto(id) {
+  const p = (window._produtosAdmin || []).find((x) => x.id === id);
+  if (!p) return;
+  document.getElementById('prod-id').value = p.id;
+  document.getElementById('prod-nome').value = p.nome;
+  document.getElementById('prod-descricao').value = p.descricao || '';
+  document.getElementById('prod-preco').value = p.preco;
+  document.getElementById('prod-promo').value = p.preco_promocional ?? '';
+  document.getElementById('prod-categoria').value = p.categoria_id ?? '';
+  document.getElementById('prod-estoque').value = p.estoque;
+  document.getElementById('prod-ativo').checked = !!p.ativo;
+  document.getElementById('prod-imagem-atual').textContent = p.imagem ? `Foto atual: ${p.imagem}` : 'Sem foto. Envie uma para trocar.';
+  document.getElementById('form-produto-titulo').textContent = `Editar produto #${p.id}`;
+  window.scrollTo(0, 0);
+}
+
+async function salvarProduto(event) {
+  event.preventDefault();
+  const id = document.getElementById('prod-id').value;
+  const form = new FormData();
+  form.append('nome', document.getElementById('prod-nome').value);
+  form.append('descricao', document.getElementById('prod-descricao').value);
+  form.append('preco', document.getElementById('prod-preco').value);
+  form.append('preco_promocional', document.getElementById('prod-promo').value);
+  form.append('categoria_id', document.getElementById('prod-categoria').value);
+  form.append('estoque', document.getElementById('prod-estoque').value);
+  form.append('ativo', document.getElementById('prod-ativo').checked ? '1' : '0');
+  const arquivo = document.getElementById('prod-imagem').files[0];
+  if (arquivo) form.append('imagem', arquivo);
+  try {
+    await api(id ? `/api/admin/produtos/${id}` : '/api/admin/produtos',
+      { metodo: id ? 'PUT' : 'POST', form, token: tokenAdmin() });
+    toast('Produto salvo!');
+    limparFormProduto();
+    await carregarAdminProdutos();
+    await carregarProdutos();
+  } catch (e) { toast(e.message); }
+}
+
+async function excluirProduto(id) {
+  if (!confirm('Excluir este produto?')) return;
+  try {
+    await api(`/api/admin/produtos/${id}`, { metodo: 'DELETE', token: tokenAdmin() });
+    toast('Produto excluído.');
+    await carregarAdminProdutos();
+    await carregarProdutos();
+  } catch (e) { toast(e.message); }
+}
+
+async function carregarAdminCategorias() {
+  const cats = await api('/api/categorias');
+  document.getElementById('lista-categorias-admin').innerHTML = cats.map((c) => `
+    <div class="item-lista">
+      <strong>${esc(c.nome)}</strong>
+      <div class="acoes">
+        <button class="btn-small" type="button" onclick="renomearCategoria(${c.id}, '${esc(c.nome)}')">Renomear</button>
+        <button class="btn-small perigo" type="button" onclick="excluirCategoria(${c.id})">Excluir</button>
+      </div>
+    </div>`).join('');
+}
+
+async function criarCategoria(event) {
+  event.preventDefault();
+  const nome = document.getElementById('nova-categoria').value;
+  try {
+    await api('/api/admin/categorias', { metodo: 'POST', corpo: { nome }, token: tokenAdmin() });
+    document.getElementById('nova-categoria').value = '';
+    toast('Categoria criada!');
+    await carregarAdminCategorias();
+    categorias = await api('/api/categorias');
+    renderCategorias();
+  } catch (e) { toast(e.message); }
+}
+
+async function renomearCategoria(id, nomeAtual) {
+  const nome = prompt('Novo nome da categoria:', nomeAtual);
+  if (!nome || nome === nomeAtual) return;
+  try {
+    await api(`/api/admin/categorias/${id}`, { metodo: 'PUT', corpo: { nome }, token: tokenAdmin() });
+    toast('Categoria atualizada!');
+    await carregarAdminCategorias();
+    categorias = await api('/api/categorias');
+    renderCategorias();
+  } catch (e) { toast(e.message); }
+}
+
+async function excluirCategoria(id) {
+  if (!confirm('Excluir esta categoria? Os produtos dela ficam sem categoria.')) return;
+  try {
+    await api(`/api/admin/categorias/${id}`, { metodo: 'DELETE', token: tokenAdmin() });
+    toast('Categoria excluída.');
+    await carregarAdminCategorias();
+    categorias = await api('/api/categorias');
+    renderCategorias();
+    await carregarProdutos();
+  } catch (e) { toast(e.message); }
+}
+
+async function carregarAdminPedidos() {
+  const pedidos = await api('/api/admin/pedidos', { token: tokenAdmin() });
+  document.getElementById('lista-pedidos-admin').innerHTML = pedidos.length === 0
+    ? '<p class="muted">Nenhum pedido ainda.</p>'
+    : pedidos.map((p) => `
+      <div class="item-lista">
+        <div>
+          <strong>Pedido #${p.id}</strong> — <span class="status ${esc(p.status)}">${esc(p.status)}</span><br>
+          <small class="muted">${esc(p.criado_em)} · ${esc(p.cliente_nome)} · ${esc(p.telefone)} · ${esc(p.pagamento)}</small><br>
+          <small>${p.tipo_entrega === 'retirada' ? 'Retirada na loja' : `Entrega: ${esc(p.endereco)}, ${esc(p.numero)} - ${esc(p.bairro)}, ${esc(p.cidade)}`}</small>
+          <ul class="pedido-itens">${p.itens.map((i) => `<li>${i.quantidade}x ${esc(i.nome)} — ${fmt(i.preco * i.quantidade)}</li>`).join('')}</ul>
+          <small>Taxa: ${p.taxa_entrega === 0 ? 'Grátis' : fmt(p.taxa_entrega)}</small>
+        </div>
+        <div class="acoes">
+          <select onchange="mudarStatusPedido(${p.id}, this.value)">
+            ${['pendente', 'confirmado', 'preparando', 'pronto', 'entregue', 'cancelado']
+              .map((s) => `<option value="${s}" ${s === p.status ? 'selected' : ''}>${s}</option>`).join('')}
+          </select>
+          <strong>${fmt(p.total)}</strong>
+        </div>
+      </div>`).join('');
+}
+
+async function mudarStatusPedido(id, status) {
+  try {
+    await api(`/api/admin/pedidos/${id}`, { metodo: 'PATCH', corpo: { status }, token: tokenAdmin() });
+    toast('Status atualizado!');
+    await carregarAdminPedidos();
+  } catch (e) { toast(e.message); }
+}
+
+async function carregarAdminConfig() {
+  const cfg = await api('/api/admin/config', { token: tokenAdmin() });
+  document.getElementById('cfg-taxa').value = cfg.taxa_entrega;
+  document.getElementById('cfg-gratis').value = cfg.frete_gratis_acima;
+  document.getElementById('cfg-pagamentos').value = cfg.formas_pagamento.join(', ');
+  document.getElementById('cfg-whatsapp').value = cfg.whatsapp;
+}
+
+async function salvarConfig(event) {
+  event.preventDefault();
+  try {
+    const cfg = await api('/api/admin/config', { metodo: 'PUT', corpo: {
+      taxa_entrega: document.getElementById('cfg-taxa').value,
+      frete_gratis_acima: document.getElementById('cfg-gratis').value,
+      formas_pagamento: document.getElementById('cfg-pagamentos').value,
+      whatsapp: document.getElementById('cfg-whatsapp').value,
+    }, token: tokenAdmin() });
+    config = cfg;
+    toast('Configurações salvas!');
+    await carregarTudo();
+  } catch (e) { toast(e.message); }
+}
+
+async function carregarEquipe() {
+  const equipe = await api('/api/admin/equipe', { token: tokenAdmin() });
+  document.getElementById('lista-equipe').innerHTML = equipe.map((a) => `
+    <div class="item-lista">
+      <div><strong>${esc(a.nome)}</strong><br><small class="muted">${esc(a.email)}</small></div>
+    </div>`).join('');
+}
+
+async function adicionarLojista(event) {
+  event.preventDefault();
+  try {
+    await api('/api/admin/equipe', { metodo: 'POST', corpo: {
+      nome: document.getElementById('eq-nome').value,
+      email: document.getElementById('eq-email').value,
+      senha: document.getElementById('eq-senha').value,
+    }, token: tokenAdmin() });
+    toast('Lojista adicionado!');
+    event.target.reset();
+    await carregarEquipe();
+  } catch (e) { toast(e.message); }
+}
+
+// ---------------------------------------------------------------------------
+carregarTudo();

@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>S/A Armazém Pet — Agropecuária e Petshop em Muriaé, MG</title>
+  <meta name="description" content="S/A Armazém Pet: agropecuária e petshop em Muriaé, MG. Compre online com entrega em Muriaé ou retirada na loja.">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+
+  <!-- Barra de frete grátis -->
+  <div class="topbar" id="topbar">Entrega grátis em Muriaé para compras acima de R$ 100</div>
+
+  <!-- ============================ VITRINE ============================ -->
+  <div id="view-loja">
+    <header class="header">
+      <div class="header-inner">
+        <a href="#" class="brand" onclick="mostrarLoja(); return false;">
+          <img src="/logo.jpg" alt="S/A Armazém Pet — Agropecuária e Petshop" class="logo">
+          <span class="brand-sub">AGROPECUÁRIA E PETSHOP · MURIAÉ/MG</span>
+        </a>
+        <div class="header-search">
+          <input type="search" id="busca" placeholder="O que está buscando?" aria-label="Buscar produtos">
+          <button type="button" onclick="buscar()">Buscar</button>
+        </div>
+        <nav class="header-actions">
+          <button type="button" class="btn-ghost" onclick="abrirConta()" id="btn-conta">Minha conta</button>
+          <button type="button" class="btn-cart" onclick="abrirCarrinho()">
+            Carrinho <span class="cart-count" id="cart-count">0</span>
+          </button>
+        </nav>
+      </div>
+    </header>
+
+    <section class="banner">
+      <div class="banner-inner">
+        <div>
+          <h1>Produtos em <span>promoção</span></h1>
+          <p>Rações, petiscos, brinquedos e tudo para o seu pet — só para Muriaé e região.</p>
+        </div>
+        <div class="banner-badge">Frete grátis acima de R$ 100</div>
+      </div>
+    </section>
+
+    <main class="container">
+      <section>
+        <h2 class="section-title">Categorias</h2>
+        <div class="categorias" id="categorias"></div>
+      </section>
+
+      <section>
+        <h2 class="section-title" id="titulo-produtos">Nossos produtos</h2>
+        <div class="produtos" id="produtos"></div>
+        <p class="empty" id="produtos-vazio" hidden>
+          Nenhum produto por aqui ainda. Volte em breve — o lojista está cadastrando o catálogo da loja.
+        </p>
+      </section>
+
+      <section class="info">
+        <div class="info-card">
+          <h3>Entrega em Muriaé</h3>
+          <p>Entregamos somente em Muriaé e região. Taxa de <strong id="info-taxa">R$ 7,00</strong> — <strong>grátis acima de <span id="info-gratis">R$ 100,00</span></strong>.</p>
+        </div>
+        <div class="info-card">
+          <h3>Retirada na loja</h3>
+          <p>Prefere buscar? Escolha <strong>retirada na loja</strong> no checkout: é grátis e você combina a retirada pelo WhatsApp.</p>
+        </div>
+        <div class="info-card">
+          <h3>Pedido pelo WhatsApp</h3>
+          <p>Ao finalizar, você envia o pedido direto para o WhatsApp da loja, com nome, endereço e pagamento. Simples e sem cadastro obrigatório.</p>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <div class="container footer-inner">
+        <div>
+          <strong>S/A Armazém Pet</strong><br>
+          Agropecuária e Petshop — Muriaé, MG<br>
+          Vendas online somente para Muriaé e região.
+        </div>
+        <div>
+          <a id="link-whatsapp" href="https://wa.me/5532988532033" target="_blank" rel="noopener">WhatsApp da loja: (32) 98853-2033</a><br>
+          <button type="button" class="linklike" onclick="mostrarAdmin()">Área do lojista</button>
+        </div>
+      </div>
+    </footer>
+  </div>
+
+  <!-- ============================ CONTA DO CLIENTE ============================ -->
+  <div id="view-conta" hidden>
+    <header class="header">
+      <div class="header-inner">
+        <a href="#" class="brand" onclick="mostrarLoja(); return false;">
+          <img src="/logo.jpg" alt="S/A Armazém Pet" class="logo">
+        </a>
+        <button type="button" class="btn-ghost" onclick="mostrarLoja()">← Voltar à loja</button>
+      </div>
+    </header>
+    <main class="container narrow">
+      <h2 class="section-title">Minha conta</h2>
+      <div id="conta-login">
+        <div class="card">
+          <h3>Entrar</h3>
+          <p class="muted">Com a conta, seus dados já vêm preenchidos no checkout e você acompanha seus pedidos aqui.</p>
+          <form onsubmit="loginCliente(event)">
+            <label>E-mail <input type="email" id="login-email" required></label>
+            <label>Senha <input type="password" id="login-senha" required></label>
+            <button class="btn-primary" type="submit">Entrar</button>
+          </form>
+        </div>
+        <div class="card">
+          <h3>Criar conta</h3>
+          <form onsubmit="registrarCliente(event)">
+            <label>Nome completo <input type="text" id="reg-nome" required></label>
+            <label>E-mail <input type="email" id="reg-email" required></label>
+            <label>Telefone <input type="tel" id="reg-telefone" placeholder="(32) 99999-9999"></label>
+            <label>Senha (mín. 6 caracteres) <input type="password" id="reg-senha" minlength="6" required></label>
+            <button class="btn-primary" type="submit">Criar minha conta</button>
+          </form>
+        </div>
+      </div>
+      <div id="conta-logada" hidden>
+        <div class="card">
+          <h3 id="conta-nome"></h3>
+          <p class="muted" id="conta-email"></p>
+          <button class="btn-ghost" type="button" onclick="sairCliente()">Sair da conta</button>
+        </div>
+        <h3>Meus pedidos</h3>
+        <div id="meus-pedidos"></div>
+      </div>
+    </main>
+  </div>
+
+  <!-- ============================ ÁREA DO LOJISTA ============================ -->
+  <div id="view-admin" hidden>
+    <header class="header admin-header">
+      <div class="header-inner">
+        <a href="#" class="brand" onclick="mostrarLoja(); return false;">
+          <img src="/logo.jpg" alt="S/A Armazém Pet" class="logo">
+          <span class="brand-sub">ÁREA DO LOJISTA</span>
+        </a>
+        <button type="button" class="btn-ghost" onclick="mostrarLoja()">← Voltar à loja</button>
+      </div>
+    </header>
+    <main class="container">
+      <!-- Login / primeiro acesso -->
+      <div id="admin-auth" class="narrow">
+        <div class="card" id="admin-setup-card" hidden>
+          <h3>Primeiro acesso — criar o lojista</h3>
+          <p class="muted">Ainda não existe nenhum lojista. Crie a primeira conta de administrador da loja. Guarde bem a senha: não existe conta padrão.</p>
+          <form onsubmit="setupAdmin(event)">
+            <label>Nome <input type="text" id="setup-nome" required></label>
+            <label>E-mail <input type="email" id="setup-email" required></label>
+            <label>Senha (mín. 6 caracteres) <input type="password" id="setup-senha" minlength="6" required></label>
+            <button class="btn-primary" type="submit">Criar conta do lojista</button>
+          </form>
+        </div>
+        <div class="card" id="admin-login-card">
+          <h3>Login do lojista</h3>
+          <p class="muted">Área restrita: só quem tem conta de lojista vê e altera a loja.</p>
+          <form onsubmit="loginAdmin(event)">
+            <label>E-mail <input type="email" id="admin-email" required></label>
+            <label>Senha <input type="password" id="admin-senha" required></label>
+            <button class="btn-primary" type="submit">Entrar</button>
+          </form>
+        </div>
+      </div>
+
+      <!-- Painel -->
+      <div id="admin-panel" hidden>
+        <h2 class="section-title">Painel do lojista <span class="muted" id="admin-quem"></span></h2>
+        <div class="tabs">
+          <button type="button" class="tab active" data-tab="produtos" onclick="abaAdmin('produtos')">Produtos</button>
+          <button type="button" class="tab" data-tab="categorias" onclick="abaAdmin('categorias')">Categorias</button>
+          <button type="button" class="tab" data-tab="pedidos" onclick="abaAdmin('pedidos')">Pedidos</button>
+          <button type="button" class="tab" data-tab="config" onclick="abaAdmin('config')">Configurações</button>
+          <button type="button" class="tab" data-tab="equipe" onclick="abaAdmin('equipe')">Equipe da loja</button>
+          <button type="button" class="tab sair" onclick="sairAdmin()">Sair</button>
+        </div>
+
+        <div id="aba-produtos" class="aba">
+          <div class="card">
+            <h3 id="form-produto-titulo">Adicionar produto</h3>
+            <form id="form-produto" onsubmit="salvarProduto(event)">
+              <input type="hidden" id="prod-id">
+              <label>Nome <input type="text" id="prod-nome" required></label>
+              <label>Descrição <textarea id="prod-descricao" rows="2"></textarea></label>
+              <div class="grid-2">
+                <label>Preço (R$) <input type="number" id="prod-preco" step="0.01" min="0" required></label>
+                <label>Preço promocional (R$, opcional) <input type="number" id="prod-promo" step="0.01" min="0"></label>
+              </div>
+              <div class="grid-2">
+                <label>Categoria <select id="prod-categoria"></select></label>
+                <label>Estoque <input type="number" id="prod-estoque" min="0" value="0"></label>
+              </div>
+              <label>Foto do produto <input type="file" id="prod-imagem" accept="image/*"></label>
+              <p class="muted" id="prod-imagem-atual"></p>
+              <label class="check"><input type="checkbox" id="prod-ativo" checked> Produto ativo (visível na loja)</label>
+              <div class="form-actions">
+                <button class="btn-primary" type="submit">Salvar produto</button>
+                <button class="btn-ghost" type="button" onclick="limparFormProduto()">Cancelar edição</button>
+              </div>
+            </form>
+          </div>
+          <div id="lista-produtos-admin"></div>
+        </div>
+
+        <div id="aba-categorias" class="aba" hidden>
+          <div class="card">
+            <h3>Nova categoria</h3>
+            <form onsubmit="criarCategoria(event)" class="inline-form">
+              <input type="text" id="nova-categoria" placeholder="Ex.: Brinquedos" required>
+              <button class="btn-primary" type="submit">Adicionar</button>
+            </form>
+          </div>
+          <div id="lista-categorias-admin"></div>
+        </div>
+
+        <div id="aba-pedidos" class="aba" hidden>
+          <div id="lista-pedidos-admin"></div>
+        </div>
+
+        <div id="aba-config" class="aba" hidden>
+          <div class="card">
+            <h3>Entrega e pagamento</h3>
+            <form onsubmit="salvarConfig(event)">
+              <label>Taxa de entrega (R$) <input type="number" id="cfg-taxa" step="0.01" min="0" required></label>
+              <label>Frete grátis acima de (R$) <input type="number" id="cfg-gratis" step="0.01" min="0" required></label>
+              <label>Formas de pagamento (separadas por vírgula) <input type="text" id="cfg-pagamentos" required></label>
+              <label>WhatsApp da loja (só números, com DDI+DDD) <input type="text" id="cfg-whatsapp" required></label>
+              <button class="btn-primary" type="submit">Salvar configurações</button>
+            </form>
+          </div>
+        </div>
+
+        <div id="aba-equipe" class="aba" hidden>
+          <div class="card">
+            <h3>Adicionar lojista</h3>
+            <p class="muted">Só lojistas entram aqui. A nova conta poderá alterar produtos, pedidos e configurações.</p>
+            <form onsubmit="adicionarLojista(event)">
+              <label>Nome <input type="text" id="eq-nome" required></label>
+              <label>E-mail <input type="email" id="eq-email" required></label>
+              <label>Senha (mín. 6 caracteres) <input type="password" id="eq-senha" minlength="6" required></label>
+              <button class="btn-primary" type="submit">Adicionar lojista</button>
+            </form>
+          </div>
+          <div id="lista-equipe"></div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <!-- ============================ CARRINHO ============================ -->
+  <div class="drawer-backdrop" id="drawer-backdrop" onclick="fecharCarrinho()" hidden></div>
+  <aside class="drawer" id="carrinho" aria-label="Carrinho" hidden>
+    <div class="drawer-header">
+      <h3>Seu carrinho</h3>
+      <button type="button" class="btn-ghost" onclick="fecharCarrinho()">Fechar ✕</button>
+    </div>
+    <div class="frete-progresso">
+      <p id="frete-msg"></p>
+      <div class="barra"><div id="frete-barra"></div></div>
+    </div>
+    <div id="carrinho-itens"></div>
+    <div class="drawer-footer">
+      <div class="linha"><span>Subtotal</span><strong id="carrinho-subtotal">R$ 0,00</strong></div>
+      <div class="linha"><span>Entrega</span><strong id="carrinho-frete">—</strong></div>
+      <div class="linha total"><span>Total</span><strong id="carrinho-total">R$ 0,00</strong></div>
+      <button class="btn-primary btn-block" type="button" onclick="abrirCheckout()">Finalizar pedido</button>
+      <p class="muted small">Você pode comprar sem criar conta. No final, o pedido vai para o WhatsApp da loja.</p>
+    </div>
+  </aside>
+
+  <!-- ============================ CHECKOUT ============================ -->
+  <div class="modal-backdrop" id="checkout-backdrop" hidden>
+    <div class="modal" role="dialog" aria-label="Finalizar pedido">
+      <div class="drawer-header">
+        <h3>Finalizar pedido</h3>
+        <button type="button" class="btn-ghost" onclick="fecharCheckout()">Fechar ✕</button>
+      </div>
+      <form onsubmit="finalizarPedido(event)">
+        <div id="checkout-aviso-conta" class="aviso" hidden>
+          Você está comprando como convidado. <button type="button" class="linklike" onclick="fecharCheckout(); abrirConta();">Entrar ou criar conta</button> para preencher automático e acompanhar o pedido.
+        </div>
+        <fieldset>
+          <legend>Como quer receber?</legend>
+          <label class="check"><input type="radio" name="tipo_entrega" value="entrega" checked onchange="alternarEndereco()"> Entrega em Muriaé</label>
+          <label class="check"><input type="radio" name="tipo_entrega" value="retirada" onchange="alternarEndereco()"> Retirada na loja (grátis)</label>
+        </fieldset>
+        <label>Nome completo <input type="text" id="ck-nome" required></label>
+        <label>Telefone (WhatsApp) <input type="tel" id="ck-telefone" placeholder="(32) 99999-9999" required></label>
+        <div id="ck-endereco-campos">
+          <label>Endereço (rua/av.) <input type="text" id="ck-endereco"></label>
+          <div class="grid-2">
+            <label>Número <input type="text" id="ck-numero"></label>
+            <label>Bairro <input type="text" id="ck-bairro"></label>
+          </div>
+          <label>Cidade <input type="text" id="ck-cidade" value="Muriaé"></label>
+        </div>
+        <label>Forma de pagamento <select id="ck-pagamento" required></select></label>
+        <div class="linha"><span>Subtotal</span><strong id="ck-subtotal"></strong></div>
+        <div class="linha"><span>Entrega</span><strong id="ck-frete"></strong></div>
+        <div class="linha total"><span>Total</span><strong id="ck-total"></strong></div>
+        <button class="btn-primary btn-block" type="submit">Confirmar pedido</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- ============================ CONFIRMAÇÃO ============================ -->
+  <div class="modal-backdrop" id="confirmacao-backdrop" hidden>
+    <div class="modal" role="dialog" aria-label="Pedido confirmado">
+      <h3>Pedido confirmado!</h3>
+      <p>Pedido <strong id="conf-numero"></strong> registrado na loja.</p>
+      <div id="conf-resumo"></div>
+      <p>Agora envie o pedido para o WhatsApp da loja. O site não envia sozinho: toque no botão e confirme o envio no WhatsApp.</p>
+      <a id="btn-whatsapp" class="btn-whatsapp" href="#" target="_blank" rel="noopener">Enviar pedido no WhatsApp da loja</a>
+      <button class="btn-ghost btn-block" type="button" onclick="fecharConfirmacao()">Voltar à loja</button>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" hidden></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

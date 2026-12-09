@@ -1,0 +1,4 @@
+# As fotos dos produtos ficam nesta pasta.
+# A pasta é ignorada pelo Git (.gitignore) para não subir as imagens dos
+# produtos para o repositório. Em produção, faça backup desta pasta junto
+# com o banco de dados (data/loja.db).

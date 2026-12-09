@@ -1,0 +1,16 @@
+# Dependências
+node_modules/
+
+# Banco de dados local (SQLite) — cada instalação tem o seu
+*.db
+*.db-journal
+data/
+
+# Fotos dos produtos enviadas pelo lojista
+uploads/*
+
+# Variáveis de ambiente com segredos
+.env
+
+# Sistema
+.DS_Store

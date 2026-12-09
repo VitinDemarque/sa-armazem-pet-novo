@@ -1,2 +1,151 @@
-# sa-armazem-pet-novo
-Site da S/A Armazém Pet — agropecuária e petshop em Muriaé, MG. Vendas online só para a região.
+# S/A Armazém Pet — site da loja
+
+Site da **S/A Armazém Pet** — agropecuária e petshop em **Muriaé, MG** — para vender online somente para a região.
+
+- Vitrine com busca, categorias, promoções e carrinho
+- Entrega só em Muriaé (taxa de **R$ 7,00**, **grátis acima de R$ 100,00**) ou **retirada na loja** (grátis)
+- Cliente compra **sem login** (convidado) ou cria conta e acompanha os pedidos em "Minha conta"
+- Pedido finalizado vai para o **WhatsApp da loja (+55 32 98853-2033)** com nome, endereço, pagamento, itens e total
+- **Área do lojista** separada, com login próprio: produtos, categorias, pedidos, configurações e equipe da loja
+- Produtos salvos em **banco de dados SQLite** com a foto salva junto ao produto
+
+> O site não envia o WhatsApp sozinho: ao finalizar, o cliente toca no botão verde
+> "Enviar pedido no WhatsApp da loja" e confirma o envio no próprio WhatsApp.
+
+## Como rodar localmente
+
+Pré-requisitos: **Node.js 22 ou mais novo** (o banco usa o `node:sqlite`, que já vem embutido no Node).
+
+```bash
+npm install
+npm start
+```
+
+Depois abra http://localhost:3000 no navegador.
+
+Para desenvolver (o servidor reinicia sozinho ao salvar arquivos):
+
+```bash
+npm run dev
+```
+
+Na primeira execução o servidor cria sozinho o banco em `data/loja.db` e já deixa
+cadastradas as categorias **Rações para Cães** e **Rações para Gatos**. O catálogo começa
+vazio de propósito — os produtos são os da loja e devem ser cadastrados na área do lojista.
+
+### Configuração (opcional)
+
+```bash
+cp .env.example .env
+```
+
+Edite o `.env` para mudar a porta, o WhatsApp da loja e, principalmente, o `JWT_SECRET`
+(segredo dos logins — gere um valor longo e aleatório; sem ele, todo mundo é deslogado
+a cada reinício do servidor). O arquivo `.env` nunca vai para o Git.
+
+## Primeiro acesso do lojista
+
+Não existe nenhuma conta padrão (por segurança, nenhuma senha vem pronta no código).
+
+1. Abra o site e clique em **"Área do lojista"** no rodapé.
+2. Como ainda não existe nenhum lojista, aparece o formulário **"Primeiro acesso"**.
+3. Crie a conta com nome, e-mail e senha (mín. 6 caracteres). Guarde bem a senha.
+4. Depois disso, o "Primeiro acesso" some: novos lojistas só são criados por um lojista
+   existente, na aba **"Equipe da loja"**.
+
+## Como cadastrar produtos
+
+1. Entre na **Área do lojista**.
+2. Na aba **Produtos**, preencha nome, preço e (se houver) o preço promocional.
+   O preço promocional precisa ser menor que o preço normal e aparece riscado na vitrine.
+3. Escolha a categoria, o estoque e envie a **foto do produto**.
+4. Clique em **Salvar produto**.
+
+Para criar uma categoria nova, use a aba **Categorias**. Para remover um produto,
+use **Excluir** na lista — a foto dele também é apagada.
+
+## Como funciona um pedido
+
+1. O cliente monta o carrinho (a barra mostra quanto falta para o frete grátis).
+2. No checkout, escolhe **entrega em Muriaé** ou **retirada na loja**, preenche nome,
+   telefone, endereço (só para entrega) e a forma de pagamento.
+   Quem tem conta tem os dados pré-preenchidos; quem não tem, compra como convidado.
+3. Ao confirmar, o pedido fica registrado e aparece na aba **Pedidos** da área do lojista,
+   com o status `pendente`. O lojista muda o status (confirmado → preparando → pronto → entregue).
+4. Na tela de confirmação aparece o botão verde **"Enviar pedido no WhatsApp da loja"**,
+   que abre o WhatsApp com a mensagem pronta (nome, telefone, endereço ou retirada,
+   pagamento, itens, taxa e total). O cliente toca em enviar.
+
+Os valores do pedido (subtotal, frete e total) são calculados no servidor a partir dos
+preços do banco — o navegador nunca define o valor.
+
+## Estrutura do projeto
+
+```
+.
+├── server.js          # Servidor Express + todas as rotas da API
+├── src/
+│   ├── db.js          # Banco SQLite (tabelas, configurações e dados iniciais)
+│   └── auth.js        # Senhas com hash, tokens JWT e proteção das rotas
+├── public/
+│   ├── index.html     # O site (vitrine, checkout, conta e área do lojista)
+│   ├── styles.css     # Visual laranja e azul da loja
+│   ├── app.js         # Lógica do site (carrinho, pedidos, painel do lojista)
+│   └── logo.jpg       # Logo da loja
+├── uploads/           # Fotos dos produtos (ignorada pelo Git)
+├── data/
+│   └── loja.db        # Banco de dados SQLite (ignorado pelo Git)
+├── .env.example       # Modelo de configuração
+└── package.json
+```
+
+### API (resumo)
+
+| Rota | O que faz |
+| --- | --- |
+| `GET /api/config` | Configurações públicas da loja (frete, pagamentos, WhatsApp) |
+| `GET /api/categorias` e `GET /api/produtos` | Vitrine (com `?busca=` e `?categoria=`) |
+| `POST /api/auth/registro` e `/api/auth/login` | Conta do cliente |
+| `GET /api/auth/eu` e `GET /api/pedidos` | Dados e pedidos do cliente logado |
+| `POST /api/pedidos` | Criar pedido (convidado ou cliente logado) |
+| `POST /api/admin/primeiro-acesso` | Criar o primeiro lojista (só se não houver nenhum) |
+| `POST /api/admin/login` | Login do lojista |
+| `POST/PUT/DELETE /api/admin/produtos` | Produtos (com foto) — só lojista (`GET /api/admin/produtos` lista todos, inclusive inativos) |
+| `POST/PUT/DELETE /api/admin/categorias` | Categorias — só lojista |
+| `GET /api/admin/pedidos` e `PATCH /api/admin/pedidos/:id` | Pedidos e mudança de status — só lojista |
+| `GET/PUT /api/admin/config` | Taxa de entrega, frete grátis, pagamentos e WhatsApp — só lojista |
+| `GET/POST /api/admin/equipe` | Lojistas da equipe — só lojista |
+
+## Como colocar online
+
+O projeto é um único servidor Node.js com banco em arquivo — qualquer hospedagem que
+rode Node.js serve. Algumas opções:
+
+**Opção 1 — VPS (ex.: Hostinger, DigitalOcean, Contabo)**
+1. Instale o Node.js 22+ no servidor.
+2. Copie o projeto, rode `npm install` e crie o `.env` com `PORT` e `JWT_SECRET`.
+3. Rode com um gerenciador de processos: `npm install -g pm2 && pm2 start server.js --name armazem-pet`
+   (ou `systemd`, se preferir).
+4. Aponte o domínio **saarmazempet.com.br** para o IP do servidor (registro A no painel
+   do domínio) e coloque um proxy reverso (Nginx) com HTTPS (Let's Encrypt / certbot).
+5. Faça backup regular de `data/loja.db` e da pasta `uploads/` — ali estão os produtos,
+   os pedidos e as fotos.
+
+**Opção 2 — Plataforma gerenciada (ex.: Railway, Render, Fly.io)**
+1. Conecte o repositório do GitHub na plataforma e configure o serviço Node.js
+   (`npm install` + `npm start`).
+2. Defina as variáveis de ambiente `JWT_SECRET` e `WHATSAPP_NUMBER`.
+3. **Atenção:** nessas plataformas o disco é apagado a cada novo deploy, então use um
+   **volume persistente** para as pastas `data/` e `uploads/`, ou o banco e as fotos
+   somem. É o ponto mais importante ao usar este tipo de hospedagem.
+4. Aponte o domínio **saarmazempet.com.br** para o endereço que a plataforma fornecer
+   (registro CNAME ou A, conforme a plataforma).
+
+Depois de online, teste o fluxo completo: crie o lojista, cadastre um produto,
+faça um pedido como convidado e confira se a mensagem chega no WhatsApp da loja.
+
+## Backup
+
+O que não pode ser perdido: **`data/loja.db`** (produtos, clientes, pedidos e
+configurações) e a pasta **`uploads/`** (fotos dos produtos). Copie os dois juntos
+e com frequência. O código, por outro lado, está todo neste repositório.

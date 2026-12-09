@@ -1,0 +1,461 @@
+// S/A Armazém Pet — backend (Node.js + Express + SQLite local)
+// Vitrine, carrinho, checkout, conta do cliente e área do lojista.
+// O frontend estático fica em ./public e consome esta API.
+// Banco: ./data/loja.db (arquivo SQLite, criado sozinho na 1ª execução).
+const path = require('node:path');
+const fs = require('node:fs');
+const express = require('express');
+const multer = require('multer');
+const { db, getAllConfig, setConfig } = require('./src/db');
+const { hashSenha, confereSenha, gerarToken, exigirCliente, exigirAdmin } = require('./src/auth');
+
+const app = express();
+const PORT = process.env.PORT || 3000;
+
+app.use(express.json());
+app.use(express.urlencoded({ extended: true }));
+app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
+app.use(express.static(path.join(__dirname, 'public')));
+
+// ---------------------------------------------------------------------------
+// Upload de foto do produto
+// ---------------------------------------------------------------------------
+const PASTA_UPLOADS = path.join(__dirname, 'uploads');
+fs.mkdirSync(PASTA_UPLOADS, { recursive: true });
+
+const upload = multer({
+  storage: multer.diskStorage({
+    destination: PASTA_UPLOADS,
+    filename: (_req, arquivo, cb) => {
+      const ext = path.extname(arquivo.originalname).toLowerCase();
+      cb(null, `${Date.now()}-${Math.round(Math.random() * 1e9)}${ext}`);
+    },
+  }),
+  limits: { fileSize: 5 * 1024 * 1024 }, // 5 MB
+  fileFilter: (_req, arquivo, cb) => {
+    if (/^image\/(jpeg|png|webp|gif)$/.test(arquivo.mimetype)) cb(null, true);
+    else cb(new Error('A foto do produto precisa ser uma imagem (JPG, PNG, WebP ou GIF).'));
+  },
+});
+
+function apagarArquivo(caminho) {
+  if (!caminho) return;
+  const absoluto = path.join(PASTA_UPLOADS, path.basename(caminho));
+  fs.unlink(absoluto, () => {});
+}
+
+// ---------------------------------------------------------------------------
+// Utilidades
+// ---------------------------------------------------------------------------
+function erro(res, status, mensagem) {
+  return res.status(status).json({ erro: mensagem });
+}
+
+function numero(valor, padrao = null) {
+  const n = Number(valor);
+  return Number.isFinite(n) ? n : padrao;
+}
+
+function clientePublico(linha) {
+  if (!linha) return null;
+  const { senha_hash, ...resto } = linha;
+  return resto;
+}
+
+function adminPublico(linha) {
+  if (!linha) return null;
+  const { senha_hash, ...resto } = linha;
+  return resto;
+}
+
+// ---------------------------------------------------------------------------
+// Rotas públicas: configurações, categorias e produtos
+// ---------------------------------------------------------------------------
+app.get('/api/config', (_req, res) => {
+  res.json(getAllConfig());
+});
+
+app.get('/api/categorias', (_req, res) => {
+  const linhas = db.prepare('SELECT id, nome FROM categorias ORDER BY nome').all();
+  res.json(linhas);
+});
+
+app.get('/api/produtos', (req, res) => {
+  const { busca = '', categoria = '' } = req.query;
+  const condicoes = ['p.ativo = 1'];
+  const params = [];
+  if (busca.trim()) {
+    condicoes.push('(p.nome LIKE ? OR p.descricao LIKE ?)');
+    params.push(`%${busca.trim()}%`, `%${busca.trim()}%`);
+  }
+  if (categoria) {
+    condicoes.push('p.categoria_id = ?');
+    params.push(Number(categoria));
+  }
+  const linhas = db.prepare(
+    `SELECT p.*, c.nome AS categoria_nome
+     FROM produtos p LEFT JOIN categorias c ON c.id = p.categoria_id
+     WHERE ${condicoes.join(' AND ')}
+     ORDER BY p.criado_em DESC, p.id DESC`
+  ).all(...params);
+  res.json(linhas);
+});
+
+app.get('/api/produtos/:id', (req, res) => {
+  const linha = db.prepare(
+    `SELECT p.*, c.nome AS categoria_nome
+     FROM produtos p LEFT JOIN categorias c ON c.id = p.categoria_id
+     WHERE p.id = ?`
+  ).get(req.params.id);
+  if (!linha || !linha.ativo) return erro(res, 404, 'Produto não encontrado.');
+  res.json(linha);
+});
+
+// ---------------------------------------------------------------------------
+// Conta do cliente: cadastro, login e "eu"
+// ---------------------------------------------------------------------------
+app.post('/api/auth/registro', (req, res) => {
+  const { nome, email, senha, telefone = '', endereco = '', numero = '', bairro = '' } = req.body;
+  if (!nome || !email || !senha) return erro(res, 400, 'Informe nome, e-mail e senha.');
+  if (String(senha).length < 6) return erro(res, 400, 'A senha precisa ter pelo menos 6 caracteres.');
+  const emailNormalizado = String(email).trim().toLowerCase();
+  if (db.prepare('SELECT 1 FROM clientes WHERE email = ?').get(emailNormalizado)) {
+    return erro(res, 409, 'Já existe uma conta com este e-mail.');
+  }
+  const r = db.prepare(
+    'INSERT INTO clientes (nome, email, senha_hash, telefone, endereco, numero, bairro) VALUES (?, ?, ?, ?, ?, ?, ?)'
+  ).run(nome.trim(), emailNormalizado, hashSenha(senha), telefone, endereco, numero, bairro);
+  const cliente = db.prepare('SELECT * FROM clientes WHERE id = ?').get(r.lastInsertRowid);
+  res.status(201).json({
+    token: gerarToken({ tipo: 'cliente', id: cliente.id, nome: cliente.nome, email: cliente.email }),
+    cliente: clientePublico(cliente),
+  });
+});
+
+app.post('/api/auth/login', (req, res) => {
+  const { email, senha } = req.body;
+  if (!email || !senha) return erro(res, 400, 'Informe e-mail e senha.');
+  const cliente = db.prepare('SELECT * FROM clientes WHERE email = ?').get(String(email).trim().toLowerCase());
+  if (!cliente || !confereSenha(senha, cliente.senha_hash)) {
+    return erro(res, 401, 'E-mail ou senha incorretos.');
+  }
+  res.json({
+    token: gerarToken({ tipo: 'cliente', id: cliente.id, nome: cliente.nome, email: cliente.email }),
+    cliente: clientePublico(cliente),
+  });
+});
+
+app.get('/api/auth/eu', exigirCliente, (req, res) => {
+  const cliente = db.prepare('SELECT * FROM clientes WHERE id = ?').get(req.cliente.id);
+  if (!cliente) return erro(res, 401, 'Conta não encontrada.');
+  res.json(clientePublico(cliente));
+});
+
+// ---------------------------------------------------------------------------
+// Pedidos (checkout): sem login (convidado) ou com login de cliente
+// ---------------------------------------------------------------------------
+const STATUS_VALIDOS = ['pendente', 'confirmado', 'preparando', 'pronto', 'entregue', 'cancelado'];
+
+app.post('/api/pedidos', (req, res) => {
+  const config = getAllConfig();
+  const {
+    cliente_nome, telefone, tipo_entrega = 'entrega',
+    endereco = '', numero = '', bairro = '', cidade = 'Muriaé',
+    pagamento, itens = [],
+  } = req.body;
+
+  if (!cliente_nome || !telefone) return erro(res, 400, 'Informe nome e telefone.');
+  if (!['entrega', 'retirada'].includes(tipo_entrega)) return erro(res, 400, 'Tipo de entrega inválido.');
+  if (tipo_entrega === 'entrega' && (!endereco || !bairro)) {
+    return erro(res, 400, 'Informe o endereço completo para entrega em Muriaé.');
+  }
+  if (!config.formas_pagamento.includes(pagamento)) {
+    return erro(res, 400, 'Forma de pagamento inválida.');
+  }
+  if (!Array.isArray(itens) || itens.length === 0) {
+    return erro(res, 400, 'O carrinho está vazio.');
+  }
+
+  // Os preços são calculados no servidor a partir do banco — o cliente
+  // nunca define o valor do pedido.
+  const itensPedido = [];
+  let subtotal = 0;
+  for (const item of itens) {
+    const produto = db.prepare('SELECT * FROM produtos WHERE id = ? AND ativo = 1').get(item.produto_id);
+    if (!produto) return erro(res, 400, `Produto ${item.produto_id} não encontrado ou indisponível.`);
+    const quantidade = Math.max(1, Math.floor(Number(item.quantidade) || 1));
+    const preco = produto.preco_promocional != null ? produto.preco_promocional : produto.preco;
+    subtotal += preco * quantidade;
+    itensPedido.push({ produto_id: produto.id, nome: produto.nome, preco, quantidade });
+  }
+  subtotal = Math.round(subtotal * 100) / 100;
+  const taxaEntrega = tipo_entrega === 'retirada' ? 0
+    : (subtotal >= config.frete_gratis_acima ? 0 : config.taxa_entrega);
+  const total = Math.round((subtotal + taxaEntrega) * 100) / 100;
+
+  // Se veio com token de cliente, vincula o pedido à conta dele.
+  let clienteId = null;
+  const header = req.headers.authorization || '';
+  if (header.startsWith('Bearer ')) {
+    try {
+      const { verificarToken } = require('./src/auth');
+      const dados = verificarToken(header.slice(7));
+      if (dados.tipo === 'cliente') clienteId = dados.id;
+    } catch { /* token inválido: segue como convidado */ }
+  }
+
+  const r = db.prepare(
+    `INSERT INTO pedidos
+     (cliente_id, cliente_nome, telefone, tipo_entrega, endereco, numero, bairro, cidade,
+      pagamento, subtotal, taxa_entrega, total, itens)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    clienteId, cliente_nome.trim(), telefone, tipo_entrega, endereco, numero, bairro, cidade,
+    pagamento, subtotal, taxaEntrega, total, JSON.stringify(itensPedido)
+  );
+
+  const pedido = db.prepare('SELECT * FROM pedidos WHERE id = ?').get(r.lastInsertRowid);
+  pedido.itens = JSON.parse(pedido.itens);
+  res.status(201).json(pedido);
+});
+
+// Meus pedidos (só os do cliente logado)
+app.get('/api/pedidos', exigirCliente, (req, res) => {
+  const linhas = db.prepare(
+    'SELECT * FROM pedidos WHERE cliente_id = ? ORDER BY criado_em DESC, id DESC'
+  ).all(req.cliente.id);
+  res.json(linhas.map((p) => ({ ...p, itens: JSON.parse(p.itens) })));
+});
+
+// ---------------------------------------------------------------------------
+// Área do lojista (admin)
+// ---------------------------------------------------------------------------
+app.get('/api/admin/status', (_req, res) => {
+  const total = db.prepare('SELECT COUNT(*) AS n FROM admins').get().n;
+  res.json({ tem_admin: total > 0 });
+});
+
+// Criar o PRIMEIRO admin. Só funciona enquanto não existir nenhum admin.
+// Não existe nenhuma conta padrão: o lojista cria a dele no 1º acesso.
+app.post('/api/admin/primeiro-acesso', (req, res) => {
+  const total = db.prepare('SELECT COUNT(*) AS n FROM admins').get().n;
+  if (total > 0) return erro(res, 403, 'A loja já tem um lojista. Peça a um lojista existente para criar sua conta em "Equipe da loja".');
+  const { nome, email, senha } = req.body;
+  if (!nome || !email || !senha) return erro(res, 400, 'Informe nome, e-mail e senha.');
+  if (String(senha).length < 6) return erro(res, 400, 'A senha precisa ter pelo menos 6 caracteres.');
+  const emailNormalizado = String(email).trim().toLowerCase();
+  const r = db.prepare('INSERT INTO admins (nome, email, senha_hash) VALUES (?, ?, ?)')
+    .run(nome.trim(), emailNormalizado, hashSenha(senha));
+  const admin = db.prepare('SELECT * FROM admins WHERE id = ?').get(r.lastInsertRowid);
+  res.status(201).json({
+    token: gerarToken({ tipo: 'admin', id: admin.id, nome: admin.nome, email: admin.email }),
+    admin: adminPublico(admin),
+  });
+});
+
+app.post('/api/admin/login', (req, res) => {
+  const { email, senha } = req.body;
+  if (!email || !senha) return erro(res, 400, 'Informe e-mail e senha.');
+  const admin = db.prepare('SELECT * FROM admins WHERE email = ?').get(String(email).trim().toLowerCase());
+  if (!admin || !confereSenha(senha, admin.senha_hash)) {
+    return erro(res, 401, 'E-mail ou senha incorretos.');
+  }
+  res.json({
+    token: gerarToken({ tipo: 'admin', id: admin.id, nome: admin.nome, email: admin.email }),
+    admin: adminPublico(admin),
+  });
+});
+
+app.get('/api/admin/eu', exigirAdmin, (req, res) => {
+  const admin = db.prepare('SELECT * FROM admins WHERE id = ?').get(req.admin.id);
+  if (!admin) return erro(res, 401, 'Conta não encontrada.');
+  res.json(adminPublico(admin));
+});
+
+// Categorias (admin)
+app.post('/api/admin/categorias', exigirAdmin, (req, res) => {
+  const { nome } = req.body;
+  if (!nome || !String(nome).trim()) return erro(res, 400, 'Informe o nome da categoria.');
+  try {
+    const r = db.prepare('INSERT INTO categorias (nome) VALUES (?)').run(String(nome).trim());
+    res.status(201).json(db.prepare('SELECT * FROM categorias WHERE id = ?').get(r.lastInsertRowid));
+  } catch {
+    return erro(res, 409, 'Já existe uma categoria com este nome.');
+  }
+});
+
+app.put('/api/admin/categorias/:id', exigirAdmin, (req, res) => {
+  const { nome } = req.body;
+  if (!nome || !String(nome).trim()) return erro(res, 400, 'Informe o nome da categoria.');
+  try {
+    const r = db.prepare('UPDATE categorias SET nome = ? WHERE id = ?').run(String(nome).trim(), req.params.id);
+    if (r.changes === 0) return erro(res, 404, 'Categoria não encontrada.');
+    res.json(db.prepare('SELECT * FROM categorias WHERE id = ?').get(req.params.id));
+  } catch {
+    return erro(res, 409, 'Já existe uma categoria com este nome.');
+  }
+});
+
+app.delete('/api/admin/categorias/:id', exigirAdmin, (req, res) => {
+  const r = db.prepare('DELETE FROM categorias WHERE id = ?').run(req.params.id);
+  if (r.changes === 0) return erro(res, 404, 'Categoria não encontrada.');
+  res.json({ ok: true });
+});
+
+// Produtos (admin)
+// Produtos (admin) — lista TODOS, inclusive inativos
+app.get('/api/admin/produtos', exigirAdmin, (_req, res) => {
+  const linhas = db.prepare(
+    `SELECT p.*, c.nome AS categoria_nome
+     FROM produtos p LEFT JOIN categorias c ON c.id = p.categoria_id
+     ORDER BY p.criado_em DESC, p.id DESC`
+  ).all();
+  res.json(linhas);
+});
+
+function lerProdutoDoForm(req) {
+  const { nome, descricao = '', preco, preco_promocional = '', categoria_id = '', estoque = 0, ativo = 1 } = req.body;
+  return {
+    nome: nome ? String(nome).trim() : '',
+    descricao: String(descricao || ''),
+    preco: numero(preco),
+    preco_promocional: preco_promocional === '' || preco_promocional == null ? null : numero(preco_promocional),
+    categoria_id: categoria_id === '' || categoria_id == null ? null : Number(categoria_id),
+    estoque: Math.max(0, Math.floor(numero(estoque, 0))),
+    ativo: ativo === '0' || ativo === 0 || ativo === false ? 0 : 1,
+  };
+}
+
+app.post('/api/admin/produtos', exigirAdmin, upload.single('imagem'), (req, res) => {
+  const dados = lerProdutoDoForm(req);
+  if (!dados.nome) return erro(res, 400, 'Informe o nome do produto.');
+  if (dados.preco == null || dados.preco < 0) return erro(res, 400, 'Informe um preço válido.');
+  if (dados.preco_promocional != null && (dados.preco_promocional < 0 || dados.preco_promocional >= dados.preco)) {
+    return erro(res, 400, 'O preço promocional precisa ser menor que o preço normal.');
+  }
+  const imagem = req.file ? `/uploads/${req.file.filename}` : '';
+  const r = db.prepare(
+    `INSERT INTO produtos (nome, descricao, preco, preco_promocional, categoria_id, imagem, estoque, ativo)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(dados.nome, dados.descricao, dados.preco, dados.preco_promocional, dados.categoria_id, imagem, dados.estoque, dados.ativo);
+  res.status(201).json(db.prepare('SELECT * FROM produtos WHERE id = ?').get(r.lastInsertRowid));
+});
+
+app.put('/api/admin/produtos/:id', exigirAdmin, upload.single('imagem'), (req, res) => {
+  const atual = db.prepare('SELECT * FROM produtos WHERE id = ?').get(req.params.id);
+  if (!atual) return erro(res, 404, 'Produto não encontrado.');
+  const dados = lerProdutoDoForm(req);
+  if (!dados.nome) return erro(res, 400, 'Informe o nome do produto.');
+  if (dados.preco == null || dados.preco < 0) return erro(res, 400, 'Informe um preço válido.');
+  if (dados.preco_promocional != null && (dados.preco_promocional < 0 || dados.preco_promocional >= dados.preco)) {
+    return erro(res, 400, 'O preço promocional precisa ser menor que o preço normal.');
+  }
+  const imagem = req.file ? `/uploads/${req.file.filename}` : atual.imagem;
+  if (req.file && atual.imagem) apagarArquivo(atual.imagem);
+  db.prepare(
+    `UPDATE produtos SET nome = ?, descricao = ?, preco = ?, preco_promocional = ?,
+     categoria_id = ?, imagem = ?, estoque = ?, ativo = ? WHERE id = ?`
+  ).run(dados.nome, dados.descricao, dados.preco, dados.preco_promocional, dados.categoria_id, imagem, dados.estoque, dados.ativo, req.params.id);
+  res.json(db.prepare('SELECT * FROM produtos WHERE id = ?').get(req.params.id));
+});
+
+app.delete('/api/admin/produtos/:id', exigirAdmin, (req, res) => {
+  const atual = db.prepare('SELECT * FROM produtos WHERE id = ?').get(req.params.id);
+  if (!atual) return erro(res, 404, 'Produto não encontrado.');
+  db.prepare('DELETE FROM produtos WHERE id = ?').run(req.params.id);
+  if (atual.imagem) apagarArquivo(atual.imagem);
+  res.json({ ok: true });
+});
+
+// Pedidos (admin): listar todos e mudar o status
+app.get('/api/admin/pedidos', exigirAdmin, (req, res) => {
+  const { status = '' } = req.query;
+  const linhas = status
+    ? db.prepare('SELECT * FROM pedidos WHERE status = ? ORDER BY criado_em DESC, id DESC').all(status)
+    : db.prepare('SELECT * FROM pedidos ORDER BY criado_em DESC, id DESC').all();
+  res.json(linhas.map((p) => ({ ...p, itens: JSON.parse(p.itens) })));
+});
+
+app.patch('/api/admin/pedidos/:id', exigirAdmin, (req, res) => {
+  const { status } = req.body;
+  if (!STATUS_VALIDOS.includes(status)) return erro(res, 400, 'Status inválido.');
+  const r = db.prepare('UPDATE pedidos SET status = ? WHERE id = ?').run(status, req.params.id);
+  if (r.changes === 0) return erro(res, 404, 'Pedido não encontrado.');
+  const pedido = db.prepare('SELECT * FROM pedidos WHERE id = ?').get(req.params.id);
+  pedido.itens = JSON.parse(pedido.itens);
+  res.json(pedido);
+});
+
+// Configurações da loja (admin)
+app.get('/api/admin/config', exigirAdmin, (_req, res) => {
+  res.json(getAllConfig());
+});
+
+app.put('/api/admin/config', exigirAdmin, (req, res) => {
+  const { taxa_entrega, frete_gratis_acima, formas_pagamento, whatsapp } = req.body;
+  if (taxa_entrega != null) {
+    const v = numero(taxa_entrega);
+    if (v == null || v < 0) return erro(res, 400, 'Taxa de entrega inválida.');
+    setConfig('taxa_entrega', v);
+  }
+  if (frete_gratis_acima != null) {
+    const v = numero(frete_gratis_acima);
+    if (v == null || v < 0) return erro(res, 400, 'Valor do frete grátis inválido.');
+    setConfig('frete_gratis_acima', v);
+  }
+  if (formas_pagamento != null) {
+    const lista = Array.isArray(formas_pagamento)
+      ? formas_pagamento.map(String).map((s) => s.trim()).filter(Boolean)
+      : String(formas_pagamento).split(',').map((s) => s.trim()).filter(Boolean);
+    if (lista.length === 0) return erro(res, 400, 'Informe ao menos uma forma de pagamento.');
+    setConfig('formas_pagamento', JSON.stringify(lista));
+  }
+  if (whatsapp != null) {
+    const digitos = String(whatsapp).replace(/\D/g, '');
+    if (digitos.length < 10) return erro(res, 400, 'Número de WhatsApp inválido.');
+    setConfig('whatsapp', digitos);
+  }
+  res.json(getAllConfig());
+});
+
+// Equipe da loja (admin): listar e adicionar outros lojistas
+app.get('/api/admin/equipe', exigirAdmin, (_req, res) => {
+  const linhas = db.prepare('SELECT id, nome, email, criado_em FROM admins ORDER BY nome').all();
+  res.json(linhas);
+});
+
+app.post('/api/admin/equipe', exigirAdmin, (req, res) => {
+  const { nome, email, senha } = req.body;
+  if (!nome || !email || !senha) return erro(res, 400, 'Informe nome, e-mail e senha.');
+  if (String(senha).length < 6) return erro(res, 400, 'A senha precisa ter pelo menos 6 caracteres.');
+  const emailNormalizado = String(email).trim().toLowerCase();
+  if (db.prepare('SELECT 1 FROM admins WHERE email = ?').get(emailNormalizado)) {
+    return erro(res, 409, 'Já existe um lojista com este e-mail.');
+  }
+  const r = db.prepare('INSERT INTO admins (nome, email, senha_hash) VALUES (?, ?, ?)')
+    .run(nome.trim(), emailNormalizado, hashSenha(senha));
+  res.status(201).json(db.prepare('SELECT id, nome, email, criado_em FROM admins WHERE id = ?').get(r.lastInsertRowid));
+});
+
+// ---------------------------------------------------------------------------
+// SPA: qualquer outra rota GET abre o site
+// ---------------------------------------------------------------------------
+app.get('*', (_req, res) => {
+  res.sendFile(path.join(__dirname, 'public', 'index.html'));
+});
+
+// ---------------------------------------------------------------------------
+// Tratamento de erros
+// ---------------------------------------------------------------------------
+app.use((err, _req, res, _next) => {
+  if (err instanceof multer.MulterError || /foto do produto/i.test(err.message || '')) {
+    return erro(res, 400, err.message);
+  }
+  console.error(err);
+  erro(res, 500, 'Erro interno do servidor.');
+});
+
+app.listen(PORT, () => {
+  console.log(`S/A Armazém Pet rodando em http://localhost:${PORT}`);
+  console.log(`Banco SQLite: ${process.env.DB_PATH || './data/loja.db'}`);
+});
