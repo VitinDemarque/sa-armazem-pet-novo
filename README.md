@@ -64,6 +64,37 @@ Não existe nenhuma conta padrão (por segurança, nenhuma senha vem pronta no c
 Para criar uma categoria nova, use a aba **Categorias**. Para remover um produto,
 use **Excluir** na lista — a foto dele também é apagada.
 
+## As fotos não somem ao atualizar
+
+As fotos dos produtos ficam guardadas no **servidor**, na pasta `uploads/`, e o
+caminho de cada foto fica salvo no banco de dados (`data/loja.db`). Nenhum dos
+dois vai para o Git — o `.gitignore` já ignora os dois de propósito. Por isso:
+
+- **A foto aparece para todo mundo que acessa o site**, não só para quem cadastrou.
+  O navegador de qualquer visitante baixa a foto do endereço `/uploads/...` do servidor.
+- **Atualizar o site não apaga nada.** Atualizar é só baixar o código novo e
+  reiniciar — nunca apagar as pastas `data/` e `uploads/`:
+  ```bash
+  git pull
+  npm install --production
+  # reinicie o servidor (ex.: pm2 restart armazem-pet)
+  ```
+  O script `scripts/deploy.sh` faz exatamente isso na VPS, sem tocar nessas pastas.
+- **Em hospedagem gerenciada (Railway/Render), é preciso um volume persistente.**
+  O disco dessas plataformas é apagado a cada novo deploy, então monte um volume
+  (ex.: em `/dados`) e aponte as duas pastas para ele no `.env`:
+  ```bash
+  DB_PATH=/dados/loja.db
+  UPLOADS_DIR=/dados/uploads
+  ```
+  Sem o volume, o banco e as fotos somem no próximo deploy.
+- **Em VPS, basta não apagar as pastas.** O `UPLOADS_DIR` pode ficar no padrão
+  (`./uploads`) e o backup é copiar `data/` e `uploads/` juntos — o script
+  `scripts/backup.sh` faz isso e guarda o arquivo em `backups/` com a data no nome.
+
+Resumindo: código vai para o GitHub; **dados e fotos ficam no servidor** e só
+saem de lá se alguém apagar as pastas ou se a hospedagem não tiver volume persistente.
+
 ## Como funciona um pedido
 
 1. O cliente monta o carrinho (a barra mostra quanto falta para o frete grátis).
@@ -95,7 +126,10 @@ preços do banco — o navegador nunca define o valor.
 ├── uploads/           # Fotos dos produtos (ignorada pelo Git)
 ├── data/
 │   └── loja.db        # Banco de dados SQLite (ignorado pelo Git)
-├── .env.example       # Modelo de configuração
+├── scripts/
+│   ├── deploy.sh      # Atualizar o site na VPS sem apagar dados e fotos
+│   └── backup.sh      # Backup de data/ e uploads/ com a data no nome
+├── .env.example       # Modelo de configuração (PORT, JWT_SECRET, DB_PATH, UPLOADS_DIR)
 └── package.json
 ```
 
@@ -124,6 +158,8 @@ rode Node.js serve. Algumas opções:
 **Opção 1 — VPS (ex.: Hostinger, DigitalOcean, Contabo)**
 1. Instale o Node.js 22+ no servidor.
 2. Copie o projeto, rode `npm install` e crie o `.env` com `PORT` e `JWT_SECRET`.
+   Para atualizar depois, rode `bash scripts/deploy.sh` — ele baixa o código novo
+   e reinicia sem tocar em `data/` e `uploads/`.
 3. Rode com um gerenciador de processos: `npm install -g pm2 && pm2 start server.js --name armazem-pet`
    (ou `systemd`, se preferir).
 4. Aponte o domínio **saarmazempet.com.br** para o IP do servidor (registro A no painel
@@ -137,7 +173,10 @@ rode Node.js serve. Algumas opções:
 2. Defina as variáveis de ambiente `JWT_SECRET` e `WHATSAPP_NUMBER`.
 3. **Atenção:** nessas plataformas o disco é apagado a cada novo deploy, então use um
    **volume persistente** para as pastas `data/` e `uploads/`, ou o banco e as fotos
-   somem. É o ponto mais importante ao usar este tipo de hospedagem.
+   somem. Monte o volume (ex.: em `/dados`) e aponte as variáveis para ele:
+   `DB_PATH=/dados/loja.db` e `UPLOADS_DIR=/dados/uploads`. É o ponto mais importante
+   ao usar este tipo de hospedagem. Veja também a seção
+   **"As fotos não somem ao atualizar"** acima.
 4. Aponte o domínio **saarmazempet.com.br** para o endereço que a plataforma fornecer
    (registro CNAME ou A, conforme a plataforma).
 

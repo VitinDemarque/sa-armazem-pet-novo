@@ -150,6 +150,11 @@ a { color: var(--azul); }
   display: flex; align-items: center; justify-content: center;
   color: var(--muted); font-weight: 700;
 }
+/* Foto descarregada pela rolagem leve (sem src): mantém o mesmo espaço de
+   180px com um fundo em degradê, para a grade não pular ao rolar. */
+.produto img:not([src]) {
+  background: linear-gradient(135deg, #f3e9df 0%, #ffe8d6 50%, #f3e9df 100%);
+}
 .produto-body { padding: 14px; display: flex; flex-direction: column; gap: 6px; flex: 1; }
 .produto-body h3 { margin: 0; font-size: 17px; }
 .produto-body .desc { color: var(--muted); font-size: 14px; margin: 0; flex: 1; }

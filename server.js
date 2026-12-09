@@ -12,17 +12,22 @@ const { hashSenha, confereSenha, gerarToken, exigirCliente, exigirAdmin } = requ
 const app = express();
 const PORT = process.env.PORT || 3000;
 
+// Pasta das fotos dos produtos: configurável por UPLOADS_DIR (padrão ./uploads),
+// igual ao DB_PATH do banco. Assim as fotos podem ficar num volume persistente
+// em hospedagem gerenciada, e nunca somem quando o código é atualizado.
+const PASTA_UPLOADS = process.env.UPLOADS_DIR
+  ? path.resolve(process.env.UPLOADS_DIR)
+  : path.join(__dirname, 'uploads');
+fs.mkdirSync(PASTA_UPLOADS, { recursive: true });
+
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
-app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
+app.use('/uploads', express.static(PASTA_UPLOADS));
 app.use(express.static(path.join(__dirname, 'public')));
 
 // ---------------------------------------------------------------------------
 // Upload de foto do produto
 // ---------------------------------------------------------------------------
-const PASTA_UPLOADS = path.join(__dirname, 'uploads');
-fs.mkdirSync(PASTA_UPLOADS, { recursive: true });
-
 const upload = multer({
   storage: multer.diskStorage({
     destination: PASTA_UPLOADS,
@@ -458,4 +463,5 @@ app.use((err, _req, res, _next) => {
 app.listen(PORT, () => {
   console.log(`S/A Armazém Pet rodando em http://localhost:${PORT}`);
   console.log(`Banco SQLite: ${process.env.DB_PATH || './data/loja.db'}`);
+  console.log(`Fotos dos produtos: ${PASTA_UPLOADS}`);
 });

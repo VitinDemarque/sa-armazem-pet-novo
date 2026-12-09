@@ -125,7 +125,7 @@ function renderProdutos() {
     const promocao = p.preco_promocional != null;
     return `
     <article class="produto">
-      ${p.imagem ? `<img src="${esc(p.imagem)}" alt="${esc(p.nome)}" loading="lazy">`
+      ${p.imagem ? `<img class="foto-produto" data-src="${esc(p.imagem)}" alt="${esc(p.nome)}" loading="lazy" decoding="async">`
                  : `<div class="sem-foto">S/A Armazém Pet</div>`}
       <div class="produto-body">
         <h3>${esc(p.nome)}</h3>
@@ -136,6 +136,39 @@ function renderProdutos() {
       </div>
     </article>`;
   }).join('');
+  observarFotos();
+}
+
+// ---------------------------------------------------------------------------
+// Rolagem leve: as fotos da grade só ficam carregadas perto da tela.
+// O IntersectionObserver carrega a foto quando ela se aproxima (margem de
+// 800px) e descarrega (tira o src, guardando o endereço em data-src) quando
+// ela fica longe — ao rolar de volta, carrega de novo. As fotos já visíveis
+// ao abrir a página carregam na hora, porque o observer dispara de imediato
+// para os elementos dentro da tela. A foto descarregada mantém o mesmo
+// espaço na grade (altura fixa no CSS), então a página não pula ao rolar.
+// ---------------------------------------------------------------------------
+let observadorFotos = null;
+
+function observarFotos() {
+  if (observadorFotos) observadorFotos.disconnect();
+  const fotos = document.querySelectorAll('#produtos img[data-src]');
+  if (!('IntersectionObserver' in window)) {
+    // Navegador antigo: carrega tudo de uma vez.
+    fotos.forEach((img) => { img.src = img.dataset.src; });
+    return;
+  }
+  observadorFotos = new IntersectionObserver((entradas) => {
+    for (const entrada of entradas) {
+      const img = entrada.target;
+      if (entrada.isIntersecting) {
+        if (!img.getAttribute('src')) img.src = img.dataset.src;
+      } else if (img.getAttribute('src')) {
+        img.removeAttribute('src');
+      }
+    }
+  }, { rootMargin: '800px 0px 800px 0px' });
+  fotos.forEach((img) => observadorFotos.observe(img));
 }
 
 // ---------------------------------------------------------------------------
@@ -196,7 +229,7 @@ function atualizarCarrinho() {
       const preco = p.preco_promocional != null ? p.preco_promocional : p.preco;
       return `
       <div class="carrinho-item">
-        ${p.imagem ? `<img src="${esc(p.imagem)}" alt="">` : ''}
+        ${p.imagem ? `<img src="${esc(p.imagem)}" alt="" loading="lazy" decoding="async">` : ''}
         <span class="nome">${esc(p.nome)}<br><small class="muted">${fmt(preco)} cada</small></span>
         <span class="qtd">
           <button type="button" onclick="alterarQtd(${p.id}, -1)" aria-label="Diminuir">−</button>
@@ -529,7 +562,7 @@ async function salvarProduto(event) {
   form.append('estoque', document.getElementById('prod-estoque').value);
   form.append('ativo', document.getElementById('prod-ativo').checked ? '1' : '0');
   const arquivo = document.getElementById('prod-imagem').files[0];
-  if (arquivo) form.append('imagem', arquivo);
+  if (arquivo) form.append('imagem', await reduzirFoto(arquivo));
   try {
     await api(id ? `/api/admin/produtos/${id}` : '/api/admin/produtos',
       { metodo: id ? 'PUT' : 'POST', form, token: tokenAdmin() });
@@ -538,6 +571,32 @@ async function salvarProduto(event) {
     await carregarAdminProdutos();
     await carregarProdutos();
   } catch (e) { toast(e.message); }
+}
+
+// Deixa a foto mais leve antes de enviar: reduz para no máximo 1200px de
+// largura e salva como JPEG com qualidade 0.8, para a foto ocupar menos
+// espaço no servidor e carregar mais rápido. Se o navegador não conseguir
+// reduzir (ou a foto já for pequena), envia o arquivo original — o envio
+// nunca falha por causa disso. GIF animado perde a animação ao ser reduzido.
+async function reduzirFoto(arquivo) {
+  if (!arquivo || !arquivo.type.startsWith('image/')) return arquivo;
+  try {
+    if (!('createImageBitmap' in window)) return arquivo;
+    const bitmap = await createImageBitmap(arquivo);
+    const maiorLado = Math.max(bitmap.width, bitmap.height);
+    const escala = Math.min(1, 1200 / maiorLado);
+    if (escala === 1 && arquivo.type === 'image/jpeg') { bitmap.close(); return arquivo; }
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(bitmap.width * escala));
+    canvas.height = Math.max(1, Math.round(bitmap.height * escala));
+    canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    bitmap.close();
+    const blob = await new Promise((res) => canvas.toBlob(res, 'image/jpeg', 0.8));
+    if (!blob) return arquivo;
+    return new File([blob], arquivo.name.replace(/\.[^.]+$/, '') + '.jpg', { type: 'image/jpeg' });
+  } catch {
+    return arquivo;
+  }
 }
 
 async function excluirProduto(id) {
