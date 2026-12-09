@@ -58,6 +58,12 @@ db.exec(`
     descricao TEXT DEFAULT '',
     preco REAL NOT NULL,
     preco_promocional REAL,
+    -- Agendamento da promoção relâmpago (formato "AAAA-MM-DDTHH:MM",
+    -- hora local da loja, sem fuso horário). Os dois podem ser nulos:
+    -- sem datas, a promoção vale na hora; com datas, ela entra no
+    -- início e sai sozinha no fim.
+    promo_inicio TEXT,
+    promo_fim TEXT,
     categoria_id INTEGER REFERENCES categorias(id) ON DELETE SET NULL,
     imagem TEXT DEFAULT '',
     estoque INTEGER NOT NULL DEFAULT 0,
@@ -98,6 +104,18 @@ const colunasAdmins = db.prepare('PRAGMA table_info(admins)').all().map((c) => c
 if (!colunasAdmins.includes('papel')) {
   db.exec(`ALTER TABLE admins ADD COLUMN papel TEXT NOT NULL DEFAULT 'lojista'`);
   db.exec(`UPDATE admins SET papel = 'total' WHERE id = (SELECT MIN(id) FROM admins)`);
+}
+
+// ---- Migração: agendamento da promoção (bancos criados antes) ----
+// Bancos antigos têm a tabela `produtos` sem `promo_inicio`/`promo_fim`.
+// As colunas são criadas vazias (NULL = sem agendamento, a promoção
+// vale na hora), sem tocar nos produtos que já existem.
+const colunasProdutos = db.prepare('PRAGMA table_info(produtos)').all().map((c) => c.name);
+if (!colunasProdutos.includes('promo_inicio')) {
+  db.exec(`ALTER TABLE produtos ADD COLUMN promo_inicio TEXT`);
+}
+if (!colunasProdutos.includes('promo_fim')) {
+  db.exec(`ALTER TABLE produtos ADD COLUMN promo_fim TEXT`);
 }
 
 // ---- Configurações da loja (chave/valor) ----

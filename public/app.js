@@ -10,6 +10,7 @@ let config = { taxa_entrega: 7, frete_gratis_acima: 100, formas_pagamento: ['Pix
 let categorias = [];
 let produtos = [];
 let categoriaFiltro = '';
+let somenteOfertas = false; // vitrine filtrada: só os produtos em promoção agora
 let carrinho = JSON.parse(localStorage.getItem('carrinho') || '[]');
 
 const tokenCliente = () => localStorage.getItem('token_cliente');
@@ -50,7 +51,57 @@ function mostrar(idLoja, idConta, idAdmin) {
   document.getElementById('view-admin').hidden = !idAdmin;
   window.scrollTo(0, 0);
 }
-function mostrarLoja() { mostrar(true, false, false); }
+function mostrarLoja() {
+  sairModoOfertas();
+  document.getElementById('titulo-produtos').textContent = 'Nossos produtos';
+  mostrar(true, false, false);
+  carregarProdutos();
+}
+
+// Preço que vale agora para o produto: o promocional, quando a promoção
+// está vigente (o servidor manda o selo `em_promocao`, que já respeita
+// o agendamento); fora da janela, o preço normal.
+function precoVigente(p) {
+  const emPromo = p.em_promocao ?? (p.preco_promocional != null);
+  return emPromo ? p.preco_promocional : p.preco;
+}
+
+// "2026-12-10T09:00" -> "10/12/2026 09:00" (para mostrar o agendamento).
+function fmtDataHora(s) {
+  if (!s) return '';
+  const [data, hora] = String(s).split('T');
+  const partes = data.split('-');
+  if (partes.length !== 3) return String(s);
+  return `${partes[2]}/${partes[1]}/${partes[0]}${hora ? ' ' + hora : ''}`;
+}
+
+// ---------------------------------------------------------------------------
+// Ofertas relâmpago: o banner "Ver ofertas" mostra só os produtos em
+// promoção neste momento; "Voltar" devolve a vitrine normal. Buscar ou
+// escolher uma categoria também sai do modo ofertas.
+// ---------------------------------------------------------------------------
+function mostrarOfertas() {
+  somenteOfertas = true;
+  categoriaFiltro = '';
+  document.getElementById('busca').value = '';
+  document.getElementById('titulo-produtos').textContent = 'Produtos em promoção';
+  document.getElementById('btn-voltar-ofertas').hidden = false;
+  renderCategorias();
+  carregarProdutos();
+  document.getElementById('titulo-produtos').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function sairModoOfertas() {
+  if (!somenteOfertas) return;
+  somenteOfertas = false;
+  document.getElementById('btn-voltar-ofertas').hidden = true;
+}
+
+function voltarOfertas() {
+  sairModoOfertas();
+  document.getElementById('titulo-produtos').textContent = 'Nossos produtos';
+  carregarProdutos();
+}
 function abrirConta() { mostrar(false, true, false); atualizarConta(); }
 async function mostrarAdmin() {
   mostrar(false, false, true);
@@ -84,11 +135,13 @@ async function carregarProdutos() {
   const params = new URLSearchParams();
   if (busca) params.set('busca', busca);
   if (categoriaFiltro) params.set('categoria', categoriaFiltro);
+  // No modo ofertas, o servidor devolve só quem está em promoção agora.
+  if (somenteOfertas) params.set('promocao', '1');
   produtos = await api('/api/produtos?' + params.toString()).catch(() => []);
   renderProdutos();
 }
 
-function buscar() { carregarProdutos(); }
+function buscar() { sairModoOfertas(); carregarProdutos(); }
 document.getElementById('busca').addEventListener('keydown', (e) => { if (e.key === 'Enter') buscar(); });
 
 function renderCategorias() {
@@ -103,6 +156,7 @@ function renderCategorias() {
 }
 
 function filtrarCategoria(id) {
+  sairModoOfertas();
   categoriaFiltro = id;
   document.getElementById('titulo-produtos').textContent =
     id ? (categorias.find((c) => String(c.id) === String(id))?.nome || 'Produtos') : 'Nossos produtos';
@@ -164,9 +218,14 @@ function filtrarCategoria(id) {
 function renderProdutos() {
   const el = document.getElementById('produtos');
   document.getElementById('produtos-vazio').hidden = produtos.length > 0;
+  document.getElementById('produtos-vazio').textContent = somenteOfertas
+    ? 'Nenhum produto em promoção agora. Volte em breve — as ofertas relâmpago mudam sempre!'
+    : 'Nenhum produto por aqui ainda. Volte em breve — o lojista está cadastrando o catálogo da loja.';
   el.innerHTML = produtos.map((p) => {
-    const preco = p.preco_promocional != null ? p.preco_promocional : p.preco;
-    const promocao = p.preco_promocional != null;
+    // O selo e o preço riscado só aparecem para quem está em promoção
+    // agora; fora da janela agendada, vale o preço normal.
+    const promocao = p.em_promocao ?? (p.preco_promocional != null);
+    const preco = promocao ? p.preco_promocional : p.preco;
     return `
     <article class="produto">
       ${p.imagem ? `<img class="foto-produto" data-src="${esc(p.imagem)}" alt="${esc(p.nome)}" loading="lazy" decoding="async">`
@@ -243,7 +302,7 @@ function subtotalCarrinho() {
   return carrinho.reduce((soma, item) => {
     const p = produtos.find((x) => x.id === item.produto_id);
     if (!p) return soma;
-    return soma + (p.preco_promocional != null ? p.preco_promocional : p.preco) * item.quantidade;
+    return soma + precoVigente(p) * item.quantidade;
   }, 0);
 }
 
@@ -270,7 +329,7 @@ function atualizarCarrinho() {
     : carrinho.map((item) => {
       const p = produtos.find((x) => x.id === item.produto_id);
       if (!p) return '';
-      const preco = p.preco_promocional != null ? p.preco_promocional : p.preco;
+      const preco = precoVigente(p);
       return `
       <div class="carrinho-item">
         ${p.imagem ? `<img src="${esc(p.imagem)}" alt="" loading="lazy" decoding="async">` : ''}
@@ -548,6 +607,18 @@ async function abaAdmin(aba) {
   if (aba === 'equipe') await carregarEquipe();
 }
 
+// Texto do agendamento na lista do lojista: em promoção agora,
+// agendada para entrar, ou encerrada.
+function textoPromoAdmin(p) {
+  if (p.preco_promocional == null) return '';
+  if (p.em_promocao) return ' <span class="etiqueta">EM PROMOÇÃO</span>';
+  if (p.promo_inicio) {
+    return ` <small class="muted">· promoção agendada: ${fmtDataHora(p.promo_inicio)}${p.promo_fim ? ' até ' + fmtDataHora(p.promo_fim) : ''}</small>`;
+  }
+  if (p.promo_fim) return ` <small class="muted">· promoção encerrada em ${fmtDataHora(p.promo_fim)}</small>`;
+  return '';
+}
+
 async function carregarAdminProdutos() {
   const [cats, todos] = await Promise.all([
     api('/api/categorias'),
@@ -562,8 +633,8 @@ async function carregarAdminProdutos() {
       <div class="item-lista">
         <div>
           <strong>${esc(p.nome)}</strong>
-          ${p.preco_promocional != null ? `<span class="preco-antigo">${fmt(p.preco)}</span> ` : ''}
-          <strong>${fmt(p.preco_promocional != null ? p.preco_promocional : p.preco)}</strong>
+          ${p.em_promocao ? `<span class="preco-antigo">${fmt(p.preco)}</span> ` : ''}
+          <strong>${fmt(precoVigente(p))}</strong>${textoPromoAdmin(p)}
           <small class="muted"> · ${esc(p.categoria_nome || 'sem categoria')} · estoque ${p.estoque} · ${p.ativo ? 'ativo' : 'inativo'}</small>
         </div>
         <div class="acoes">
@@ -590,6 +661,8 @@ function editarProduto(id) {
   document.getElementById('prod-descricao').value = p.descricao || '';
   document.getElementById('prod-preco').value = p.preco;
   document.getElementById('prod-promo').value = p.preco_promocional ?? '';
+  document.getElementById('prod-promo-inicio').value = p.promo_inicio || '';
+  document.getElementById('prod-promo-fim').value = p.promo_fim || '';
   document.getElementById('prod-categoria').value = p.categoria_id ?? '';
   document.getElementById('prod-estoque').value = p.estoque;
   document.getElementById('prod-ativo').checked = !!p.ativo;
@@ -606,6 +679,8 @@ async function salvarProduto(event) {
   form.append('descricao', document.getElementById('prod-descricao').value);
   form.append('preco', document.getElementById('prod-preco').value);
   form.append('preco_promocional', document.getElementById('prod-promo').value);
+  form.append('promo_inicio', document.getElementById('prod-promo-inicio').value);
+  form.append('promo_fim', document.getElementById('prod-promo-fim').value);
   form.append('categoria_id', document.getElementById('prod-categoria').value);
   form.append('estoque', document.getElementById('prod-estoque').value);
   form.append('ativo', document.getElementById('prod-ativo').checked ? '1' : '0');

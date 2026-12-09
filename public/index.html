@@ -39,7 +39,10 @@
           <h1>Produtos em <span>promoção</span></h1>
           <p>Rações, petiscos, brinquedos e tudo para o seu pet — só para Muriaé e região.</p>
         </div>
-        <div class="banner-badge">Frete grátis acima de R$ 100</div>
+        <div class="banner-acoes">
+          <div class="banner-badge">Frete grátis acima de R$ 100</div>
+          <button type="button" class="banner-btn" onclick="mostrarOfertas()">Ver ofertas</button>
+        </div>
       </div>
     </section>
 
@@ -54,7 +57,10 @@
       </section>
 
       <section>
-        <h2 class="section-title" id="titulo-produtos">Nossos produtos</h2>
+        <div class="titulo-linha">
+          <h2 class="section-title" id="titulo-produtos">Nossos produtos</h2>
+          <button type="button" class="btn-ghost" id="btn-voltar-ofertas" onclick="voltarOfertas()" hidden>← Voltar à loja</button>
+        </div>
         <div class="produtos" id="produtos"></div>
         <p class="empty" id="produtos-vazio" hidden>
           Nenhum produto por aqui ainda. Volte em breve — o lojista está cadastrando o catálogo da loja.
@@ -195,6 +201,11 @@
                 <label>Preço (R$) <input type="number" id="prod-preco" step="0.01" min="0" required></label>
                 <label>Preço promocional (R$, opcional) <input type="number" id="prod-promo" step="0.01" min="0"></label>
               </div>
+              <div class="grid-2">
+                <label>Início da promoção <input type="datetime-local" id="prod-promo-inicio"></label>
+                <label>Fim da promoção <input type="datetime-local" id="prod-promo-fim"></label>
+              </div>
+              <p class="muted small">Sem datas, a promoção vale na hora que você salvar. Com datas, ela entra e sai sozinha: dá para agendar hoje uma promoção que começa amanhã e termina depois de amanhã, sem precisar ligar nem desligar.</p>
               <div class="grid-2">
                 <label>Categoria <select id="prod-categoria"></select></label>
                 <label>Estoque <input type="number" id="prod-estoque" min="0" value="0"></label>

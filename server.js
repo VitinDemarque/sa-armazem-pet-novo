@@ -61,6 +61,40 @@ function numero(valor, padrao = null) {
   return Number.isFinite(n) ? n : padrao;
 }
 
+// Hora local no formato "AAAA-MM-DDTHH:MM", igual ao que o campo
+// datetime-local do navegador envia. A comparação é por texto, sem
+// converter fuso horário: para a promoção entrar na hora certa, o
+// servidor precisa rodar no fuso da loja (TZ=America/Sao_Paulo).
+function agoraLocal() {
+  const d = new Date();
+  const p2 = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}T${p2(d.getHours())}:${p2(d.getMinutes())}`;
+}
+
+// A promoção relâmpago vale quando há preço promocional E estamos
+// dentro da janela agendada. Sem datas, vale na hora; com só o
+// início, vale a partir dele; com só o fim, vale até ele.
+function emPromocao(p, agora) {
+  if (!p || p.preco_promocional == null) return false;
+  const a = agora || agoraLocal();
+  if (p.promo_inicio && a < p.promo_inicio) return false;
+  if (p.promo_fim && a > p.promo_fim) return false;
+  return true;
+}
+
+// Preço que vale agora para o produto: o promocional, quando a
+// promoção está vigente; fora da janela, o preço normal.
+function precoVigente(p, agora) {
+  return emPromocao(p, agora) ? p.preco_promocional : p.preco;
+}
+
+// Acrescenta o selo `em_promocao` (a promoção está valendo agora?)
+// aos produtos que a API devolve, para a vitrine e o carrinho usarem
+// o mesmo cálculo do servidor.
+function comFlagPromocao(p, agora) {
+  return p ? { ...p, em_promocao: emPromocao(p, agora) } : p;
+}
+
 function clientePublico(linha) {
   if (!linha) return null;
   const { senha_hash, ...resto } = linha;
@@ -86,7 +120,7 @@ app.get('/api/categorias', (_req, res) => {
 });
 
 app.get('/api/produtos', (req, res) => {
-  const { busca = '', categoria = '' } = req.query;
+  const { busca = '', categoria = '', promocao = '' } = req.query;
   const condicoes = ['p.ativo = 1'];
   const params = [];
   if (busca.trim()) {
@@ -97,12 +131,16 @@ app.get('/api/produtos', (req, res) => {
     condicoes.push('p.categoria_id = ?');
     params.push(Number(categoria));
   }
-  const linhas = db.prepare(
+  const agora = agoraLocal();
+  let linhas = db.prepare(
     `SELECT p.*, c.nome AS categoria_nome
      FROM produtos p LEFT JOIN categorias c ON c.id = p.categoria_id
      WHERE ${condicoes.join(' AND ')}
      ORDER BY p.criado_em DESC, p.id DESC`
-  ).all(...params);
+  ).all(...params).map((p) => comFlagPromocao(p, agora));
+  // promocao=1: só os produtos em promoção neste momento (a janela
+  // agendada é respeitada aqui, no servidor).
+  if (promocao === '1') linhas = linhas.filter((p) => p.em_promocao);
   res.json(linhas);
 });
 
@@ -113,7 +151,7 @@ app.get('/api/produtos/:id', (req, res) => {
      WHERE p.id = ?`
   ).get(req.params.id);
   if (!linha || !linha.ativo) return erro(res, 404, 'Produto não encontrado.');
-  res.json(linha);
+  res.json(comFlagPromocao(linha));
 });
 
 // ---------------------------------------------------------------------------
@@ -189,7 +227,9 @@ app.post('/api/pedidos', (req, res) => {
     const produto = db.prepare('SELECT * FROM produtos WHERE id = ? AND ativo = 1').get(item.produto_id);
     if (!produto) return erro(res, 400, `Produto ${item.produto_id} não encontrado ou indisponível.`);
     const quantidade = Math.max(1, Math.floor(Number(item.quantidade) || 1));
-    const preco = produto.preco_promocional != null ? produto.preco_promocional : produto.preco;
+    // O preço é o vigente na hora do pedido: promocional só quando a
+    // promoção está dentro da janela agendada; fora dela, o normal.
+    const preco = precoVigente(produto);
     subtotal += preco * quantidade;
     itensPedido.push({ produto_id: produto.id, nome: produto.nome, preco, quantidade });
   }
@@ -324,21 +364,42 @@ app.delete('/api/admin/categorias/:id', exigirAdmin, (req, res) => {
 // Produtos (admin)
 // Produtos (admin) — lista TODOS, inclusive inativos
 app.get('/api/admin/produtos', exigirAdmin, (_req, res) => {
+  const agora = agoraLocal();
   const linhas = db.prepare(
     `SELECT p.*, c.nome AS categoria_nome
      FROM produtos p LEFT JOIN categorias c ON c.id = p.categoria_id
      ORDER BY p.criado_em DESC, p.id DESC`
-  ).all();
+  ).all().map((p) => comFlagPromocao(p, agora));
   res.json(linhas);
 });
 
+// Valida uma data de agendamento ("AAAA-MM-DDTHH:MM", hora local).
+// Vazio vale como sem agendamento (null); formato errado é erro.
+function lerDataPromo(valor) {
+  const s = String(valor ?? '').trim();
+  if (!s) return { valor: null, erro: null };
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(s)) {
+    return { valor: null, erro: 'Data de início ou fim da promoção inválida.' };
+  }
+  return { valor: s, erro: null };
+}
+
 function lerProdutoDoForm(req) {
-  const { nome, descricao = '', preco, preco_promocional = '', categoria_id = '', estoque = 0, ativo = 1 } = req.body;
+  const { nome, descricao = '', preco, preco_promocional = '', categoria_id = '', estoque = 0, ativo = 1, promo_inicio = '', promo_fim = '' } = req.body;
+  const inicio = lerDataPromo(promo_inicio);
+  const fim = lerDataPromo(promo_fim);
+  let erroPromo = inicio.erro || fim.erro;
+  if (!erroPromo && inicio.valor && fim.valor && fim.valor <= inicio.valor) {
+    erroPromo = 'O fim da promoção precisa ser depois do início.';
+  }
   return {
     nome: nome ? String(nome).trim() : '',
     descricao: String(descricao || ''),
     preco: numero(preco),
     preco_promocional: preco_promocional === '' || preco_promocional == null ? null : numero(preco_promocional),
+    promo_inicio: inicio.valor,
+    promo_fim: fim.valor,
+    erro_promo: erroPromo,
     categoria_id: categoria_id === '' || categoria_id == null ? null : Number(categoria_id),
     estoque: Math.max(0, Math.floor(numero(estoque, 0))),
     ativo: ativo === '0' || ativo === 0 || ativo === false ? 0 : 1,
@@ -352,12 +413,13 @@ app.post('/api/admin/produtos', exigirAdmin, upload.single('imagem'), (req, res)
   if (dados.preco_promocional != null && (dados.preco_promocional < 0 || dados.preco_promocional >= dados.preco)) {
     return erro(res, 400, 'O preço promocional precisa ser menor que o preço normal.');
   }
+  if (dados.erro_promo) return erro(res, 400, dados.erro_promo);
   const imagem = req.file ? `/uploads/${req.file.filename}` : '';
   const r = db.prepare(
-    `INSERT INTO produtos (nome, descricao, preco, preco_promocional, categoria_id, imagem, estoque, ativo)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-  ).run(dados.nome, dados.descricao, dados.preco, dados.preco_promocional, dados.categoria_id, imagem, dados.estoque, dados.ativo);
-  res.status(201).json(db.prepare('SELECT * FROM produtos WHERE id = ?').get(r.lastInsertRowid));
+    `INSERT INTO produtos (nome, descricao, preco, preco_promocional, promo_inicio, promo_fim, categoria_id, imagem, estoque, ativo)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(dados.nome, dados.descricao, dados.preco, dados.preco_promocional, dados.promo_inicio, dados.promo_fim, dados.categoria_id, imagem, dados.estoque, dados.ativo);
+  res.status(201).json(comFlagPromocao(db.prepare('SELECT * FROM produtos WHERE id = ?').get(r.lastInsertRowid)));
 });
 
 app.put('/api/admin/produtos/:id', exigirAdmin, upload.single('imagem'), (req, res) => {
@@ -369,13 +431,14 @@ app.put('/api/admin/produtos/:id', exigirAdmin, upload.single('imagem'), (req, r
   if (dados.preco_promocional != null && (dados.preco_promocional < 0 || dados.preco_promocional >= dados.preco)) {
     return erro(res, 400, 'O preço promocional precisa ser menor que o preço normal.');
   }
+  if (dados.erro_promo) return erro(res, 400, dados.erro_promo);
   const imagem = req.file ? `/uploads/${req.file.filename}` : atual.imagem;
   if (req.file && atual.imagem) apagarArquivo(atual.imagem);
   db.prepare(
     `UPDATE produtos SET nome = ?, descricao = ?, preco = ?, preco_promocional = ?,
-     categoria_id = ?, imagem = ?, estoque = ?, ativo = ? WHERE id = ?`
-  ).run(dados.nome, dados.descricao, dados.preco, dados.preco_promocional, dados.categoria_id, imagem, dados.estoque, dados.ativo, req.params.id);
-  res.json(db.prepare('SELECT * FROM produtos WHERE id = ?').get(req.params.id));
+     promo_inicio = ?, promo_fim = ?, categoria_id = ?, imagem = ?, estoque = ?, ativo = ? WHERE id = ?`
+  ).run(dados.nome, dados.descricao, dados.preco, dados.preco_promocional, dados.promo_inicio, dados.promo_fim, dados.categoria_id, imagem, dados.estoque, dados.ativo, req.params.id);
+  res.json(comFlagPromocao(db.prepare('SELECT * FROM produtos WHERE id = ?').get(req.params.id)));
 });
 
 app.delete('/api/admin/produtos/:id', exigirAdmin, (req, res) => {

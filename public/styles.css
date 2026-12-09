@@ -114,6 +114,18 @@ a { color: var(--azul); }
   padding: 12px 18px;
   border-radius: 999px;
 }
+/* Botão "Ver ofertas" do banner: leva aos produtos em promoção do dia. */
+.banner-acoes { display: flex; flex-direction: column; gap: 12px; align-items: flex-end; }
+.banner-btn {
+  background: #fff; color: var(--azul); border: none; border-radius: 999px;
+  padding: 12px 22px; font-weight: 800; font-size: 16px;
+}
+.banner-btn:hover { background: #ffe8d6; }
+
+/* Título da grade com o botão "Voltar" do modo ofertas. */
+.titulo-linha { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.titulo-linha .section-title { margin-right: auto; }
+#btn-voltar-ofertas { white-space: nowrap; }
 
 /* Seções */
 .section-title { font-size: 24px; margin: 32px 0 16px; }
