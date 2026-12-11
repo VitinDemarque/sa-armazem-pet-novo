@@ -592,6 +592,20 @@ function observarFotos() {
   // mesmo carregamento preguiçoso, para a lista com milhares de
   // produtos não ficar pesada.
   const fotos = document.querySelectorAll('#view-loja img[data-src], #lista-produtos-admin img[data-src]');
+  // Foto que não carrega (link quebrado, por exemplo): na lista do lojista
+  // vira o bloco "Sem foto" em vez de mostrar o ícone de imagem quebrada.
+  // A vitrine não entra aqui: lá o cartão já tem o próprio "S/A Armazém Pet".
+  fotos.forEach((img) => {
+    if (img.classList.contains('mini-foto') && !img.dataset.erroFoto) {
+      img.dataset.erroFoto = '1';
+      img.addEventListener('error', () => {
+        const aviso = document.createElement('div');
+        aviso.className = 'mini-foto sem-foto';
+        aviso.textContent = 'Sem foto';
+        img.replaceWith(aviso);
+      });
+    }
+  });
   if (!('IntersectionObserver' in window)) {
     // Navegador antigo: carrega tudo de uma vez.
     fotos.forEach((img) => { img.src = img.dataset.src; });
@@ -1052,7 +1066,7 @@ function renderAdminProdutos() {
         ${p.imagem
           ? `<img class="mini-foto" data-src="${esc(p.imagem)}" alt="" loading="lazy" decoding="async">`
           : `<div class="mini-foto sem-foto">Sem foto</div>`}
-        <div>
+        <div class="item-info">
           <strong>${esc(p.nome)}</strong>
           ${p.em_promocao ? `<span class="preco-antigo">${fmt(p.preco)}</span> ` : ''}
           <strong>${fmt(precoVigente(p))}</strong>${textoPromoAdmin(p)}
