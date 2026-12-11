@@ -19,9 +19,10 @@ const tokenAdmin = () => localStorage.getItem('token_admin');
 // ---------------------------------------------------------------------------
 // Utilidades
 // ---------------------------------------------------------------------------
-function toast(msg) {
+function toast(msg, ok = false) {
   const el = document.getElementById('toast');
   el.textContent = msg;
+  el.classList.toggle('ok', !!ok);
   el.hidden = false;
   clearTimeout(toast._t);
   toast._t = setTimeout(() => { el.hidden = true; }, 3500);
@@ -189,6 +190,9 @@ async function carregarTudo() {
   atualizarBotaoConta();
 }
 
+let carregandoProdutos = false;
+let seqCarregar = 0;
+
 async function carregarProdutos() {
   const busca = document.getElementById('busca').value.trim();
   const params = new URLSearchParams();
@@ -196,7 +200,13 @@ async function carregarProdutos() {
   if (categoriaFiltro) params.set('categoria', categoriaFiltro);
   // No modo ofertas, o servidor devolve só quem está em promoção agora.
   if (somenteOfertas) params.set('promocao', '1');
-  produtos = await api('/api/produtos?' + params.toString()).catch(() => []);
+  const seq = ++seqCarregar;
+  carregandoProdutos = true;
+  renderProdutos();
+  const lista = await api('/api/produtos?' + params.toString()).catch(() => []);
+  if (seq !== seqCarregar) return; // uma busca mais recente já começou
+  produtos = lista;
+  carregandoProdutos = false;
   renderProdutos();
 }
 
@@ -222,6 +232,7 @@ function filtrarCategoria(id) {
     id ? (categorias.find((c) => String(c.id) === String(id))?.nome || 'Produtos') : 'Nossos produtos';
   renderCategorias();
   carregarProdutos();
+  document.getElementById('titulo-produtos').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
 // Carrossel de categorias: setas para passar para o lado e arrastar com o
@@ -275,32 +286,149 @@ function filtrarCategoria(id) {
   atualizarSetas();
 })();
 
+// O selo e o preço riscado só aparecem para quem está em promoção
+// agora; fora da janela agendada, vale o preço normal.
+function emPromocao(p) { return p.em_promocao ?? (p.preco_promocional != null); }
+
+// Área de ação do cartão: "Ver opções" (com variações), controle
+// − quantidade + (já no carrinho, sem variação) ou "Adicionar".
+function acaoCard(p) {
+  const temVariantes = (p.variantes || []).length > 0;
+  if (temVariantes) {
+    return `<button class="btn-primary" type="button" onclick="event.stopPropagation(); abrirDetalhe(${p.id})">Ver opções</button>`;
+  }
+  const item = carrinho.find((i) => i.produto_id === p.id && !i.variante_id);
+  if (item) {
+    const noLimite = item.quantidade >= p.estoque;
+    return `<span class="qtd" onclick="event.stopPropagation()">
+      <button type="button" onclick="event.stopPropagation(); alterarQtdCard(${p.id}, -1)" aria-label="Diminuir">−</button>
+      <span>${item.quantidade}</span>
+      <button type="button" onclick="event.stopPropagation(); alterarQtdCard(${p.id}, 1)" aria-label="Aumentar" ${noLimite ? 'disabled' : ''}>+</button>
+    </span>`;
+  }
+  const esgotado = p.estoque <= 0;
+  return `<button class="btn-primary" type="button" onclick="event.stopPropagation(); adicionarAoCarrinho(${p.id})" ${esgotado ? 'disabled' : ''}>${esgotado ? 'Esgotado' : 'Adicionar ao carrinho'}</button>`;
+}
+
+function alterarQtdCard(id, delta) {
+  alterarQtd(id, delta, null);
+  atualizaAcaoCard(id);
+}
+
+// Troca só a área de ação do cartão, sem redesenhar a grade inteira.
+function atualizaAcaoCard(id) {
+  const p = produtos.find((x) => x.id === id);
+  const area = document.querySelector(`article[data-produto-id="${id}"] .produto-acao`);
+  if (!p || !area) return;
+  area.innerHTML = acaoCard(p);
+}
+
+function cartaoProduto(p) {
+  const promocao = emPromocao(p);
+  const temVariantes = (p.variantes || []).length > 0;
+  const esgotado = !temVariantes && p.estoque <= 0;
+  let precoHtml;
+  if (temVariantes) {
+    // Como no protótipo: "A partir de" + o menor preço das opções.
+    const menor = Math.min(...p.variantes.map((v) => precoVarianteVigente(p, v)));
+    const menorBase = Math.min(...p.variantes.map((v) => v.preco));
+    precoHtml = `${promocao ? `<span class="preco-antigo">${fmt(menorBase)}</span>` : ''}
+      <span class="preco${promocao ? ' promo' : ''}"><small class="muted">A partir de </small>${fmt(menor)}</span>`;
+  } else {
+    const preco = promocao ? p.preco_promocional : p.preco;
+    precoHtml = `${promocao ? `<span class="preco-antigo">${fmt(p.preco)}</span>` : ''}
+      <span class="preco${promocao ? ' promo' : ''}">${fmt(preco)}</span>`;
+  }
+  const desconto = promocao && p.preco > 0 && p.preco_promocional != null
+    ? Math.round((1 - p.preco_promocional / p.preco) * 100) : 0;
+  return `
+  <article class="produto" data-produto-id="${p.id}" onclick="abrirDetalhe(${p.id})">
+    ${desconto > 0 ? `<span class="selo-desconto">-${desconto}%</span>` : ''}
+    ${esgotado ? `<span class="selo-esgotado">Esgotado</span>` : ''}
+    ${p.imagem ? `<img class="foto-produto" data-src="${esc(p.imagem)}" alt="${esc(p.nome)}" loading="lazy" decoding="async">`
+               : `<div class="sem-foto">S/A Armazém Pet</div>`}
+    <div class="produto-body">
+      <h3>${esc(p.nome)}</h3>
+      ${p.descricao ? `<p class="desc">${esc(p.descricao)}</p>` : ''}
+      ${precoHtml}
+      ${promocao && p.promo_fim ? `<small class="promo-ate">Só até ${fmtDataHora(p.promo_fim)}</small>` : ''}
+      ${temVariantes ? `<small class="muted">${p.variantes.length} opções: ${esc(p.variantes.map((v) => v.rotulo).join(', '))}</small>` : ''}
+      <div class="produto-acao">${acaoCard(p)}</div>
+    </div>
+  </article>`;
+}
+
+// Página inicial no formato do protótipo: "Melhores Promoções", depois
+// uma seção por categoria com até 4 produtos e "Ver mais (N produtos)".
+function secoesHome() {
+  const partes = [];
+  const promos = produtos.filter(emPromocao);
+  if (promos.length) {
+    partes.push(`
+    <section class="secao-categoria">
+      <h2 class="section-title">Melhores Promoções</h2>
+      <div class="produtos">${promos.slice(0, 4).map(cartaoProduto).join('')}</div>
+      <button type="button" class="btn-ver-mais" onclick="mostrarOfertas()">Ver mais (${promos.length} produtos)</button>
+    </section>`);
+  }
+  for (const c of categorias) {
+    const itens = produtos.filter((p) => String(p.categoria_id) === String(c.id));
+    if (!itens.length) continue;
+    partes.push(`
+    <section class="secao-categoria">
+      <h2 class="section-title">${esc(c.nome)}</h2>
+      <div class="produtos">${itens.slice(0, 4).map(cartaoProduto).join('')}</div>
+      <button type="button" class="btn-ver-mais" onclick="filtrarCategoria('${c.id}')">Ver mais (${itens.length} produtos)</button>
+    </section>`);
+  }
+  const semCategoria = produtos.filter((p) => p.categoria_id == null);
+  if (semCategoria.length) {
+    partes.push(`
+    <section class="secao-categoria">
+      <h2 class="section-title">Outros produtos</h2>
+      <div class="produtos">${semCategoria.slice(0, 4).map(cartaoProduto).join('')}</div>
+    </section>`);
+  }
+  return partes.join('');
+}
+
 function renderProdutos() {
   const el = document.getElementById('produtos');
-  document.getElementById('produtos-vazio').hidden = produtos.length > 0;
-  document.getElementById('produtos-vazio').textContent = somenteOfertas
+  const secoes = document.getElementById('secoes-categorias');
+  const tituloLinha = document.getElementById('titulo-produtos').closest('.titulo-linha');
+  const vazio = document.getElementById('produtos-vazio');
+  const busca = document.getElementById('busca').value.trim();
+  // Página inicial sem filtro: seções por categoria. Com busca, filtro
+  // de categoria ou modo ofertas: a grade única de antes.
+  const modoSecoes = !categoriaFiltro && !somenteOfertas && !busca;
+
+  if (carregandoProdutos) {
+    tituloLinha.hidden = true;
+    el.hidden = false;
+    secoes.hidden = true;
+    vazio.hidden = true;
+    el.innerHTML = '<p class="carregando">Carregando a loja…</p>';
+    return;
+  }
+
+  vazio.hidden = produtos.length > 0;
+  vazio.textContent = somenteOfertas
     ? 'Nenhum produto em promoção agora. Volte em breve — as ofertas relâmpago mudam sempre!'
-    : 'Nenhum produto por aqui ainda. Volte em breve — o lojista está cadastrando o catálogo da loja.';
-  el.innerHTML = produtos.map((p) => {
-    // O selo e o preço riscado só aparecem para quem está em promoção
-    // agora; fora da janela agendada, vale o preço normal.
-    const promocao = p.em_promocao ?? (p.preco_promocional != null);
-    const preco = promocao ? p.preco_promocional : p.preco;
-    const temVariantes = (p.variantes || []).length > 0;
-    return `
-    <article class="produto" onclick="abrirDetalhe(${p.id})">
-      ${p.imagem ? `<img class="foto-produto" data-src="${esc(p.imagem)}" alt="${esc(p.nome)}" loading="lazy" decoding="async">`
-                 : `<div class="sem-foto">S/A Armazém Pet</div>`}
-      <div class="produto-body">
-        <h3>${esc(p.nome)}</h3>
-        ${p.descricao ? `<p class="desc">${esc(p.descricao)}</p>` : ''}
-        ${promocao ? `<span class="preco-antigo">${fmt(p.preco)}</span>` : ''}
-        <span class="preco">${fmt(preco)}${promocao ? '<span class="etiqueta">PROMOÇÃO</span>' : ''}</span>
-        ${temVariantes ? `<small class="muted">${p.variantes.length} opções: ${esc(p.variantes.map((v) => v.rotulo).join(', '))}</small>` : ''}
-        <button class="btn-primary" type="button" onclick="event.stopPropagation(); ${temVariantes ? `abrirDetalhe(${p.id})` : `adicionarAoCarrinho(${p.id})`}">${temVariantes ? 'Ver opções' : 'Adicionar ao carrinho'}</button>
-      </div>
-    </article>`;
-  }).join('');
+    : busca
+      ? 'Nenhum produto encontrado para a sua busca. Tente outra palavra.'
+      : 'Nenhum produto por aqui ainda. Volte em breve — o lojista está cadastrando o catálogo da loja.';
+
+  if (modoSecoes) {
+    tituloLinha.hidden = true;
+    el.hidden = true;
+    secoes.hidden = produtos.length === 0;
+    secoes.innerHTML = secoesHome();
+  } else {
+    tituloLinha.hidden = false;
+    el.hidden = false;
+    secoes.hidden = true;
+    el.innerHTML = produtos.map(cartaoProduto).join('');
+  }
   observarFotos();
 }
 
@@ -370,7 +498,7 @@ function renderDetalhe() {
                       onclick="escolherVariante(${x.id})">${esc(x.rotulo)}</button>`).join('')}
           </div>` : ''}
         ${promocao ? `<span class="preco-antigo">${fmt(precoBase)}</span>` : ''}
-        <span class="preco detalhe-preco">${fmt(preco)}${promocao ? '<span class="etiqueta">PROMOÇÃO</span>' : ''}</span>
+        <span class="preco detalhe-preco${promocao ? ' promo' : ''}">${fmt(preco)}${promocao ? '<span class="etiqueta">PROMOÇÃO</span>' : ''}</span>
         ${promocao && p.promo_fim ? `<p class="muted small">Só até ${fmtDataHora(p.promo_fim)}</p>` : ''}
         <p class="muted small">${estoque > 0 ? `Em estoque: ${estoque}` : 'Produto esgotado no momento'}</p>
         <div class="detalhe-compra">
@@ -406,7 +534,7 @@ function adicionarDetalheAoCarrinho() {
     });
   }
   salvarCarrinho();
-  toast('Produto adicionado ao carrinho.');
+  toast('Produto adicionado ao carrinho.', true);
 }
 
 // ---------------------------------------------------------------------------
@@ -416,13 +544,13 @@ function adicionarDetalheAoCarrinho() {
 // ela fica longe — ao rolar de volta, carrega de novo. As fotos já visíveis
 // ao abrir a página carregam na hora, porque o observer dispara de imediato
 // para os elementos dentro da tela. A foto descarregada mantém o mesmo
-// espaço na grade (altura fixa no CSS), então a página não pula ao rolar.
+// espaço na grade (foto quadrada no CSS), então a página não pula ao rolar.
 // ---------------------------------------------------------------------------
 let observadorFotos = null;
 
 function observarFotos() {
   if (observadorFotos) observadorFotos.disconnect();
-  const fotos = document.querySelectorAll('#produtos img[data-src]');
+  const fotos = document.querySelectorAll('#view-loja img[data-src]');
   if (!('IntersectionObserver' in window)) {
     // Navegador antigo: carrega tudo de uma vez.
     fotos.forEach((img) => { img.src = img.dataset.src; });
@@ -461,7 +589,8 @@ function adicionarAoCarrinho(id) {
     nome: p ? p.nome : '', preco: p ? precoVigente(p) : 0, quantidade: 1,
   });
   salvarCarrinho();
-  toast('Produto adicionado ao carrinho.');
+  toast('Produto adicionado ao carrinho.', true);
+  atualizaAcaoCard(id);
 }
 
 function alterarQtd(id, delta, varianteId = null) {
@@ -474,6 +603,8 @@ function alterarQtd(id, delta, varianteId = null) {
       (i) => !(i.produto_id === id && (i.variante_id || null) === (varianteId || null)));
   }
   salvarCarrinho();
+  // Sem variação, o cartão da grade também mostra a quantidade.
+  if (!varianteId) atualizaAcaoCard(id);
 }
 
 // Preço de um item do carrinho: o da variação escolhida (com o desconto

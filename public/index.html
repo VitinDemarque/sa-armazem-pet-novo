@@ -5,6 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>S/A Armazém Pet — Agropecuária e Petshop em Muriaé, MG</title>
   <meta name="description" content="S/A Armazém Pet: agropecuária e petshop em Muriaé, MG. Compre online com entrega em Muriaé ou retirada na loja.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@500;600;700;800&family=Nunito:wght@400;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
@@ -18,7 +21,7 @@
       <div class="header-inner">
         <button type="button" class="btn-menu" id="btn-menu" aria-label="Abrir menu" aria-expanded="false" aria-controls="menu" onclick="alternarMenu()">☰ <span>Menu</span></button>
         <a href="#" class="brand" onclick="mostrarLoja(); return false;">
-          <img src="/logo.jpg" alt="S/A Armazém Pet — Agropecuária e Petshop" class="logo">
+          <img src="/logo.png" alt="S/A Armazém Pet — Agropecuária e Petshop" class="logo">
           <span class="brand-sub">AGROPECUÁRIA E PETSHOP · MURIAÉ/MG</span>
         </a>
         <div class="header-search">
@@ -78,6 +81,8 @@
         <p class="empty" id="produtos-vazio" hidden>
           Nenhum produto por aqui ainda. Volte em breve — o lojista está cadastrando o catálogo da loja.
         </p>
+        <!-- Página inicial no formato do protótipo: seções por categoria -->
+        <div id="secoes-categorias"></div>
       </section>
 
       <section class="info">
@@ -116,7 +121,7 @@
     <header class="header">
       <div class="header-inner">
         <a href="#" class="brand" onclick="mostrarLoja(); return false;">
-          <img src="/logo.jpg" alt="S/A Armazém Pet" class="logo">
+          <img src="/logo.png" alt="S/A Armazém Pet" class="logo">
         </a>
         <button type="button" class="btn-ghost" onclick="fecharDetalhe()">← Voltar à loja</button>
       </div>
@@ -131,7 +136,7 @@
     <header class="header">
       <div class="header-inner">
         <a href="#" class="brand" onclick="mostrarLoja(); return false;">
-          <img src="/logo.jpg" alt="S/A Armazém Pet" class="logo">
+          <img src="/logo.png" alt="S/A Armazém Pet" class="logo">
         </a>
         <button type="button" class="btn-ghost" onclick="mostrarLoja()">← Voltar à loja</button>
       </div>
@@ -176,7 +181,7 @@
     <header class="header admin-header">
       <div class="header-inner">
         <a href="#" class="brand" onclick="mostrarLoja(); return false;">
-          <img src="/logo.jpg" alt="S/A Armazém Pet" class="logo">
+          <img src="/logo.png" alt="S/A Armazém Pet" class="logo">
           <span class="brand-sub">ÁREA DO LOJISTA</span>
         </a>
         <button type="button" class="btn-ghost" onclick="mostrarLoja()">← Voltar à loja</button>
@@ -328,13 +333,14 @@
       <div class="linha"><span>Entrega</span><strong id="carrinho-frete">—</strong></div>
       <div class="linha total"><span>Total</span><strong id="carrinho-total">R$ 0,00</strong></div>
       <button class="btn-primary btn-block" type="button" onclick="abrirCheckout()">Finalizar pedido</button>
+      <button class="btn-ghost btn-block" type="button" onclick="fecharCarrinho()">Continuar comprando</button>
       <p class="muted small">Você pode comprar sem criar conta. No final, o pedido vai para o WhatsApp da loja.</p>
     </div>
   </aside>
 
   <!-- ============================ CHECKOUT ============================ -->
   <div class="modal-backdrop" id="checkout-backdrop" onclick="if(event.target===this) fecharCheckout()" hidden>
-    <div class="modal" role="dialog" aria-label="Finalizar pedido">
+    <div class="modal modal-checkout" role="dialog" aria-label="Finalizar pedido">
       <div class="drawer-header">
         <h3>Finalizar pedido</h3>
         <button type="button" class="btn-ghost" onclick="fecharCheckout()">Fechar ✕</button>
@@ -369,7 +375,8 @@
 
   <!-- ============================ CONFIRMAÇÃO ============================ -->
   <div class="modal-backdrop" id="confirmacao-backdrop" onclick="if(event.target===this) fecharConfirmacao()" hidden>
-    <div class="modal" role="dialog" aria-label="Pedido confirmado">
+    <div class="modal modal-confirmacao" role="dialog" aria-label="Pedido confirmado">
+      <div class="conf-check">✓</div>
       <h3>Pedido confirmado!</h3>
       <p>Pedido <strong id="conf-numero"></strong> registrado na loja.</p>
       <div id="conf-resumo"></div>
