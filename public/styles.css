@@ -58,7 +58,7 @@ a { color: var(--azul); }
 }
 
 /* Cabeçalho */
-.header { background: var(--laranja); }
+.header { background: var(--laranja); position: relative; }
 .header-inner {
   max-width: 1100px;
   margin: 0 auto;
@@ -74,6 +74,61 @@ a { color: var(--azul); }
 .header-search { flex: 1; display: flex; gap: 8px; min-width: 220px; }
 .header-search input { background: #fff; }
 .header-actions { display: flex; gap: 8px; align-items: center; }
+.btn-menu {
+  background: transparent;
+  border: 2px solid var(--azul);
+  color: var(--azul);
+  border-radius: 8px;
+  padding: 8px 12px;
+  font-weight: 800;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.btn-menu span { font-size: 14px; }
+
+/* Menu hambúrguer: painel com as seções Conta e Catálogo */
+.menu {
+  position: absolute;
+  top: 100%;
+  left: 16px;
+  width: min(300px, calc(100vw - 32px));
+  max-height: min(70vh, 560px);
+  overflow-y: auto;
+  background: #fff;
+  border-radius: 12px;
+  box-shadow: 0 8px 32px rgba(0, 0, 0, .25);
+  padding: 8px 8px 12px;
+  z-index: 45;
+}
+.menu-topo { display: flex; justify-content: space-between; align-items: center; padding: 6px 8px; }
+.menu-fechar { padding: 4px 10px; }
+.menu-titulo {
+  margin: 12px 8px 4px;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.menu-item {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: none;
+  border: none;
+  padding: 10px 8px;
+  font: inherit;
+  font-weight: 600;
+  color: var(--azul-escuro);
+  border-radius: 8px;
+  cursor: pointer;
+}
+.menu-item:hover { background: var(--laranja-claro); }
+
 .btn-ghost {
   background: transparent;
   border: 2px solid var(--azul);

@@ -46,12 +46,52 @@ async function api(caminho, { metodo = 'GET', corpo = null, token = null, form =
 }
 
 function mostrar(idLoja, idConta, idAdmin) {
+  fecharMenu();
   document.getElementById('view-loja').hidden = !idLoja;
   document.getElementById('view-conta').hidden = !idConta;
   document.getElementById('view-admin').hidden = !idAdmin;
   document.getElementById('view-detalhe').hidden = true;
   window.scrollTo(0, 0);
 }
+
+// ---------------------------------------------------------------------------
+// Menu hambúrguer no topo: atalhos de conta e catálogo por categoria.
+// ---------------------------------------------------------------------------
+function renderMenuCategorias() {
+  const el = document.getElementById('menu-categorias');
+  if (!el) return;
+  const todas = [{ id: '', nome: 'Todas' }, ...categorias];
+  el.innerHTML = todas.map((c) => `
+    <button type="button" class="menu-item" onclick="menuCategoria('${c.id}')">${esc(c.nome)}</button>`).join('');
+}
+function abrirMenu() {
+  renderMenuCategorias();
+  document.getElementById('menu').hidden = false;
+  document.getElementById('btn-menu').setAttribute('aria-expanded', 'true');
+}
+function fecharMenu() {
+  document.getElementById('menu').hidden = true;
+  document.getElementById('btn-menu').setAttribute('aria-expanded', 'false');
+}
+function alternarMenu() {
+  if (document.getElementById('menu').hidden) abrirMenu();
+  else fecharMenu();
+}
+function menuConta() { fecharMenu(); abrirConta(); }
+function menuAdmin() { fecharMenu(); mostrarAdmin(); }
+function menuCategoria(id) {
+  fecharMenu();
+  mostrarLoja();
+  filtrarCategoria(id);
+  document.getElementById('titulo-produtos').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+// Fecha o menu clicando fora dele (no botão ☰ ou dentro do menu, não).
+document.addEventListener('click', (e) => {
+  const menu = document.getElementById('menu');
+  if (menu.hidden) return;
+  if (e.target.closest('#menu') || e.target.closest('#btn-menu')) return;
+  fecharMenu();
+});
 function mostrarLoja() {
   sairModoOfertas();
   document.getElementById('titulo-produtos').textContent = 'Nossos produtos';
@@ -172,6 +212,7 @@ function renderCategorias() {
       <span class="circulo">${esc(c.nome.trim().charAt(0).toUpperCase())}</span>
       <span>${esc(c.nome)}</span>
     </button>`).join('');
+  renderMenuCategorias();
 }
 
 function filtrarCategoria(id) {
@@ -496,6 +537,7 @@ function atualizarCarrinho() {
 }
 
 function abrirCarrinho() {
+  fecharMenu();
   atualizarCarrinho();
   document.getElementById('carrinho').hidden = false;
   document.getElementById('drawer-backdrop').hidden = false;
@@ -626,6 +668,7 @@ document.addEventListener('keydown', (e) => {
   if (!document.getElementById('confirmacao-backdrop').hidden) fecharConfirmacao();
   else if (!document.getElementById('checkout-backdrop').hidden) fecharCheckout();
   else if (!document.getElementById('carrinho').hidden) fecharCarrinho();
+  else if (!document.getElementById('menu').hidden) fecharMenu();
 });
 
 // ---------------------------------------------------------------------------

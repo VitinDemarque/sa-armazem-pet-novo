@@ -16,6 +16,7 @@
   <div id="view-loja">
     <header class="header">
       <div class="header-inner">
+        <button type="button" class="btn-menu" id="btn-menu" aria-label="Abrir menu" aria-expanded="false" aria-controls="menu" onclick="alternarMenu()">☰ <span>Menu</span></button>
         <a href="#" class="brand" onclick="mostrarLoja(); return false;">
           <img src="/logo.jpg" alt="S/A Armazém Pet — Agropecuária e Petshop" class="logo">
           <span class="brand-sub">AGROPECUÁRIA E PETSHOP · MURIAÉ/MG</span>
@@ -31,6 +32,18 @@
           </button>
         </nav>
       </div>
+      <!-- Menu hambúrguer: atalhos de conta e catálogo por categoria -->
+      <nav class="menu" id="menu" aria-label="Menu da loja" hidden>
+        <div class="menu-topo">
+          <strong>Menu</strong>
+          <button type="button" class="btn-ghost menu-fechar" aria-label="Fechar menu" onclick="fecharMenu()">✕</button>
+        </div>
+        <p class="menu-titulo">Conta</p>
+        <button type="button" class="menu-item" onclick="menuConta()">Entrar / Criar conta</button>
+        <button type="button" class="menu-item" onclick="menuAdmin()">Área do lojista</button>
+        <p class="menu-titulo">Catálogo</p>
+        <div id="menu-categorias"></div>
+      </nav>
     </header>
 
     <section class="banner">
