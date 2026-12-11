@@ -52,6 +52,9 @@ function mostrar(idLoja, idConta, idAdmin) {
   document.getElementById('view-conta').hidden = !idConta;
   document.getElementById('view-admin').hidden = !idAdmin;
   document.getElementById('view-detalhe').hidden = true;
+  // A faixa de frete grátis é um lembrete para o cliente: aparece nas
+  // páginas dele (loja, conta, detalhe) e some na área do lojista.
+  document.getElementById('topbar').hidden = idAdmin;
   window.scrollTo(0, 0);
 }
 
@@ -229,17 +232,17 @@ function renderCategorias() {
 // Por id; o nome normalizado serve de reserva e a pata é o fallback
 // (também vale para "Todas" e para categoria nova sem mapeamento).
 const ICONES_CATEGORIA = {
-  paw: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="16.5" rx="4.5" ry="3.5"/><ellipse cx="6.5" cy="11" rx="1.8" ry="2.4" transform="rotate(-15 6.5 11)"/><ellipse cx="12" cy="8.5" rx="1.8" ry="2.4"/><ellipse cx="17.5" cy="11" rx="1.8" ry="2.4" transform="rotate(15 17.5 11)"/></svg>',
-  dog: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8.5 4.8C7 4.3 5 5.2 4.8 7.2c-.2 2.1.8 4.6 2 5.8"/><path d="M15.5 4.8c1.5-.5 3.5.4 3.7 2.4.2 2.1-.8 4.6-2 5.8"/><path d="M12 6.5c-3 0-5 2.2-5 5s2 5.5 5 5.5 5-2.7 5-5.5-2-5-5-5Z"/><path d="M9.7 11h.01M14.3 11h.01"/><path d="M10.7 14.2c.4.9 2.2.9 2.6 0"/></svg>',
-  cat: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 9.5 5.5 4.8c1.8-.3 3.4.6 4.2 2"/><path d="M17 9.5l1.5-4.7c-1.8-.3-3.4.6-4.2 2"/><path d="M12 6.5c-3 0-5 2.2-5 5s2 5.5 5 5.5 5-2.7 5-5.5-2-5-5-5Z"/><path d="M9.7 11h.01M14.3 11h.01"/><path d="M10.7 14.2c.4.9 2.2.9 2.6 0"/></svg>',
-  toy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M4.5 9.5c2.5 1.5 5 1.5 7.5 0s5-1.5 7.5 0"/><path d="M4.5 14.5c2.5-1.5 5-1.5 7.5 0s5 1.5 7.5 0"/></svg>',
-  bird: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 16c2.5-1 3.5-2.5 4-5 .6-3 2.5-5 5.5-5 2 0 3.5 1 4.5 2.5L20 10.5 17.5 11c-.5 2.8-2.5 5-6 5H4Z"/><path d="M9.5 13.5c1-.6 2.5-.6 3.5.5"/><path d="M15.5 8.5h.01"/></svg>',
-  pill: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="8.5" width="17" height="7" rx="3.5" transform="rotate(-45 12 12)"/><path d="M9.5 9.5l5 5"/></svg>',
-  leaf: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19C5 9 12 4 20 4c0 8-5 15-15 15Z"/><path d="M5 19c3-6 7-9 11-11"/></svg>',
-  bone: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 10c.7-.7 1.7 0 2.5 0a2.5 2.5 0 1 0 0-5 .5.5 0 0 1-.5-.5 2.5 2.5 0 1 0-5 0c0 .8.7 1.8 0 2.5l-7 7c-.7.7-1.7 0-2.5 0a2.5 2.5 0 0 0 0 5c.3 0 .5.2.5.5a2.5 2.5 0 1 0 5 0c0-.8-.7-1.8 0-2.5Z"/></svg>',
-  bath: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h18v2a5 5 0 0 1-5 5H8a5 5 0 0 1-5-5v-2Z"/><path d="M6 12V6a2 2 0 0 1 4 0"/><path d="M7 19l-1 2M17 19l1 2"/><path d="M15 4.5h.01M18 6.5h.01"/></svg>',
-  tag: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12.6 2.6A2 2 0 0 0 11.2 2H4a2 2 0 0 0-2 2v7.2a2 2 0 0 0 .6 1.4l8.7 8.7a2.4 2.4 0 0 0 3.4 0l6.6-6.6a2.4 2.4 0 0 0 0-3.4Z"/><circle cx="7.5" cy="7.5" r="1.3"/></svg>',
-  box: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>',
+  paw: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><g transform="translate(-0.21 -1.28) scale(1.018)"><ellipse cx="12" cy="16.5" rx="4.5" ry="3.5"/><ellipse cx="6.5" cy="11" rx="1.8" ry="2.4" transform="rotate(-15 6.5 11)"/><ellipse cx="12" cy="8.5" rx="1.8" ry="2.4"/><ellipse cx="17.5" cy="11" rx="1.8" ry="2.4" transform="rotate(15 17.5 11)"/></g></svg>',
+  dog: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><g transform="translate(-0.97 0.49) scale(1.081)"><path d="M8.5 4.8C7 4.3 5 5.2 4.8 7.2c-.2 2.1.8 4.6 2 5.8"/><path d="M15.5 4.8c1.5-.5 3.5.4 3.7 2.4.2 2.1-.8 4.6-2 5.8"/><path d="M12 6.5c-3 0-5 2.2-5 5s2 5.5 5 5.5 5-2.7 5-5.5-2-5-5-5Z"/><path d="M9.7 11h.01M14.3 11h.01"/><path d="M10.7 14.2c.4.9 2.2.9 2.6 0"/></g></svg>',
+  cat: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><g transform="translate(-2.77 -1.23) scale(1.231)"><path d="M7 9.5 5.5 4.8c1.8-.3 3.4.6 4.2 2"/><path d="M17 9.5l1.5-4.7c-1.8-.3-3.4.6-4.2 2"/><path d="M12 6.5c-3 0-5 2.2-5 5s2 5.5 5 5.5 5-2.7 5-5.5-2-5-5-5Z"/><path d="M9.7 11h.01M14.3 11h.01"/><path d="M10.7 14.2c.4.9 2.2.9 2.6 0"/></g></svg>',
+  toy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><g transform="translate(0.00 0.00) scale(1.000)"><circle cx="12" cy="12" r="8"/><path d="M4.5 9.5c2.5 1.5 5 1.5 7.5 0s5-1.5 7.5 0"/><path d="M4.5 14.5c2.5-1.5 5-1.5 7.5 0s5 1.5 7.5 0"/></g></svg>',
+  bird: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><g transform="translate(0.00 1.00) scale(1.000)"><path d="M4 16c2.5-1 3.5-2.5 4-5 .6-3 2.5-5 5.5-5 2 0 3.5 1 4.5 2.5L20 10.5 17.5 11c-.5 2.8-2.5 5-6 5H4Z"/><path d="M9.5 13.5c1-.6 2.5-.6 3.5.5"/><path d="M15.5 8.5h.01"/></g></svg>',
+  pill: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><g transform="translate(0.69 0.69) scale(0.943)"><rect x="3.5" y="8.5" width="17" height="7" rx="3.5" transform="rotate(-45 12 12)"/><path d="M9.5 9.5l5 5"/></g></svg>',
+  leaf: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><g transform="translate(-1.33 -0.27) scale(1.067)"><path d="M5 19C5 9 12 4 20 4c0 8-5 15-15 15Z"/><path d="M5 19c3-6 7-9 11-11"/></g></svg>',
+  bone: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><g transform="translate(-0.80 -0.80) scale(1.067)"><path d="M17 10c.7-.7 1.7 0 2.5 0a2.5 2.5 0 1 0 0-5 .5.5 0 0 1-.5-.5 2.5 2.5 0 1 0-5 0c0 .8.7 1.8 0 2.5l-7 7c-.7.7-1.7 0-2.5 0a2.5 2.5 0 0 0 0 5c.3 0 .5.2.5.5a2.5 2.5 0 1 0 5 0c0-.8-.7-1.8 0-2.5Z"/></g></svg>',
+  bath: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><g transform="translate(1.33 0.67) scale(0.889)"><path d="M3 12h18v2a5 5 0 0 1-5 5H8a5 5 0 0 1-5-5v-2Z"/><path d="M6 12V6a2 2 0 0 1 4 0"/><path d="M7 19l-1 2M17 19l1 2"/><path d="M15 4.5h.01M18 6.5h.01"/></g></svg>',
+  tag: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><g transform="translate(2.34 2.34) scale(0.829)"><path d="M12.6 2.6A2 2 0 0 0 11.2 2H4a2 2 0 0 0-2 2v7.2a2 2 0 0 0 .6 1.4l8.7 8.7a2.4 2.4 0 0 0 3.4 0l6.6-6.6a2.4 2.4 0 0 0 0-3.4Z"/><circle cx="7.5" cy="7.5" r="1.3"/></g></svg>',
+  box: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><g transform="translate(2.27 2.16) scale(0.811)"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></g></svg>',
 };
 function iconeCategoria(c) {
   const porId = { 1: 'dog', 2: 'cat', 3: 'toy', 4: 'bird', 5: 'pill', 6: 'leaf', 7: 'bone', 8: 'bath', 9: 'tag', 10: 'box' };
@@ -585,7 +588,10 @@ let observadorFotos = null;
 
 function observarFotos() {
   if (observadorFotos) observadorFotos.disconnect();
-  const fotos = document.querySelectorAll('#view-loja img[data-src]');
+  // Vitrine do cliente e lista do lojista: as duas usam data-src e o
+  // mesmo carregamento preguiçoso, para a lista com milhares de
+  // produtos não ficar pesada.
+  const fotos = document.querySelectorAll('#view-loja img[data-src], #lista-produtos-admin img[data-src]');
   if (!('IntersectionObserver' in window)) {
     // Navegador antigo: carrega tudo de uma vez.
     fotos.forEach((img) => { img.src = img.dataset.src; });
@@ -996,6 +1002,9 @@ async function carregarAdminProdutos() {
   document.getElementById('prod-categoria').innerHTML =
     '<option value="">Sem categoria</option>' +
     cats.map((c) => `<option value="${c.id}">${esc(c.nome)}</option>`).join('');
+  document.getElementById('massa-categoria').innerHTML =
+    '<option value="">Manter a categoria</option>' +
+    cats.map((c) => `<option value="${c.id}">${esc(c.nome)}</option>`).join('');
   // Descarta seleções de produtos que não existem mais.
   selecionadosAdmin = new Set([...selecionadosAdmin].filter((id) => todos.some((p) => p.id === id)));
   window._produtosAdmin = todos;
@@ -1040,6 +1049,9 @@ function renderAdminProdutos() {
     el.innerHTML = visiveis.map((p) => `
       <div class="item-lista">
         <input type="checkbox" class="selecao-produto" value="${p.id}" ${selecionadosAdmin.has(p.id) ? 'checked' : ''} onchange="atualizarBarraExclusao()" aria-label="Selecionar ${esc(p.nome)}">
+        ${p.imagem
+          ? `<img class="mini-foto" data-src="${esc(p.imagem)}" alt="" loading="lazy" decoding="async">`
+          : `<div class="mini-foto sem-foto">Sem foto</div>`}
         <div>
           <strong>${esc(p.nome)}</strong>
           ${p.em_promocao ? `<span class="preco-antigo">${fmt(p.preco)}</span> ` : ''}
@@ -1053,6 +1065,8 @@ function renderAdminProdutos() {
       </div>`).join('');
   }
   atualizarBarraExclusao();
+  // As miniaturas usam o mesmo carregamento preguiçoso da vitrine.
+  observarFotos();
 }
 
 function filtrarAdminProdutos() {
@@ -1092,6 +1106,9 @@ function atualizarBarraExclusao() {
   document.getElementById('btn-excluir-selecionados').disabled = totalSelecionados === 0;
   document.getElementById('btn-excluir-selecionados').textContent =
     totalSelecionados === 0 ? 'Excluir selecionados' : `Excluir selecionados (${totalSelecionados})`;
+  document.getElementById('btn-editar-selecionados').disabled = totalSelecionados === 0;
+  document.getElementById('btn-editar-selecionados').textContent =
+    totalSelecionados === 0 ? 'Editar selecionados' : `Editar selecionados (${totalSelecionados})`;
   const todos = document.getElementById('selecionar-todos');
   todos.checked = visiveis.length > 0 && selecionadosVisiveis === visiveis.length;
   todos.indeterminate = selecionadosVisiveis > 0 && selecionadosVisiveis < visiveis.length;
@@ -1122,6 +1139,97 @@ async function excluirSelecionados() {
   toast(falhas.length === 0
     ? `${excluidos} produto(s) excluído(s).`
     : `${excluidos} excluído(s), ${falhas.length} falharam. Tente de novo os que ficaram.`);
+  await carregarAdminProdutos();
+  await carregarProdutos();
+}
+
+// ---------------------------------------------------------------------------
+// Edição em massa (área do lojista): marca vários produtos com o checkbox
+// e muda os mesmos campos em todos de uma vez. Cada campo é opcional —
+// vazio significa "manter como está". O nome e a descrição não entram,
+// porque não fazem sentido iguais para vários produtos. A atualização usa
+// o mesmo endpoint de update do formulário, um produto por vez, com o
+// mesmo padrão de relatório de falhas da exclusão em massa.
+//
+// Detalhe importante: o endpoint de update grava TODOS os campos do
+// produto (e troca as variações), então o que não vai mudar é enviado
+// com o valor atual do produto — senão a descrição seria apagada, o
+// estoque zerado e as variações perdidas.
+// ---------------------------------------------------------------------------
+function abrirEdicaoMassa() {
+  const ids = produtosSelecionados();
+  if (ids.length === 0) return;
+  document.getElementById('edicao-massa-titulo').textContent =
+    `Editar ${ids.length} produto(s) selecionado(s)`;
+  document.getElementById('edicao-massa').hidden = false;
+  document.getElementById('edicao-massa').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
+function fecharEdicaoMassa() {
+  document.getElementById('edicao-massa').hidden = true;
+  document.getElementById('massa-categoria').value = '';
+  document.getElementById('massa-ativo').value = '';
+  document.getElementById('massa-preco').value = '';
+  document.getElementById('massa-estoque').value = '';
+}
+
+async function aplicarEdicaoMassa() {
+  const ids = produtosSelecionados();
+  if (ids.length === 0) return;
+  const categoria = document.getElementById('massa-categoria').value;
+  const ativo = document.getElementById('massa-ativo').value;
+  const precoTexto = document.getElementById('massa-preco').value.trim();
+  const estoqueTexto = document.getElementById('massa-estoque').value.trim();
+  if (categoria === '' && ativo === '' && precoTexto === '' && estoqueTexto === '') {
+    toast('Escolha pelo menos um campo para mudar.');
+    return;
+  }
+  const preco = precoTexto === '' ? null : Number(precoTexto);
+  const estoque = estoqueTexto === '' ? null : Math.floor(Number(estoqueTexto));
+  if ((preco != null && (Number.isNaN(preco) || preco < 0)) ||
+      (estoque != null && (Number.isNaN(estoque) || estoque < 0))) {
+    toast('Preço e estoque precisam ser números iguais ou maiores que zero.');
+    return;
+  }
+  const mudancas = [];
+  if (categoria !== '') {
+    const nomeCat = document.getElementById('massa-categoria').selectedOptions[0]?.textContent || '';
+    mudancas.push(`Categoria: ${nomeCat}`);
+  }
+  if (preco != null) mudancas.push(`Preço: ${fmt(preco)}`);
+  if (estoque != null) mudancas.push(`Estoque: ${estoque}`);
+  if (ativo !== '') mudancas.push(ativo === '1' ? 'Ativo: sim' : 'Ativo: não');
+  if (!confirm(`Aplicar a ${ids.length} produto(s)?\n${mudancas.join('\n')}\nOs campos em branco ficam como estão.`)) return;
+  const botao = document.getElementById('btn-aplicar-massa');
+  botao.disabled = true;
+  botao.textContent = 'Aplicando...';
+  const falhas = [];
+  for (const id of ids) {
+    const p = (window._produtosAdmin || []).find((x) => x.id === id);
+    if (!p) { falhas.push(id); continue; }
+    const form = new FormData();
+    form.append('nome', p.nome);
+    form.append('descricao', p.descricao || '');
+    form.append('preco', preco != null ? String(preco) : String(p.preco));
+    form.append('preco_promocional', p.preco_promocional ?? '');
+    form.append('promo_inicio', p.promo_inicio || '');
+    form.append('promo_fim', p.promo_fim || '');
+    form.append('categoria_id', categoria !== '' ? categoria : (p.categoria_id ?? ''));
+    form.append('estoque', estoque != null ? String(estoque) : String(p.estoque));
+    form.append('ativo', ativo !== '' ? ativo : (p.ativo ? '1' : '0'));
+    form.append('variantes', JSON.stringify(p.variantes || []));
+    try {
+      await api(`/api/admin/produtos/${id}`, { metodo: 'PUT', form, token: tokenAdmin() });
+    } catch (e) { falhas.push(id); }
+  }
+  const alterados = ids.length - falhas.length;
+  toast(falhas.length === 0
+    ? `${alterados} produto(s) atualizado(s).`
+    : `${alterados} atualizado(s), ${falhas.length} falharam. Tente de novo os que ficaram.`);
+  fecharEdicaoMassa();
+  selecionadosAdmin.clear();
+  botao.disabled = false;
+  botao.textContent = 'Aplicar aos produtos';
   await carregarAdminProdutos();
   await carregarProdutos();
 }
@@ -1186,7 +1294,9 @@ function editarProduto(id) {
   document.getElementById('prod-categoria').value = p.categoria_id ?? '';
   document.getElementById('prod-estoque').value = p.estoque;
   document.getElementById('prod-ativo').checked = !!p.ativo;
-  document.getElementById('prod-imagem-atual').textContent = p.imagem ? `Foto atual: ${p.imagem}` : 'Sem foto. Envie uma para trocar.';
+  document.getElementById('prod-imagem-atual').innerHTML = p.imagem
+    ? `<img class="mini-foto" src="${esc(p.imagem)}" alt="Foto atual do produto"> Foto atual — envie outra foto para trocar.`
+    : 'Sem foto. Envie uma para trocar.';
   renderEditorVariantes(p.variantes || []);
   document.getElementById('form-produto-titulo').textContent = `Editar produto #${p.id}`;
   window.scrollTo(0, 0);

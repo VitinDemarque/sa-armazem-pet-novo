@@ -54,7 +54,7 @@
       <div class="banner-inner">
         <div>
           <h1>Produtos em <span>promoção</span></h1>
-          <p>Rações, petiscos, brinquedos e tudo para o seu pet — só para Muriaé e região.</p>
+          <p>Rações, petiscos, brinquedos e tudo para o seu pet.</p>
         </div>
         <div class="banner-acoes">
           <div class="banner-badge">Frete grátis acima de R$ 100</div>
@@ -264,7 +264,7 @@
         <div id="aba-produtos" class="aba">
           <div class="aba-cabecalho">
             <h3>Produtos da loja</h3>
-            <p class="muted">Cadastre e organize os produtos. A lista está em ordem alfabética — use a busca para achar um produto e marque os quadradinhos para excluir vários de uma vez.</p>
+            <p class="muted">Cadastre e organize os produtos. A lista está em ordem alfabética — use a busca para achar um produto e marque os quadradinhos para editar ou excluir vários de uma vez.</p>
           </div>
           <div class="card">
             <h3 id="form-produto-titulo">Adicionar produto</h3>
@@ -307,7 +307,24 @@
           <div class="barra-exclusao" id="barra-exclusao" hidden>
             <label class="check"><input type="checkbox" id="selecionar-todos" onchange="alternarSelecionarTodos(this.checked)"> Selecionar todos</label>
             <span id="contador-selecionados" class="muted"></span>
+            <button class="btn-small" type="button" id="btn-editar-selecionados" onclick="abrirEdicaoMassa()" disabled>Editar selecionados</button>
             <button class="btn-small perigo" type="button" id="btn-excluir-selecionados" onclick="excluirSelecionados()" disabled>Excluir selecionados</button>
+          </div>
+          <div class="card" id="edicao-massa" hidden>
+            <h3 id="edicao-massa-titulo">Editar produtos selecionados</h3>
+            <p class="muted small">Só os campos preenchidos mudam nos produtos selecionados. Os em branco ficam como estão. O nome e a descrição não mudam na edição em massa.</p>
+            <div class="grid-2">
+              <label>Categoria <select id="massa-categoria"><option value="">Manter a categoria</option></select></label>
+              <label>Produto ativo <select id="massa-ativo"><option value="">Manter como está</option><option value="1">Ativo</option><option value="0">Inativo</option></select></label>
+            </div>
+            <div class="grid-2">
+              <label>Preço (R$) <input type="number" id="massa-preco" step="0.01" min="0" placeholder="Manter o preço"></label>
+              <label>Estoque <input type="number" id="massa-estoque" min="0" step="1" placeholder="Manter o estoque"></label>
+            </div>
+            <div class="form-actions">
+              <button class="btn-primary" type="button" id="btn-aplicar-massa" onclick="aplicarEdicaoMassa()">Aplicar aos produtos</button>
+              <button class="btn-ghost" type="button" onclick="fecharEdicaoMassa()">Cancelar</button>
+            </div>
           </div>
           <div id="lista-produtos-admin"></div>
         </div>

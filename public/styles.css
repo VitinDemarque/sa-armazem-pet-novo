@@ -277,6 +277,9 @@ a { color: var(--azul); }
 }
 .categoria.selecionada > span:not(.circulo) { color: var(--laranja); }
 .categoria span { font-weight: 700; color: var(--azul); font-size: 12px; line-height: 1.25; }
+/* Nome da categoria com altura fixa de 2 linhas: todas ficam alinhadas
+   na mesma linha, mesmo quando o nome quebra em duas linhas. */
+.categoria > span:not(.circulo) { display: block; min-height: 30px; }
 
 /* Seções da página inicial (como no protótipo): uma por categoria, com
    até 4 produtos e um botão "Ver mais (N produtos)". */
@@ -477,6 +480,8 @@ legend { font-weight: 700; color: var(--azul); }
 
 /* Abas do lojista */
 .admin-header { background: var(--azul); }
+/* "ÁREA DO LOJISTA" centralizada embaixo da logo no cabeçalho do lojista. */
+.admin-header .brand { align-items: center; }
 .admin-header .brand-sub { color: #ffb37a; }
 .tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; }
 .tab {
@@ -546,6 +551,13 @@ legend { font-weight: 700; color: var(--azul); }
 .item-lista:hover { border-color: var(--laranja); box-shadow: 0 4px 14px rgba(43, 33, 24, .1); transform: translateY(-1px); }
 .item-lista .acoes { display: flex; gap: 8px; flex-wrap: wrap; }
 .selecao-produto { width: 20px; height: 20px; flex: 0 0 auto; accent-color: #c00; cursor: pointer; }
+/* Miniatura da foto na lista do lojista: quadrada, com cantos
+   arredondados no mesmo visual do site. Sem foto, mostra o bloco
+   "Sem foto" — nunca uma imagem quebrada. O fundo creme cobre a
+   miniatura enquanto o carregamento preguiçoso ainda não a trouxe. */
+.mini-foto { width: 56px; height: 56px; flex: 0 0 auto; object-fit: cover; border-radius: 12px; background: #fdf3e3; border: 1px solid var(--borda); }
+.mini-foto.sem-foto { display: flex; align-items: center; justify-content: center; text-align: center; font-size: 11px; font-weight: 700; color: var(--muted); padding: 4px; }
+#prod-imagem-atual .mini-foto { vertical-align: middle; margin-right: 6px; }
 .barra-exclusao {
   display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
   background: #fff; border: 1px solid var(--borda); border-radius: var(--raio);
