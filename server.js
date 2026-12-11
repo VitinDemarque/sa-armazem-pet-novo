@@ -95,6 +95,69 @@ function comFlagPromocao(p, agora) {
   return p ? { ...p, em_promocao: emPromocao(p, agora) } : p;
 }
 
+// Variações de um produto (ex.: 1kg / 15kg, 37 / 38 / Amarela),
+// na ordem em que foram cadastradas.
+function variantesDe(produtoId) {
+  return db.prepare(
+    'SELECT id, produto_id, rotulo, preco, estoque FROM variantes WHERE produto_id = ? ORDER BY id'
+  ).all(produtoId);
+}
+
+// Produto completo para a API: selo de promoção + variações.
+function comVariantes(p, agora) {
+  if (!p) return p;
+  return { ...comFlagPromocao(p, agora), variantes: variantesDe(p.id) };
+}
+
+// Preço vigente de uma variação: o preço da variação, com o mesmo
+// desconto da promoção do produto quando ela está valendo (ex.: a
+// ração de 15kg em promoção sai com o mesmo % de desconto da de 1kg).
+// Sem variação, vale o preço vigente do produto.
+function precoVarianteVigente(p, v, agora) {
+  if (!v) return precoVigente(p, agora);
+  if (emPromocao(p, agora) && p.preco > 0) {
+    return Math.round(v.preco * (p.preco_promocional / p.preco) * 100) / 100;
+  }
+  return v.preco;
+}
+
+// Valida o array de variações vindo do formulário do lojista. Aceita
+// o array direto (JSON) ou uma string JSON (campo do FormData).
+// O preço da variação pode ser maior que o preço base do produto
+// (15kg custa mais que 1kg): só precisa ser maior que zero.
+function lerVariantes(valor) {
+  if (valor == null || valor === '') return { lista: [], erro: null };
+  let arr;
+  try {
+    arr = typeof valor === 'string' ? JSON.parse(valor) : valor;
+  } catch {
+    return { lista: [], erro: 'Variações inválidas.' };
+  }
+  if (!Array.isArray(arr)) return { lista: [], erro: 'Variações inválidas.' };
+  const lista = [];
+  for (const v of arr) {
+    const rotulo = String(v.rotulo ?? '').trim();
+    const preco = numero(v.preco);
+    const estoque = Math.max(0, Math.floor(numero(v.estoque, 0)));
+    if (!rotulo) return { lista: [], erro: 'Toda variação precisa de um rótulo (ex.: 1kg, 15kg, 37, Amarela).' };
+    if (preco == null || !(preco > 0)) {
+      return { lista: [], erro: `A variação "${rotulo}" precisa de um preço maior que zero.` };
+    }
+    lista.push({ rotulo, preco, estoque });
+  }
+  return { lista, erro: null };
+}
+
+// Substitui as variações de um produto (apaga as antigas e insere
+// as novas). Chamar dentro de uma transação junto com o produto.
+function salvarVariantes(produtoId, lista) {
+  db.prepare('DELETE FROM variantes WHERE produto_id = ?').run(produtoId);
+  const inserir = db.prepare(
+    'INSERT INTO variantes (produto_id, rotulo, preco, estoque) VALUES (?, ?, ?, ?)'
+  );
+  for (const v of lista) inserir.run(produtoId, v.rotulo, v.preco, v.estoque);
+}
+
 function clientePublico(linha) {
   if (!linha) return null;
   const { senha_hash, ...resto } = linha;
@@ -137,7 +200,7 @@ app.get('/api/produtos', (req, res) => {
      FROM produtos p LEFT JOIN categorias c ON c.id = p.categoria_id
      WHERE ${condicoes.join(' AND ')}
      ORDER BY p.criado_em DESC, p.id DESC`
-  ).all(...params).map((p) => comFlagPromocao(p, agora));
+  ).all(...params).map((p) => comVariantes(p, agora));
   // promocao=1: só os produtos em promoção neste momento (a janela
   // agendada é respeitada aqui, no servidor).
   if (promocao === '1') linhas = linhas.filter((p) => p.em_promocao);
@@ -151,7 +214,7 @@ app.get('/api/produtos/:id', (req, res) => {
      WHERE p.id = ?`
   ).get(req.params.id);
   if (!linha || !linha.ativo) return erro(res, 404, 'Produto não encontrado.');
-  res.json(comFlagPromocao(linha));
+  res.json(comVariantes(linha));
 });
 
 // ---------------------------------------------------------------------------
@@ -220,18 +283,38 @@ app.post('/api/pedidos', (req, res) => {
   }
 
   // Os preços são calculados no servidor a partir do banco — o cliente
-  // nunca define o valor do pedido.
+  // nunca define o valor do pedido. Com variação escolhida, o preço e
+  // o estoque são os da variação (a promoção do produto, quando vigente,
+  // aplica o mesmo desconto ao preço da variação); sem variação, valem
+  // o preço e o estoque do produto, como antes.
   const itensPedido = [];
   let subtotal = 0;
   for (const item of itens) {
     const produto = db.prepare('SELECT * FROM produtos WHERE id = ? AND ativo = 1').get(item.produto_id);
     if (!produto) return erro(res, 400, `Produto ${item.produto_id} não encontrado ou indisponível.`);
     const quantidade = Math.max(1, Math.floor(Number(item.quantidade) || 1));
+    let variante = null;
+    let varianteRotulo = '';
+    if (item.variante_id != null && item.variante_id !== '') {
+      variante = db.prepare('SELECT * FROM variantes WHERE id = ? AND produto_id = ?')
+        .get(item.variante_id, produto.id);
+      if (!variante) return erro(res, 400, `Variação ${item.variante_id} não encontrada para o produto ${produto.nome}.`);
+      varianteRotulo = variante.rotulo;
+    }
     // O preço é o vigente na hora do pedido: promocional só quando a
     // promoção está dentro da janela agendada; fora dela, o normal.
-    const preco = precoVigente(produto);
+    const preco = precoVarianteVigente(produto, variante);
+    const disponivel = variante ? variante.estoque : produto.estoque;
+    if (quantidade > disponivel) {
+      return erro(res, 400, `Estoque insuficiente para ${produto.nome}${varianteRotulo ? ` (${varianteRotulo})` : ''}. Restam ${disponivel}.`);
+    }
     subtotal += preco * quantidade;
-    itensPedido.push({ produto_id: produto.id, nome: produto.nome, preco, quantidade });
+    itensPedido.push({
+      produto_id: produto.id,
+      variante_id: variante ? variante.id : null,
+      variante_rotulo: varianteRotulo,
+      nome: produto.nome, preco, quantidade,
+    });
   }
   subtotal = Math.round(subtotal * 100) / 100;
   const taxaEntrega = tipo_entrega === 'retirada' ? 0
@@ -249,15 +332,35 @@ app.post('/api/pedidos', (req, res) => {
     } catch { /* token inválido: segue como convidado */ }
   }
 
-  const r = db.prepare(
-    `INSERT INTO pedidos
-     (cliente_id, cliente_nome, telefone, tipo_entrega, endereco, numero, bairro, cidade,
-      pagamento, subtotal, taxa_entrega, total, itens)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  ).run(
-    clienteId, cliente_nome.trim(), telefone, tipo_entrega, endereco, numero, bairro, cidade,
-    pagamento, subtotal, taxaEntrega, total, JSON.stringify(itensPedido)
-  );
+  // Baixa o estoque (da variação escolhida, ou do produto) e grava o
+  // pedido na mesma transação, para não vender o que não tem.
+  db.exec('BEGIN');
+  let r;
+  try {
+    for (const item of itensPedido) {
+      if (item.variante_id) {
+        db.prepare('UPDATE variantes SET estoque = estoque - ? WHERE id = ?')
+          .run(item.quantidade, item.variante_id);
+      } else {
+        db.prepare('UPDATE produtos SET estoque = estoque - ? WHERE id = ?')
+          .run(item.quantidade, item.produto_id);
+      }
+    }
+    r = db.prepare(
+      `INSERT INTO pedidos
+       (cliente_id, cliente_nome, telefone, tipo_entrega, endereco, numero, bairro, cidade,
+        pagamento, subtotal, taxa_entrega, total, itens)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      clienteId, cliente_nome.trim(), telefone, tipo_entrega, endereco, numero, bairro, cidade,
+      pagamento, subtotal, taxaEntrega, total, JSON.stringify(itensPedido)
+    );
+    db.exec('COMMIT');
+  } catch (err) {
+    try { db.exec('ROLLBACK'); } catch { /* já sem transação */ }
+    console.error(err);
+    return erro(res, 500, 'Não foi possível registrar o pedido.');
+  }
 
   const pedido = db.prepare('SELECT * FROM pedidos WHERE id = ?').get(r.lastInsertRowid);
   pedido.itens = JSON.parse(pedido.itens);
@@ -369,7 +472,7 @@ app.get('/api/admin/produtos', exigirAdmin, (_req, res) => {
     `SELECT p.*, c.nome AS categoria_nome
      FROM produtos p LEFT JOIN categorias c ON c.id = p.categoria_id
      ORDER BY p.criado_em DESC, p.id DESC`
-  ).all().map((p) => comFlagPromocao(p, agora));
+  ).all().map((p) => comVariantes(p, agora));
   res.json(linhas);
 });
 
@@ -385,13 +488,14 @@ function lerDataPromo(valor) {
 }
 
 function lerProdutoDoForm(req) {
-  const { nome, descricao = '', preco, preco_promocional = '', categoria_id = '', estoque = 0, ativo = 1, promo_inicio = '', promo_fim = '' } = req.body;
+  const { nome, descricao = '', preco, preco_promocional = '', categoria_id = '', estoque = 0, ativo = 1, promo_inicio = '', promo_fim = '', variantes = '' } = req.body;
   const inicio = lerDataPromo(promo_inicio);
   const fim = lerDataPromo(promo_fim);
   let erroPromo = inicio.erro || fim.erro;
   if (!erroPromo && inicio.valor && fim.valor && fim.valor <= inicio.valor) {
     erroPromo = 'O fim da promoção precisa ser depois do início.';
   }
+  const vars = lerVariantes(variantes);
   return {
     nome: nome ? String(nome).trim() : '',
     descricao: String(descricao || ''),
@@ -400,6 +504,8 @@ function lerProdutoDoForm(req) {
     promo_inicio: inicio.valor,
     promo_fim: fim.valor,
     erro_promo: erroPromo,
+    variantes: vars.lista,
+    erro_variantes: vars.erro,
     categoria_id: categoria_id === '' || categoria_id == null ? null : Number(categoria_id),
     estoque: Math.max(0, Math.floor(numero(estoque, 0))),
     ativo: ativo === '0' || ativo === 0 || ativo === false ? 0 : 1,
@@ -414,12 +520,21 @@ app.post('/api/admin/produtos', exigirAdmin, upload.single('imagem'), (req, res)
     return erro(res, 400, 'O preço promocional precisa ser menor que o preço normal.');
   }
   if (dados.erro_promo) return erro(res, 400, dados.erro_promo);
+  if (dados.erro_variantes) return erro(res, 400, dados.erro_variantes);
   const imagem = req.file ? `/uploads/${req.file.filename}` : '';
-  const r = db.prepare(
-    `INSERT INTO produtos (nome, descricao, preco, preco_promocional, promo_inicio, promo_fim, categoria_id, imagem, estoque, ativo)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  ).run(dados.nome, dados.descricao, dados.preco, dados.preco_promocional, dados.promo_inicio, dados.promo_fim, dados.categoria_id, imagem, dados.estoque, dados.ativo);
-  res.status(201).json(comFlagPromocao(db.prepare('SELECT * FROM produtos WHERE id = ?').get(r.lastInsertRowid)));
+  db.exec('BEGIN');
+  try {
+    const r = db.prepare(
+      `INSERT INTO produtos (nome, descricao, preco, preco_promocional, promo_inicio, promo_fim, categoria_id, imagem, estoque, ativo)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(dados.nome, dados.descricao, dados.preco, dados.preco_promocional, dados.promo_inicio, dados.promo_fim, dados.categoria_id, imagem, dados.estoque, dados.ativo);
+    salvarVariantes(r.lastInsertRowid, dados.variantes);
+    db.exec('COMMIT');
+    res.status(201).json(comVariantes(db.prepare('SELECT * FROM produtos WHERE id = ?').get(r.lastInsertRowid)));
+  } catch (err) {
+    try { db.exec('ROLLBACK'); } catch { /* já sem transação */ }
+    return erro(res, 500, 'Não foi possível salvar o produto.');
+  }
 });
 
 app.put('/api/admin/produtos/:id', exigirAdmin, upload.single('imagem'), (req, res) => {
@@ -432,13 +547,22 @@ app.put('/api/admin/produtos/:id', exigirAdmin, upload.single('imagem'), (req, r
     return erro(res, 400, 'O preço promocional precisa ser menor que o preço normal.');
   }
   if (dados.erro_promo) return erro(res, 400, dados.erro_promo);
+  if (dados.erro_variantes) return erro(res, 400, dados.erro_variantes);
   const imagem = req.file ? `/uploads/${req.file.filename}` : atual.imagem;
   if (req.file && atual.imagem) apagarArquivo(atual.imagem);
-  db.prepare(
-    `UPDATE produtos SET nome = ?, descricao = ?, preco = ?, preco_promocional = ?,
-     promo_inicio = ?, promo_fim = ?, categoria_id = ?, imagem = ?, estoque = ?, ativo = ? WHERE id = ?`
-  ).run(dados.nome, dados.descricao, dados.preco, dados.preco_promocional, dados.promo_inicio, dados.promo_fim, dados.categoria_id, imagem, dados.estoque, dados.ativo, req.params.id);
-  res.json(comFlagPromocao(db.prepare('SELECT * FROM produtos WHERE id = ?').get(req.params.id)));
+  db.exec('BEGIN');
+  try {
+    db.prepare(
+      `UPDATE produtos SET nome = ?, descricao = ?, preco = ?, preco_promocional = ?,
+       promo_inicio = ?, promo_fim = ?, categoria_id = ?, imagem = ?, estoque = ?, ativo = ? WHERE id = ?`
+    ).run(dados.nome, dados.descricao, dados.preco, dados.preco_promocional, dados.promo_inicio, dados.promo_fim, dados.categoria_id, imagem, dados.estoque, dados.ativo, req.params.id);
+    salvarVariantes(req.params.id, dados.variantes);
+    db.exec('COMMIT');
+    res.json(comVariantes(db.prepare('SELECT * FROM produtos WHERE id = ?').get(req.params.id)));
+  } catch (err) {
+    try { db.exec('ROLLBACK'); } catch { /* já sem transação */ }
+    return erro(res, 500, 'Não foi possível salvar o produto.');
+  }
 });
 
 app.delete('/api/admin/produtos/:id', exigirAdmin, (req, res) => {

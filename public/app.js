@@ -49,6 +49,7 @@ function mostrar(idLoja, idConta, idAdmin) {
   document.getElementById('view-loja').hidden = !idLoja;
   document.getElementById('view-conta').hidden = !idConta;
   document.getElementById('view-admin').hidden = !idAdmin;
+  document.getElementById('view-detalhe').hidden = true;
   window.scrollTo(0, 0);
 }
 function mostrarLoja() {
@@ -64,6 +65,24 @@ function mostrarLoja() {
 function precoVigente(p) {
   const emPromo = p.em_promocao ?? (p.preco_promocional != null);
   return emPromo ? p.preco_promocional : p.preco;
+}
+
+// Preço vigente de uma variação: o preço da variação, com o mesmo
+// desconto da promoção do produto quando ela está valendo (a ração de
+// 15kg em promoção sai com o mesmo % de desconto da de 1kg).
+function precoVarianteVigente(p, v) {
+  if (!v) return precoVigente(p);
+  const emPromo = p.em_promocao ?? (p.preco_promocional != null);
+  if (emPromo && p.preco > 0) {
+    return Math.round(v.preco * (p.preco_promocional / p.preco) * 100) / 100;
+  }
+  return v.preco;
+}
+
+// Nome de um item de pedido com a variação escolhida, quando houver
+// (ex.: "Ração X — 15kg"). Pedidos antigos não têm variante_rotulo.
+function nomeItemPedido(i) {
+  return i.variante_rotulo ? `${i.nome} — ${i.variante_rotulo}` : i.nome;
 }
 
 // "2026-12-10T09:00" -> "10/12/2026 09:00" (para mostrar o agendamento).
@@ -226,8 +245,9 @@ function renderProdutos() {
     // agora; fora da janela agendada, vale o preço normal.
     const promocao = p.em_promocao ?? (p.preco_promocional != null);
     const preco = promocao ? p.preco_promocional : p.preco;
+    const temVariantes = (p.variantes || []).length > 0;
     return `
-    <article class="produto">
+    <article class="produto" onclick="abrirDetalhe(${p.id})">
       ${p.imagem ? `<img class="foto-produto" data-src="${esc(p.imagem)}" alt="${esc(p.nome)}" loading="lazy" decoding="async">`
                  : `<div class="sem-foto">S/A Armazém Pet</div>`}
       <div class="produto-body">
@@ -235,11 +255,117 @@ function renderProdutos() {
         ${p.descricao ? `<p class="desc">${esc(p.descricao)}</p>` : ''}
         ${promocao ? `<span class="preco-antigo">${fmt(p.preco)}</span>` : ''}
         <span class="preco">${fmt(preco)}${promocao ? '<span class="etiqueta">PROMOÇÃO</span>' : ''}</span>
-        <button class="btn-primary" type="button" onclick="adicionarAoCarrinho(${p.id})">Adicionar ao carrinho</button>
+        ${temVariantes ? `<small class="muted">${p.variantes.length} opções: ${esc(p.variantes.map((v) => v.rotulo).join(', '))}</small>` : ''}
+        <button class="btn-primary" type="button" onclick="event.stopPropagation(); ${temVariantes ? `abrirDetalhe(${p.id})` : `adicionarAoCarrinho(${p.id})`}">${temVariantes ? 'Ver opções' : 'Adicionar ao carrinho'}</button>
       </div>
     </article>`;
   }).join('');
   observarFotos();
+}
+
+// ---------------------------------------------------------------------------
+// Página de detalhes do produto: foto grande, descrição, variações e
+// quantidade. O cliente escolhe a variação (1kg / 15kg, 37 / Amarela...)
+// e o preço muda na hora. Sem variação, vale o preço do produto.
+// ---------------------------------------------------------------------------
+let detalheProduto = null;
+let detalheVarianteId = null;
+let detalheQtd = 1;
+
+async function abrirDetalhe(id) {
+  try {
+    const p = await api(`/api/produtos/${id}`);
+    detalheProduto = p;
+    detalheVarianteId = (p.variantes || []).length ? p.variantes[0].id : null;
+    detalheQtd = 1;
+    renderDetalhe();
+    document.getElementById('view-loja').hidden = true;
+    document.getElementById('view-conta').hidden = true;
+    document.getElementById('view-admin').hidden = true;
+    document.getElementById('view-detalhe').hidden = false;
+    window.scrollTo(0, 0);
+  } catch (e) { toast(e.message); }
+}
+
+function fecharDetalhe() {
+  document.getElementById('view-detalhe').hidden = true;
+  detalheProduto = null;
+  mostrarLoja();
+}
+
+function escolherVariante(id) {
+  detalheVarianteId = id;
+  renderDetalhe();
+}
+
+function alterarQtdDetalhe(delta) {
+  detalheQtd = Math.max(1, detalheQtd + delta);
+  const el = document.getElementById('detalhe-qtd');
+  if (el) el.textContent = detalheQtd;
+}
+
+function renderDetalhe() {
+  const p = detalheProduto;
+  if (!p) return;
+  const variantes = p.variantes || [];
+  const v = variantes.find((x) => x.id === detalheVarianteId) || null;
+  const promocao = p.em_promocao ?? (p.preco_promocional != null);
+  const preco = precoVarianteVigente(p, v);
+  const precoBase = v ? v.preco : p.preco;
+  const estoque = v ? v.estoque : p.estoque;
+  document.getElementById('detalhe-conteudo').innerHTML = `
+    <div class="detalhe">
+      ${p.imagem ? `<img class="detalhe-foto" src="${esc(p.imagem)}" alt="${esc(p.nome)}">`
+                 : `<div class="detalhe-foto sem-foto">S/A Armazém Pet</div>`}
+      <div class="detalhe-info">
+        <p class="muted small">${esc(p.categoria_nome || '')}</p>
+        <h2>${esc(p.nome)}</h2>
+        ${p.descricao ? `<p class="detalhe-desc">${esc(p.descricao)}</p>` : ''}
+        ${variantes.length ? `
+          <p class="detalhe-rotulo">Escolha uma opção:</p>
+          <div class="variantes">
+            ${variantes.map((x) => `
+              <button type="button" class="variante-btn ${x.id === detalheVarianteId ? 'selecionada' : ''}"
+                      onclick="escolherVariante(${x.id})">${esc(x.rotulo)}</button>`).join('')}
+          </div>` : ''}
+        ${promocao ? `<span class="preco-antigo">${fmt(precoBase)}</span>` : ''}
+        <span class="preco detalhe-preco">${fmt(preco)}${promocao ? '<span class="etiqueta">PROMOÇÃO</span>' : ''}</span>
+        ${promocao && p.promo_fim ? `<p class="muted small">Só até ${fmtDataHora(p.promo_fim)}</p>` : ''}
+        <p class="muted small">${estoque > 0 ? `Em estoque: ${estoque}` : 'Produto esgotado no momento'}</p>
+        <div class="detalhe-compra">
+          <span class="qtd">
+            <button type="button" onclick="alterarQtdDetalhe(-1)" aria-label="Diminuir">−</button>
+            <span id="detalhe-qtd">${detalheQtd}</span>
+            <button type="button" onclick="alterarQtdDetalhe(1)" aria-label="Aumentar">+</button>
+          </span>
+          <button class="btn-primary btn-block" type="button" onclick="adicionarDetalheAoCarrinho()" ${estoque <= 0 ? 'disabled' : ''}>Adicionar ao carrinho</button>
+        </div>
+        <button class="btn-ghost btn-block" type="button" onclick="fecharDetalhe()">← Voltar à loja</button>
+      </div>
+    </div>`;
+}
+
+function adicionarDetalheAoCarrinho() {
+  const p = detalheProduto;
+  if (!p) return;
+  const v = (p.variantes || []).find((x) => x.id === detalheVarianteId) || null;
+  const estoque = v ? v.estoque : p.estoque;
+  if (estoque <= 0) { toast('Produto esgotado no momento.'); return; }
+  const existente = carrinho.find(
+    (i) => i.produto_id === p.id && (i.variante_id || null) === (v ? v.id : null));
+  if (existente) existente.quantidade += detalheQtd;
+  else {
+    carrinho.push({
+      produto_id: p.id,
+      variante_id: v ? v.id : null,
+      variante_rotulo: v ? v.rotulo : '',
+      nome: p.nome,
+      preco: precoVarianteVigente(p, v),
+      quantidade: detalheQtd,
+    });
+  }
+  salvarCarrinho();
+  toast('Produto adicionado ao carrinho.');
 }
 
 // ---------------------------------------------------------------------------
@@ -283,27 +409,46 @@ function salvarCarrinho() {
 }
 
 function adicionarAoCarrinho(id) {
-  const item = carrinho.find((i) => i.produto_id === id);
+  const p = produtos.find((x) => x.id === id);
+  // Produto com variações: não dá para adicionar sem escolher — abre
+  // a página do produto para o cliente escolher a opção.
+  if (p && (p.variantes || []).length) { abrirDetalhe(id); return; }
+  const item = carrinho.find((i) => i.produto_id === id && !i.variante_id);
   if (item) item.quantidade += 1;
-  else carrinho.push({ produto_id: id, quantidade: 1 });
+  else carrinho.push({
+    produto_id: id, variante_id: null, variante_rotulo: '',
+    nome: p ? p.nome : '', preco: p ? precoVigente(p) : 0, quantidade: 1,
+  });
   salvarCarrinho();
   toast('Produto adicionado ao carrinho.');
 }
 
-function alterarQtd(id, delta) {
-  const item = carrinho.find((i) => i.produto_id === id);
+function alterarQtd(id, delta, varianteId = null) {
+  const item = carrinho.find(
+    (i) => i.produto_id === id && (i.variante_id || null) === (varianteId || null));
   if (!item) return;
   item.quantidade += delta;
-  if (item.quantidade <= 0) carrinho = carrinho.filter((i) => i.produto_id !== id);
+  if (item.quantidade <= 0) {
+    carrinho = carrinho.filter(
+      (i) => !(i.produto_id === id && (i.variante_id || null) === (varianteId || null)));
+  }
   salvarCarrinho();
 }
 
+// Preço de um item do carrinho: o da variação escolhida (com o desconto
+// da promoção do produto, quando vigente); sem variação, o vigente do
+// produto. Se o produto não está na lista atual, usa o preço guardado
+// quando o item entrou no carrinho.
+function precoItemCarrinho(item) {
+  const p = produtos.find((x) => x.id === item.produto_id);
+  if (!p) return Number(item.preco) || 0;
+  const v = item.variante_id ? (p.variantes || []).find((x) => x.id === item.variante_id) : null;
+  if (item.variante_id && !v) return Number(item.preco) || 0;
+  return precoVarianteVigente(p, v);
+}
+
 function subtotalCarrinho() {
-  return carrinho.reduce((soma, item) => {
-    const p = produtos.find((x) => x.id === item.produto_id);
-    if (!p) return soma;
-    return soma + precoVigente(p) * item.quantidade;
-  }, 0);
+  return carrinho.reduce((soma, item) => soma + precoItemCarrinho(item) * item.quantidade, 0);
 }
 
 function taxaEntrega(subtotal, tipo = 'entrega') {
@@ -328,16 +473,18 @@ function atualizarCarrinho() {
     ? '<p class="muted">Seu carrinho está vazio.</p>'
     : carrinho.map((item) => {
       const p = produtos.find((x) => x.id === item.produto_id);
-      if (!p) return '';
-      const preco = precoVigente(p);
+      const preco = precoItemCarrinho(item);
+      const nome = p ? p.nome : (item.nome || 'Produto');
+      const rotulo = item.variante_rotulo ? ` — ${esc(item.variante_rotulo)}` : '';
+      const idVar = item.variante_id || null;
       return `
       <div class="carrinho-item">
-        ${p.imagem ? `<img src="${esc(p.imagem)}" alt="" loading="lazy" decoding="async">` : ''}
-        <span class="nome">${esc(p.nome)}<br><small class="muted">${fmt(preco)} cada</small></span>
+        ${p && p.imagem ? `<img src="${esc(p.imagem)}" alt="" loading="lazy" decoding="async">` : ''}
+        <span class="nome">${esc(nome)}${rotulo}<br><small class="muted">${fmt(preco)} cada</small></span>
         <span class="qtd">
-          <button type="button" onclick="alterarQtd(${p.id}, -1)" aria-label="Diminuir">−</button>
+          <button type="button" onclick="alterarQtd(${item.produto_id}, -1, ${idVar})" aria-label="Diminuir">−</button>
           ${item.quantidade}
-          <button type="button" onclick="alterarQtd(${p.id}, 1)" aria-label="Aumentar">+</button>
+          <button type="button" onclick="alterarQtd(${item.produto_id}, 1, ${idVar})" aria-label="Aumentar">+</button>
         </span>
         <strong>${fmt(preco * item.quantidade)}</strong>
       </div>`;
@@ -410,7 +557,11 @@ async function finalizarPedido(event) {
     bairro: document.getElementById('ck-bairro').value.trim(),
     cidade: document.getElementById('ck-cidade').value.trim() || 'Muriaé',
     pagamento: document.getElementById('ck-pagamento').value,
-    itens: carrinho.map((i) => ({ produto_id: i.produto_id, quantidade: i.quantidade })),
+    itens: carrinho.map((i) => ({
+      produto_id: i.produto_id,
+      variante_id: i.variante_id || undefined,
+      quantidade: i.quantidade,
+    })),
   };
   try {
     const pedido = await api('/api/pedidos', { metodo: 'POST', corpo, token: tokenCliente() });
@@ -440,7 +591,7 @@ function mensagemWhatsApp(pedido) {
   }
   linhas.push(`Pagamento: ${pedido.pagamento}`, '', 'Itens:');
   for (const item of pedido.itens) {
-    linhas.push(`- ${item.quantidade}x ${item.nome} — ${fmt(item.preco * item.quantidade)}`);
+    linhas.push(`- ${item.quantidade}x ${nomeItemPedido(item)} — ${fmt(item.preco * item.quantidade)}`);
   }
   linhas.push(
     '',
@@ -493,7 +644,7 @@ async function atualizarConta() {
           <div>
             <strong>Pedido #${p.id}</strong> — <span class="status ${esc(p.status)}">${esc(p.status)}</span><br>
             <small class="muted">${esc(p.criado_em)} · ${esc(p.pagamento)} · ${p.tipo_entrega === 'retirada' ? 'Retirada na loja' : 'Entrega em Muriaé'}</small>
-            <ul class="pedido-itens">${p.itens.map((i) => `<li>${i.quantidade}x ${esc(i.nome)}</li>`).join('')}</ul>
+            <ul class="pedido-itens">${p.itens.map((i) => `<li>${i.quantidade}x ${esc(nomeItemPedido(i))}</li>`).join('')}</ul>
           </div>
           <strong>${fmt(p.total)}</strong>
         </div>`).join('');
@@ -631,11 +782,12 @@ async function carregarAdminProdutos() {
     ? '<p class="muted">Nenhum produto cadastrado ainda.</p>'
     : todos.map((p) => `
       <div class="item-lista">
+        <input type="checkbox" class="selecao-produto" value="${p.id}" onchange="atualizarBarraExclusao()" aria-label="Selecionar ${esc(p.nome)}">
         <div>
           <strong>${esc(p.nome)}</strong>
           ${p.em_promocao ? `<span class="preco-antigo">${fmt(p.preco)}</span> ` : ''}
           <strong>${fmt(precoVigente(p))}</strong>${textoPromoAdmin(p)}
-          <small class="muted"> · ${esc(p.categoria_nome || 'sem categoria')} · estoque ${p.estoque} · ${p.ativo ? 'ativo' : 'inativo'}</small>
+          <small class="muted"> · ${esc(p.categoria_nome || 'sem categoria')} · estoque ${p.estoque} · ${p.ativo ? 'ativo' : 'inativo'}${(p.variantes || []).length ? ` · ${p.variantes.length} variação(ões)` : ''}</small>
         </div>
         <div class="acoes">
           <button class="btn-small" type="button" onclick="editarProduto(${p.id})">Editar</button>
@@ -643,6 +795,57 @@ async function carregarAdminProdutos() {
         </div>
       </div>`).join('');
   window._produtosAdmin = todos;
+  atualizarBarraExclusao();
+}
+
+// ---------------------------------------------------------------------------
+// Exclusão em massa (área do lojista): marca vários produtos com o
+// checkbox e exclui todos de uma vez, com confirmação.
+function produtosSelecionados() {
+  return [...document.querySelectorAll('.selecao-produto:checked')].map((c) => Number(c.value));
+}
+
+function atualizarBarraExclusao() {
+  const total = document.querySelectorAll('.selecao-produto').length;
+  const selecionados = produtosSelecionados().length;
+  const barra = document.getElementById('barra-exclusao');
+  barra.hidden = total === 0;
+  document.getElementById('contador-selecionados').textContent =
+    selecionados === 0 ? '' : `${selecionados} selecionado(s)`;
+  document.getElementById('btn-excluir-selecionados').disabled = selecionados === 0;
+  document.getElementById('btn-excluir-selecionados').textContent =
+    selecionados === 0 ? 'Excluir selecionados' : `Excluir selecionados (${selecionados})`;
+  const todos = document.getElementById('selecionar-todos');
+  todos.checked = total > 0 && selecionados === total;
+}
+
+function alternarSelecionarTodos(marcar) {
+  document.querySelectorAll('.selecao-produto').forEach((c) => { c.checked = marcar; });
+  atualizarBarraExclusao();
+}
+
+async function excluirSelecionados() {
+  const ids = produtosSelecionados();
+  if (ids.length === 0) return;
+  const nomes = (window._produtosAdmin || [])
+    .filter((p) => ids.includes(p.id)).map((p) => p.nome);
+  const amostra = nomes.slice(0, 5).join(', ') + (nomes.length > 5 ? ` e mais ${nomes.length - 5}` : '');
+  if (!confirm(`Excluir ${ids.length} produto(s)?\n${amostra}\nEsta ação não pode ser desfeita.`)) return;
+  const botao = document.getElementById('btn-excluir-selecionados');
+  botao.disabled = true;
+  botao.textContent = 'Excluindo...';
+  const falhas = [];
+  for (const id of ids) {
+    try {
+      await api(`/api/admin/produtos/${id}`, { metodo: 'DELETE', token: tokenAdmin() });
+    } catch (e) { falhas.push(id); }
+  }
+  const excluidos = ids.length - falhas.length;
+  toast(falhas.length === 0
+    ? `${excluidos} produto(s) excluído(s).`
+    : `${excluidos} excluído(s), ${falhas.length} falharam. Tente de novo os que ficaram.`);
+  await carregarAdminProdutos();
+  await carregarProdutos();
 }
 
 function limparFormProduto() {
@@ -651,6 +854,45 @@ function limparFormProduto() {
   document.getElementById('prod-ativo').checked = true;
   document.getElementById('form-produto-titulo').textContent = 'Adicionar produto';
   document.getElementById('prod-imagem-atual').textContent = '';
+  renderEditorVariantes([]);
+}
+
+// ---------------------------------------------------------------------------
+// Editor de variações do produto (área do lojista): linhas com rótulo,
+// preço e estoque. O lojista adiciona e remove linhas à vontade; ao
+// salvar, as linhas viram o array `variantes` do produto.
+// ---------------------------------------------------------------------------
+function renderEditorVariantes(lista) {
+  const el = document.getElementById('variantes-editor');
+  el.innerHTML = (lista || []).map((v) => linhaVariante(v)).join('');
+}
+
+function linhaVariante(v = {}) {
+  return `
+  <div class="variante-linha">
+    <input type="text" placeholder="Rótulo (ex.: 1kg)" value="${esc(v.rotulo ?? '')}">
+    <input type="number" step="0.01" min="0" placeholder="Preço (R$)" value="${v.preco ?? ''}">
+    <input type="number" min="0" placeholder="Estoque" value="${v.estoque ?? ''}">
+    <button type="button" class="btn-small perigo" onclick="this.closest('.variante-linha').remove()">Remover</button>
+  </div>`;
+}
+
+function adicionarLinhaVariante() {
+  document.getElementById('variantes-editor')
+    .insertAdjacentHTML('beforeend', linhaVariante());
+}
+
+function lerVariantesForm() {
+  return [...document.querySelectorAll('#variantes-editor .variante-linha')]
+    .map((linha) => {
+      const [rotulo, preco, estoque] = linha.querySelectorAll('input');
+      return {
+        rotulo: rotulo.value.trim(),
+        preco: preco.value === '' ? null : Number(preco.value),
+        estoque: estoque.value === '' ? 0 : Number(estoque.value),
+      };
+    })
+    .filter((v) => v.rotulo !== '' || v.preco != null);
 }
 
 function editarProduto(id) {
@@ -667,6 +909,7 @@ function editarProduto(id) {
   document.getElementById('prod-estoque').value = p.estoque;
   document.getElementById('prod-ativo').checked = !!p.ativo;
   document.getElementById('prod-imagem-atual').textContent = p.imagem ? `Foto atual: ${p.imagem}` : 'Sem foto. Envie uma para trocar.';
+  renderEditorVariantes(p.variantes || []);
   document.getElementById('form-produto-titulo').textContent = `Editar produto #${p.id}`;
   window.scrollTo(0, 0);
 }
@@ -684,6 +927,7 @@ async function salvarProduto(event) {
   form.append('categoria_id', document.getElementById('prod-categoria').value);
   form.append('estoque', document.getElementById('prod-estoque').value);
   form.append('ativo', document.getElementById('prod-ativo').checked ? '1' : '0');
+  form.append('variantes', JSON.stringify(lerVariantesForm()));
   const arquivo = document.getElementById('prod-imagem').files[0];
   if (arquivo) form.append('imagem', await reduzirFoto(arquivo));
   try {
@@ -791,7 +1035,7 @@ async function carregarAdminPedidos() {
           <strong>Pedido #${p.id}</strong> — <span class="status ${esc(p.status)}">${esc(p.status)}</span><br>
           <small class="muted">${esc(p.criado_em)} · ${esc(p.cliente_nome)} · ${esc(p.telefone)} · ${esc(p.pagamento)}</small><br>
           <small>${p.tipo_entrega === 'retirada' ? 'Retirada na loja' : `Entrega: ${esc(p.endereco)}, ${esc(p.numero)} - ${esc(p.bairro)}, ${esc(p.cidade)}`}</small>
-          <ul class="pedido-itens">${p.itens.map((i) => `<li>${i.quantidade}x ${esc(i.nome)} — ${fmt(i.preco * i.quantidade)}</li>`).join('')}</ul>
+          <ul class="pedido-itens">${p.itens.map((i) => `<li>${i.quantidade}x ${esc(nomeItemPedido(i))} — ${fmt(i.preco * i.quantidade)}</li>`).join('')}</ul>
           <small>Taxa: ${p.taxa_entrega === 0 ? 'Grátis' : fmt(p.taxa_entrega)}</small>
         </div>
         <div class="acoes">

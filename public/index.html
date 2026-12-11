@@ -98,6 +98,21 @@
     </footer>
   </div>
 
+  <!-- ============================ DETALHE DO PRODUTO ============================ -->
+  <div id="view-detalhe" hidden>
+    <header class="header">
+      <div class="header-inner">
+        <a href="#" class="brand" onclick="mostrarLoja(); return false;">
+          <img src="/logo.jpg" alt="S/A Armazém Pet" class="logo">
+        </a>
+        <button type="button" class="btn-ghost" onclick="fecharDetalhe()">← Voltar à loja</button>
+      </div>
+    </header>
+    <main class="container narrow">
+      <div id="detalhe-conteudo"></div>
+    </main>
+  </div>
+
   <!-- ============================ CONTA DO CLIENTE ============================ -->
   <div id="view-conta" hidden>
     <header class="header">
@@ -206,6 +221,12 @@
                 <label>Fim da promoção <input type="datetime-local" id="prod-promo-fim"></label>
               </div>
               <p class="muted small">Sem datas, a promoção vale na hora que você salvar. Com datas, ela entra e sai sozinha: dá para agendar hoje uma promoção que começa amanhã e termina depois de amanhã, sem precisar ligar nem desligar.</p>
+              <fieldset class="variacoes-fieldset">
+                <legend>Variações (opcional)</legend>
+                <p class="muted small">Ex.: 1kg, 15kg, 37, Amarela — cada variação com seu preço. O cliente escolhe uma na página do produto. Sem variações, vale o preço e o estoque do produto.</p>
+                <div id="variantes-editor"></div>
+                <button class="btn-small" type="button" onclick="adicionarLinhaVariante()">+ Adicionar variação</button>
+              </fieldset>
               <div class="grid-2">
                 <label>Categoria <select id="prod-categoria"></select></label>
                 <label>Estoque <input type="number" id="prod-estoque" min="0" value="0"></label>
@@ -218,6 +239,11 @@
                 <button class="btn-ghost" type="button" onclick="limparFormProduto()">Cancelar edição</button>
               </div>
             </form>
+          </div>
+          <div class="barra-exclusao" id="barra-exclusao" hidden>
+            <label class="check"><input type="checkbox" id="selecionar-todos" onchange="alternarSelecionarTodos(this.checked)"> Selecionar todos</label>
+            <span id="contador-selecionados" class="muted"></span>
+            <button class="btn-small perigo" type="button" id="btn-excluir-selecionados" onclick="excluirSelecionados()" disabled>Excluir selecionados</button>
           </div>
           <div id="lista-produtos-admin"></div>
         </div>
