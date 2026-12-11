@@ -619,6 +619,15 @@ function fecharConfirmacao() {
   carregarProdutos();
 }
 
+// Tecla Esc fecha o painel que estiver na frente: confirmação,
+// checkout ou carrinho, nessa ordem.
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  if (!document.getElementById('confirmacao-backdrop').hidden) fecharConfirmacao();
+  else if (!document.getElementById('checkout-backdrop').hidden) fecharCheckout();
+  else if (!document.getElementById('carrinho').hidden) fecharCarrinho();
+});
+
 // ---------------------------------------------------------------------------
 // Conta do cliente
 // ---------------------------------------------------------------------------

@@ -41,6 +41,11 @@ a { color: var(--azul); }
 .muted { color: var(--muted); font-weight: 400; }
 .small { font-size: 13px; }
 .hidden { display: none !important; }
+/* O atributo `hidden` do HTML sozinho perde para qualquer regra
+   `display` do CSS (o navegador só esconde quando nada define o
+   display). Sem esta regra, o carrinho e os modais apareciam todos
+   juntos na abertura do site e o botão Fechar não fazia nada. */
+[hidden] { display: none !important; }
 
 /* Barra superior */
 .topbar {
@@ -310,6 +315,10 @@ legend { font-weight: 700; color: var(--azul); }
 
 /* Modais */
 .modal-backdrop { display: flex; align-items: flex-start; justify-content: center; padding: 40px 16px; overflow-y: auto; }
+/* Camadas: carrinho (40/50) < checkout (60) < confirmação (70),
+   para nunca ficarem dois painéis disputando a frente. */
+#checkout-backdrop { z-index: 60; }
+#confirmacao-backdrop { z-index: 70; }
 .modal { background: #fff; border-radius: var(--raio); padding: 20px; width: min(560px, 100%); margin: auto 0; }
 .modal h3 { margin-top: 0; }
 

@@ -320,7 +320,7 @@
   </aside>
 
   <!-- ============================ CHECKOUT ============================ -->
-  <div class="modal-backdrop" id="checkout-backdrop" hidden>
+  <div class="modal-backdrop" id="checkout-backdrop" onclick="if(event.target===this) fecharCheckout()" hidden>
     <div class="modal" role="dialog" aria-label="Finalizar pedido">
       <div class="drawer-header">
         <h3>Finalizar pedido</h3>
@@ -355,7 +355,7 @@
   </div>
 
   <!-- ============================ CONFIRMAÇÃO ============================ -->
-  <div class="modal-backdrop" id="confirmacao-backdrop" hidden>
+  <div class="modal-backdrop" id="confirmacao-backdrop" onclick="if(event.target===this) fecharConfirmacao()" hidden>
     <div class="modal" role="dialog" aria-label="Pedido confirmado">
       <h3>Pedido confirmado!</h3>
       <p>Pedido <strong id="conf-numero"></strong> registrado na loja.</p>
