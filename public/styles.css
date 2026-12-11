@@ -264,6 +264,8 @@ a { color: var(--azul); }
   transition: transform .18s ease, filter .18s ease, box-shadow .18s ease;
 }
 .categoria:hover .circulo { transform: scale(1.06); filter: brightness(.97); }
+/* Ícone dentro do círculo da categoria (SVG, mesma cor do texto). */
+.categoria .circulo svg { width: 34px; height: 34px; }
 .categoria:nth-child(even) .circulo { border-color: var(--azul); }
 .categoria.selecionada .circulo {
   background: var(--laranja); color: #fff;
@@ -486,6 +488,52 @@ legend { font-weight: 700; color: var(--azul); }
 .tab.active { background: var(--azul); color: #fff; }
 .tab.sair { border-color: #c00; color: #c00; }
 .aba { margin-bottom: 24px; }
+
+/* Ícone da categoria na aba Categorias do lojista. */
+.cat-item { display: flex; align-items: center; gap: 10px; }
+.cat-icone {
+  width: 36px; height: 36px; border-radius: 50%; flex: 0 0 auto;
+  background: var(--foto-fundo); color: var(--azul);
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.cat-icone svg { width: 20px; height: 20px; }
+
+/* Busca de produtos do lojista. */
+.busca-admin { margin-bottom: 10px; }
+.busca-admin input { margin-bottom: 6px; }
+
+/* Herói do painel do lojista: boas-vindas com nome e papel. */
+.admin-hero {
+  background: #fff; border: 1px solid var(--borda); border-radius: 24px;
+  padding: 18px; margin: 16px 0;
+  display: flex; gap: 14px; align-items: center;
+  box-shadow: 0 2px 12px rgba(43, 33, 24, .06);
+}
+.admin-hero .section-title { margin: 0 0 2px; }
+.admin-hero p { margin: 0; }
+.admin-hero-icone {
+  width: 56px; height: 56px; border-radius: 50%; flex: 0 0 auto;
+  background: var(--laranja); color: #fff;
+  display: flex; align-items: center; justify-content: center;
+  box-shadow: 0 6px 18px rgba(249, 83, 11, .35);
+}
+.admin-hero-icone svg { width: 28px; height: 28px; }
+
+/* Abas com ícone e contador. */
+.tab { display: inline-flex; align-items: center; gap: 6px; }
+.tab-icone { display: inline-flex; }
+.tab-icone svg { width: 16px; height: 16px; }
+.tab-contador {
+  background: rgba(11, 11, 143, .12); color: var(--azul);
+  border-radius: 999px; padding: 1px 8px; font-size: 12px; font-weight: 800;
+}
+.tab.active .tab-contador { background: rgba(255, 255, 255, .25); color: #fff; }
+.tab-contador:empty { display: none; }
+
+/* Cabeçalho de cada aba do painel. */
+.aba-cabecalho { margin-bottom: 14px; }
+.aba-cabecalho h3 { margin: 0 0 2px; }
+.aba-cabecalho p { margin: 0; }
 
 /* Listas do admin / pedidos */
 .item-lista {

@@ -219,10 +219,45 @@ function renderCategorias() {
   el.innerHTML = todas.map((c) => `
     <button type="button" class="categoria ${String(categoriaFiltro) === String(c.id) ? 'selecionada' : ''}"
             onclick="filtrarCategoria('${c.id}')">
-      <span class="circulo">${esc(c.nome.trim().charAt(0).toUpperCase())}</span>
+      <span class="circulo">${iconeCategoria(c)}</span>
       <span>${esc(c.nome)}</span>
     </button>`).join('');
   renderMenuCategorias();
+}
+
+// Ícones das categorias (mesmos do protótipo): SVG de traço simples.
+// Por id; o nome normalizado serve de reserva e a pata é o fallback
+// (também vale para "Todas" e para categoria nova sem mapeamento).
+const ICONES_CATEGORIA = {
+  paw: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="16.5" rx="4.5" ry="3.5"/><ellipse cx="6.5" cy="11" rx="1.8" ry="2.4" transform="rotate(-15 6.5 11)"/><ellipse cx="12" cy="8.5" rx="1.8" ry="2.4"/><ellipse cx="17.5" cy="11" rx="1.8" ry="2.4" transform="rotate(15 17.5 11)"/></svg>',
+  dog: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8.5 4.8C7 4.3 5 5.2 4.8 7.2c-.2 2.1.8 4.6 2 5.8"/><path d="M15.5 4.8c1.5-.5 3.5.4 3.7 2.4.2 2.1-.8 4.6-2 5.8"/><path d="M12 6.5c-3 0-5 2.2-5 5s2 5.5 5 5.5 5-2.7 5-5.5-2-5-5-5Z"/><path d="M9.7 11h.01M14.3 11h.01"/><path d="M10.7 14.2c.4.9 2.2.9 2.6 0"/></svg>',
+  cat: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 9.5 5.5 4.8c1.8-.3 3.4.6 4.2 2"/><path d="M17 9.5l1.5-4.7c-1.8-.3-3.4.6-4.2 2"/><path d="M12 6.5c-3 0-5 2.2-5 5s2 5.5 5 5.5 5-2.7 5-5.5-2-5-5-5Z"/><path d="M9.7 11h.01M14.3 11h.01"/><path d="M10.7 14.2c.4.9 2.2.9 2.6 0"/></svg>',
+  toy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M4.5 9.5c2.5 1.5 5 1.5 7.5 0s5-1.5 7.5 0"/><path d="M4.5 14.5c2.5-1.5 5-1.5 7.5 0s5 1.5 7.5 0"/></svg>',
+  bird: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 16c2.5-1 3.5-2.5 4-5 .6-3 2.5-5 5.5-5 2 0 3.5 1 4.5 2.5L20 10.5 17.5 11c-.5 2.8-2.5 5-6 5H4Z"/><path d="M9.5 13.5c1-.6 2.5-.6 3.5.5"/><path d="M15.5 8.5h.01"/></svg>',
+  pill: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="8.5" width="17" height="7" rx="3.5" transform="rotate(-45 12 12)"/><path d="M9.5 9.5l5 5"/></svg>',
+  leaf: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19C5 9 12 4 20 4c0 8-5 15-15 15Z"/><path d="M5 19c3-6 7-9 11-11"/></svg>',
+  bone: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 10c.7-.7 1.7 0 2.5 0a2.5 2.5 0 1 0 0-5 .5.5 0 0 1-.5-.5 2.5 2.5 0 1 0-5 0c0 .8.7 1.8 0 2.5l-7 7c-.7.7-1.7 0-2.5 0a2.5 2.5 0 0 0 0 5c.3 0 .5.2.5.5a2.5 2.5 0 1 0 5 0c0-.8-.7-1.8 0-2.5Z"/></svg>',
+  bath: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h18v2a5 5 0 0 1-5 5H8a5 5 0 0 1-5-5v-2Z"/><path d="M6 12V6a2 2 0 0 1 4 0"/><path d="M7 19l-1 2M17 19l1 2"/><path d="M15 4.5h.01M18 6.5h.01"/></svg>',
+  tag: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12.6 2.6A2 2 0 0 0 11.2 2H4a2 2 0 0 0-2 2v7.2a2 2 0 0 0 .6 1.4l8.7 8.7a2.4 2.4 0 0 0 3.4 0l6.6-6.6a2.4 2.4 0 0 0 0-3.4Z"/><circle cx="7.5" cy="7.5" r="1.3"/></svg>',
+  box: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>',
+};
+function iconeCategoria(c) {
+  const porId = { 1: 'dog', 2: 'cat', 3: 'toy', 4: 'bird', 5: 'pill', 6: 'leaf', 7: 'bone', 8: 'bath', 9: 'tag', 10: 'box' };
+  let chave = porId[c.id];
+  if (!chave) {
+    const nome = String(c.nome || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    if (nome.includes('cao') || nome.includes('cachorro')) chave = 'dog';
+    else if (nome.includes('gato')) chave = 'cat';
+    else if (nome.includes('brinquedo')) chave = 'toy';
+    else if (nome.includes('passaro') || nome.includes('ave') || nome.includes('outros animais')) chave = 'bird';
+    else if (nome.includes('saude') || nome.includes('veterinaria') || nome.includes('remedio') || nome.includes('medicamento')) chave = 'pill';
+    else if (nome.includes('agropecuaria') || nome.includes('jardim') || nome.includes('planta')) chave = 'leaf';
+    else if (nome.includes('petisco') || nome.includes('osso')) chave = 'bone';
+    else if (nome.includes('higiene') || nome.includes('beleza') || nome.includes('banho')) chave = 'bath';
+    else if (nome.includes('acessorio')) chave = 'tag';
+    else chave = 'paw';
+  }
+  return ICONES_CATEGORIA[chave] || ICONES_CATEGORIA.paw;
 }
 
 function filtrarCategoria(id) {
@@ -918,7 +953,7 @@ async function entrarPainelAdmin() {
     document.getElementById('admin-auth').hidden = true;
     document.getElementById('admin-panel').hidden = false;
     document.getElementById('admin-quem').textContent =
-      `— ${eu.nome}${eu.papel === 'total' ? ' (Administrador total)' : ''}`;
+      `Olá, ${eu.nome} · ${eu.papel === 'total' ? 'Administrador total' : 'Lojista'}`;
     await abaAdmin('produtos');
   } catch (e) {
     localStorage.removeItem('token_admin');
@@ -961,11 +996,50 @@ async function carregarAdminProdutos() {
   document.getElementById('prod-categoria').innerHTML =
     '<option value="">Sem categoria</option>' +
     cats.map((c) => `<option value="${c.id}">${esc(c.nome)}</option>`).join('');
-  document.getElementById('lista-produtos-admin').innerHTML = todos.length === 0
-    ? '<p class="muted">Nenhum produto cadastrado ainda.</p>'
-    : todos.map((p) => `
+  // Descarta seleções de produtos que não existem mais.
+  selecionadosAdmin = new Set([...selecionadosAdmin].filter((id) => todos.some((p) => p.id === id)));
+  window._produtosAdmin = todos;
+  const contador = document.getElementById('contador-tab-produtos');
+  if (contador) contador.textContent = todos.length ? `(${todos.length})` : '';
+  renderAdminProdutos();
+}
+
+// Lista do lojista em ordem alfabética (pt-BR, sem diferenciar
+// maiúscula/minúscula) com busca por nome, sem nova chamada ao servidor.
+let buscaAdmin = '';
+let selecionadosAdmin = new Set();
+
+function normalizarBusca(s) {
+  return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+}
+
+function produtosOrdenadosAdmin() {
+  return [...(window._produtosAdmin || [])].sort((a, b) =>
+    String(a.nome).localeCompare(String(b.nome), 'pt-BR', { sensitivity: 'base' }));
+}
+
+function produtosVisiveisAdmin() {
+  const termo = normalizarBusca(buscaAdmin.trim());
+  return produtosOrdenadosAdmin().filter((p) => termo === '' || normalizarBusca(p.nome).includes(termo));
+}
+
+function renderAdminProdutos() {
+  const todos = window._produtosAdmin || [];
+  const visiveis = produtosVisiveisAdmin();
+  const el = document.getElementById('lista-produtos-admin');
+  document.getElementById('contador-admin-produtos').textContent =
+    todos.length === 0 ? '' : (visiveis.length === todos.length
+      ? `${todos.length} produto(s)`
+      : `${visiveis.length} de ${todos.length} produtos`);
+  if (todos.length === 0) {
+    el.innerHTML = '<p class="muted">Nenhum produto cadastrado ainda.</p>';
+  } else if (visiveis.length === 0) {
+    el.innerHTML = `<p class="muted">Nenhum produto com esse nome.</p>
+      <button class="btn-ghost" type="button" onclick="limparBuscaAdmin()">Limpar busca</button>`;
+  } else {
+    el.innerHTML = visiveis.map((p) => `
       <div class="item-lista">
-        <input type="checkbox" class="selecao-produto" value="${p.id}" onchange="atualizarBarraExclusao()" aria-label="Selecionar ${esc(p.nome)}">
+        <input type="checkbox" class="selecao-produto" value="${p.id}" ${selecionadosAdmin.has(p.id) ? 'checked' : ''} onchange="atualizarBarraExclusao()" aria-label="Selecionar ${esc(p.nome)}">
         <div>
           <strong>${esc(p.nome)}</strong>
           ${p.em_promocao ? `<span class="preco-antigo">${fmt(p.preco)}</span> ` : ''}
@@ -977,29 +1051,50 @@ async function carregarAdminProdutos() {
           <button class="btn-small perigo" type="button" onclick="excluirProduto(${p.id})">Excluir</button>
         </div>
       </div>`).join('');
-  window._produtosAdmin = todos;
+  }
   atualizarBarraExclusao();
+}
+
+function filtrarAdminProdutos() {
+  buscaAdmin = document.getElementById('busca-admin').value;
+  renderAdminProdutos();
+}
+function limparBuscaAdmin() {
+  document.getElementById('busca-admin').value = '';
+  buscaAdmin = '';
+  renderAdminProdutos();
 }
 
 // ---------------------------------------------------------------------------
 // Exclusão em massa (área do lojista): marca vários produtos com o
-// checkbox e exclui todos de uma vez, com confirmação.
+// checkbox e exclui todos de uma vez, com confirmação. A seleção fica
+// guardada em `selecionadosAdmin`, então sobrevive à busca e ao redesenho
+// da lista; "Selecionar todos" marca só os produtos visíveis no filtro.
 function produtosSelecionados() {
-  return [...document.querySelectorAll('.selecao-produto:checked')].map((c) => Number(c.value));
+  return [...selecionadosAdmin];
 }
 
 function atualizarBarraExclusao() {
-  const total = document.querySelectorAll('.selecao-produto').length;
-  const selecionados = produtosSelecionados().length;
+  // Sincroniza o conjunto com os checkboxes visíveis; os que estão fora
+  // do filtro continuam selecionados.
+  document.querySelectorAll('.selecao-produto').forEach((c) => {
+    const id = Number(c.value);
+    if (c.checked) selecionadosAdmin.add(id);
+    else selecionadosAdmin.delete(id);
+  });
+  const visiveis = document.querySelectorAll('.selecao-produto');
+  const selecionadosVisiveis = [...visiveis].filter((c) => c.checked).length;
+  const totalSelecionados = selecionadosAdmin.size;
   const barra = document.getElementById('barra-exclusao');
-  barra.hidden = total === 0;
+  barra.hidden = (window._produtosAdmin || []).length === 0;
   document.getElementById('contador-selecionados').textContent =
-    selecionados === 0 ? '' : `${selecionados} selecionado(s)`;
-  document.getElementById('btn-excluir-selecionados').disabled = selecionados === 0;
+    totalSelecionados === 0 ? '' : `${totalSelecionados} selecionado(s)`;
+  document.getElementById('btn-excluir-selecionados').disabled = totalSelecionados === 0;
   document.getElementById('btn-excluir-selecionados').textContent =
-    selecionados === 0 ? 'Excluir selecionados' : `Excluir selecionados (${selecionados})`;
+    totalSelecionados === 0 ? 'Excluir selecionados' : `Excluir selecionados (${totalSelecionados})`;
   const todos = document.getElementById('selecionar-todos');
-  todos.checked = total > 0 && selecionados === total;
+  todos.checked = visiveis.length > 0 && selecionadosVisiveis === visiveis.length;
+  todos.indeterminate = selecionadosVisiveis > 0 && selecionadosVisiveis < visiveis.length;
 }
 
 function alternarSelecionarTodos(marcar) {
@@ -1163,12 +1258,17 @@ async function carregarAdminCategorias() {
   const cats = await api('/api/categorias');
   document.getElementById('lista-categorias-admin').innerHTML = cats.map((c) => `
     <div class="item-lista">
-      <strong>${esc(c.nome)}</strong>
+      <div class="cat-item">
+        <span class="cat-icone">${iconeCategoria(c)}</span>
+        <strong>${esc(c.nome)}</strong>
+      </div>
       <div class="acoes">
         <button class="btn-small" type="button" onclick="renomearCategoria(${c.id}, '${esc(c.nome)}')">Renomear</button>
         <button class="btn-small perigo" type="button" onclick="excluirCategoria(${c.id})">Excluir</button>
       </div>
     </div>`).join('');
+  const contador = document.getElementById('contador-tab-categorias');
+  if (contador) contador.textContent = cats.length ? `(${cats.length})` : '';
 }
 
 async function criarCategoria(event) {
@@ -1210,6 +1310,9 @@ async function excluirCategoria(id) {
 
 async function carregarAdminPedidos() {
   const pedidos = await api('/api/admin/pedidos', { token: tokenAdmin() });
+  const pendentes = pedidos.filter((p) => p.status === 'pendente').length;
+  const contador = document.getElementById('contador-tab-pedidos');
+  if (contador) contador.textContent = pendentes ? `(${pendentes} pendentes)` : '';
   document.getElementById('lista-pedidos-admin').innerHTML = pedidos.length === 0
     ? '<p class="muted">Nenhum pedido ainda.</p>'
     : pedidos.map((p) => `
