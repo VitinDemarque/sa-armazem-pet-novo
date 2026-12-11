@@ -489,7 +489,7 @@ function renderDetalhe() {
       <div class="detalhe-info">
         <p class="muted small">${esc(p.categoria_nome || '')}</p>
         <h2>${esc(p.nome)}</h2>
-        ${p.descricao ? `<p class="detalhe-desc">${esc(p.descricao)}</p>` : ''}
+        ${p.descricao ? `<p class="detalhe-rotulo">Sobre este produto</p><p class="detalhe-desc">${esc(p.descricao)}</p>` : ''}
         ${variantes.length ? `
           <p class="detalhe-rotulo">Escolha uma opção:</p>
           <div class="variantes">
@@ -1340,4 +1340,40 @@ async function adicionarLojista(event) {
 }
 
 // ---------------------------------------------------------------------------
+// Mostrar/ocultar senha: um botão de olho em cada campo de senha do site
+// (login e cadastro do cliente, login e pedido de acesso do lojista e
+// adição de lojista). Só muda a visualização — o envio e as validações
+// dos formulários não mudam. Não existe troca de senha dentro do site.
+// ---------------------------------------------------------------------------
+const OLHO_ABERTO = '<svg class="olho-aberto" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>';
+const OLHO_FECHADO = '<svg class="olho-fechado" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>';
+
+function alternarSenha(id, botao) {
+  const campo = document.getElementById(id);
+  if (!campo) return;
+  const mostrando = campo.type === 'password';
+  campo.type = mostrando ? 'text' : 'password';
+  botao.classList.toggle('mostrando', mostrando);
+  botao.setAttribute('aria-label', mostrando ? 'Ocultar senha' : 'Mostrar senha');
+}
+
+function ligarOlhosSenha() {
+  document.querySelectorAll('input[type="password"]').forEach((campo) => {
+    if (!campo.id || campo.closest('.campo-senha')) return;
+    const envoltorio = document.createElement('span');
+    envoltorio.className = 'campo-senha';
+    campo.parentNode.insertBefore(envoltorio, campo);
+    envoltorio.appendChild(campo);
+    const botao = document.createElement('button');
+    botao.type = 'button';
+    botao.className = 'btn-olho';
+    botao.setAttribute('aria-label', 'Mostrar senha');
+    botao.innerHTML = OLHO_ABERTO + OLHO_FECHADO;
+    botao.addEventListener('click', () => alternarSenha(campo.id, botao));
+    envoltorio.appendChild(botao);
+  });
+}
+
+// ---------------------------------------------------------------------------
+ligarOlhosSenha();
 carregarTudo();

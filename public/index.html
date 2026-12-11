@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>S/A Armazém Pet — Agropecuária e Petshop em Muriaé, MG</title>
   <meta name="description" content="S/A Armazém Pet: agropecuária e petshop em Muriaé, MG. Compre online com entrega em Muriaé ou retirada na loja.">
+  <link rel="icon" href="/logo.svg" type="image/svg+xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@500;600;700;800&family=Nunito:wght@400;600;700;800&display=swap" rel="stylesheet">
@@ -142,25 +143,35 @@
       </div>
     </header>
     <main class="container narrow">
-      <h2 class="section-title">Minha conta</h2>
+      <div class="auth-hero">
+        <span class="auth-icone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg></span>
+        <h2 class="section-title">Minha conta</h2>
+        <p class="muted">Entre para acompanhar seus pedidos ou crie sua conta — é rapidinho.</p>
+      </div>
       <div id="conta-login">
         <div class="card">
-          <h3>Entrar</h3>
+          <div class="card-topo">
+            <span class="card-icone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><polyline points="10 17 15 12 10 7"/><line x1="15" y1="12" x2="3" y2="12"/></svg></span>
+            <h3>Entrar</h3>
+          </div>
           <p class="muted">Com a conta, seus dados já vêm preenchidos no checkout e você acompanha seus pedidos aqui.</p>
           <form onsubmit="loginCliente(event)">
             <label>E-mail <input type="email" id="login-email" required></label>
             <label>Senha <input type="password" id="login-senha" required></label>
-            <button class="btn-primary" type="submit">Entrar</button>
+            <button class="btn-primary btn-block" type="submit">Entrar</button>
           </form>
         </div>
         <div class="card">
-          <h3>Criar conta</h3>
+          <div class="card-topo">
+            <span class="card-icone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><line x1="20" y1="8" x2="20" y2="14"/><line x1="23" y1="11" x2="17" y2="11"/></svg></span>
+            <h3>Criar conta</h3>
+          </div>
           <form onsubmit="registrarCliente(event)">
             <label>Nome completo <input type="text" id="reg-nome" required></label>
             <label>E-mail <input type="email" id="reg-email" required></label>
             <label>Telefone <input type="tel" id="reg-telefone" placeholder="(32) 99999-9999"></label>
             <label>Senha (mín. 6 caracteres) <input type="password" id="reg-senha" minlength="6" required></label>
-            <button class="btn-primary" type="submit">Criar minha conta</button>
+            <button class="btn-primary btn-block" type="submit">Criar minha conta</button>
           </form>
         </div>
       </div>
@@ -190,23 +201,41 @@
     <main class="container">
       <!-- Login / solicitar acesso -->
       <div id="admin-auth" class="narrow">
+        <div class="auth-hero">
+          <span class="auth-icone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg></span>
+          <h2 class="section-title">Área do lojista</h2>
+          <p class="muted">Espaço restrito da equipe da loja. Entre com sua conta ou peça acesso ao administrador total.</p>
+        </div>
         <div class="card" id="admin-login-card">
-          <h3>Login do lojista</h3>
+          <div class="card-topo">
+            <span class="card-icone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></span>
+            <h3>Login do lojista</h3>
+          </div>
           <p class="muted">Área restrita: só quem tem conta de lojista vê e altera a loja.</p>
           <form onsubmit="loginAdmin(event)">
             <label>E-mail <input type="email" id="admin-email" required></label>
             <label>Senha <input type="password" id="admin-senha" required></label>
-            <button class="btn-primary" type="submit">Entrar</button>
+            <button class="btn-primary btn-block" type="submit">Entrar</button>
           </form>
+          <p class="auth-dica">Esqueceu a senha? Só o administrador total pode trocar a senha da conta — fale com ele.</p>
         </div>
+        <p class="auth-divisor"><span>ou</span></p>
         <div class="card" id="admin-solicitar-card">
-          <h3>Solicitar acesso de lojista</h3>
+          <div class="card-topo">
+            <span class="card-icone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><line x1="20" y1="8" x2="20" y2="14"/><line x1="23" y1="11" x2="17" y2="11"/></svg></span>
+            <h3>Solicitar acesso de lojista</h3>
+          </div>
           <p class="muted">Ainda não tem conta? Envie seu pedido. Ele só vale depois que o <strong>administrador total</strong> da loja aprovar — ninguém cria conta de lojista sozinho por aqui.</p>
+          <ol class="auth-passos">
+            <li>Você envia o pedido com nome, e-mail e senha</li>
+            <li>O administrador total aprova</li>
+            <li>Você entra com a conta aprovada</li>
+          </ol>
           <form onsubmit="solicitarAcesso(event)">
             <label>Nome <input type="text" id="sol-nome" required></label>
             <label>E-mail <input type="email" id="sol-email" required></label>
             <label>Senha (mín. 6 caracteres) <input type="password" id="sol-senha" minlength="6" required></label>
-            <button class="btn-primary" type="submit">Enviar pedido de acesso</button>
+            <button class="btn-primary btn-block" type="submit">Enviar pedido de acesso</button>
           </form>
         </div>
       </div>
