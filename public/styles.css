@@ -998,3 +998,199 @@ legend { padding: 0 6px; font-family: 'Baloo 2', 'Nunito', system-ui, sans-serif
   .qtd { gap: 4px; }
   .qtd button { width: 26px; height: 26px; }
 }
+
+/* ---------------------------------------------------------------------------
+   Responsividade completa: notebook, iPad, iPhone e Android.
+   Faixas pensadas: notebook 1280–1440, iPad 768–1024 (retrato e
+   paisagem), iPhone 375–430, Android 360–412 e telas bem pequenas
+   320–360. Regra geral: nada de rolagem horizontal da página, nada
+   cortado nas bordas, texto legível sem zoom e alvos de toque
+   confortáveis em aparelho de toque.
+   --------------------------------------------------------------------------- */
+img, svg { max-width: 100%; }
+/* Rede de segurança contra qualquer estouro lateral acidental.
+   `clip` (e não `hidden`) para o cabeçalho fixo continuar funcionando. */
+body { overflow-x: clip; }
+/* A grade "Como funciona" não pode exigir 260px quando a tela tem menos. */
+.info { grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); }
+/* Palavras muito longas (nome de produto, e-mail) quebram dentro do
+   próprio bloco em vez de empurrar o cartão para fora da tela. */
+.produto-body h3, .produto-body .desc, .section-title,
+.banner h1, .banner p, .footer, #conta-email, #admin-quem {
+  overflow-wrap: anywhere;
+}
+/* O rádio escondido do checkout fica preso ao próprio cartão de opção. */
+#checkout-backdrop .check { position: relative; }
+/* Menu e aviso respeitam a altura útil real e a área segura do aparelho. */
+.menu { max-height: min(70dvh, 560px); }
+.toast { bottom: max(20px, env(safe-area-inset-bottom)); }
+/* Em paisagem com notch, o conteúdo não fica embaixo da câmera. */
+.container, .header-inner {
+  padding-left: max(16px, env(safe-area-inset-left));
+  padding-right: max(16px, env(safe-area-inset-right));
+}
+.drawer-header, .frete-progresso, #carrinho-itens, .drawer-footer {
+  padding-right: max(16px, env(safe-area-inset-right));
+}
+.drawer-footer { padding-bottom: max(16px, env(safe-area-inset-bottom)); }
+/* Detalhe do produto: foto e informações lado a lado precisam de mais
+   largura que a coluna estreita das páginas de conta/login; sem isso
+   as informações ficavam espremidas e o botão de compra estourava. */
+#view-detalhe .container { max-width: 980px; }
+.detalhe-compra { flex-wrap: wrap; }
+.detalhe-compra .btn-block { flex: 1 1 200px; }
+
+/* Aparelho de toque (celular e tablet, inclusive iPad em paisagem):
+   campo com fonte menor que 16px faz o iPhone/iPad dar zoom sozinho
+   ao tocar; e botão principal precisa de altura confortável. */
+@media (max-width: 1024px), (pointer: coarse) {
+  input, select, textarea { font-size: 16px; }
+  .btn-primary, .btn-ghost, .btn-cart, .header-search button, .btn-menu,
+  .tab, .btn-small, .btn-filtro-sem-foto, .variante-btn, .banner-btn,
+  .btn-ver-mais, .menu-item, .categoria-admin-toggle, .btn-whatsapp {
+    min-height: 44px;
+  }
+  .btn-small, .variante-btn {
+    display: inline-flex; align-items: center; justify-content: center;
+  }
+  .seta-categorias { width: 44px; height: 44px; }
+  .qtd button { width: 40px; height: 40px; }
+  .btn-olho {
+    width: 44px; height: 44px;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .campo-senha input { padding-right: 54px; }
+  .selecao-produto, .selecao-produto-categoria { width: 24px; height: 24px; }
+  .check { min-height: 44px; }
+  .check input[type="checkbox"], .check input[type="radio"] {
+    width: 22px; height: 22px;
+  }
+  .footer a { display: inline-block; padding-block: 4px; }
+  .linklike { padding-block: 4px; }
+}
+
+/* Tablet e notebook estreito: a busca ganha a linha inteira (sem
+   espremer logo, conta e carrinho) e a sanfona de categorias já
+   empilha do mesmo jeito uniforme do celular, para o nome do
+   produto não ficar espremido entre o seletor e os botões. */
+@media (max-width: 900px) {
+  .header-search { order: 3; flex-basis: 100%; min-width: 0; }
+  .header-actions { margin-left: auto; }
+  .banner h1 { font-size: 36px; }
+  .banner-inner { padding: 28px 20px; }
+  .detalhe {
+    grid-template-columns: minmax(220px, 360px) 1fr;
+    gap: 18px; padding: 18px;
+  }
+  .detalhe-foto { height: 320px; }
+  .produto-categoria-admin { flex-wrap: wrap; row-gap: 10px; }
+  .produto-categoria-admin .item-info { flex: 1 1 calc(100% - 100px); }
+  .produto-categoria { flex: 1 1 0; min-width: 0; }
+  .produto-categoria-admin .acoes { margin-left: auto; }
+}
+
+/* Celular (iPhone e Android): cabeçalho compacto em linhas previsíveis,
+   grade de produtos em 2 colunas e tudo cabendo sem cortar. */
+@media (max-width: 640px) {
+  .container {
+    padding-left: max(12px, env(safe-area-inset-left));
+    padding-right: max(12px, env(safe-area-inset-right));
+    padding-bottom: 32px;
+  }
+  .header-inner {
+    padding: 10px max(12px, env(safe-area-inset-right)) 10px max(12px, env(safe-area-inset-left));
+    gap: 8px;
+  }
+  .btn-menu { padding: 8px 10px; }
+  .btn-menu span { display: none; }
+  .logo { height: 42px; }
+  /* No celular a logo já diz o nome da loja; a frase embaixo só ocupa
+     largura e altura do cabeçalho fixo. No lojista ela fica, porque
+     identifica a área. */
+  #view-loja .brand-sub { display: none; }
+  .admin-header .brand-sub { font-size: 10px; }
+  .header-actions { gap: 6px; }
+  .btn-ghost { padding: 8px 10px; font-size: 15px; }
+  .btn-cart { padding: 8px 12px; }
+  .menu { left: 12px; width: min(320px, calc(100vw - 24px)); }
+  .topbar { padding: 7px 10px; }
+  .banner { width: calc(100% - 24px); margin-top: 12px; }
+  .banner-inner { padding: 24px 16px; }
+  .banner h1 { font-size: 28px; }
+  .banner p { font-size: 15px; }
+  .banner-badge { padding: 10px 14px; text-align: center; }
+  .banner-btn { width: 100%; }
+  .section-title { font-size: 22px; margin: 24px 0 12px; }
+  .secao-categoria { margin-top: 24px; }
+  .carrossel-categorias { gap: 8px; }
+  .categoria { width: 72px; }
+  .categoria .circulo { width: 64px; height: 64px; }
+  .categoria .circulo svg { width: 32px; height: 32px; }
+  .produtos { gap: 10px; }
+  .produto-body { padding: 12px; }
+  .preco { font-size: 17px; }
+  .produto-acao .btn-primary {
+    min-height: 48px; padding: 10px 6px; font-size: 15px;
+  }
+  .info { padding: 16px; gap: 12px; margin-top: 28px; }
+  .info-card { padding: 16px; }
+  .card { padding: 16px; }
+  .auth-icone { width: 56px; height: 56px; }
+  .detalhe { padding: 14px; margin-top: 16px; }
+  .detalhe-foto { height: min(68vw, 280px); }
+  .detalhe-info h2 { font-size: 23px; }
+  .detalhe-preco { font-size: 26px; }
+  .drawer-header, .drawer-footer { padding: 14px; }
+  .drawer-header, .frete-progresso, #carrinho-itens, .drawer-footer {
+    padding-right: max(14px, env(safe-area-inset-right));
+  }
+  .drawer-footer { padding-bottom: max(14px, env(safe-area-inset-bottom)); }
+  #carrinho-itens { padding: 8px 14px; }
+  .frete-progresso { padding: 12px 14px 0; }
+  .modal-backdrop { padding: 12px 8px; }
+  .modal { padding: 16px; border-radius: 20px; }
+  #checkout-backdrop fieldset { gap: 6px; }
+  #checkout-backdrop .check { padding: 10px 6px; font-size: 15px; }
+  .barra-exclusao .btn-small { white-space: normal; text-align: center; }
+  .tab { padding: 8px 14px; }
+  .footer { padding: 24px 0; }
+  .toast {
+    width: calc(100vw - 24px); max-width: 560px;
+    border-radius: 20px; padding: 12px 16px;
+  }
+}
+
+/* Item do carrinho no celular: foto, nome e total na primeira linha e
+   a quantidade na segunda, igual em todos os itens — o nome não fica
+   espremido entre a foto e os botões de quantidade. */
+@media (max-width: 560px) {
+  .carrinho-item { flex-wrap: wrap; row-gap: 8px; }
+  .carrinho-item .nome { flex: 1 1 0; }
+  .carrinho-item-total { order: 3; }
+  .carrinho-item .qtd {
+    order: 4; flex-basis: 100%; justify-content: flex-end;
+  }
+}
+
+/* Telas bem pequenas (320–380px): últimos ajustes para nada estourar. */
+@media (max-width: 480px) {
+  .carrinho-item img, .carrinho-sem-foto { width: 48px; height: 48px; }
+  .qtd { gap: 6px; }
+  .produto-body h3 { font-size: 14px; }
+  .produto-body .desc { font-size: 12px; }
+  .btn-ver-mais { padding: 12px 8px; }
+  .empty { padding: 24px 12px; }
+}
+
+@media (max-width: 380px) {
+  .logo { height: 40px; }
+  .btn-ghost { padding: 8px 10px; font-size: 15px; }
+  .banner h1 { font-size: 25px; }
+  .barra-exclusao .btn-small { flex-basis: 100%; }
+  .busca-admin .btn-filtro-sem-foto { flex: 1 1 auto; }
+  .item-lista { gap: 10px; }
+  .mini-foto { width: 52px; height: 52px; }
+  #lista-produtos-admin .item-info,
+  .produto-categoria-admin .item-info { flex-basis: calc(100% - 92px); }
+  .detalhe-compra .btn-block { font-size: 16px; }
+}
