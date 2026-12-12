@@ -121,7 +121,7 @@
 
   <!-- ============================ DETALHE DO PRODUTO ============================ -->
   <div id="view-detalhe" hidden>
-    <header class="header">
+    <header class="header header-simples">
       <div class="header-inner">
         <a href="#" class="brand" onclick="mostrarLoja(); return false;">
           <img src="/logo.svg" alt="S/A Armazém Pet" class="logo">
@@ -136,7 +136,7 @@
 
   <!-- ============================ CONTA DO CLIENTE ============================ -->
   <div id="view-conta" hidden>
-    <header class="header">
+    <header class="header header-simples">
       <div class="header-inner">
         <a href="#" class="brand" onclick="mostrarLoja(); return false;">
           <img src="/logo.svg" alt="S/A Armazém Pet" class="logo">
@@ -151,7 +151,7 @@
         <p class="muted">Entre para acompanhar seus pedidos ou crie sua conta — é rapidinho.</p>
       </div>
       <div id="conta-login">
-        <div class="card">
+        <div class="card" id="card-entrar">
           <div class="card-topo">
             <span class="card-icone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><polyline points="10 17 15 12 10 7"/><line x1="15" y1="12" x2="3" y2="12"/></svg></span>
             <h3>Entrar</h3>
@@ -162,8 +162,9 @@
             <label>Senha <input type="password" id="login-senha" required></label>
             <button class="btn-primary btn-block" type="submit">Entrar</button>
           </form>
+          <p class="auth-troca">Não tenho conta. <button type="button" class="link-troca" onclick="mostrarCadastroCliente()">Criar minha conta</button></p>
         </div>
-        <div class="card">
+        <div class="card" id="card-criar-conta" hidden>
           <div class="card-topo">
             <span class="card-icone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><line x1="20" y1="8" x2="20" y2="14"/><line x1="23" y1="11" x2="17" y2="11"/></svg></span>
             <h3>Criar conta</h3>
@@ -175,6 +176,7 @@
             <label>Senha (mín. 6 caracteres) <input type="password" id="reg-senha" minlength="6" required></label>
             <button class="btn-primary btn-block" type="submit">Criar minha conta</button>
           </form>
+          <p class="auth-troca">Já tenho conta. <button type="button" class="link-troca" onclick="mostrarLoginCliente()">Entrar</button></p>
         </div>
       </div>
       <div id="conta-logada" hidden>

@@ -887,11 +887,24 @@ function atualizarBotaoConta() {
   document.getElementById('btn-conta').textContent = logado ? 'Minha conta' : 'Entrar / Criar conta';
 }
 
+// Uma opção por vez: a página abre no login; quem não tem conta
+// clica na mensagem embaixo e vai para o criar conta (e volta pelo
+// mesmo caminho).
+function mostrarCadastroCliente() {
+  document.getElementById('card-entrar').hidden = true;
+  document.getElementById('card-criar-conta').hidden = false;
+}
+
+function mostrarLoginCliente() {
+  document.getElementById('card-entrar').hidden = false;
+  document.getElementById('card-criar-conta').hidden = true;
+}
+
 async function atualizarConta() {
   const logado = !!tokenCliente();
   document.getElementById('conta-login').hidden = logado;
   document.getElementById('conta-logada').hidden = !logado;
-  if (!logado) return;
+  if (!logado) { mostrarLoginCliente(); return; }
   try {
     const c = await api('/api/auth/eu', { token: tokenCliente() });
     document.getElementById('conta-nome').textContent = `Olá, ${c.nome}!`;
