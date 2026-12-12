@@ -175,12 +175,12 @@
         </div>
       </div>
       <div id="conta-logada" hidden>
-        <div class="card">
+        <div class="card conta-card">
           <h3 id="conta-nome"></h3>
           <p class="muted" id="conta-email"></p>
           <button class="btn-ghost" type="button" onclick="sairCliente()">Sair da conta</button>
         </div>
-        <h3>Meus pedidos</h3>
+        <h3 class="lista-titulo">Meus pedidos</h3>
         <div id="meus-pedidos"></div>
       </div>
     </main>
@@ -301,6 +301,7 @@
           </div>
           <div class="busca-admin">
             <input type="search" id="busca-admin" placeholder="Buscar produto por nome..." aria-label="Buscar produto por nome" oninput="filtrarAdminProdutos()">
+            <button class="btn-filtro-sem-foto" id="btn-filtro-sem-foto" type="button" aria-pressed="false" onclick="alternarFiltroSemFotoAdmin()">Sem foto</button>
             <span id="contador-admin-produtos" class="muted small"></span>
           </div>
           <div class="barra-exclusao" id="barra-exclusao" hidden>
@@ -357,13 +358,17 @@
             <p class="muted">Taxa de entrega, frete grátis, formas de pagamento e o WhatsApp que recebe os pedidos da loja.</p>
           </div>
           <div class="card">
-            <h3>Entrega e pagamento</h3>
+            <h3>Valores e contato</h3>
+            <p class="muted">Estes valores aparecem para o cliente na loja e no fechamento do pedido.</p>
             <form onsubmit="salvarConfig(event)">
-              <label>Taxa de entrega (R$) <input type="number" id="cfg-taxa" step="0.01" min="0" required></label>
-              <label>Frete grátis acima de (R$) <input type="number" id="cfg-gratis" step="0.01" min="0" required></label>
+              <div class="grid-2">
+                <label>Taxa de entrega (R$) <input type="number" id="cfg-taxa" step="0.01" min="0" required></label>
+                <label>Frete grátis acima de (R$) <input type="number" id="cfg-gratis" step="0.01" min="0" required></label>
+              </div>
               <label>Formas de pagamento (separadas por vírgula) <input type="text" id="cfg-pagamentos" required></label>
               <label>WhatsApp da loja (só números, com DDI+DDD) <input type="text" id="cfg-whatsapp" required></label>
-              <button class="btn-primary" type="submit">Salvar configurações</button>
+              <p class="muted small">Confira o WhatsApp com calma: é para esse número que o cliente envia o pedido ao finalizar a compra.</p>
+              <button class="btn-primary btn-block" type="submit">Salvar configurações</button>
             </form>
           </div>
         </div>
@@ -385,9 +390,10 @@
               <label>Nome <input type="text" id="eq-nome" required></label>
               <label>E-mail <input type="email" id="eq-email" required></label>
               <label>Senha (mín. 6 caracteres) <input type="password" id="eq-senha" minlength="6" required></label>
-              <button class="btn-primary" type="submit">Adicionar lojista</button>
+              <button class="btn-primary btn-block" type="submit">Adicionar lojista</button>
             </form>
           </div>
+          <h3 class="lista-titulo">Quem tem acesso à loja</h3>
           <div id="lista-equipe"></div>
         </div>
       </div>
@@ -443,9 +449,11 @@
           <label>Cidade <input type="text" id="ck-cidade" value="Muriaé"></label>
         </div>
         <label>Forma de pagamento <select id="ck-pagamento" required></select></label>
-        <div class="linha"><span>Subtotal</span><strong id="ck-subtotal"></strong></div>
-        <div class="linha"><span>Entrega</span><strong id="ck-frete"></strong></div>
-        <div class="linha total"><span>Total</span><strong id="ck-total"></strong></div>
+        <div class="totais-card">
+          <div class="linha"><span>Subtotal</span><strong id="ck-subtotal"></strong></div>
+          <div class="linha"><span>Entrega</span><strong id="ck-frete"></strong></div>
+          <div class="linha total"><span>Total</span><strong id="ck-total"></strong></div>
+        </div>
         <button class="btn-primary btn-block" type="submit">Confirmar pedido</button>
       </form>
     </div>

@@ -525,7 +525,7 @@ function renderDetalhe() {
       ${p.imagem ? `<img class="detalhe-foto" src="${esc(p.imagem)}" alt="${esc(p.nome)}">`
                  : `<div class="detalhe-foto sem-foto">S/A Armazém Pet</div>`}
       <div class="detalhe-info">
-        <p class="muted small">${esc(p.categoria_nome || '')}</p>
+        <p class="detalhe-categoria">${esc(p.categoria_nome || 'Produto da loja')}</p>
         <h2>${esc(p.nome)}</h2>
         ${p.descricao ? `<p class="detalhe-rotulo">Sobre este produto</p><p class="detalhe-desc">${esc(p.descricao)}</p>` : ''}
         ${variantes.length ? `
@@ -538,7 +538,7 @@ function renderDetalhe() {
         ${promocao ? `<span class="preco-antigo">${fmt(precoBase)}</span>` : ''}
         <span class="preco detalhe-preco${promocao ? ' promo' : ''}">${fmt(preco)}${promocao ? '<span class="etiqueta">PROMOÇÃO</span>' : ''}</span>
         ${promocao && p.promo_fim ? `<p class="muted small">Só até ${fmtDataHora(p.promo_fim)}</p>` : ''}
-        <p class="muted small">${estoque > 0 ? `Em estoque: ${estoque}` : 'Produto esgotado no momento'}</p>
+        <p class="estoque-info ${estoque > 0 ? 'disponivel' : 'esgotado'}">${estoque > 0 ? `Em estoque: ${estoque}` : 'Produto esgotado no momento'}</p>
         <div class="detalhe-compra">
           <span class="qtd">
             <button type="button" onclick="alterarQtdDetalhe(-1)" aria-label="Diminuir">−</button>
@@ -697,7 +697,7 @@ function atualizarCarrinho() {
 
   const el = document.getElementById('carrinho-itens');
   el.innerHTML = carrinho.length === 0
-    ? '<p class="muted">Seu carrinho está vazio.</p>'
+    ? '<p class="empty empty-compact">Seu carrinho está vazio.<br><span class="small">Escolha um produto na loja para começar o pedido.</span></p>'
     : carrinho.map((item) => {
       const p = produtos.find((x) => x.id === item.produto_id);
       const preco = precoItemCarrinho(item);
@@ -706,14 +706,14 @@ function atualizarCarrinho() {
       const idVar = item.variante_id || null;
       return `
       <div class="carrinho-item">
-        ${p && p.imagem ? `<img src="${esc(p.imagem)}" alt="" loading="lazy" decoding="async">` : ''}
+        ${p && p.imagem ? `<img src="${esc(p.imagem)}" alt="" loading="lazy" decoding="async">` : '<span class="carrinho-sem-foto" aria-hidden="true">S/A</span>'}
         <span class="nome">${esc(nome)}${rotulo}<br><small class="muted">${fmt(preco)} cada</small></span>
         <span class="qtd">
           <button type="button" onclick="alterarQtd(${item.produto_id}, -1, ${idVar})" aria-label="Diminuir">−</button>
           ${item.quantidade}
           <button type="button" onclick="alterarQtd(${item.produto_id}, 1, ${idVar})" aria-label="Aumentar">+</button>
         </span>
-        <strong>${fmt(preco * item.quantidade)}</strong>
+        <strong class="carrinho-item-total">${fmt(preco * item.quantidade)}</strong>
       </div>`;
     }).join('');
 
@@ -876,15 +876,15 @@ async function atualizarConta() {
     document.getElementById('conta-email').textContent = c.email;
     const pedidos = await api('/api/pedidos', { token: tokenCliente() });
     document.getElementById('meus-pedidos').innerHTML = pedidos.length === 0
-      ? '<p class="muted">Você ainda não fez nenhum pedido.</p>'
+      ? '<p class="empty empty-compact">Você ainda não fez nenhum pedido.<br><span class="small">Quando comprar na loja, o pedido aparece aqui para você acompanhar.</span></p>'
       : pedidos.map((p) => `
         <div class="item-lista">
-          <div>
+          <div class="item-info">
             <strong>Pedido #${p.id}</strong> — <span class="status ${esc(p.status)}">${esc(p.status)}</span><br>
             <small class="muted">${esc(p.criado_em)} · ${esc(p.pagamento)} · ${p.tipo_entrega === 'retirada' ? 'Retirada na loja' : 'Entrega em Muriaé'}</small>
             <ul class="pedido-itens">${p.itens.map((i) => `<li>${i.quantidade}x ${esc(nomeItemPedido(i))}</li>`).join('')}</ul>
           </div>
-          <strong>${fmt(p.total)}</strong>
+          <strong class="pedido-total">${fmt(p.total)}</strong>
         </div>`).join('');
   } catch (e) {
     localStorage.removeItem('token_cliente');
@@ -1028,12 +1028,27 @@ async function carregarAdminProdutos() {
 }
 
 // Lista do lojista em ordem alfabética (pt-BR, sem diferenciar
-// maiúscula/minúscula) com busca por nome, sem nova chamada ao servidor.
+// maiúscula/minúscula) com busca por nome e filtro opcional de produtos
+// sem foto, sem nova chamada ao servidor. Os dois filtros valem juntos.
 let buscaAdmin = '';
+let filtroSemFotoAdmin = false;
 let selecionadosAdmin = new Set();
 
 function normalizarBusca(s) {
   return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+}
+
+function produtoSemFotoAdmin(p) {
+  return !String(p.imagem || '').trim();
+}
+
+function atualizarBotaoFiltroSemFotoAdmin(todos) {
+  const botao = document.getElementById('btn-filtro-sem-foto');
+  if (!botao) return;
+  const quantidade = todos.filter(produtoSemFotoAdmin).length;
+  botao.textContent = quantidade > 0 ? `Sem foto (${quantidade})` : 'Sem foto';
+  botao.classList.toggle('ativo', filtroSemFotoAdmin);
+  botao.setAttribute('aria-pressed', String(filtroSemFotoAdmin));
 }
 
 function produtosOrdenadosAdmin() {
@@ -1043,22 +1058,34 @@ function produtosOrdenadosAdmin() {
 
 function produtosVisiveisAdmin() {
   const termo = normalizarBusca(buscaAdmin.trim());
-  return produtosOrdenadosAdmin().filter((p) => termo === '' || normalizarBusca(p.nome).includes(termo));
+  return produtosOrdenadosAdmin().filter((p) =>
+    (termo === '' || normalizarBusca(p.nome).includes(termo)) &&
+    (!filtroSemFotoAdmin || produtoSemFotoAdmin(p)));
 }
 
 function renderAdminProdutos() {
   const todos = window._produtosAdmin || [];
   const visiveis = produtosVisiveisAdmin();
   const el = document.getElementById('lista-produtos-admin');
+  atualizarBotaoFiltroSemFotoAdmin(todos);
   document.getElementById('contador-admin-produtos').textContent =
     todos.length === 0 ? '' : (visiveis.length === todos.length
       ? `${todos.length} produto(s)`
       : `${visiveis.length} de ${todos.length} produtos`);
   if (todos.length === 0) {
-    el.innerHTML = '<p class="muted">Nenhum produto cadastrado ainda.</p>';
+    el.innerHTML = '<p class="empty empty-compact">Nenhum produto cadastrado ainda.<br><span class="small">Use o formulário acima para adicionar o primeiro produto da loja.</span></p>';
   } else if (visiveis.length === 0) {
-    el.innerHTML = `<p class="muted">Nenhum produto com esse nome.</p>
-      <button class="btn-ghost" type="button" onclick="limparBuscaAdmin()">Limpar busca</button>`;
+    const temBusca = buscaAdmin.trim() !== '';
+    if (filtroSemFotoAdmin && temBusca) {
+      el.innerHTML = `<p class="empty empty-compact">Nenhum produto sem foto com esse nome.<br><span class="small">Confira a escrita ou limpe a busca e o filtro para ver a lista completa.</span></p>
+        <button class="btn-ghost btn-limpar-busca" type="button" onclick="limparBuscaEFiltroAdmin()">Limpar busca e filtro</button>`;
+    } else if (filtroSemFotoAdmin) {
+      el.innerHTML = `<p class="empty empty-compact">Nenhum produto sem foto.<br><span class="small">Todos os produtos da lista já têm foto.</span></p>
+        <button class="btn-ghost btn-limpar-busca" type="button" onclick="limparBuscaEFiltroAdmin()">Mostrar todos os produtos</button>`;
+    } else {
+      el.innerHTML = `<p class="empty empty-compact">Nenhum produto com esse nome.<br><span class="small">Confira a escrita ou limpe a busca para ver a lista completa.</span></p>
+        <button class="btn-ghost btn-limpar-busca" type="button" onclick="limparBuscaAdmin()">Limpar busca</button>`;
+    }
   } else {
     el.innerHTML = visiveis.map((p) => `
       <div class="item-lista">
@@ -1087,9 +1114,19 @@ function filtrarAdminProdutos() {
   buscaAdmin = document.getElementById('busca-admin').value;
   renderAdminProdutos();
 }
+function alternarFiltroSemFotoAdmin() {
+  filtroSemFotoAdmin = !filtroSemFotoAdmin;
+  renderAdminProdutos();
+}
 function limparBuscaAdmin() {
   document.getElementById('busca-admin').value = '';
   buscaAdmin = '';
+  renderAdminProdutos();
+}
+function limparBuscaEFiltroAdmin() {
+  document.getElementById('busca-admin').value = '';
+  buscaAdmin = '';
+  filtroSemFotoAdmin = false;
   renderAdminProdutos();
 }
 
@@ -1492,7 +1529,7 @@ function painelEdicaoMassaCategoriaAdmin() {
 
 function conteudoCategoriaAdmin(produtos) {
   if (produtos.length === 0) {
-    return '<p class="muted categoria-admin-vazia">Nenhum produto nesta categoria.</p>';
+    return '<p class="empty empty-compact categoria-admin-vazia">Nenhum produto nesta categoria.<br><span class="small">Mova um produto para cá pelo seletor de categoria dele.</span></p>';
   }
   return `
     <div class="barra-exclusao barra-categoria-admin">
@@ -1552,7 +1589,7 @@ function renderAdminCategorias() {
   }
   document.getElementById('lista-categorias-admin').innerHTML = blocos.length
     ? blocos.join('')
-    : '<p class="muted">Nenhuma categoria cadastrada ainda.</p>';
+    : '<p class="empty empty-compact">Nenhuma categoria cadastrada ainda.<br><span class="small">Crie a primeira categoria no formulário acima.</span></p>';
   const contador = document.getElementById('contador-tab-categorias');
   if (contador) contador.textContent = categoriasAdmin.length ? `(${categoriasAdmin.length})` : '';
   atualizarBarraCategoriaAdmin();
@@ -1773,22 +1810,23 @@ async function carregarAdminPedidos() {
   const contador = document.getElementById('contador-tab-pedidos');
   if (contador) contador.textContent = pendentes ? `(${pendentes} pendentes)` : '';
   document.getElementById('lista-pedidos-admin').innerHTML = pedidos.length === 0
-    ? '<p class="muted">Nenhum pedido ainda.</p>'
+    ? '<p class="empty empty-compact">Nenhum pedido ainda.<br><span class="small">Quando um cliente finalizar uma compra, o pedido aparece aqui.</span></p>'
     : pedidos.map((p) => `
       <div class="item-lista">
-        <div>
+        <div class="item-info">
           <strong>Pedido #${p.id}</strong> — <span class="status ${esc(p.status)}">${esc(p.status)}</span><br>
           <small class="muted">${esc(p.criado_em)} · ${esc(p.cliente_nome)} · ${esc(p.telefone)} · ${esc(p.pagamento)}</small><br>
           <small>${p.tipo_entrega === 'retirada' ? 'Retirada na loja' : `Entrega: ${esc(p.endereco)}, ${esc(p.numero)} - ${esc(p.bairro)}, ${esc(p.cidade)}`}</small>
           <ul class="pedido-itens">${p.itens.map((i) => `<li>${i.quantidade}x ${esc(nomeItemPedido(i))} — ${fmt(i.preco * i.quantidade)}</li>`).join('')}</ul>
           <small>Taxa: ${p.taxa_entrega === 0 ? 'Grátis' : fmt(p.taxa_entrega)}</small>
         </div>
-        <div class="acoes">
-          <select onchange="mudarStatusPedido(${p.id}, this.value)">
+        <div class="acoes pedido-acoes">
+          <label class="status-pedido">Status
+          <select onchange="mudarStatusPedido(${p.id}, this.value)" aria-label="Status do pedido ${p.id}">
             ${['pendente', 'confirmado', 'preparando', 'pronto', 'entregue', 'cancelado']
               .map((s) => `<option value="${s}" ${s === p.status ? 'selected' : ''}>${s}</option>`).join('')}
-          </select>
-          <strong>${fmt(p.total)}</strong>
+          </select></label>
+          <strong class="pedido-total">${fmt(p.total)}</strong>
         </div>
       </div>`).join('');
 }
@@ -1833,7 +1871,7 @@ async function carregarEquipe() {
   const equipe = await api('/api/admin/equipe', { token: tokenAdmin() });
   document.getElementById('lista-equipe').innerHTML = equipe.map((a) => `
     <div class="item-lista">
-      <div>
+      <div class="item-info">
         <strong>${esc(a.nome)}</strong>
         <span class="etiqueta">${a.papel === 'total' ? 'Administrador total' : 'Lojista'}</span>
         <br><small class="muted">${esc(a.email)}</small>
@@ -1849,10 +1887,10 @@ async function carregarEquipe() {
     const solicitacoes = await api('/api/admin/solicitacoes', { token: tokenAdmin() });
     const pendentes = solicitacoes.filter((s) => s.status === 'pendente');
     document.getElementById('lista-solicitacoes').innerHTML = pendentes.length === 0
-      ? '<p class="muted">Nenhum pedido pendente.</p>'
+      ? '<p class="empty empty-compact">Nenhum pedido de acesso pendente.<br><span class="small">Novos pedidos aparecem aqui para o administrador total aprovar ou recusar.</span></p>'
       : pendentes.map((s) => `
         <div class="item-lista">
-          <div><strong>${esc(s.nome)}</strong><br><small class="muted">${esc(s.email)}</small></div>
+          <div class="item-info"><strong>${esc(s.nome)}</strong><br><small class="muted">${esc(s.email)}</small></div>
           <div class="acoes">
             <button class="btn-small" type="button" onclick="aprovarSolicitacao(${s.id})">Aprovar</button>
             <button class="btn-small perigo" type="button" onclick="recusarSolicitacao(${s.id})">Recusar</button>
