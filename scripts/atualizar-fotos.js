@@ -1,0 +1,75 @@
+#!/usr/bin/env node
+// S/A Armazém Pet — atualizar SÓ as fotos dos produtos a partir do seed.
+// Uso:
+//   node scripts/atualizar-fotos.js [caminho-do-seed]
+// Padrão: data/produtos-seed.json (ao lado de data/loja.db).
+//
+// O que faz: para cada produto do banco cuja foto atual está vazia ou
+// é um link temporário do Facebook (fbcdn — links que expiram e param
+// de carregar), troca a foto pela que está no seed, se o seed tiver
+// uma foto válida para esse produto. É o jeito seguro de receber as
+// fotos novas do catálogo sem mexer em mais nada: preço, estoque,
+// ativo/inativo, categoria, descrição, promoções e variações ficam
+// exatamente como estão, inclusive edições feitas na área do lojista.
+// Produto que já tem foto válida no banco não é tocado.
+// Pode rodar mais de uma vez: na segunda, nada muda.
+// Respeita DB_PATH do .env como o servidor.
+const fs = require('node:fs');
+const path = require('node:path');
+
+const seedPath = process.argv[2]
+  ? path.resolve(process.argv[2])
+  : path.join(__dirname, '..', 'data', 'produtos-seed.json');
+
+if (!fs.existsSync(seedPath)) {
+  console.error(`Seed não encontrado: ${seedPath}`);
+  process.exit(1);
+}
+
+const produtosSeed = JSON.parse(fs.readFileSync(seedPath, 'utf-8'));
+if (!Array.isArray(produtosSeed)) {
+  console.error('Seed inválido: esperado um array de produtos.');
+  process.exit(1);
+}
+
+const { db } = require('../src/db');
+
+const ehFacebook = (url) => /fbcdn|facebook/i.test(url || '');
+const fotoValida = (url) =>
+  typeof url === 'string' && url.trim() !== '' && !ehFacebook(url);
+
+// Foto válida do seed por nome do produto.
+const fotoDoSeed = new Map();
+for (const p of produtosSeed) {
+  if (p && typeof p.nome === 'string' && fotoValida(p.imagem)) {
+    fotoDoSeed.set(p.nome, p.imagem.trim());
+  }
+}
+
+const produtosBanco = db.prepare('SELECT id, nome, imagem FROM produtos').all();
+const atualizar = db.prepare('UPDATE produtos SET imagem = ? WHERE id = ?');
+
+let atualizados = 0;
+let aindaSemFoto = 0;
+db.exec('BEGIN');
+try {
+  for (const p of produtosBanco) {
+    const atual = typeof p.imagem === 'string' ? p.imagem.trim() : '';
+    if (atual !== '' && !ehFacebook(atual)) continue; // já tem foto válida
+    const nova = fotoDoSeed.get(p.nome);
+    if (nova) {
+      atualizar.run(nova, p.id);
+      atualizados++;
+    } else {
+      aindaSemFoto++;
+    }
+  }
+  db.exec('COMMIT');
+} catch (e) {
+  db.exec('ROLLBACK');
+  throw e;
+}
+
+console.log(`Fotos atualizadas: ${atualizados}`);
+console.log(`Produtos ainda sem foto válida: ${aindaSemFoto}`);
+console.log('Nada além das fotos foi alterado (preço, estoque e edições continuam iguais).');
