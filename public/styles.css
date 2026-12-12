@@ -266,6 +266,12 @@ a { color: var(--azul); }
   padding: 4px 2px;
 }
 .categorias::-webkit-scrollbar { display: none; }
+/* Quando as categorias cabem na largura (tela larga), o grupo fica
+   centralizado em vez de encostado na esquerda com sobra só de um
+   lado; quando não cabem (celular), as margens automáticas zeram e
+   a rolagem lateral continua alcançando todas. */
+.categorias .categoria:first-child { margin-left: auto; }
+.categorias .categoria:last-child { margin-right: auto; }
 .categoria { background: none; border: none; text-align: center; width: 76px; padding: 0; flex: 0 0 auto; }
 .categoria .circulo {
   width: 68px; height: 68px;
