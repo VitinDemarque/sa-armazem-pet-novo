@@ -7,7 +7,10 @@
 // O que faz: para cada produto do banco cuja foto atual está vazia ou
 // é um link temporário do Facebook (fbcdn — links que expiram e param
 // de carregar), troca a foto pela que está no seed, se o seed tiver
-// uma foto válida para esse produto. É o jeito seguro de receber as
+// uma foto válida para esse produto. Também troca http:// por
+// https:// quando é exatamente o mesmo endereço da foto do seed
+// (foto http pode ser bloqueada pelo navegador quando o site
+// hospedado abrir em https). É o jeito seguro de receber as
 // fotos novas do catálogo sem mexer em mais nada: preço, estoque,
 // ativo/inativo, categoria, descrição, promoções e variações ficam
 // exatamente como estão, inclusive edições feitas na área do lojista.
@@ -55,8 +58,15 @@ db.exec('BEGIN');
 try {
   for (const p of produtosBanco) {
     const atual = typeof p.imagem === 'string' ? p.imagem.trim() : '';
-    if (atual !== '' && !ehFacebook(atual)) continue; // já tem foto válida
     const nova = fotoDoSeed.get(p.nome);
+    // Mesma foto, só que em https: troca para não ser bloqueada
+    // quando o site hospedado abrir em https.
+    if (atual.startsWith('http://') && nova === `https://${atual.slice(7)}`) {
+      atualizar.run(nova, p.id);
+      atualizados++;
+      continue;
+    }
+    if (atual !== '' && !ehFacebook(atual)) continue; // já tem foto válida
     if (nova) {
       atualizar.run(nova, p.id);
       atualizados++;

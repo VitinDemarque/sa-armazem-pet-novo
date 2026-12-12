@@ -182,14 +182,17 @@ app.get('/api/categorias', (_req, res) => {
   res.json(linhas);
 });
 
+// Busca do cliente sem depender de acento nem da ordem das palavras:
+// "racao gatos", "ração gatos" e "gatos racao" acham os mesmos produtos.
+// Cada palavra digitada precisa aparecer no nome ou na descrição.
+function normalizarBusca(s) {
+  return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+}
+
 app.get('/api/produtos', (req, res) => {
   const { busca = '', categoria = '', promocao = '' } = req.query;
   const condicoes = ['p.ativo = 1'];
   const params = [];
-  if (busca.trim()) {
-    condicoes.push('(p.nome LIKE ? OR p.descricao LIKE ?)');
-    params.push(`%${busca.trim()}%`, `%${busca.trim()}%`);
-  }
   if (categoria) {
     condicoes.push('p.categoria_id = ?');
     params.push(Number(categoria));
@@ -201,6 +204,13 @@ app.get('/api/produtos', (req, res) => {
      WHERE ${condicoes.join(' AND ')}
      ORDER BY p.criado_em DESC, p.id DESC`
   ).all(...params).map((p) => comVariantes(p, agora));
+  const palavras = normalizarBusca(busca).split(/\s+/).filter(Boolean);
+  if (palavras.length) {
+    linhas = linhas.filter((p) => {
+      const texto = normalizarBusca(`${p.nome} ${p.descricao || ''}`);
+      return palavras.every((palavra) => texto.includes(palavra));
+    });
+  }
   // promocao=1: só os produtos em promoção neste momento (a janela
   // agendada é respeitada aqui, no servidor).
   if (promocao === '1') linhas = linhas.filter((p) => p.em_promocao);
