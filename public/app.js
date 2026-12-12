@@ -586,6 +586,13 @@ function adicionarDetalheAoCarrinho() {
 // ---------------------------------------------------------------------------
 let observadorFotos = null;
 
+// Fotos que falharam ao carregar nas listas do lojista: id do produto ->
+// endereço que quebrou. O filtro "Sem foto" usa esse registro para incluir
+// também quem tem link, mas a foto não carrega. Guardar o endereço junto
+// faz o produto sair do filtro sozinho quando a foto é trocada por um
+// link válido (o endereço novo não é o que quebrou).
+const fotosQuebradasAdmin = new Map();
+
 function observarFotos() {
   if (observadorFotos) observadorFotos.disconnect();
   // Vitrine do cliente e listas do lojista (produtos e categorias): todas
@@ -593,16 +600,31 @@ function observarFotos() {
   // milhares de produtos não ficarem pesadas.
   const fotos = document.querySelectorAll('#view-loja img[data-src], #lista-produtos-admin img[data-src], #lista-categorias-admin img[data-src]');
   // Foto que não carrega (link quebrado, por exemplo): na lista do lojista
-  // vira o bloco "Sem foto" em vez de mostrar o ícone de imagem quebrada.
-  // A vitrine não entra aqui: lá o cartão já tem o próprio "S/A Armazém Pet".
+  // vira o bloco "Sem foto" em vez de mostrar o ícone de imagem quebrada, e
+  // o produto fica registrado em fotosQuebradasAdmin para entrar no filtro
+  // "Sem foto" e na contagem do botão. A vitrine não entra aqui: lá o
+  // cartão já tem o próprio "S/A Armazém Pet".
   fotos.forEach((img) => {
-    if (img.classList.contains('mini-foto') && !img.dataset.erroFoto) {
-      img.dataset.erroFoto = '1';
+    if (img.classList.contains('mini-foto') && !img.dataset.monitorFoto) {
+      img.dataset.monitorFoto = '1';
+      const id = Number(img.dataset.produtoId);
       img.addEventListener('error', () => {
+        if (id) {
+          fotosQuebradasAdmin.set(id, String(img.dataset.src || '').trim());
+          atualizarBotaoFiltroSemFotoAdmin(window._produtosAdmin || []);
+        }
         const aviso = document.createElement('div');
         aviso.className = 'mini-foto sem-foto';
         aviso.textContent = 'Sem foto';
         img.replaceWith(aviso);
+      });
+      img.addEventListener('load', () => {
+        // Se o mesmo endereço voltar a carregar (falha passageira de rede),
+        // o produto sai do registro de fotos quebradas.
+        if (id && fotosQuebradasAdmin.get(id) === String(img.dataset.src || '').trim()) {
+          fotosQuebradasAdmin.delete(id);
+          atualizarBotaoFiltroSemFotoAdmin(window._produtosAdmin || []);
+        }
       });
     }
   });
@@ -1030,6 +1052,9 @@ async function carregarAdminProdutos() {
 // Lista do lojista em ordem alfabética (pt-BR, sem diferenciar
 // maiúscula/minúscula) com busca por nome e filtro opcional de produtos
 // sem foto, sem nova chamada ao servidor. Os dois filtros valem juntos.
+// "Sem foto" inclui: quem não tem link de foto, quem está com link
+// temporário do Facebook (fbcdn/facebook, já expirado) e quem teve a
+// foto quebrada ao carregar na lista (fotosQuebradasAdmin).
 let buscaAdmin = '';
 let filtroSemFotoAdmin = false;
 let selecionadosAdmin = new Set();
@@ -1039,7 +1064,10 @@ function normalizarBusca(s) {
 }
 
 function produtoSemFotoAdmin(p) {
-  return !String(p.imagem || '').trim();
+  const imagem = String(p.imagem || '').trim();
+  if (!imagem) return true;
+  if (/fbcdn|facebook/i.test(imagem)) return true;
+  return fotosQuebradasAdmin.get(p.id) === imagem;
 }
 
 function atualizarBotaoFiltroSemFotoAdmin(todos) {
@@ -1091,7 +1119,7 @@ function renderAdminProdutos() {
       <div class="item-lista">
         <input type="checkbox" class="selecao-produto" value="${p.id}" ${selecionadosAdmin.has(p.id) ? 'checked' : ''} onchange="atualizarBarraExclusao()" aria-label="Selecionar ${esc(p.nome)}">
         ${p.imagem
-          ? `<img class="mini-foto" data-src="${esc(p.imagem)}" alt="" loading="lazy" decoding="async">`
+          ? `<img class="mini-foto" data-produto-id="${p.id}" data-src="${esc(p.imagem)}" alt="" loading="lazy" decoding="async">`
           : `<div class="mini-foto sem-foto">Sem foto</div>`}
         <div class="item-info">
           <strong>${esc(p.nome)}</strong>
@@ -1475,7 +1503,7 @@ function linhaProdutoCategoriaAdmin(p) {
     <div class="item-lista produto-categoria-admin">
       <input type="checkbox" class="selecao-produto-categoria" value="${p.id}" ${selecionadosCategoriaAdmin.has(p.id) ? 'checked' : ''} onchange="atualizarBarraCategoriaAdmin()" aria-label="Selecionar ${esc(p.nome)}">
       ${p.imagem
-        ? `<img class="mini-foto" data-src="${esc(p.imagem)}" alt="" loading="lazy" decoding="async">`
+        ? `<img class="mini-foto" data-produto-id="${p.id}" data-src="${esc(p.imagem)}" alt="" loading="lazy" decoding="async">`
         : `<div class="mini-foto sem-foto">Sem foto</div>`}
       <div class="item-info">
         <strong>${esc(p.nome)}</strong>
