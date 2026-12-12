@@ -503,6 +503,50 @@ legend { font-weight: 700; color: var(--azul); }
 }
 .cat-icone svg { width: 20px; height: 20px; }
 
+/* Categorias em sanfona: setinha que abre os produtos da categoria. */
+.categoria-admin { margin-bottom: 10px; }
+.categoria-admin-cabecalho { margin-bottom: 0; }
+.categoria-admin.aberta .categoria-admin-cabecalho {
+  border-color: var(--laranja);
+  border-radius: var(--raio) var(--raio) 0 0;
+}
+.categoria-admin-toggle {
+  flex: 1 1 auto; min-width: 0;
+  display: flex; align-items: center; gap: 10px;
+  background: none; border: none; padding: 0;
+  text-align: left; color: inherit;
+}
+.categoria-admin-nome { min-width: 0; }
+.cat-contagem { color: var(--muted); font-size: 13px; font-weight: 700; white-space: nowrap; }
+.cat-seta {
+  margin-left: auto; flex: 0 0 auto;
+  display: inline-flex; color: var(--azul);
+  transition: transform .2s ease;
+}
+.cat-seta svg { width: 22px; height: 22px; }
+.categoria-admin.aberta .cat-seta { transform: rotate(180deg); }
+.categoria-admin-corpo {
+  border: 1px solid var(--borda); border-top: none;
+  border-radius: 0 0 var(--raio) var(--raio);
+  background: #fffaf5; padding: 12px;
+}
+.categoria-admin-corpo .item-lista:last-child { margin-bottom: 0; }
+.categoria-admin-vazia { margin: 4px 0; }
+.barra-categoria-admin { margin-bottom: 10px; }
+.edicao-massa-categoria { margin-bottom: 10px; }
+.produto-categoria {
+  display: flex; flex-direction: column; gap: 3px;
+  flex: 0 1 220px; min-width: 180px; margin: 0;
+  font-size: 12px; font-weight: 700; color: var(--muted);
+}
+.produto-categoria select {
+  margin-top: 0; padding: 8px 10px; border-radius: 12px;
+  font-size: 14px; color: var(--texto);
+}
+@media (max-width: 640px) {
+  .produto-categoria { flex-basis: 100%; min-width: 0; }
+}
+
 /* Busca de produtos do lojista. */
 .busca-admin { margin-bottom: 10px; }
 .busca-admin input { margin-bottom: 6px; }
@@ -550,7 +594,7 @@ legend { font-weight: 700; color: var(--azul); }
 }
 .item-lista:hover { border-color: var(--laranja); box-shadow: 0 4px 14px rgba(43, 33, 24, .1); transform: translateY(-1px); }
 .item-lista .acoes { display: flex; gap: 8px; flex-wrap: wrap; }
-.selecao-produto { width: 20px; height: 20px; flex: 0 0 auto; accent-color: #c00; cursor: pointer; }
+.selecao-produto, .selecao-produto-categoria { width: 20px; height: 20px; flex: 0 0 auto; accent-color: #c00; cursor: pointer; }
 /* Miniatura da foto na lista do lojista: quadrada, com cantos
    arredondados no mesmo visual do site. Sem foto, mostra o bloco
    "Sem foto" — nunca uma imagem quebrada. O fundo creme cobre a

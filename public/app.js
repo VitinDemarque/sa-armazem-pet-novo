@@ -588,10 +588,10 @@ let observadorFotos = null;
 
 function observarFotos() {
   if (observadorFotos) observadorFotos.disconnect();
-  // Vitrine do cliente e lista do lojista: as duas usam data-src e o
-  // mesmo carregamento preguiçoso, para a lista com milhares de
-  // produtos não ficar pesada.
-  const fotos = document.querySelectorAll('#view-loja img[data-src], #lista-produtos-admin img[data-src]');
+  // Vitrine do cliente e listas do lojista (produtos e categorias): todas
+  // usam data-src e o mesmo carregamento preguiçoso, para as listas com
+  // milhares de produtos não ficarem pesadas.
+  const fotos = document.querySelectorAll('#view-loja img[data-src], #lista-produtos-admin img[data-src], #lista-categorias-admin img[data-src]');
   // Foto que não carrega (link quebrado, por exemplo): na lista do lojista
   // vira o bloco "Sem foto" em vez de mostrar o ícone de imagem quebrada.
   // A vitrine não entra aqui: lá o cartão já tem o próprio "S/A Armazém Pet".
@@ -1170,6 +1170,29 @@ async function excluirSelecionados() {
 // com o valor atual do produto — senão a descrição seria apagada, o
 // estoque zerado e as variações perdidas.
 // ---------------------------------------------------------------------------
+// Monta o formulário de atualização de um produto preservando todos os
+// campos atuais e trocando só os informados em `mudancas`. Campo ausente
+// (undefined) fica como está; em `categoriaId`, '' ou null significa
+// "Sem categoria". Sem campo de imagem, o servidor mantém a foto atual.
+function formAtualizacaoProduto(p, mudancas = {}) {
+  const form = new FormData();
+  form.append('nome', p.nome);
+  form.append('descricao', p.descricao || '');
+  form.append('preco', mudancas.preco != null ? String(mudancas.preco) : String(p.preco));
+  form.append('preco_promocional', p.preco_promocional ?? '');
+  form.append('promo_inicio', p.promo_inicio || '');
+  form.append('promo_fim', p.promo_fim || '');
+  form.append('categoria_id', mudancas.categoriaId !== undefined
+    ? (mudancas.categoriaId ?? '')
+    : (p.categoria_id ?? ''));
+  form.append('estoque', mudancas.estoque != null ? String(mudancas.estoque) : String(p.estoque));
+  form.append('ativo', mudancas.ativo !== undefined
+    ? (mudancas.ativo === true || mudancas.ativo === 1 || mudancas.ativo === '1' ? '1' : '0')
+    : (p.ativo ? '1' : '0'));
+  form.append('variantes', JSON.stringify(p.variantes || []));
+  return form;
+}
+
 function abrirEdicaoMassa() {
   const ids = produtosSelecionados();
   if (ids.length === 0) return;
@@ -1221,17 +1244,12 @@ async function aplicarEdicaoMassa() {
   for (const id of ids) {
     const p = (window._produtosAdmin || []).find((x) => x.id === id);
     if (!p) { falhas.push(id); continue; }
-    const form = new FormData();
-    form.append('nome', p.nome);
-    form.append('descricao', p.descricao || '');
-    form.append('preco', preco != null ? String(preco) : String(p.preco));
-    form.append('preco_promocional', p.preco_promocional ?? '');
-    form.append('promo_inicio', p.promo_inicio || '');
-    form.append('promo_fim', p.promo_fim || '');
-    form.append('categoria_id', categoria !== '' ? categoria : (p.categoria_id ?? ''));
-    form.append('estoque', estoque != null ? String(estoque) : String(p.estoque));
-    form.append('ativo', ativo !== '' ? ativo : (p.ativo ? '1' : '0'));
-    form.append('variantes', JSON.stringify(p.variantes || []));
+    const form = formAtualizacaoProduto(p, {
+      categoriaId: categoria !== '' ? categoria : undefined,
+      preco,
+      estoque,
+      ativo: ativo !== '' ? ativo === '1' : undefined,
+    });
     try {
       await api(`/api/admin/produtos/${id}`, { metodo: 'PUT', form, token: tokenAdmin() });
     } catch (e) { falhas.push(id); }
@@ -1378,21 +1396,338 @@ async function excluirProduto(id) {
   } catch (e) { toast(e.message); }
 }
 
-async function carregarAdminCategorias() {
-  const cats = await api('/api/categorias');
-  document.getElementById('lista-categorias-admin').innerHTML = cats.map((c) => `
-    <div class="item-lista">
-      <div class="cat-item">
-        <span class="cat-icone">${iconeCategoria(c)}</span>
-        <strong>${esc(c.nome)}</strong>
+// ---------------------------------------------------------------------------
+// Categorias em sanfona (área do lojista): a setinha de cada categoria
+// abre os produtos dela ali mesmo, em ordem alfabética e com o mesmo
+// visual da aba Produtos. Dá para trocar a categoria de um produto no
+// seletor da própria linha e editar vários de uma vez dentro da categoria
+// aberta, reaproveitando o mesmo PUT cuidadoso da edição em massa.
+// Só uma categoria fica aberta por vez, para a página não ficar pesada.
+// ---------------------------------------------------------------------------
+let categoriasAdmin = [];
+let categoriaAbertaAdmin = null; // id da categoria (texto) ou 'sem'
+let selecionadosCategoriaAdmin = new Set();
+let edicaoMassaCategoriaAberta = false;
+let camposMassaCategoriaAdmin = { categoria: '', ativo: '', preco: '', estoque: '' };
+
+function chaveCategoriaDoProduto(p) {
+  return categoriasAdmin.some((c) => String(c.id) === String(p.categoria_id))
+    ? String(p.categoria_id)
+    : 'sem';
+}
+
+function produtosPorCategoriaAdmin() {
+  const grupos = new Map();
+  for (const p of produtosOrdenadosAdmin()) {
+    const chave = chaveCategoriaDoProduto(p);
+    if (!grupos.has(chave)) grupos.set(chave, []);
+    grupos.get(chave).push(p);
+  }
+  return grupos;
+}
+
+function opcoesCategoriaDoProduto(p) {
+  const atual = chaveCategoriaDoProduto(p) === 'sem' ? '' : String(p.categoria_id);
+  return `<option value="" ${atual === '' ? 'selected' : ''}>Sem categoria</option>` +
+    categoriasAdmin.map((c) =>
+      `<option value="${c.id}" ${atual === String(c.id) ? 'selected' : ''}>${esc(c.nome)}</option>`).join('');
+}
+
+function linhaProdutoCategoriaAdmin(p) {
+  return `
+    <div class="item-lista produto-categoria-admin">
+      <input type="checkbox" class="selecao-produto-categoria" value="${p.id}" ${selecionadosCategoriaAdmin.has(p.id) ? 'checked' : ''} onchange="atualizarBarraCategoriaAdmin()" aria-label="Selecionar ${esc(p.nome)}">
+      ${p.imagem
+        ? `<img class="mini-foto" data-src="${esc(p.imagem)}" alt="" loading="lazy" decoding="async">`
+        : `<div class="mini-foto sem-foto">Sem foto</div>`}
+      <div class="item-info">
+        <strong>${esc(p.nome)}</strong>
+        ${p.em_promocao ? `<span class="preco-antigo">${fmt(p.preco)}</span> ` : ''}
+        <strong>${fmt(precoVigente(p))}</strong>${textoPromoAdmin(p)}
+        <small class="muted"> · estoque ${p.estoque} · ${p.ativo ? 'ativo' : 'inativo'}${(p.variantes || []).length ? ` · ${p.variantes.length} variação(ões)` : ''}</small>
       </div>
+      <label class="produto-categoria">Categoria
+        <select onchange="alterarCategoriaProdutoAdmin(${p.id}, this)" aria-label="Categoria de ${esc(p.nome)}">${opcoesCategoriaDoProduto(p)}</select>
+      </label>
       <div class="acoes">
-        <button class="btn-small" type="button" onclick="renomearCategoria(${c.id}, '${esc(c.nome)}')">Renomear</button>
-        <button class="btn-small perigo" type="button" onclick="excluirCategoria(${c.id})">Excluir</button>
+        <button class="btn-small" type="button" onclick="editarProdutoDaCategoriaAdmin(${p.id})">Editar</button>
+        <button class="btn-small perigo" type="button" onclick="excluirProdutoDaCategoriaAdmin(${p.id})">Excluir</button>
       </div>
-    </div>`).join('');
+    </div>`;
+}
+
+function guardarCampoMassaCategoriaAdmin(campo, valor) {
+  camposMassaCategoriaAdmin[campo] = valor;
+}
+
+function painelEdicaoMassaCategoriaAdmin() {
+  const campos = camposMassaCategoriaAdmin;
+  const opcoesCategoria = `
+    <option value="" ${campos.categoria === '' ? 'selected' : ''}>Manter a categoria</option>
+    <option value="__sem__" ${campos.categoria === '__sem__' ? 'selected' : ''}>Sem categoria</option>` +
+    categoriasAdmin.map((c) =>
+      `<option value="${c.id}" ${campos.categoria === String(c.id) ? 'selected' : ''}>${esc(c.nome)}</option>`).join('');
+  return `
+    <div class="card edicao-massa-categoria" id="edicao-massa-categoria" ${edicaoMassaCategoriaAberta ? '' : 'hidden'}>
+      <h3 id="edicao-massa-categoria-titulo">Editar produtos selecionados</h3>
+      <p class="muted small">Só os campos preenchidos mudam nos produtos selecionados. Os em branco ficam como estão. O nome e a descrição não mudam na edição em massa.</p>
+      <div class="grid-2">
+        <label>Categoria <select id="cat-massa-categoria" onchange="guardarCampoMassaCategoriaAdmin('categoria', this.value)">${opcoesCategoria}</select></label>
+        <label>Produto ativo <select id="cat-massa-ativo" onchange="guardarCampoMassaCategoriaAdmin('ativo', this.value)">
+          <option value="" ${campos.ativo === '' ? 'selected' : ''}>Manter como está</option>
+          <option value="1" ${campos.ativo === '1' ? 'selected' : ''}>Ativo</option>
+          <option value="0" ${campos.ativo === '0' ? 'selected' : ''}>Inativo</option>
+        </select></label>
+      </div>
+      <div class="grid-2">
+        <label>Preço (R$) <input type="number" id="cat-massa-preco" step="0.01" min="0" placeholder="Manter o preço" value="${esc(campos.preco)}" oninput="guardarCampoMassaCategoriaAdmin('preco', this.value)"></label>
+        <label>Estoque <input type="number" id="cat-massa-estoque" min="0" step="1" placeholder="Manter o estoque" value="${esc(campos.estoque)}" oninput="guardarCampoMassaCategoriaAdmin('estoque', this.value)"></label>
+      </div>
+      <div class="form-actions">
+        <button class="btn-primary" type="button" id="btn-aplicar-massa-categoria" onclick="aplicarEdicaoMassaCategoriaAdmin()">Aplicar aos produtos</button>
+        <button class="btn-ghost" type="button" onclick="fecharEdicaoMassaCategoriaAdmin()">Cancelar</button>
+      </div>
+    </div>`;
+}
+
+function conteudoCategoriaAdmin(produtos) {
+  if (produtos.length === 0) {
+    return '<p class="muted categoria-admin-vazia">Nenhum produto nesta categoria.</p>';
+  }
+  return `
+    <div class="barra-exclusao barra-categoria-admin">
+      <label class="check"><input type="checkbox" id="selecionar-todos-categoria" onchange="alternarSelecionarTodosCategoriaAdmin(this.checked)"> Selecionar todos</label>
+      <span id="contador-selecionados-categoria" class="muted"></span>
+      <button class="btn-small" type="button" id="btn-editar-selecionados-categoria" onclick="abrirEdicaoMassaCategoriaAdmin()" disabled>Editar selecionados</button>
+    </div>
+    ${painelEdicaoMassaCategoriaAdmin()}
+    ${produtos.map((p) => linhaProdutoCategoriaAdmin(p)).join('')}`;
+}
+
+function blocoCategoriaAdmin({ chave, categoria, nome, produtos }) {
+  const aberta = categoriaAbertaAdmin === chave;
+  const acoes = categoria
+    ? `<button class="btn-small" type="button" onclick="renomearCategoria(${categoria.id}, '${esc(categoria.nome)}')">Renomear</button>
+       <button class="btn-small perigo" type="button" onclick="excluirCategoria(${categoria.id})">Excluir</button>`
+    : '<small class="muted">Produtos ainda sem categoria</small>';
+  return `
+    <section class="categoria-admin ${aberta ? 'aberta' : ''}">
+      <div class="item-lista categoria-admin-cabecalho">
+        <button type="button" class="categoria-admin-toggle" onclick="alternarCategoriaAdmin('${chave}')" aria-expanded="${aberta}" aria-controls="produtos-categoria-admin-${chave}">
+          <span class="cat-icone">${iconeCategoria(categoria || { id: null, nome })}</span>
+          <span class="categoria-admin-nome"><strong>${esc(nome)}</strong> <span class="cat-contagem">(${produtos.length})</span></span>
+          <span class="cat-seta" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></span>
+        </button>
+        <div class="acoes">${acoes}</div>
+      </div>
+      <div id="produtos-categoria-admin-${chave}" class="categoria-admin-corpo" ${aberta ? '' : 'hidden'}>
+        ${aberta ? conteudoCategoriaAdmin(produtos) : ''}
+      </div>
+    </section>`;
+}
+
+function renderAdminCategorias() {
+  const grupos = produtosPorCategoriaAdmin();
+  const semCategoria = grupos.get('sem') || [];
+  if (categoriaAbertaAdmin === 'sem' && semCategoria.length === 0) categoriaAbertaAdmin = null;
+  if (categoriaAbertaAdmin && categoriaAbertaAdmin !== 'sem' &&
+      !categoriasAdmin.some((c) => String(c.id) === categoriaAbertaAdmin)) {
+    categoriaAbertaAdmin = null;
+  }
+  const produtosAbertos = categoriaAbertaAdmin ? (grupos.get(categoriaAbertaAdmin) || []) : [];
+  const idsAbertos = new Set(produtosAbertos.map((p) => p.id));
+  selecionadosCategoriaAdmin = new Set(
+    [...selecionadosCategoriaAdmin].filter((id) => idsAbertos.has(id)));
+
+  const blocos = categoriasAdmin.map((c) => blocoCategoriaAdmin({
+    chave: String(c.id),
+    categoria: c,
+    nome: c.nome,
+    produtos: grupos.get(String(c.id)) || [],
+  }));
+  if (semCategoria.length > 0) {
+    blocos.push(blocoCategoriaAdmin({
+      chave: 'sem', categoria: null, nome: 'Sem categoria', produtos: semCategoria,
+    }));
+  }
+  document.getElementById('lista-categorias-admin').innerHTML = blocos.length
+    ? blocos.join('')
+    : '<p class="muted">Nenhuma categoria cadastrada ainda.</p>';
   const contador = document.getElementById('contador-tab-categorias');
-  if (contador) contador.textContent = cats.length ? `(${cats.length})` : '';
+  if (contador) contador.textContent = categoriasAdmin.length ? `(${categoriasAdmin.length})` : '';
+  atualizarBarraCategoriaAdmin();
+  observarFotos();
+}
+
+async function carregarAdminCategorias() {
+  const [cats, todos] = await Promise.all([
+    api('/api/categorias'),
+    api('/api/admin/produtos', { token: tokenAdmin() }),
+  ]);
+  categoriasAdmin = cats;
+  window._produtosAdmin = todos;
+  renderAdminCategorias();
+}
+
+function alternarCategoriaAdmin(chave) {
+  categoriaAbertaAdmin = categoriaAbertaAdmin === chave ? null : chave;
+  selecionadosCategoriaAdmin.clear();
+  fecharEdicaoMassaCategoriaAdmin();
+  renderAdminCategorias();
+}
+
+function atualizarBarraCategoriaAdmin() {
+  document.querySelectorAll('.selecao-produto-categoria').forEach((c) => {
+    const id = Number(c.value);
+    if (c.checked) selecionadosCategoriaAdmin.add(id);
+    else selecionadosCategoriaAdmin.delete(id);
+  });
+  const contador = document.getElementById('contador-selecionados-categoria');
+  if (!contador) return;
+  const visiveis = [...document.querySelectorAll('.selecao-produto-categoria')];
+  const selecionadosVisiveis = visiveis.filter((c) => c.checked).length;
+  const totalSelecionados = selecionadosCategoriaAdmin.size;
+  contador.textContent = totalSelecionados === 0 ? '' : `${totalSelecionados} selecionado(s)`;
+  const botaoEditar = document.getElementById('btn-editar-selecionados-categoria');
+  botaoEditar.disabled = totalSelecionados === 0;
+  botaoEditar.textContent = totalSelecionados === 0
+    ? 'Editar selecionados'
+    : `Editar selecionados (${totalSelecionados})`;
+  const todos = document.getElementById('selecionar-todos-categoria');
+  todos.checked = visiveis.length > 0 && selecionadosVisiveis === visiveis.length;
+  todos.indeterminate = selecionadosVisiveis > 0 && selecionadosVisiveis < visiveis.length;
+  const titulo = document.getElementById('edicao-massa-categoria-titulo');
+  if (titulo) titulo.textContent = `Editar ${totalSelecionados} produto(s) selecionado(s)`;
+  const aplicar = document.getElementById('btn-aplicar-massa-categoria');
+  if (aplicar) aplicar.disabled = totalSelecionados === 0;
+}
+
+function alternarSelecionarTodosCategoriaAdmin(marcar) {
+  document.querySelectorAll('.selecao-produto-categoria').forEach((c) => { c.checked = marcar; });
+  atualizarBarraCategoriaAdmin();
+}
+
+function abrirEdicaoMassaCategoriaAdmin() {
+  if (selecionadosCategoriaAdmin.size === 0) return;
+  edicaoMassaCategoriaAberta = true;
+  const painel = document.getElementById('edicao-massa-categoria');
+  painel.hidden = false;
+  atualizarBarraCategoriaAdmin();
+  painel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
+function fecharEdicaoMassaCategoriaAdmin() {
+  edicaoMassaCategoriaAberta = false;
+  camposMassaCategoriaAdmin = { categoria: '', ativo: '', preco: '', estoque: '' };
+  const painel = document.getElementById('edicao-massa-categoria');
+  if (!painel) return;
+  painel.hidden = true;
+  document.getElementById('cat-massa-categoria').value = '';
+  document.getElementById('cat-massa-ativo').value = '';
+  document.getElementById('cat-massa-preco').value = '';
+  document.getElementById('cat-massa-estoque').value = '';
+}
+
+async function aplicarEdicaoMassaCategoriaAdmin() {
+  const ids = [...selecionadosCategoriaAdmin];
+  if (ids.length === 0) return;
+  const categoria = document.getElementById('cat-massa-categoria').value;
+  const ativo = document.getElementById('cat-massa-ativo').value;
+  const precoTexto = document.getElementById('cat-massa-preco').value.trim();
+  const estoqueTexto = document.getElementById('cat-massa-estoque').value.trim();
+  if (categoria === '' && ativo === '' && precoTexto === '' && estoqueTexto === '') {
+    toast('Escolha pelo menos um campo para mudar.');
+    return;
+  }
+  const preco = precoTexto === '' ? null : Number(precoTexto);
+  const estoque = estoqueTexto === '' ? null : Math.floor(Number(estoqueTexto));
+  if ((preco != null && (Number.isNaN(preco) || preco < 0)) ||
+      (estoque != null && (Number.isNaN(estoque) || estoque < 0))) {
+    toast('Preço e estoque precisam ser números iguais ou maiores que zero.');
+    return;
+  }
+  const mudancas = [];
+  if (categoria !== '') {
+    const nomeCat = categoria === '__sem__'
+      ? 'Sem categoria'
+      : (categoriasAdmin.find((c) => String(c.id) === categoria)?.nome || '');
+    mudancas.push(`Categoria: ${nomeCat}`);
+  }
+  if (preco != null) mudancas.push(`Preço: ${fmt(preco)}`);
+  if (estoque != null) mudancas.push(`Estoque: ${estoque}`);
+  if (ativo !== '') mudancas.push(ativo === '1' ? 'Ativo: sim' : 'Ativo: não');
+  if (!confirm(`Aplicar a ${ids.length} produto(s)?\n${mudancas.join('\n')}\nOs campos em branco ficam como estão.`)) return;
+  const botao = document.getElementById('btn-aplicar-massa-categoria');
+  botao.disabled = true;
+  botao.textContent = 'Aplicando...';
+  const falhas = [];
+  for (const id of ids) {
+    const p = (window._produtosAdmin || []).find((x) => x.id === id);
+    if (!p) { falhas.push(id); continue; }
+    const form = formAtualizacaoProduto(p, {
+      categoriaId: categoria === '' ? undefined : (categoria === '__sem__' ? '' : categoria),
+      preco,
+      estoque,
+      ativo: ativo !== '' ? ativo === '1' : undefined,
+    });
+    try {
+      await api(`/api/admin/produtos/${id}`, { metodo: 'PUT', form, token: tokenAdmin() });
+    } catch (e) { falhas.push(id); }
+  }
+  const alterados = ids.length - falhas.length;
+  toast(falhas.length === 0
+    ? `${alterados} produto(s) atualizado(s).`
+    : `${alterados} atualizado(s), ${falhas.length} falharam. Tente de novo os que ficaram.`);
+  fecharEdicaoMassaCategoriaAdmin();
+  selecionadosCategoriaAdmin.clear();
+  botao.disabled = false;
+  botao.textContent = 'Aplicar aos produtos';
+  await carregarAdminCategorias();
+  await carregarProdutos();
+}
+
+async function alterarCategoriaProdutoAdmin(id, select) {
+  const p = (window._produtosAdmin || []).find((x) => x.id === id);
+  if (!p) return;
+  const categoriaAtual = chaveCategoriaDoProduto(p) === 'sem' ? '' : String(p.categoria_id);
+  const novaCategoria = select.value;
+  if (novaCategoria === categoriaAtual) return;
+  const nomeNova = novaCategoria === ''
+    ? 'Sem categoria'
+    : (categoriasAdmin.find((c) => String(c.id) === novaCategoria)?.nome || 'nova categoria');
+  select.disabled = true;
+  try {
+    await api(`/api/admin/produtos/${id}`, {
+      metodo: 'PUT',
+      form: formAtualizacaoProduto(p, { categoriaId: novaCategoria }),
+      token: tokenAdmin(),
+    });
+  } catch (e) {
+    select.disabled = false;
+    select.value = categoriaAtual;
+    toast(e.message);
+    return;
+  }
+  selecionadosCategoriaAdmin.delete(id);
+  toast(`Produto movido para ${nomeNova}.`, true);
+  await carregarAdminCategorias();
+  await carregarProdutos();
+}
+
+async function editarProdutoDaCategoriaAdmin(id) {
+  await abaAdmin('produtos');
+  editarProduto(id);
+}
+
+async function excluirProdutoDaCategoriaAdmin(id) {
+  if (!confirm('Excluir este produto?')) return;
+  try {
+    await api(`/api/admin/produtos/${id}`, { metodo: 'DELETE', token: tokenAdmin() });
+    selecionadosCategoriaAdmin.delete(id);
+    toast('Produto excluído.');
+    await carregarAdminCategorias();
+    await carregarProdutos();
+  } catch (e) { toast(e.message); }
 }
 
 async function criarCategoria(event) {
