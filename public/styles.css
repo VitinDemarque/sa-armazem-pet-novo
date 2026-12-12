@@ -496,11 +496,21 @@ legend { font-weight: 700; color: var(--azul); }
 
 /* Abas do lojista */
 .admin-header { background: var(--azul); }
-.admin-header .header-inner { max-width: 1280px; flex-wrap: nowrap; }
-.admin-header .brand { flex: 1 1 0; min-width: 0; }
-.admin-header .btn-ghost { flex: 0 0 auto; white-space: nowrap; }
+/* Grade de três colunas (1fr auto 1fr): a logo fica no centro exato
+   da tela em qualquer largura — notebook, computador, tablet ou
+   celular — e o botão "Voltar à loja" fica na direita sem empurrar
+   a logo para o lado. Antes, a logo era centralizada no espaço que
+   sobrava ao lado do botão, então em tela larga ela ficava torta
+   para a esquerda. */
+.admin-header .header-inner {
+  max-width: 1280px;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+}
+.admin-header .brand { grid-column: 2; align-items: center; min-width: 0; }
+.admin-header .btn-ghost { grid-column: 3; justify-self: end; white-space: nowrap; }
 /* "ÁREA DO LOJISTA" centralizada embaixo da logo no cabeçalho do lojista. */
-.admin-header .brand { align-items: center; }
 .admin-header .brand-sub { color: #ffb37a; }
 .tabs { display: flex; gap: 8px; flex-wrap: nowrap; overflow-x: auto; margin-bottom: 16px; padding-bottom: 4px; scrollbar-width: none; }
 .tabs::-webkit-scrollbar { display: none; }
@@ -1193,4 +1203,15 @@ body { overflow-x: clip; }
   #lista-produtos-admin .item-info,
   .produto-categoria-admin .item-info { flex-basis: calc(100% - 92px); }
   .detalhe-compra .btn-block { font-size: 16px; }
+}
+
+/* Tela larga (computador com monitor grande): o conteúdo alarga
+   para aproveitar a tela, sem mudar nada no notebook, tablet ou
+   celular. A grade continua com 4 produtos por linha — os cartões
+   é que crescem —, então as seções da página inicial, que mostram
+   4 produtos, não ficam com buraco na linha. */
+@media (min-width: 1400px) {
+  .container { max-width: 1280px; }
+  .header-inner { max-width: 1280px; }
+  .produtos { grid-template-columns: repeat(4, 1fr); }
 }
