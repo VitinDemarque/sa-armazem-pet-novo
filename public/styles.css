@@ -107,10 +107,12 @@ a { color: var(--azul); }
 .header-search input { background: #fff; border-radius: 999px; box-shadow: inset 0 2px 4px rgba(43, 33, 24, .08); }
 .header-search button {
   background: var(--azul); color: #fff; border: none; border-radius: 999px;
-  padding: 10px 18px; font-weight: 700;
+  padding: 10px 14px; font-weight: 700;
   font-family: 'Baloo 2', 'Nunito', system-ui, sans-serif;
+  display: inline-flex; align-items: center; justify-content: center;
 }
 .header-search button:hover { background: var(--azul-escuro); }
+.icone-busca { width: 20px; height: 20px; flex: 0 0 auto; }
 .header-actions { display: flex; gap: 8px; align-items: center; flex: 0 0 auto; flex-wrap: nowrap; }
 .header-actions > * { flex: 0 0 auto; white-space: nowrap; }
 .btn-menu {
@@ -186,13 +188,16 @@ a { color: var(--azul); }
   padding: 10px 16px;
   font-weight: 700;
   font-family: 'Baloo 2', 'Nunito', system-ui, sans-serif;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
 }
 .btn-cart:hover { background: var(--azul-escuro); }
+.icone-carrinho { width: 22px; height: 22px; flex: 0 0 auto; }
 .cart-count {
   background: var(--laranja-claro);
   border-radius: 999px;
   padding: 1px 8px;
-  margin-left: 4px;
 }
 
 /* Banner */
