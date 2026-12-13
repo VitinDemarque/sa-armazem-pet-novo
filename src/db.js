@@ -108,6 +108,18 @@ db.exec(`
     chave TEXT PRIMARY KEY,
     valor TEXT NOT NULL
   );
+
+  -- Lembretes de retorno enviados pelo lojista (aba Lembretes): cliente
+  -- que comprou e ficou 30+ dias sem voltar recebe uma mensagem no
+  -- WhatsApp. Guardar o telefone (só dígitos) e quando foi lembrado
+  -- evita lembrar a mesma pessoa de novo: ela só volta para a lista se
+  -- comprar outra vez e sumir por mais 30 dias.
+  CREATE TABLE IF NOT EXISTS lembretes_enviados (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    telefone TEXT NOT NULL, -- só dígitos, igual ao agrupamento dos pedidos
+    nome TEXT DEFAULT '',
+    criado_em TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+  );
 `);
 
 // ---- Migração: papel do administrador (bancos criados antes dessa regra) ----

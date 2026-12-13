@@ -674,6 +674,79 @@ app.patch('/api/admin/pedidos/:id', exigirAdmin, (req, res) => {
   res.json(pedido);
 });
 
+// Lembretes de retorno (admin): clientes que compraram e sumiram.
+// Agrupa os pedidos não cancelados por telefone (só dígitos, para o
+// mesmo cliente com o número escrito de jeitos diferentes contar uma
+// vez só) e lista quem fez a última compra há 30 dias ou mais e ainda
+// não foi lembrado depois dessa compra. Quem já foi lembrado sai da
+// lista e só volta se comprar de novo e ficar mais 30 dias sem voltar.
+const DIAS_LEMBRETE = 30;
+
+function soDigitos(s) {
+  return String(s || '').replace(/\D/g, '');
+}
+
+app.get('/api/admin/lembretes', exigirAdmin, (_req, res) => {
+  const pedidos = db.prepare(
+    "SELECT * FROM pedidos WHERE status <> 'cancelado' ORDER BY criado_em DESC, id DESC"
+  ).all();
+  const ultimoLembrete = new Map();
+  for (const l of db.prepare(
+    'SELECT telefone, MAX(criado_em) AS ultimo FROM lembretes_enviados GROUP BY telefone'
+  ).all()) {
+    ultimoLembrete.set(l.telefone, l.ultimo);
+  }
+  // Primeiro pedido de cada telefone na ordem acima = compra mais recente.
+  const ultimaCompra = new Map();
+  for (const p of pedidos) {
+    const telefone = soDigitos(p.telefone);
+    if (!telefone || ultimaCompra.has(telefone)) continue;
+    ultimaCompra.set(telefone, p);
+  }
+  const agora = Date.now();
+  const lista = [];
+  for (const [telefone, p] of ultimaCompra) {
+    // criado_em é "AAAA-MM-DD HH:MM:SS" na hora local da loja.
+    const compra = new Date(String(p.criado_em).replace(' ', 'T'));
+    if (Number.isNaN(compra.getTime())) continue;
+    const dias = Math.floor((agora - compra.getTime()) / 86400000);
+    if (dias < DIAS_LEMBRETE) continue;
+    const lembradoEm = ultimoLembrete.get(telefone);
+    if (lembradoEm && lembradoEm >= p.criado_em) continue;
+    let itens = [];
+    try { itens = JSON.parse(p.itens); } catch { itens = []; }
+    lista.push({
+      nome: p.cliente_nome,
+      telefone: p.telefone,
+      telefone_digitos: telefone,
+      ultima_compra: p.criado_em,
+      dias_sem_comprar: dias,
+      pedido_id: p.id,
+      itens: (Array.isArray(itens) ? itens : []).map((i) => ({
+        nome: i.variante_rotulo ? `${i.nome} — ${i.variante_rotulo}` : i.nome,
+        quantidade: i.quantidade,
+        preco: i.preco,
+      })),
+      total: p.total,
+    });
+  }
+  // Quem está há mais tempo sem comprar aparece primeiro.
+  lista.sort((a, b) => b.dias_sem_comprar - a.dias_sem_comprar);
+  res.json(lista);
+});
+
+// Registra que o lojista lembrou o cliente agora (clicou no botão e
+// abriu o WhatsApp com a mensagem pronta): ele sai da lista.
+app.post('/api/admin/lembretes', exigirAdmin, (req, res) => {
+  const telefone = soDigitos(req.body && req.body.telefone);
+  const nome = String((req.body && req.body.nome) || '').trim();
+  if (telefone.length < 10) return erro(res, 400, 'Telefone inválido.');
+  const r = db.prepare(
+    'INSERT INTO lembretes_enviados (telefone, nome) VALUES (?, ?)'
+  ).run(telefone, nome);
+  res.status(201).json({ ok: true, id: r.lastInsertRowid });
+});
+
 // Configurações da loja (admin)
 app.get('/api/admin/config', exigirAdmin, (_req, res) => {
   res.json(getAllConfig());

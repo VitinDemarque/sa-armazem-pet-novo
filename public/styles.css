@@ -446,6 +446,16 @@ a { color: var(--azul); }
 }
 .btn-whatsapp:hover { background: var(--verde-whats-escuro); }
 
+/* Botão da aba Lembretes: abre o WhatsApp do cliente com a mensagem
+   pronta. Verde do WhatsApp, na mesma linha das ações da lista. */
+.btn-lembrete-whats {
+  background: var(--verde-whats); color: #fff; border: none;
+  border-radius: 999px; padding: 10px 16px;
+  font: inherit; font-weight: 800; white-space: nowrap; cursor: pointer;
+  transition: background .15s, transform .15s;
+}
+.btn-lembrete-whats:hover { background: var(--verde-whats-escuro); transform: translateY(-1px); }
+
 /* Cards e formulários */
 .card {
   background: var(--card); border: 1px solid var(--borda); border-radius: 24px;
@@ -1010,6 +1020,7 @@ legend { padding: 0 6px; font-family: 'Baloo 2', 'Nunito', system-ui, sans-serif
   .produto-categoria-admin .item-info { flex: 1 1 calc(100% - 100px); }
   .produto-categoria { flex: 1 1 0; min-width: 0; }
   #lista-pedidos-admin .item-info,
+  #lista-lembretes-admin .item-info,
   #lista-equipe .item-info,
   #lista-solicitacoes .item-info,
   #meus-pedidos .item-info { flex: 1 1 100%; }

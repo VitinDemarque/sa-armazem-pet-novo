@@ -1063,6 +1063,9 @@ async function entrarPainelAdmin() {
     document.getElementById('admin-quem').textContent =
       `Olá, ${eu.nome} · ${eu.papel === 'total' ? 'Administrador total' : 'Lojista'}`;
     await abaAdmin('produtos');
+    // Contador da aba Lembretes já na entrada do painel, para o
+    // lojista ver de cara se tem cliente para lembrar.
+    carregarAdminLembretes().catch(() => {});
   } catch (e) {
     localStorage.removeItem('token_admin');
     window._adminEu = null;
@@ -1074,12 +1077,13 @@ async function entrarPainelAdmin() {
 async function abaAdmin(aba) {
   document.querySelectorAll('.tab[data-tab]').forEach((b) =>
     b.classList.toggle('active', b.dataset.tab === aba));
-  for (const nome of ['produtos', 'categorias', 'pedidos', 'config', 'equipe']) {
+  for (const nome of ['produtos', 'categorias', 'pedidos', 'lembretes', 'config', 'equipe']) {
     document.getElementById(`aba-${nome}`).hidden = nome !== aba;
   }
   if (aba === 'produtos') await carregarAdminProdutos();
   if (aba === 'categorias') await carregarAdminCategorias();
   if (aba === 'pedidos') await carregarAdminPedidos();
+  if (aba === 'lembretes') await carregarAdminLembretes();
   if (aba === 'config') await carregarAdminConfig();
   if (aba === 'equipe') await carregarEquipe();
 }
@@ -1934,6 +1938,64 @@ async function mudarStatusPedido(id, status) {
     toast(e.message);
     // Recarrega para o seletor voltar ao status que vale de verdade.
     await carregarAdminPedidos().catch(() => {});
+  }
+}
+
+// Lembretes de retorno: clientes que compraram e ficaram 30+ dias
+// sem voltar. O botão abre o WhatsApp do cliente com a mensagem
+// pronta (o lojista só aperta enviar) e registra o lembrete, para a
+// pessoa sair da lista até comprar de novo e sumir por mais 30 dias.
+async function carregarAdminLembretes() {
+  const lista = await api('/api/admin/lembretes', { token: tokenAdmin() });
+  window._lembretesAdmin = lista;
+  const contador = document.getElementById('contador-tab-lembretes');
+  if (contador) contador.textContent = lista.length ? `(${lista.length})` : '';
+  document.getElementById('lista-lembretes-admin').innerHTML = lista.length === 0
+    ? '<p class="empty empty-compact">Nenhum cliente para lembrar agora.<br><span class="small">Quem comprar e ficar 30 dias sem voltar aparece aqui.</span></p>'
+    : lista.map((c, i) => `
+      <div class="item-lista">
+        <div class="item-info">
+          <strong>${esc(c.nome)}</strong> · ${esc(c.telefone)}<br>
+          <small class="muted">Última compra há ${c.dias_sem_comprar} dias (${fmtData(c.ultima_compra)}) · Pedido #${c.pedido_id} · ${fmt(c.total)}</small>
+          ${c.itens && c.itens.length ? `<br><small>Comprou: ${c.itens.map((item) => `${item.quantidade}x ${esc(item.nome)}`).join(' · ')}</small>` : ''}
+        </div>
+        <div class="acoes">
+          <button class="btn-lembrete-whats" type="button" onclick="lembrarCliente(${i})">Lembrar no WhatsApp</button>
+        </div>
+      </div>`).join('');
+}
+
+// "2026-11-03 10:00:00" -> "03/11/2026".
+function fmtData(s) {
+  if (!s) return '';
+  const partes = String(s).split(' ')[0].split('-');
+  if (partes.length !== 3) return String(s);
+  return `${partes[2]}/${partes[1]}/${partes[0]}`;
+}
+
+async function lembrarCliente(indice) {
+  const c = (window._lembretesAdmin || [])[indice];
+  if (!c) return;
+  const primeiroNome = String(c.nome || '').trim().split(/\s+/)[0] || '';
+  const mensagem = `Olá, ${primeiroNome}! Aqui é da S/A Armazém Pet 🐾 Faz um mês da sua última compra com a gente. Está precisando de ração ou de alguma coisa para o seu pet? É só chamar por aqui que a gente entrega aí!`;
+  // Telefone com DDD (10-11 dígitos) ganha o 55 do Brasil na frente;
+  // se já vier com 55, não duplica.
+  let digitos = String(c.telefone_digitos || c.telefone || '').replace(/\D/g, '');
+  if (digitos.length === 10 || digitos.length === 11) digitos = `55${digitos}`;
+  // Abre o WhatsApp primeiro (ainda no clique, para o navegador não
+  // bloquear a aba nova) e só depois registra o lembrete.
+  window.open(`https://wa.me/${digitos}?text=${encodeURIComponent(mensagem)}`, '_blank', 'noopener');
+  try {
+    await api('/api/admin/lembretes', {
+      metodo: 'POST',
+      corpo: { telefone: c.telefone_digitos || c.telefone, nome: c.nome },
+      token: tokenAdmin(),
+    });
+    toast(`Lembrete registrado para ${primeiroNome}!`, true);
+    await carregarAdminLembretes();
+  } catch (e) {
+    toast(`O WhatsApp abriu, mas não consegui registrar o lembrete: ${e.message}`);
+    await carregarAdminLembretes().catch(() => {});
   }
 }
 
