@@ -298,6 +298,9 @@ app.post('/api/pedidos', (req, res) => {
   // aplica o mesmo desconto ao preço da variação); sem variação, valem
   // o preço e o estoque do produto, como antes.
   const itensPedido = [];
+  // Soma por produto/variação: o mesmo item repetido no pedido não pode
+  // passar do estoque somando as repetições (4 + 4 com estoque 5).
+  const pedidoPorItem = new Map();
   let subtotal = 0;
   for (const item of itens) {
     const produto = db.prepare('SELECT * FROM produtos WHERE id = ? AND ativo = 1').get(item.produto_id);
@@ -315,7 +318,10 @@ app.post('/api/pedidos', (req, res) => {
     // promoção está dentro da janela agendada; fora dela, o normal.
     const preco = precoVarianteVigente(produto, variante);
     const disponivel = variante ? variante.estoque : produto.estoque;
-    if (quantidade > disponivel) {
+    const chaveItem = `${produto.id}|${variante ? variante.id : ''}`;
+    const totalPedidoItem = (pedidoPorItem.get(chaveItem) || 0) + quantidade;
+    pedidoPorItem.set(chaveItem, totalPedidoItem);
+    if (totalPedidoItem > disponivel) {
       return erro(res, 400, `Estoque insuficiente para ${produto.nome}${varianteRotulo ? ` (${varianteRotulo})` : ''}. Restam ${disponivel}.`);
     }
     subtotal += preco * quantidade;
@@ -592,11 +598,77 @@ app.get('/api/admin/pedidos', exigirAdmin, (req, res) => {
   res.json(linhas.map((p) => ({ ...p, itens: JSON.parse(p.itens) })));
 });
 
+// Ajusta o estoque dos itens de um pedido: sinal +1 devolve (pedido
+// cancelado), sinal -1 baixa de novo (pedido descancelado). Itens
+// repetidos do mesmo produto/variação são somados antes de conferir,
+// para a conferência valer para o total. A variação é procurada pelo
+// id e, se ela foi recriada numa edição do produto (ids novos), pelo
+// rótulo — assim a devolução cai na opção certa. Produto ou variação
+// que não existe mais é ignorado na devolução; na baixa, falta de
+// estoque devolve a mensagem de erro e nada é alterado.
+function ajustarEstoquePedido(itens, sinal) {
+  const somas = new Map();
+  for (const item of itens) {
+    const chave = `${item.produto_id}|${item.variante_id || ''}|${item.variante_rotulo || ''}`;
+    const atual = somas.get(chave) || { ...item, quantidade: 0 };
+    atual.quantidade += Math.max(0, Math.floor(Number(item.quantidade) || 0));
+    somas.set(chave, atual);
+  }
+  for (const item of somas.values()) {
+    if (!item.quantidade) continue;
+    let variante = null;
+    if (item.variante_id || item.variante_rotulo) {
+      variante = (item.variante_id
+        ? db.prepare('SELECT * FROM variantes WHERE id = ? AND produto_id = ?').get(item.variante_id, item.produto_id)
+        : null)
+        || (item.variante_rotulo
+          ? db.prepare('SELECT * FROM variantes WHERE produto_id = ? AND rotulo = ?').get(item.produto_id, item.variante_rotulo)
+          : null);
+      if (!variante) continue; // opção não existe mais: nada a ajustar
+      if (sinal < 0 && item.quantidade > variante.estoque) {
+        return `Estoque insuficiente para reativar o pedido: ${item.nome} (${item.variante_rotulo}). Restam ${variante.estoque}.`;
+      }
+      db.prepare('UPDATE variantes SET estoque = estoque + ? WHERE id = ?')
+        .run(sinal * item.quantidade, variante.id);
+    } else {
+      const produto = db.prepare('SELECT * FROM produtos WHERE id = ?').get(item.produto_id);
+      if (!produto) continue; // produto excluído: nada a ajustar
+      if (sinal < 0 && item.quantidade > produto.estoque) {
+        return `Estoque insuficiente para reativar o pedido: ${item.nome}. Restam ${produto.estoque}.`;
+      }
+      db.prepare('UPDATE produtos SET estoque = estoque + ? WHERE id = ?')
+        .run(sinal * item.quantidade, item.produto_id);
+    }
+  }
+  return null;
+}
+
 app.patch('/api/admin/pedidos/:id', exigirAdmin, (req, res) => {
   const { status } = req.body;
   if (!STATUS_VALIDOS.includes(status)) return erro(res, 400, 'Status inválido.');
-  const r = db.prepare('UPDATE pedidos SET status = ? WHERE id = ?').run(status, req.params.id);
-  if (r.changes === 0) return erro(res, 404, 'Pedido não encontrado.');
+  const atual = db.prepare('SELECT * FROM pedidos WHERE id = ?').get(req.params.id);
+  if (!atual) return erro(res, 404, 'Pedido não encontrado.');
+  // Cancelar devolve o estoque baixado na compra; tirar do cancelado
+  // baixa de novo (conferindo se ainda há estoque). Sem isso, pedido
+  // cancelado segurava o estoque para sempre e o produto sumia da loja.
+  const devolve = status === 'cancelado' && atual.status !== 'cancelado';
+  const baixa = status !== 'cancelado' && atual.status === 'cancelado';
+  db.exec('BEGIN');
+  try {
+    if (devolve || baixa) {
+      const problema = ajustarEstoquePedido(JSON.parse(atual.itens), devolve ? 1 : -1);
+      if (problema) {
+        db.exec('ROLLBACK');
+        return erro(res, 400, problema);
+      }
+    }
+    db.prepare('UPDATE pedidos SET status = ? WHERE id = ?').run(status, req.params.id);
+    db.exec('COMMIT');
+  } catch (err) {
+    try { db.exec('ROLLBACK'); } catch { /* já sem transação */ }
+    console.error(err);
+    return erro(res, 500, 'Não foi possível atualizar o pedido.');
+  }
   const pedido = db.prepare('SELECT * FROM pedidos WHERE id = ?').get(req.params.id);
   pedido.itens = JSON.parse(pedido.itens);
   res.json(pedido);

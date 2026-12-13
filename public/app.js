@@ -502,11 +502,37 @@ function fecharDetalhe() {
 
 function escolherVariante(id) {
   detalheVarianteId = id;
+  detalheQtd = 1; // cada opção tem o próprio estoque: recomeça a quantidade
   renderDetalhe();
 }
 
+// Quanto ainda dá para pôr no carrinho deste produto/opção: o estoque
+// menos o que já está no carrinho. Sem o produto na lista atual (ex.:
+// carrinho antigo), devolve null e quem chama não trava nada — o
+// servidor continua conferindo o estoque na hora do pedido.
+function restanteEstoque(produtoId, varianteId = null) {
+  const p = produtos.find((x) => x.id === produtoId)
+    || (detalheProduto && detalheProduto.id === produtoId ? detalheProduto : null);
+  if (!p) return null;
+  const v = varianteId ? (p.variantes || []).find((x) => x.id === varianteId) : null;
+  if (varianteId && !v) return null;
+  const estoque = v ? v.estoque : p.estoque;
+  const noCarrinho = carrinho
+    .filter((i) => i.produto_id === produtoId && (i.variante_id || null) === (varianteId || null))
+    .reduce((soma, i) => soma + i.quantidade, 0);
+  return { estoque, noCarrinho, restante: estoque - noCarrinho };
+}
+
 function alterarQtdDetalhe(delta) {
-  detalheQtd = Math.max(1, detalheQtd + delta);
+  const p = detalheProduto;
+  const r = p ? restanteEstoque(p.id, detalheVarianteId) : null;
+  const teto = r ? Math.max(1, r.restante) : Infinity;
+  detalheQtd = Math.min(teto, Math.max(1, detalheQtd + delta));
+  if (delta > 0 && r && detalheQtd >= teto) {
+    toast(r.noCarrinho > 0
+      ? `Você já tem ${r.noCarrinho} no carrinho e só temos ${r.estoque} em estoque.`
+      : `Só temos ${r.estoque} em estoque.`);
+  }
   const el = document.getElementById('detalhe-qtd');
   if (el) el.textContent = detalheQtd;
 }
@@ -560,7 +586,14 @@ function adicionarDetalheAoCarrinho() {
   if (estoque <= 0) { toast('Produto esgotado no momento.'); return; }
   const existente = carrinho.find(
     (i) => i.produto_id === p.id && (i.variante_id || null) === (v ? v.id : null));
-  if (existente) existente.quantidade += detalheQtd;
+  const jaNoCarrinho = existente ? existente.quantidade : 0;
+  if (jaNoCarrinho >= estoque) {
+    toast(`Você já tem ${jaNoCarrinho} no carrinho e só temos ${estoque} em estoque.`);
+    return;
+  }
+  // Nunca passa do estoque: se pediu mais do que resta, entra só o resto.
+  const quantidade = Math.min(detalheQtd, estoque - jaNoCarrinho);
+  if (existente) existente.quantidade += quantidade;
   else {
     carrinho.push({
       produto_id: p.id,
@@ -568,7 +601,7 @@ function adicionarDetalheAoCarrinho() {
       variante_rotulo: v ? v.rotulo : '',
       nome: p.nome,
       preco: precoVarianteVigente(p, v),
-      quantidade: detalheQtd,
+      quantidade,
     });
   }
   salvarCarrinho();
@@ -674,6 +707,13 @@ function alterarQtd(id, delta, varianteId = null) {
   const item = carrinho.find(
     (i) => i.produto_id === id && (i.variante_id || null) === (varianteId || null));
   if (!item) return;
+  if (delta > 0) {
+    const r = restanteEstoque(id, varianteId);
+    if (r && r.restante <= 0) {
+      toast(`Só temos ${r.estoque} em estoque.`);
+      return;
+    }
+  }
   item.quantidade += delta;
   if (item.quantidade <= 0) {
     carrinho = carrinho.filter(
@@ -726,6 +766,8 @@ function atualizarCarrinho() {
       const nome = p ? p.nome : (item.nome || 'Produto');
       const rotulo = item.variante_rotulo ? ` — ${esc(item.variante_rotulo)}` : '';
       const idVar = item.variante_id || null;
+      const r = restanteEstoque(item.produto_id, idVar);
+      const noLimite = r ? r.restante <= 0 : false;
       return `
       <div class="carrinho-item">
         ${p && p.imagem ? `<img src="${esc(p.imagem)}" alt="" loading="lazy" decoding="async">` : '<span class="carrinho-sem-foto" aria-hidden="true">S/A</span>'}
@@ -733,7 +775,7 @@ function atualizarCarrinho() {
         <span class="qtd">
           <button type="button" onclick="alterarQtd(${item.produto_id}, -1, ${idVar})" aria-label="Diminuir">−</button>
           ${item.quantidade}
-          <button type="button" onclick="alterarQtd(${item.produto_id}, 1, ${idVar})" aria-label="Aumentar">+</button>
+          <button type="button" onclick="alterarQtd(${item.produto_id}, 1, ${idVar})" aria-label="Aumentar" ${noLimite ? 'disabled' : ''}>+</button>
         </span>
         <strong class="carrinho-item-total">${fmt(preco * item.quantidade)}</strong>
       </div>`;
@@ -797,6 +839,14 @@ function alternarEndereco() {
 
 async function finalizarPedido(event) {
   event.preventDefault();
+  // Trava o botão enquanto o pedido é enviado: sem isso, um clique
+  // duplo (ou a internet lenta) criava dois pedidos iguais e baixava
+  // o estoque duas vezes.
+  const btn = document.getElementById('btn-confirmar-pedido');
+  if (btn.disabled) return;
+  btn.disabled = true;
+  const textoBtn = btn.textContent;
+  btn.textContent = 'Enviando pedido…';
   const tipo = document.querySelector('input[name="tipo_entrega"]:checked').value;
   const corpo = {
     cliente_nome: document.getElementById('ck-nome').value.trim(),
@@ -819,7 +869,10 @@ async function finalizarPedido(event) {
     salvarCarrinho();
     fecharCheckout();
     mostrarConfirmacao(pedido);
-  } catch (e) { toast(e.message); }
+  } catch (e) { toast(e.message); } finally {
+    btn.disabled = false;
+    btn.textContent = textoBtn;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1875,9 +1928,13 @@ async function carregarAdminPedidos() {
 async function mudarStatusPedido(id, status) {
   try {
     await api(`/api/admin/pedidos/${id}`, { metodo: 'PATCH', corpo: { status }, token: tokenAdmin() });
-    toast('Status atualizado!');
+    toast(status === 'cancelado' ? 'Pedido cancelado e estoque devolvido!' : 'Status atualizado!');
     await carregarAdminPedidos();
-  } catch (e) { toast(e.message); }
+  } catch (e) {
+    toast(e.message);
+    // Recarrega para o seletor voltar ao status que vale de verdade.
+    await carregarAdminPedidos().catch(() => {});
+  }
 }
 
 async function carregarAdminConfig() {
