@@ -268,6 +268,93 @@ app.get('/api/auth/eu', exigirCliente, (req, res) => {
 });
 
 // ---------------------------------------------------------------------------
+// Perfil (cliente e lojista): trocar dados, e-mail e senha da própria conta
+// ---------------------------------------------------------------------------
+// Só a conta do próprio token é alterada — ninguém troca dados de outra
+// pessoa. Trocar e-mail ou senha exige a senha atual correta; senha
+// errada não muda nada. A sessão atual continua valendo depois da troca
+// (o token não muda); a próxima entrada já usa o e-mail/senha novos.
+// O papel do lojista nunca é alterado pelo perfil.
+function emailValido(email) {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+}
+
+// Troca de e-mail igual para cliente e lojista, cada um na sua tabela
+// ('clientes' ou 'admins' — nome fixo do código, nunca vindo do pedido).
+// Devolve { status, mensagem } se não trocou; null se trocou.
+function trocarEmail(tabela, id, corpo, mensagemJaExiste) {
+  const { novo_email, senha_atual } = corpo;
+  if (!novo_email || !senha_atual) {
+    return { status: 400, mensagem: 'Informe o novo e-mail e a sua senha atual.' };
+  }
+  const emailNormalizado = String(novo_email).trim().toLowerCase();
+  if (!emailValido(emailNormalizado)) return { status: 400, mensagem: 'Informe um e-mail válido.' };
+  const conta = db.prepare(`SELECT * FROM ${tabela} WHERE id = ?`).get(id);
+  if (!conta) return { status: 401, mensagem: 'Conta não encontrada.' };
+  if (!confereSenha(senha_atual, conta.senha_hash)) {
+    return { status: 400, mensagem: 'Senha atual incorreta. O e-mail não foi trocado.' };
+  }
+  if (emailNormalizado === conta.email) {
+    return { status: 400, mensagem: 'Este já é o seu e-mail atual.' };
+  }
+  if (db.prepare(`SELECT 1 FROM ${tabela} WHERE email = ? AND id != ?`).get(emailNormalizado, id)) {
+    return { status: 409, mensagem: mensagemJaExiste };
+  }
+  db.prepare(`UPDATE ${tabela} SET email = ? WHERE id = ?`).run(emailNormalizado, id);
+  return null;
+}
+
+// Troca de senha igual para cliente e lojista, cada um na sua tabela.
+// Devolve { status, mensagem } se não trocou; null se trocou.
+function trocarSenha(tabela, id, corpo) {
+  const { senha_atual, nova_senha } = corpo;
+  if (!senha_atual || !nova_senha) {
+    return { status: 400, mensagem: 'Informe a senha atual e a nova senha.' };
+  }
+  if (String(nova_senha).length < 6) {
+    return { status: 400, mensagem: 'A nova senha precisa ter pelo menos 6 caracteres.' };
+  }
+  const conta = db.prepare(`SELECT * FROM ${tabela} WHERE id = ?`).get(id);
+  if (!conta) return { status: 401, mensagem: 'Conta não encontrada.' };
+  if (!confereSenha(senha_atual, conta.senha_hash)) {
+    return { status: 400, mensagem: 'Senha atual incorreta. A senha não foi trocada.' };
+  }
+  db.prepare(`UPDATE ${tabela} SET senha_hash = ? WHERE id = ?`).run(hashSenha(nova_senha), id);
+  return null;
+}
+
+// Atualizar os dados do perfil do cliente (nome, telefone e endereço).
+// Como o checkout pré-preenche a partir desta mesma conta, salvar aqui
+// já atualiza o pré-preenchimento da próxima compra.
+app.put('/api/auth/perfil', exigirCliente, (req, res) => {
+  const { nome, telefone = '', endereco = '', numero = '', bairro = '', cidade = '' } = req.body;
+  if (!nome || !String(nome).trim()) return erro(res, 400, 'Informe o seu nome.');
+  const r = db.prepare(
+    'UPDATE clientes SET nome = ?, telefone = ?, endereco = ?, numero = ?, bairro = ?, cidade = ? WHERE id = ?'
+  ).run(
+    String(nome).trim(), String(telefone).trim(), String(endereco).trim(),
+    String(numero).trim(), String(bairro).trim(), String(cidade).trim(),
+    req.cliente.id
+  );
+  if (r.changes === 0) return erro(res, 401, 'Conta não encontrada.');
+  const cliente = db.prepare('SELECT * FROM clientes WHERE id = ?').get(req.cliente.id);
+  res.json(clientePublico(cliente));
+});
+
+app.put('/api/auth/email', exigirCliente, (req, res) => {
+  const e = trocarEmail('clientes', req.cliente.id, req.body, 'Já existe uma conta com este e-mail.');
+  if (e) return erro(res, e.status, e.mensagem);
+  const cliente = db.prepare('SELECT * FROM clientes WHERE id = ?').get(req.cliente.id);
+  res.json(clientePublico(cliente));
+});
+
+app.put('/api/auth/senha', exigirCliente, (req, res) => {
+  const e = trocarSenha('clientes', req.cliente.id, req.body);
+  if (e) return erro(res, e.status, e.mensagem);
+  res.json({ ok: true, mensagem: 'Senha trocada! Da próxima vez que entrar, use a senha nova.' });
+});
+
+// ---------------------------------------------------------------------------
 // Pedidos (checkout): sem login (convidado) ou com login de cliente
 // ---------------------------------------------------------------------------
 const STATUS_VALIDOS = ['pendente', 'confirmado', 'preparando', 'pronto', 'entregue', 'cancelado'];
@@ -448,6 +535,30 @@ app.get('/api/admin/eu', exigirAdmin, (req, res) => {
   const admin = db.prepare('SELECT * FROM admins WHERE id = ?').get(req.admin.id);
   if (!admin) return erro(res, 401, 'Conta não encontrada.');
   res.json(adminPublico(admin));
+});
+
+// Perfil do lojista: trocar o próprio nome, e-mail e senha. O papel
+// (administrador total ou lojista) nunca muda pelo perfil — quem cuida
+// disso é o administrador total, na aba Equipe da loja.
+app.put('/api/admin/perfil', exigirAdmin, (req, res) => {
+  const { nome } = req.body;
+  if (!nome || !String(nome).trim()) return erro(res, 400, 'Informe o seu nome.');
+  db.prepare('UPDATE admins SET nome = ? WHERE id = ?').run(String(nome).trim(), req.admin.id);
+  const admin = db.prepare('SELECT * FROM admins WHERE id = ?').get(req.admin.id);
+  res.json(adminPublico(admin));
+});
+
+app.put('/api/admin/email', exigirAdmin, (req, res) => {
+  const e = trocarEmail('admins', req.admin.id, req.body, 'Já existe um lojista com este e-mail.');
+  if (e) return erro(res, e.status, e.mensagem);
+  const admin = db.prepare('SELECT * FROM admins WHERE id = ?').get(req.admin.id);
+  res.json(adminPublico(admin));
+});
+
+app.put('/api/admin/senha', exigirAdmin, (req, res) => {
+  const e = trocarSenha('admins', req.admin.id, req.body);
+  if (e) return erro(res, e.status, e.mensagem);
+  res.json({ ok: true, mensagem: 'Senha trocada! Da próxima vez que entrar, use a senha nova.' });
 });
 
 // Categorias (admin)

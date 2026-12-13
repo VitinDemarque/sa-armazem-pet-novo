@@ -17,6 +17,50 @@ const tokenCliente = () => localStorage.getItem('token_cliente');
 const tokenAdmin = () => localStorage.getItem('token_admin');
 
 // ---------------------------------------------------------------------------
+// Tema claro/escuro: o script no <head> já aplicou o tema certo antes de
+// desenhar a página (escolha salva ou tema do aparelho). Aqui fica só a
+// troca pelo botão sol/lua dos cabeçalhos e a preferência salva.
+// ---------------------------------------------------------------------------
+function temaAtual() {
+  return document.documentElement.dataset.tema === 'escuro' ? 'escuro' : 'claro';
+}
+function sincronizarBotoesTema() {
+  const escuro = temaAtual() === 'escuro';
+  document.querySelectorAll('.btn-tema').forEach((btn) => {
+    btn.setAttribute('aria-pressed', escuro ? 'true' : 'false');
+    btn.setAttribute('aria-label', escuro ? 'Usar tema claro' : 'Usar tema escuro');
+    btn.title = escuro ? 'Tema claro' : 'Tema escuro';
+  });
+}
+function aplicarTema(tema, salvar) {
+  document.documentElement.dataset.tema = tema === 'escuro' ? 'escuro' : 'claro';
+  if (salvar) {
+    try { localStorage.setItem('tema', document.documentElement.dataset.tema); } catch (e) { /* segue sem salvar */ }
+  }
+  sincronizarBotoesTema();
+}
+function alternarTema() {
+  aplicarTema(temaAtual() === 'escuro' ? 'claro' : 'escuro', true);
+}
+sincronizarBotoesTema();
+// Sem escolha salva, acompanha o tema do aparelho se ele mudar com a
+// página aberta; com escolha salva, a escolha da pessoa manda.
+if (window.matchMedia) {
+  const consultaTema = window.matchMedia('(prefers-color-scheme: dark)');
+  const aoMudarTemaAparelho = (e) => {
+    let salvo = null;
+    try { salvo = localStorage.getItem('tema'); } catch (err) { /* sem acesso */ }
+    if (salvo !== 'claro' && salvo !== 'escuro') aplicarTema(e.matches ? 'escuro' : 'claro', false);
+  };
+  if (consultaTema.addEventListener) consultaTema.addEventListener('change', aoMudarTemaAparelho);
+  else if (consultaTema.addListener) consultaTema.addListener(aoMudarTemaAparelho);
+}
+// Trocar o tema numa aba vale nas outras abas abertas da loja.
+window.addEventListener('storage', (e) => {
+  if (e.key === 'tema' && (e.newValue === 'claro' || e.newValue === 'escuro')) aplicarTema(e.newValue, false);
+});
+
+// ---------------------------------------------------------------------------
 // Utilidades
 // ---------------------------------------------------------------------------
 function toast(msg, ok = false) {
@@ -962,6 +1006,14 @@ async function atualizarConta() {
     const c = await api('/api/auth/eu', { token: tokenCliente() });
     document.getElementById('conta-nome').textContent = `Olá, ${c.nome}!`;
     document.getElementById('conta-email').textContent = c.email;
+    // Perfil pré-preenchido com os dados atuais da conta.
+    document.getElementById('perfil-nome').value = c.nome || '';
+    document.getElementById('perfil-telefone').value = c.telefone || '';
+    document.getElementById('perfil-endereco').value = c.endereco || '';
+    document.getElementById('perfil-numero').value = c.numero || '';
+    document.getElementById('perfil-bairro').value = c.bairro || '';
+    document.getElementById('perfil-cidade').value = c.cidade || '';
+    document.getElementById('perfil-email-atual').textContent = c.email;
     const pedidos = await api('/api/pedidos', { token: tokenCliente() });
     document.getElementById('meus-pedidos').innerHTML = pedidos.length === 0
       ? '<p class="empty empty-compact">Você ainda não fez nenhum pedido.<br><span class="small">Quando comprar na loja, o pedido aparece aqui para você acompanhar.</span></p>'
@@ -1015,6 +1067,56 @@ function sairCliente() {
   localStorage.removeItem('token_cliente');
   atualizarBotaoConta();
   atualizarConta();
+}
+
+// Perfil do cliente: salvar dados, trocar e-mail e trocar senha.
+// Trocar e-mail/senha exige a senha atual (o servidor confere); a
+// sessão continua valendo depois da troca.
+async function salvarDadosCliente(event) {
+  event.preventDefault();
+  try {
+    const c = await api('/api/auth/perfil', { metodo: 'PUT', corpo: {
+      nome: document.getElementById('perfil-nome').value,
+      telefone: document.getElementById('perfil-telefone').value,
+      endereco: document.getElementById('perfil-endereco').value,
+      numero: document.getElementById('perfil-numero').value,
+      bairro: document.getElementById('perfil-bairro').value,
+      cidade: document.getElementById('perfil-cidade').value,
+    }, token: tokenCliente() });
+    document.getElementById('conta-nome').textContent = `Olá, ${c.nome}!`;
+    toast('Dados salvos!', true);
+  } catch (e) { toast(e.message); }
+}
+
+async function trocarEmailCliente(event) {
+  event.preventDefault();
+  try {
+    const c = await api('/api/auth/email', { metodo: 'PUT', corpo: {
+      novo_email: document.getElementById('perfil-novo-email').value,
+      senha_atual: document.getElementById('perfil-email-senha').value,
+    }, token: tokenCliente() });
+    document.getElementById('conta-email').textContent = c.email;
+    document.getElementById('perfil-email-atual').textContent = c.email;
+    event.target.reset();
+    toast('E-mail trocado! Da próxima vez que entrar, use o e-mail novo.', true);
+  } catch (e) { toast(e.message); }
+}
+
+async function trocarSenhaCliente(event) {
+  event.preventDefault();
+  const nova = document.getElementById('perfil-nova-senha').value;
+  if (nova !== document.getElementById('perfil-confirmar-senha').value) {
+    toast('A nova senha e a confirmação não são iguais.');
+    return;
+  }
+  try {
+    const r = await api('/api/auth/senha', { metodo: 'PUT', corpo: {
+      senha_atual: document.getElementById('perfil-senha-atual').value,
+      nova_senha: nova,
+    }, token: tokenCliente() });
+    event.target.reset();
+    toast(r.mensagem || 'Senha trocada!', true);
+  } catch (e) { toast(e.message); }
 }
 
 // ---------------------------------------------------------------------------
@@ -1077,7 +1179,7 @@ async function entrarPainelAdmin() {
 async function abaAdmin(aba) {
   document.querySelectorAll('.tab[data-tab]').forEach((b) =>
     b.classList.toggle('active', b.dataset.tab === aba));
-  for (const nome of ['produtos', 'categorias', 'pedidos', 'lembretes', 'config', 'equipe']) {
+  for (const nome of ['produtos', 'categorias', 'pedidos', 'lembretes', 'config', 'equipe', 'perfil']) {
     document.getElementById(`aba-${nome}`).hidden = nome !== aba;
   }
   if (aba === 'produtos') await carregarAdminProdutos();
@@ -1086,6 +1188,7 @@ async function abaAdmin(aba) {
   if (aba === 'lembretes') await carregarAdminLembretes();
   if (aba === 'config') await carregarAdminConfig();
   if (aba === 'equipe') await carregarEquipe();
+  if (aba === 'perfil') await carregarPerfilAdmin();
 }
 
 // Texto do agendamento na lista do lojista: em promoção agora,
@@ -2099,11 +2202,70 @@ async function adicionarLojista(event) {
   } catch (e) { toast(e.message); }
 }
 
+// Perfil do lojista (aba Meu perfil): nome, e-mail e senha da própria
+// conta. O papel é só mostrado — nunca muda pelo perfil. Trocar
+// e-mail/senha exige a senha atual (o servidor confere) e a sessão
+// continua valendo depois da troca.
+async function carregarPerfilAdmin() {
+  const eu = await api('/api/admin/eu', { token: tokenAdmin() });
+  window._adminEu = eu;
+  document.getElementById('perfil-admin-nome').value = eu.nome || '';
+  document.getElementById('perfil-admin-email-atual').textContent = eu.email;
+  document.getElementById('perfil-admin-papel').textContent =
+    eu.papel === 'total' ? 'Administrador total' : 'Lojista';
+}
+
+async function salvarNomeAdmin(event) {
+  event.preventDefault();
+  try {
+    const eu = await api('/api/admin/perfil', { metodo: 'PUT', corpo: {
+      nome: document.getElementById('perfil-admin-nome').value,
+    }, token: tokenAdmin() });
+    window._adminEu = eu;
+    document.getElementById('admin-quem').textContent =
+      `Olá, ${eu.nome} · ${eu.papel === 'total' ? 'Administrador total' : 'Lojista'}`;
+    toast('Nome salvo!', true);
+  } catch (e) { toast(e.message); }
+}
+
+async function trocarEmailAdmin(event) {
+  event.preventDefault();
+  try {
+    const eu = await api('/api/admin/email', { metodo: 'PUT', corpo: {
+      novo_email: document.getElementById('perfil-admin-novo-email').value,
+      senha_atual: document.getElementById('perfil-admin-email-senha').value,
+    }, token: tokenAdmin() });
+    window._adminEu = eu;
+    document.getElementById('perfil-admin-email-atual').textContent = eu.email;
+    event.target.reset();
+    toast('E-mail trocado! Da próxima vez que entrar, use o e-mail novo.', true);
+  } catch (e) { toast(e.message); }
+}
+
+async function trocarSenhaAdmin(event) {
+  event.preventDefault();
+  const nova = document.getElementById('perfil-admin-nova-senha').value;
+  if (nova !== document.getElementById('perfil-admin-confirmar-senha').value) {
+    toast('A nova senha e a confirmação não são iguais.');
+    return;
+  }
+  try {
+    const r = await api('/api/admin/senha', { metodo: 'PUT', corpo: {
+      senha_atual: document.getElementById('perfil-admin-senha-atual').value,
+      nova_senha: nova,
+    }, token: tokenAdmin() });
+    event.target.reset();
+    toast(r.mensagem || 'Senha trocada!', true);
+  } catch (e) { toast(e.message); }
+}
+
 // ---------------------------------------------------------------------------
 // Mostrar/ocultar senha: um botão de olho em cada campo de senha do site
-// (login e cadastro do cliente, login e pedido de acesso do lojista e
-// adição de lojista). Só muda a visualização — o envio e as validações
-// dos formulários não mudam. Não existe troca de senha dentro do site.
+// (login e cadastro do cliente, login e pedido de acesso do lojista,
+// adição de lojista e os campos de senha dos perfis do cliente e do
+// lojista). Só muda a visualização — o envio e as validações dos
+// formulários não mudam. Como a varredura é nos campos do HTML, campo
+// de senha novo no index.html já ganha o olho sozinho.
 // ---------------------------------------------------------------------------
 const OLHO_ABERTO = '<svg class="olho-aberto" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>';
 const OLHO_FECHADO = '<svg class="olho-fechado" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>';

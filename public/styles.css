@@ -1,5 +1,6 @@
 /* S/A Armazém Pet — identidade laranja e azul (mesma paleta do protótipo) */
 :root {
+  color-scheme: light;
   --laranja: #f9530b;
   --laranja-claro: #ff7a2f;
   --laranja-escuro: #d63f04;
@@ -131,6 +132,32 @@ a { color: var(--azul); }
 }
 .btn-menu:hover { background: rgba(11, 11, 143, .08); }
 .btn-menu span { font-size: 14px; }
+
+/* Botão de tema claro/escuro (sol/lua) dos cabeçalhos: redondo, no
+   mesmo padrão dos outros botões. No claro mostra a lua (ir para o
+   escuro); no escuro mostra o sol (voltar para o claro). */
+.btn-tema {
+  flex: 0 0 auto;
+  width: 42px; height: 42px; border-radius: 50%;
+  background: transparent; border: 2px solid var(--azul); color: var(--azul);
+  display: inline-flex; align-items: center; justify-content: center;
+  padding: 0; line-height: 0;
+  transition: background .15s, transform .15s;
+}
+.btn-tema:hover { background: rgba(11, 11, 143, .08); transform: translateY(-1px); }
+.btn-tema svg { width: 20px; height: 20px; }
+.btn-tema .icone-sol { display: none; }
+[data-tema="escuro"] .btn-tema .icone-sol { display: block; }
+[data-tema="escuro"] .btn-tema .icone-lua { display: none; }
+/* Na grade dos cabeçalhos simples o tema fica no canto direito e o
+   voltar no esquerdo; no lojista é o contrário — nos dois casos a
+   logo continua no centro exato da tela. */
+.header-simples .btn-tema { grid-column: 3; grid-row: 1; justify-self: end; }
+.admin-header .btn-tema {
+  grid-column: 1; grid-row: 1; justify-self: start;
+  border-color: #ffb37a; color: #ffb37a;
+}
+.admin-header .btn-tema:hover { background: rgba(255, 179, 122, .16); }
 
 /* Menu hambúrguer: painel com as seções Conta e Catálogo */
 .menu {
@@ -1252,3 +1279,207 @@ body { overflow-x: clip; }
   .header-inner { max-width: 1280px; }
   .produtos { grid-template-columns: repeat(4, 1fr); }
 }
+
+/* ---------------------------------------------------------------------------
+   Tema escuro: mesma identidade laranja/azul da loja, sobre fundo
+   marrom bem escuro (não é preto puro, para combinar com a madeira da
+   logo). O tema claro não muda em nada — tudo aqui dentro só vale com
+   data-tema="escuro" no <html>. Contrastes conferidos tela por tela:
+   texto principal e secundário bem acima de 4.5:1, preços/títulos em
+   azul claro legível, botões laranja/azul com texto branco acima de
+   4.5:1 e campos escuros com texto claro e placeholder legível.
+   --------------------------------------------------------------------------- */
+[data-tema="escuro"] {
+  color-scheme: dark;
+  --laranja: #c74308;
+  --laranja-claro: #d63f04;
+  --laranja-escuro: #ffb37a;
+  --azul: #b9c2ff;
+  --azul-escuro: #d3d9ff;
+  --verde: #9be15d;
+  --verde-whats: #25d366;
+  --verde-whats-escuro: #2fe07a;
+  --fundo: #17120f;
+  --areia: #45352a;
+  --foto-fundo: #f3e4cf;
+  --texto: #fff4e8;
+  --muted: #d8c3b2;
+  --borda: #6b5546;
+  --card: #241c17;
+}
+/* Fundos azuis da marca continuam azuis (o --azul virou azul claro
+   para texto/título/preço legível no escuro). */
+[data-tema="escuro"] .topbar,
+[data-tema="escuro"] .admin-header { background: #14145e; }
+[data-tema="escuro"] .header-search button,
+[data-tema="escuro"] .btn-cart,
+[data-tema="escuro"] .banner-btn,
+[data-tema="escuro"] .seta-categorias,
+[data-tema="escuro"] .selo-esgotado,
+[data-tema="escuro"] .produto-acao .qtd,
+[data-tema="escuro"] .etiqueta,
+[data-tema="escuro"] .tab.active,
+[data-tema="escuro"] #checkout-backdrop .check:has(input:checked),
+[data-tema="escuro"] .toast,
+[data-tema="escuro"] .categoria:nth-child(even).selecionada .circulo {
+  background: #2528a8;
+}
+[data-tema="escuro"] .info { background: #1b1e7d; }
+[data-tema="escuro"] .header-search button:hover,
+[data-tema="escuro"] .btn-cart:hover,
+[data-tema="escuro"] .banner-btn:hover,
+[data-tema="escuro"] .seta-categorias:hover:not(:disabled),
+[data-tema="escuro"] .btn-small:hover:not(:disabled) { background: #3438c8; }
+
+/* Cabeçalhos da loja/conta/detalhe: azul-marinho escuro no lugar do
+   laranja, para a logo de madeira continuar legível e o cabeçalho
+   não brilhar no escuro. O lojista já é azul e fica mais escuro. */
+[data-tema="escuro"] .header { background: #1b1e7d; box-shadow: 0 2px 12px rgba(0, 0, 0, .55); }
+[data-tema="escuro"] .admin-header { background: #14145e; }
+[data-tema="escuro"] .brand-sub { color: #ffb37a; }
+[data-tema="escuro"] .btn-menu,
+[data-tema="escuro"] .btn-ghost,
+[data-tema="escuro"] .btn-tema { border-color: #d3d9ff; color: #d3d9ff; }
+[data-tema="escuro"] .btn-menu:hover,
+[data-tema="escuro"] .btn-ghost:hover,
+[data-tema="escuro"] .btn-tema:hover { background: rgba(255, 255, 255, .14); }
+[data-tema="escuro"] .admin-header .btn-tema { border-color: #ffb37a; color: #ffb37a; }
+[data-tema="escuro"] .admin-header .btn-tema:hover { background: rgba(255, 179, 122, .16); }
+[data-tema="escuro"] .cart-count { background: #ffb37a; color: #2b1508; }
+
+/* Campos de formulário: fundo escuro, texto claro, placeholder
+   legível e foco bem visível. */
+[data-tema="escuro"] input,
+[data-tema="escuro"] select,
+[data-tema="escuro"] textarea,
+[data-tema="escuro"] .header-search input {
+  background: #1d1713; color: var(--texto);
+}
+[data-tema="escuro"] input::placeholder,
+[data-tema="escuro"] textarea::placeholder { color: #cbb7a6; opacity: 1; }
+[data-tema="escuro"] input:focus,
+[data-tema="escuro"] select:focus,
+[data-tema="escuro"] textarea:focus {
+  border-color: #ff8a3d; box-shadow: 0 0 0 3px rgba(255, 138, 61, .3);
+}
+[data-tema="escuro"] button:focus-visible,
+[data-tema="escuro"] a:focus-visible,
+[data-tema="escuro"] input:focus-visible,
+[data-tema="escuro"] select:focus-visible,
+[data-tema="escuro"] textarea:focus-visible { outline-color: #ff9a5c; }
+[data-tema="escuro"] .check input { accent-color: #ff8a3d; }
+[data-tema="escuro"] .selecao-produto,
+[data-tema="escuro"] .selecao-produto-categoria,
+[data-tema="escuro"] .barra-exclusao .check input { accent-color: #ff8a3d; }
+[data-tema="escuro"] .btn-olho:hover { color: #ffb37a; background: #34281f; }
+
+/* Superfícies que eram brancas no claro viram o cartão escuro. */
+[data-tema="escuro"] .menu,
+[data-tema="escuro"] .btn-ver-mais,
+[data-tema="escuro"] .empty,
+[data-tema="escuro"] .tab,
+[data-tema="escuro"] .btn-filtro-sem-foto,
+[data-tema="escuro"] .admin-hero,
+[data-tema="escuro"] .item-lista,
+[data-tema="escuro"] .barra-exclusao,
+[data-tema="escuro"] .btn-small,
+[data-tema="escuro"] .drawer,
+[data-tema="escuro"] .modal,
+[data-tema="escuro"] #checkout-backdrop .check,
+[data-tema="escuro"] .totais-card,
+[data-tema="escuro"] #conf-resumo,
+[data-tema="escuro"] .variante-btn { background: var(--card); }
+[data-tema="escuro"] .categoria-admin-corpo,
+[data-tema="escuro"] .variacoes-fieldset { background: #1d1713; }
+[data-tema="escuro"] .menu { box-shadow: 0 10px 36px rgba(0, 0, 0, .65); }
+[data-tema="escuro"] .modal { box-shadow: 0 18px 44px rgba(0, 0, 0, .7); }
+[data-tema="escuro"] .drawer { background: #201913; box-shadow: -6px 0 24px rgba(0, 0, 0, .65); }
+[data-tema="escuro"] .produto,
+[data-tema="escuro"] .card,
+[data-tema="escuro"] .item-lista,
+[data-tema="escuro"] .admin-hero,
+[data-tema="escuro"] .detalhe { box-shadow: 0 2px 12px rgba(0, 0, 0, .45); }
+[data-tema="escuro"] .produto:hover,
+[data-tema="escuro"] .item-lista:hover { box-shadow: 0 10px 26px rgba(0, 0, 0, .6); }
+[data-tema="escuro"] .menu-item { color: var(--texto); }
+[data-tema="escuro"] .menu-item:hover,
+[data-tema="escuro"] .btn-ver-mais:hover,
+[data-tema="escuro"] .btn-filtro-sem-foto:hover { background: #34281f; }
+[data-tema="escuro"] .menu-item:hover { color: #ffb37a; }
+[data-tema="escuro"] .tab:hover,
+[data-tema="escuro"] .variante-btn:hover { background: #2c2a55; }
+[data-tema="escuro"] .tab.sair { border-color: #ff9a9a; color: #ff9a9a; }
+[data-tema="escuro"] .tab-contador { background: #2c2a55; color: #c3cbff; }
+[data-tema="escuro"] .tab.active .tab-contador { background: rgba(255, 255, 255, .25); color: #fff; }
+[data-tema="escuro"] .btn-small.perigo { border-color: #ff9a9a; color: #ff9a9a; }
+[data-tema="escuro"] .btn-small.perigo:hover:not(:disabled) { background: #c62828; color: #fff; }
+[data-tema="escuro"] .btn-primary:disabled { background: var(--areia); color: var(--muted); }
+
+/* Banner e rodapé: laranja mais fechado, texto branco legível. */
+[data-tema="escuro"] .banner {
+  background: linear-gradient(115deg, #8f2f04 0%, var(--laranja) 60%, #d63f04 100%);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, .5);
+}
+[data-tema="escuro"] .banner h1 { color: #fff; }
+[data-tema="escuro"] .banner h1 span { color: #ffe1c2; }
+[data-tema="escuro"] .banner-badge { background: #fff; color: #0b0b8f; }
+[data-tema="escuro"] .footer { background: #8f2f04; }
+[data-tema="escuro"] .linklike { color: #ffb37a; }
+[data-tema="escuro"] .footer a,
+[data-tema="escuro"] .footer .linklike { color: #fff; }
+[data-tema="escuro"] .info-card { border-color: rgba(255, 255, 255, .45); }
+
+/* Categorias e fotos: a área da foto continua creme claro nos dois
+   temas, para foto de produto (muitas com fundo branco/transparente)
+   não sumir no escuro. Ícone sobre o creme continua azul-marinho. */
+[data-tema="escuro"] .categoria .circulo { border-color: #ff8a3d; color: #0b0b8f; }
+[data-tema="escuro"] .categoria:nth-child(even) .circulo { border-color: #7f8cff; }
+[data-tema="escuro"] .categoria.selecionada .circulo { background: var(--laranja); color: #fff; }
+[data-tema="escuro"] .cat-icone { color: #0b0b8f; }
+[data-tema="escuro"] .card-icone { color: #c74308; }
+[data-tema="escuro"] .produto img:not([src]) {
+  background: linear-gradient(135deg, #e8d5bd 0%, var(--foto-fundo) 50%, #e8d5bd 100%);
+}
+[data-tema="escuro"] .mini-foto { background: var(--foto-fundo); }
+[data-tema="escuro"] .carrinho-item img { background: var(--foto-fundo); }
+[data-tema="escuro"] .selo-desconto { background: #3f7a24; }
+[data-tema="escuro"] .link-troca { color: #ffb37a; }
+[data-tema="escuro"] .auth-passos,
+[data-tema="escuro"] .pedido-itens,
+[data-tema="escuro"] .detalhe-compra .qtd { background: #2d231c; }
+[data-tema="escuro"] .detalhe-categoria { background: #3a2a1e; color: #ffb37a; }
+[data-tema="escuro"] .aviso {
+  background: #3d2f0d; border-color: #8a6d1f; border-left-color: #ffb37a; color: #ffe9b8;
+}
+
+/* Status, estoque e avisos coloridos: fundo escuro da mesma cor,
+   texto claro da mesma família. */
+[data-tema="escuro"] .status.pendente { background: #4a3510; color: #ffd28a; }
+[data-tema="escuro"] .status.confirmado,
+[data-tema="escuro"] .status.preparando { background: #252a63; color: #c3cbff; }
+[data-tema="escuro"] .status.pronto,
+[data-tema="escuro"] .status.entregue { background: #234d1e; color: #b9e7a5; }
+[data-tema="escuro"] .status.cancelado { background: #5c1d1d; color: #ffb3b3; }
+[data-tema="escuro"] .estoque-info.disponivel { color: #a8dd8a; }
+[data-tema="escuro"] .estoque-info.esgotado { color: #ff9a9a; }
+
+/* Carrinho, quantidades e confirmação. */
+[data-tema="escuro"] .qtd button { background: #34281f; color: var(--texto); }
+[data-tema="escuro"] .qtd button:hover { background: var(--areia); }
+[data-tema="escuro"] .produto-acao .qtd button { background: transparent; color: #fff; }
+[data-tema="escuro"] .produto-acao .qtd button:hover { background: rgba(255, 255, 255, .16); }
+[data-tema="escuro"] .conf-check { background: #3f7a24; }
+[data-tema="escuro"] .toast.ok { background: #3f7a24; }
+/* WhatsApp: verde vivo com texto bem escuro, contraste maior que o
+   branco sobre o verde no escuro. */
+[data-tema="escuro"] .btn-whatsapp,
+[data-tema="escuro"] .btn-lembrete-whats { color: #062b16; }
+[data-tema="escuro"] .btn-whatsapp:hover,
+[data-tema="escuro"] .btn-lembrete-whats:hover { background: var(--verde-whats-escuro); }
+
+/* Botão de tema com alvo de toque confortável no celular/tablet. */
+@media (max-width: 1024px), (pointer: coarse) {
+  .btn-tema { width: 44px; height: 44px; }
+}
+[data-tema="escuro"] { background: #17120f; }
+[data-tema="escuro"] .categoria.selecionada > span:not(.circulo) { color: #ffb37a; }
