@@ -149,15 +149,9 @@ a { color: var(--azul); }
 .btn-tema .icone-sol { display: none; }
 [data-tema="escuro"] .btn-tema .icone-sol { display: block; }
 [data-tema="escuro"] .btn-tema .icone-lua { display: none; }
-/* Na grade dos cabeçalhos simples o tema fica no canto direito e o
-   voltar no esquerdo; no lojista é o contrário — nos dois casos a
-   logo continua no centro exato da tela. */
-.header-simples .btn-tema { grid-column: 3; grid-row: 1; justify-self: end; }
-.admin-header .btn-tema {
-  grid-column: 1; grid-row: 1; justify-self: start;
-  border-color: #ffb37a; color: #ffb37a;
-}
-.admin-header .btn-tema:hover { background: rgba(255, 179, 122, .16); }
+/* O botão de tema fica só no cabeçalho da loja (página inicial),
+   pedido do Vitin; o tema escolhido vale para o site inteiro,
+   porque a preferência salva é aplicada ao carregar qualquer página. */
 
 /* Menu hambúrguer: painel com as seções Conta e Catálogo */
 .menu {
@@ -554,19 +548,20 @@ legend { font-weight: 700; color: var(--azul); }
 .admin-header { background: var(--azul); }
 /* Grade de três colunas (1fr auto 1fr): a logo fica no centro exato
    da tela em qualquer largura — notebook, computador, tablet ou
-   celular — e o botão "Voltar à loja" fica na direita sem empurrar
-   a logo para o lado. Antes, a logo era centralizada no espaço que
-   sobrava ao lado do botão, então em tela larga ela ficava torta
-   para a esquerda. */
+   celular — e o botão "Voltar à loja" fica no canto esquerdo sem
+   empurrar a logo para o lado (a coluna da direita fica vazia, do
+   mesmo tamanho da esquerda). Antes, a logo era centralizada no
+   espaço que sobrava ao lado do botão, então em tela larga ela
+   ficava torta para a esquerda. */
 .admin-header .header-inner {
   max-width: 1280px;
   display: grid;
   grid-template-columns: 1fr auto 1fr;
   align-items: center;
 }
-.admin-header .brand { grid-column: 2; align-items: center; min-width: 0; }
+.admin-header .brand { grid-column: 2; grid-row: 1; align-items: center; min-width: 0; }
 .admin-header .btn-ghost {
-  grid-column: 3; justify-self: end; white-space: nowrap;
+  grid-column: 1; grid-row: 1; justify-self: start; white-space: nowrap;
   /* O cabeçalho do lojista é azul nos dois temas, então o "Voltar à
      loja" não pode usar o azul padrão do .btn-ghost (azul sobre azul
      sumia no tema claro): texto e borda brancos, 14,4:1 sobre o
@@ -580,8 +575,9 @@ legend { font-weight: 700; color: var(--azul); }
 
 /* Cabeçalhos simples (conta do cliente e detalhe do produto): logo
    no centro exato da tela e botão "Voltar à loja" no canto superior
-   esquerdo, em qualquer largura — mesma grade do lojista, com o
-   botão do outro lado. */
+   esquerdo, em qualquer largura — mesma grade e mesmo lado do
+   lojista. Sem botão no canto direito, a coluna vazia mantém a
+   logo no centro. */
 .header-simples .header-inner {
   display: grid;
   grid-template-columns: 1fr auto 1fr;
@@ -1360,8 +1356,6 @@ body { overflow-x: clip; }
 [data-tema="escuro"] .btn-menu:hover,
 [data-tema="escuro"] .btn-ghost:hover,
 [data-tema="escuro"] .btn-tema:hover { background: rgba(255, 255, 255, .14); }
-[data-tema="escuro"] .admin-header .btn-tema { border-color: #ffb37a; color: #ffb37a; }
-[data-tema="escuro"] .admin-header .btn-tema:hover { background: rgba(255, 179, 122, .16); }
 [data-tema="escuro"] .cart-count { background: #ffb37a; color: #2b1508; }
 
 /* Campos de formulário: fundo escuro, texto claro, placeholder
