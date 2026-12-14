@@ -825,9 +825,17 @@ function atualizarCarrinho() {
       </div>`;
     }).join('');
 
+  // A entrega já aparece com o valor de verdade no carrinho (pedido do
+  // Vitin): abaixo do limite mostra a taxa, a partir do limite mostra
+  // "Grátis" — mesma regra do checkout. O total já soma a entrega,
+  // menos no carrinho vazio, que continua R$ 0,00.
+  const entrega = taxaEntrega(subtotal);
   document.getElementById('carrinho-subtotal').textContent = fmt(subtotal);
-  document.getElementById('carrinho-frete').textContent = 'calculado no checkout';
-  document.getElementById('carrinho-total').textContent = fmt(subtotal);
+  const elFrete = document.getElementById('carrinho-frete');
+  elFrete.textContent = entrega === 0 ? 'Grátis' : fmt(entrega);
+  elFrete.classList.toggle('frete-gratis', entrega === 0);
+  document.getElementById('carrinho-total').textContent =
+    fmt(carrinho.length === 0 ? 0 : subtotal + entrega);
 }
 
 function abrirCarrinho() {

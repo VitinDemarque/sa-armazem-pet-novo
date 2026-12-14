@@ -773,6 +773,9 @@ legend { font-weight: 700; color: var(--azul); }
 .frete-progresso p { margin: 0 0 6px; font-size: 14px; }
 .barra { height: 10px; background: var(--areia); border-radius: 999px; overflow: hidden; }
 .barra div { height: 100%; background: var(--verde); width: 0%; transition: width .3s; }
+/* "Grátis" na linha da entrega do carrinho: verde mais fechado que o
+   --verde para o texto ficar legível sobre o branco (5,08:1). */
+.frete-gratis { color: #417c26; }
 #carrinho-itens { flex: 1; overflow-y: auto; padding: 16px; }
 .carrinho-item { display: flex; gap: 10px; align-items: center; flex-wrap: nowrap; padding: 10px 0; border-bottom: 1px solid var(--borda); }
 .carrinho-item img { width: 56px; height: 56px; flex: 0 0 auto; object-fit: cover; border-radius: 16px; }
@@ -1408,6 +1411,8 @@ body { overflow-x: clip; }
 [data-tema="escuro"] .menu { box-shadow: 0 10px 36px rgba(0, 0, 0, .65); }
 [data-tema="escuro"] .modal { box-shadow: 0 18px 44px rgba(0, 0, 0, .7); }
 [data-tema="escuro"] .drawer { background: #201913; box-shadow: -6px 0 24px rgba(0, 0, 0, .65); }
+/* No escuro o "Grátis" usa o verde claro do tema (10,6:1 sobre o drawer). */
+[data-tema="escuro"] .frete-gratis { color: var(--verde); }
 [data-tema="escuro"] .produto,
 [data-tema="escuro"] .card,
 [data-tema="escuro"] .item-lista,
