@@ -1,37 +1,115 @@
-# S/A Armazém Pet — site da loja
+<div align="center">
 
-Site da **S/A Armazém Pet** — agropecuária e petshop em **Muriaé, MG** — para vender online somente para a região.
+<img src="public/logo.svg" alt="S/A Armazém Pet — Agropecuária e Petshop" width="340">
 
-- Vitrine com busca, categorias, promoções e carrinho
-- Entrega só em Muriaé (taxa de **R$ 7,00**, **grátis acima de R$ 100,00**) ou **retirada na loja** (grátis)
-- Cliente compra **sem login** (convidado) ou cria conta e acompanha os pedidos em "Minha conta"
-- Pedido finalizado vai para o **WhatsApp da loja (+55 32 98853-2033)** com nome, endereço, pagamento, itens e total
-- **Área do lojista** separada, com login próprio: produtos, categorias, pedidos, configurações e equipe da loja
-- Produtos salvos em **banco de dados SQLite** com a foto salva junto ao produto
+# S/A Armazém Pet — Loja Online
 
-> O site não envia o WhatsApp sozinho: ao finalizar, o cliente toca no botão verde
-> "Enviar pedido no WhatsApp da loja" e confirma o envio no próprio WhatsApp.
+**Agropecuária e petshop em Muriaé, MG** 🐾
 
-## Como rodar localmente
+Site de vendas online da loja: vitrine com o catálogo completo, carrinho,
+checkout com entrega em Muriaé ou retirada na loja e pedido enviado para o
+WhatsApp da loja.
 
-Pré-requisitos: **Node.js 22 ou mais novo** (o banco usa o `node:sqlite`, que já vem embutido no Node).
+![Node.js](https://img.shields.io/badge/Node.js-22%2B-5da33a?style=flat-square&logo=node.js&logoColor=white)
+![Express](https://img.shields.io/badge/Express-4-0b0b8f?style=flat-square&logo=express&logoColor=white)
+![SQLite](https://img.shields.io/badge/SQLite-embutido%20no%20Node-003b57?style=flat-square&logo=sqlite&logoColor=white)
+![Sem build](https://img.shields.io/badge/frontend-HTML%2FCSS%2FJS%20puro-f9530b?style=flat-square)
+
+</div>
+
+---
+
+## 🛒 Para o cliente
+
+- **Vitrine completa** — mais de 3.700 produtos organizados em 10 categorias
+  (rações para cães e gatos, brinquedos, saúde e veterinária, agropecuária
+  e jardim, petiscos, higiene e beleza, acessórios e mais), com foto,
+  descrição e preço de cada produto.
+- **Busca esperta** — não depende de acento nem da ordem das palavras:
+  "racao gatos", "gatos racao" e "ração para gatos" encontram os mesmos produtos.
+- **Promoções relâmpago agendadas** — o lojista marca preço promocional com
+  data e hora de início e fim; a promoção entra e sai sozinha, com selo de
+  desconto e banner na página inicial.
+- **Variações do produto** — o mesmo produto em tamanhos, pesos, numerações
+  ou cores, cada variação com seu preço e seu estoque (ex.: ração de 1 kg e 15 kg).
+- **Carrinho que mostra a entrega** — subtotal, entrega (**R$ 7,00** ou
+  **Grátis** a partir de **R$ 100,00**) e total já somado, com barra mostrando
+  quanto falta para o frete grátis. A quantidade nunca passa do estoque.
+- **Compra como convidado ou com conta** — sem login, é só preencher os dados;
+  com conta, os dados vêm pré-preenchidos e dá para acompanhar os pedidos.
+- **Perfil do cliente** — editar nome, telefone e endereço, trocar e-mail e
+  senha (sempre confirmando com a senha atual).
+- **Pedido no WhatsApp** — ao confirmar, o pedido fica registrado no site e
+  abre o WhatsApp da loja (**+55 32 98853-2033**) com a mensagem pronta:
+  nome, telefone, endereço ou retirada, pagamento, itens, entrega e total.
+- **Tema claro e escuro** — botão sol/lua na página inicial, escolha salva no
+  aparelho e contraste revisado tela por tela nos dois temas.
+- **Responsivo de verdade** — notebook, computador, iPad, iPhone e Android,
+  sem quebrar em nenhum aparelho.
+
+## 🧑‍🌾 Para o lojista
+
+Área separada, com login próprio — o cliente nunca vê nada administrativo.
+
+- **Produtos** — cadastrar, editar e excluir com foto (a foto é reduzida no
+  navegador ao enviar e fica guardada no servidor); busca sem depender de
+  acento, filtro **"Sem foto"** (inclui fotos com link quebrado), edição e
+  exclusão **em massa**, ativar/inativar e sanfona de categorias com troca de
+  categoria direto na lista.
+- **Promoções** — preço promocional com agendamento de início e fim, por
+  produto e valendo também para as variações.
+- **Pedidos** — lista com status (pendente → confirmado → preparando → pronto
+  → entregue); cancelar um pedido **devolve o estoque** e reabrir desconta de
+  novo, sempre conferindo o estoque antes.
+- **Lembretes de 30 dias** — lista de clientes que compraram há 30 dias ou
+  mais e sumiram, com botão que abre o WhatsApp com a mensagem pronta para
+  lembrar a pessoa (nada é enviado automaticamente).
+- **Equipe da loja** — ninguém vira lojista sozinho: quem quer acesso pede
+  pela página e o **administrador total** aprova ou recusa. Só ele adiciona,
+  aprova e remove lojistas.
+- **Meu perfil** — trocar nome, e-mail e senha com confirmação da senha atual.
+- **Configurações** — taxa de entrega, valor do frete grátis, formas de
+  pagamento e WhatsApp da loja, sem mexer no código.
+
+## 🚀 Como rodar
+
+Pré-requisito: **Node.js 22 ou mais novo** (o banco SQLite já vem embutido
+no Node, não precisa instalar nada além das dependências do projeto).
 
 ```bash
+git clone https://github.com/VitinDemarque/sa-armazem-pet-novo.git
+cd sa-armazem-pet-novo
 npm install
 npm start
 ```
 
-Depois abra http://localhost:3000 no navegador.
+Depois abra <http://localhost:3000> no navegador.
 
-Para desenvolver (o servidor reinicia sozinho ao salvar arquivos):
+Na primeira execução o servidor cria o banco em `data/loja.db` e **importa
+sozinho o catálogo completo** (3.769 produtos, com categorias, descrições e
+fotos) a partir de `data/produtos-seed.json`.
+
+Para desenvolver, com o servidor reiniciando sozinho ao salvar arquivos:
 
 ```bash
 npm run dev
 ```
 
-Na primeira execução o servidor cria sozinho o banco em `data/loja.db` e já deixa
-cadastradas as categorias **Rações para Cães** e **Rações para Gatos**. O catálogo começa
-vazio de propósito — os produtos são os da loja e devem ser cadastrados na área do lojista.
+### Primeiro acesso do lojista
+
+Ninguém cria conta de lojista pela página — senão qualquer um poderia entrar
+dizendo que é lojista. O **administrador total** é criado no terminal:
+
+```bash
+node scripts/criar-admin-total.js --nome "Seu Nome" --email voce@exemplo.com --senha "uma-senha-forte"
+```
+
+> ⚠️ Troque o e-mail e a senha do exemplo pelos seus. O script recusa se já
+> existir um administrador total.
+
+Quem mais for lojista usa **"Solicitar acesso de lojista"** na página de
+login da área do lojista e espera a aprovação do administrador total na aba
+**Equipe da loja**.
 
 ### Configuração (opcional)
 
@@ -39,213 +117,123 @@ vazio de propósito — os produtos são os da loja e devem ser cadastrados na �
 cp .env.example .env
 ```
 
-Edite o `.env` para mudar a porta, o WhatsApp da loja e, principalmente, o `JWT_SECRET`
-(segredo dos logins — gere um valor longo e aleatório; sem ele, todo mundo é deslogado
-a cada reinício do servidor). O arquivo `.env` nunca vai para o Git.
+No `.env` dá para mudar a porta, o WhatsApp da loja, os caminhos do banco
+(`DB_PATH`) e das fotos (`UPLOADS_DIR`) e, principalmente, o `JWT_SECRET`
+(segredo dos logins — gere um valor longo e aleatório; sem ele, todo mundo
+é deslogado a cada reinício do servidor). O arquivo `.env` nunca vai para o Git.
+Em produção, rode também com `TZ=America/Sao_Paulo` para as promoções
+agendadas seguirem o horário da loja.
 
-## Administrador total e acesso de lojista
+## 📸 As fotos não somem ao atualizar
 
-Ninguém cria conta de lojista sozinho pela página do site — senão
-qualquer um poderia entrar dizendo que é lojista. O fluxo é:
+As fotos enviadas pelo lojista ficam na pasta `uploads/` do servidor e o
+banco em `data/loja.db` — nenhum dos dois vai para o Git. Atualizar o site é
+só baixar o código novo e reiniciar, **sem apagar essas pastas**:
 
-1. **O dono da loja cria o administrador total no terminal do servidor**
-   (só quem tem acesso ao servidor consegue fazer isso):
-   ```bash
-   node scripts/criar-admin-total.js --nome "Vitin" --email vitim@exemplo.com --senha "senha-forte"
-   ```
-   O script recusa se já existir um administrador total. Guarde bem a senha.
-2. **Quem quer ser lojista pede acesso** na página: abra o site, clique em
-   **"Área do lojista"** no rodapé e preencha **"Solicitar acesso de lojista"**.
-   O pedido fica pendente — quem pediu **não consegue entrar** enquanto
-   não for aprovado.
-3. **O administrador total aprova (ou recusa)** na aba **"Equipe da loja"**,
-   na seção "Pedidos de acesso pendentes". Quem foi aprovado vira lojista
-   e já pode entrar com e-mail e senha.
-4. Só o administrador total pode **adicionar lojistas direto, aprovar ou
-   recusar pedidos e remover lojistas**. Lojistas comuns veem a equipe,
-   mas não têm esses botões. Não é possível remover o último administrador
-   total nem a própria conta.
+```bash
+git pull
+npm install --production
+# reinicie o servidor (ex.: pm2 restart armazem-pet)
+```
 
-Se a loja já tinha lojistas antes desta regra, o lojista mais antigo vira
-o administrador total automaticamente na primeira vez que o servidor roda.
+O script `scripts/deploy.sh` faz exatamente isso na VPS. Em hospedagem
+gerenciada (Railway/Render), monte um **volume persistente** e aponte
+`DB_PATH` e `UPLOADS_DIR` para ele, senão banco e fotos somem no próximo deploy.
 
-## Como cadastrar produtos
+Na vitrine, as fotos carregam conforme a pessoa rola a página e descarregam
+quando ficam longe da tela, para o site continuar leve mesmo com milhares
+de produtos.
 
-1. Entre na **Área do lojista**.
-2. Na aba **Produtos**, preencha nome, preço e (se houver) o preço promocional.
-   O preço promocional precisa ser menor que o preço normal e aparece riscado na vitrine.
-3. Escolha a categoria, o estoque e envie a **foto do produto**.
-4. Clique em **Salvar produto**.
+## 🧰 Scripts úteis
 
-Para criar uma categoria nova, use a aba **Categorias**. Para remover um produto,
-use **Excluir** na lista — a foto dele também é apagada.
+| Script | Para quê |
+| --- | --- |
+| `scripts/criar-admin-total.js` | Criar o administrador total (terminal do servidor) |
+| `scripts/trocar-senha-admin.js` | Trocar a senha de um lojista pelo terminal |
+| `scripts/importar-produtos.js` | Importar/reimportar o catálogo do seed, sincronizando preço, estoque, categoria, descrição e foto sem duplicar |
+| `scripts/atualizar-fotos.js` | Atualizar só as fotos no banco local a partir do seed, sem tocar em preço, estoque nem nas edições do lojista |
+| `scripts/deploy.sh` | Atualizar o site na VPS sem apagar dados e fotos |
+| `scripts/backup.sh` | Backup de `data/` e `uploads/` com a data no nome |
 
-## As fotos não somem ao atualizar
-
-As fotos dos produtos ficam guardadas no **servidor**, na pasta `uploads/`, e o
-caminho de cada foto fica salvo no banco de dados (`data/loja.db`). Nenhum dos
-dois vai para o Git — o `.gitignore` já ignora os dois de propósito. Por isso:
-
-- **A foto aparece para todo mundo que acessa o site**, não só para quem cadastrou.
-  O navegador de qualquer visitante baixa a foto do endereço `/uploads/...` do servidor.
-- **Atualizar o site não apaga nada.** Atualizar é só baixar o código novo e
-  reiniciar — nunca apagar as pastas `data/` e `uploads/`:
-  ```bash
-  git pull
-  npm install --production
-  # reinicie o servidor (ex.: pm2 restart armazem-pet)
-  ```
-  O script `scripts/deploy.sh` faz exatamente isso na VPS, sem tocar nessas pastas.
-- **Em hospedagem gerenciada (Railway/Render), é preciso um volume persistente.**
-  O disco dessas plataformas é apagado a cada novo deploy, então monte um volume
-  (ex.: em `/dados`) e aponte as duas pastas para ele no `.env`:
-  ```bash
-  DB_PATH=/dados/loja.db
-  UPLOADS_DIR=/dados/uploads
-  ```
-  Sem o volume, o banco e as fotos somem no próximo deploy.
-- **Em VPS, basta não apagar as pastas.** O `UPLOADS_DIR` pode ficar no padrão
-  (`./uploads`) e o backup é copiar `data/` e `uploads/` juntos — o script
-  `scripts/backup.sh` faz isso e guarda o arquivo em `backups/` com a data no nome.
-
-Resumindo: código vai para o GitHub; **dados e fotos ficam no servidor** e só
-saem de lá se alguém apagar as pastas ou se a hospedagem não tiver volume persistente.
-
-## Como funciona um pedido
-
-1. O cliente monta o carrinho (a barra mostra quanto falta para o frete grátis).
-2. No checkout, escolhe **entrega em Muriaé** ou **retirada na loja**, preenche nome,
-   telefone, endereço (só para entrega) e a forma de pagamento.
-   Quem tem conta tem os dados pré-preenchidos; quem não tem, compra como convidado.
-3. Ao confirmar, o pedido fica registrado e aparece na aba **Pedidos** da área do lojista,
-   com o status `pendente`. O lojista muda o status (confirmado → preparando → pronto → entregue).
-4. Na tela de confirmação aparece o botão verde **"Enviar pedido no WhatsApp da loja"**,
-   que abre o WhatsApp com a mensagem pronta (nome, telefone, endereço ou retirada,
-   pagamento, itens, taxa e total). O cliente toca em enviar.
-
-Os valores do pedido (subtotal, frete e total) são calculados no servidor a partir dos
-preços do banco — o navegador nunca define o valor.
-
-## Estrutura do projeto
+## 🗂️ Estrutura do projeto
 
 ```
 .
-├── server.js          # Servidor Express + todas as rotas da API
+├── server.js              # Servidor Express + todas as rotas da API
 ├── src/
-│   ├── db.js          # Banco SQLite (tabelas, configurações e dados iniciais)
-│   └── auth.js        # Senhas com hash, tokens JWT e proteção das rotas
+│   ├── db.js              # Banco SQLite: tabelas, configurações e importação do seed
+│   └── auth.js            # Senhas com hash bcrypt, tokens JWT e proteção das rotas
 ├── public/
-│   ├── index.html     # O site (vitrine, checkout, conta e área do lojista)
-│   ├── styles.css     # Visual laranja e azul da loja
-│   ├── app.js         # Lógica do site (carrinho, pedidos, painel do lojista)
-│   └── logo.jpg       # Logo da loja
-├── uploads/           # Fotos dos produtos (ignorada pelo Git)
+│   ├── index.html         # O site: vitrine, produto, carrinho, checkout, conta e lojista
+│   ├── styles.css         # Visual laranja/azul da loja + tema claro/escuro
+│   ├── app.js             # Lógica do site: carrinho, pedidos, perfil e painel do lojista
+│   └── logo.svg           # Logo da loja em vetor, fundo transparente
 ├── data/
-│   └── loja.db        # Banco de dados SQLite (ignorado pelo Git)
-├── scripts/
-│   ├── deploy.sh      # Atualizar o site na VPS sem apagar dados e fotos
-│   ├── backup.sh      # Backup de data/ e uploads/ com a data no nome
-│   ├── criar-admin-total.js  # Criar o administrador total (terminal do servidor)
-│   └── importar-produtos.js  # Importar/reimportar o catálogo do seed
-├── .env.example       # Modelo de configuração (PORT, JWT_SECRET, DB_PATH, UPLOADS_DIR)
+│   ├── produtos-seed.json # Catálogo inicial da loja (vai para o Git)
+│   └── loja.db            # Banco de dados (ignorado pelo Git)
+├── uploads/               # Fotos enviadas pelo lojista (ignorada pelo Git)
+├── scripts/               # Scripts de administração, importação, deploy e backup
+├── .env.example           # Modelo de configuração
 └── package.json
 ```
 
-### API (resumo)
+## 🔌 API (resumo)
 
 | Rota | O que faz |
 | --- | --- |
-| `GET /api/config` | Configurações públicas da loja (frete, pagamentos, WhatsApp) |
-| `GET /api/categorias` e `GET /api/produtos` | Vitrine (com `?busca=` e `?categoria=`) |
-| `POST /api/auth/registro` e `/api/auth/login` | Conta do cliente |
-| `GET /api/auth/eu` e `GET /api/pedidos` | Dados e pedidos do cliente logado |
+| `GET /api/config` | Configurações públicas da loja (entrega, frete grátis, pagamentos, WhatsApp) |
+| `GET /api/categorias` · `GET /api/produtos` | Vitrine, com `?busca=` (sem depender de acento) e `?categoria=` |
+| `POST /api/auth/registro` · `POST /api/auth/login` | Conta do cliente |
+| `GET /api/auth/eu` · `PUT /api/auth/perfil` | Dados e perfil do cliente logado |
+| `PUT /api/auth/email` · `PUT /api/auth/senha` | Trocar e-mail/senha do cliente (exige a senha atual) |
 | `POST /api/pedidos` | Criar pedido (convidado ou cliente logado) |
-| `POST /api/admin/solicitar-acesso` | Pedir acesso de lojista (fica pendente até o administrador total aprovar) |
+| `GET /api/pedidos` | Pedidos do cliente logado |
+| `POST /api/admin/solicitar-acesso` | Pedir acesso de lojista (fica pendente até a aprovação) |
 | `POST /api/admin/login` | Login do lojista |
-| `POST/PUT/DELETE /api/admin/produtos` | Produtos (com foto) — só lojista (`GET /api/admin/produtos` lista todos, inclusive inativos) |
-| `POST/PUT/DELETE /api/admin/categorias` | Categorias — só lojista |
-| `GET /api/admin/pedidos` e `PATCH /api/admin/pedidos/:id` | Pedidos e mudança de status — só lojista |
+| `GET/POST/PUT/DELETE /api/admin/produtos` | Produtos com foto, variações e promoção agendada — só lojista |
+| `GET/POST/PUT/DELETE /api/admin/categorias` | Categorias — só lojista |
+| `GET /api/admin/pedidos` · `PATCH /api/admin/pedidos/:id` | Pedidos e mudança de status (cancelar devolve o estoque) — só lojista |
+| `GET/POST /api/admin/lembretes` | Clientes para lembrar após 30 dias — só lojista |
 | `GET/PUT /api/admin/config` | Taxa de entrega, frete grátis, pagamentos e WhatsApp — só lojista |
-| `GET/POST /api/admin/equipe` | Lojistas da equipe — listar (lojista), adicionar (só administrador total) |
-| `DELETE /api/admin/equipe/:id` | Remover lojista — só administrador total (não remove a si mesmo nem o último total) |
-| `GET /api/admin/solicitacoes` | Pedidos de acesso — só administrador total |
-| `POST /api/admin/solicitacoes/:id/aprovar` | Aprovar pedido e criar a conta de lojista — só administrador total |
-| `POST /api/admin/solicitacoes/:id/recusar` | Recusar pedido — só administrador total |
+| `PUT /api/admin/perfil` · `/email` · `/senha` | Perfil do lojista (exige a senha atual) |
+| `GET/POST/DELETE /api/admin/equipe` | Equipe da loja — adicionar/remover só o administrador total |
+| `GET /api/admin/solicitacoes` · `POST .../aprovar` · `POST .../recusar` | Pedidos de acesso — só o administrador total |
 
-## Como colocar online
+Os valores de cada pedido (subtotal, entrega e total) são calculados **no
+servidor**, a partir dos preços do banco — o navegador nunca define o valor.
 
-O projeto é um único servidor Node.js com banco em arquivo — qualquer hospedagem que
-rode Node.js serve. Algumas opções:
+## 🌐 Como colocar online
 
-**Opção 1 — VPS (ex.: Hostinger, DigitalOcean, Contabo)**
-1. Instale o Node.js 22+ no servidor.
-2. Copie o projeto, rode `npm install` e crie o `.env` com `PORT` e `JWT_SECRET`.
-   Para atualizar depois, rode `bash scripts/deploy.sh` — ele baixa o código novo
-   e reinicia sem tocar em `data/` e `uploads/`.
-3. Rode com um gerenciador de processos: `npm install -g pm2 && pm2 start server.js --name armazem-pet`
-   (ou `systemd`, se preferir).
-4. Aponte o domínio **saarmazempet.com.br** para o IP do servidor (registro A no painel
-   do domínio) e coloque um proxy reverso (Nginx) com HTTPS (Let's Encrypt / certbot).
-5. Faça backup regular de `data/loja.db` e da pasta `uploads/` — ali estão os produtos,
-   os pedidos e as fotos.
+É um único servidor Node.js com banco em arquivo: qualquer hospedagem que
+rode Node.js serve. O caminho recomendado é uma **VPS**:
 
-**Opção 2 — Plataforma gerenciada (ex.: Railway, Render, Fly.io)**
-1. Conecte o repositório do GitHub na plataforma e configure o serviço Node.js
-   (`npm install` + `npm start`).
-2. Defina as variáveis de ambiente `JWT_SECRET` e `WHATSAPP_NUMBER`.
-3. **Atenção:** nessas plataformas o disco é apagado a cada novo deploy, então use um
-   **volume persistente** para as pastas `data/` e `uploads/`, ou o banco e as fotos
-   somem. Monte o volume (ex.: em `/dados`) e aponte as variáveis para ele:
-   `DB_PATH=/dados/loja.db` e `UPLOADS_DIR=/dados/uploads`. É o ponto mais importante
-   ao usar este tipo de hospedagem. Veja também a seção
-   **"As fotos não somem ao atualizar"** acima.
-4. Aponte o domínio **saarmazempet.com.br** para o endereço que a plataforma fornecer
-   (registro CNAME ou A, conforme a plataforma).
+1. Instale o Node.js 22+ no servidor e clone o repositório.
+2. `npm install`, crie o `.env` com `PORT`, `JWT_SECRET` e `TZ=America/Sao_Paulo`.
+3. Rode com um gerenciador de processos:
+   `npm install -g pm2 && pm2 start server.js --name armazem-pet`
+4. Aponte o domínio **saarmazempet.com.br** para o IP do servidor e coloque
+   um proxy reverso (Nginx) com HTTPS (Let's Encrypt / certbot).
+5. Crie o administrador total, confira o catálogo importado e faça um pedido
+   de teste como convidado, conferindo a mensagem no WhatsApp da loja.
+6. Atualizações depois disso: `bash scripts/deploy.sh` — e backup regular
+   com `bash scripts/backup.sh`.
 
-Depois de online, teste o fluxo completo: crie o lojista, cadastre um produto,
-faça um pedido como convidado e confira se a mensagem chega no WhatsApp da loja.
+## 📦 De onde veio o catálogo
 
-## Backup
+O catálogo inicial veio da planilha da loja e está em
+`data/produtos-seed.json`: **3.769 produtos** (3.701 ativos), com categoria
+e descrição geradas para cada um e foto buscada na internet para a maioria.
+Regras da importação: só nome, preço e estoque foram aproveitados da
+planilha; estoque abaixo de 10 virou 10; produtos sem preço ficaram fora;
+os marcados como inativos entraram inativos. Depois da primeira execução, o
+banco é a fonte da verdade — o seed não reimporta sozinho por cima das
+edições do lojista.
 
-O que não pode ser perdido: **`data/loja.db`** (produtos, clientes, pedidos e
-configurações) e a pasta **`uploads/`** (fotos dos produtos). Copie os dois juntos
-e com frequência. O código, por outro lado, está todo neste repositório.
+---
 
-## Importação dos produtos (planilha da loja)
+<div align="center">
 
-O catálogo inicial veio da planilha da loja (`PRODUTOS_-ARMAZEM_PET.xls`,
-3.895 linhas) e está no arquivo **`data/produtos-seed.json`** — ele vai para
-o Git, diferente do banco, para o site já nascer com os produtos.
+**S/A Armazém Pet** · Agropecuária e Petshop · Muriaé/MG
+📱 WhatsApp da loja: **+55 32 98853-2033** · Entrega em Muriaé: **R$ 7,00** · **Grátis acima de R$ 100,00**
 
-Regras aplicadas na importação:
-
-- Só foram usados **nome, preço e quantidade em estoque**. Código de
-  barras, código interno, categoria, descrição e as outras colunas da
-  planilha foram ignoradas.
-- **Estoque mínimo de 10:** todo produto com estoque zerado, negativo ou
-  abaixo de 10 ficou com 10 no estoque.
-- **126 linhas ficaram fora** por estarem sem preço (preço zerado),
-  incluindo as linhas de "EXCLUIR", que são marcação interna da planilha.
-- **68 produtos** estavam marcados como inativos na planilha e entraram
-  como inativos: não aparecem na vitrine até o lojista ativá-los.
-- Resultado: **3.769 produtos**, sendo **2.853 com foto** e **916 sem foto**.
-
-As fotos foram buscadas na internet, uma por produto, e o endereço da
-foto fica salvo no campo `imagem` de cada produto. As fotos são
-carregadas do site de origem; produtos sem foto continuam sem foto e
-podem receber uma foto depois, na área do lojista. Fotos com menos de
-800px no lado maior tiveram uma versão maior procurada quando existia.
-
-**Na VPS (ou em qualquer instalação nova), o seed é importado sozinho
-na primeira execução**, quando a tabela de produtos ainda está vazia
-(ver `src/db.js`). Depois disso o banco é a fonte da verdade: apagar
-produtos no site não apaga o seed, e o seed não reimporta sozinho.
-
-Para importar ou reimportar manualmente (só entra o que ainda não
-existe no banco, pelo nome — rodar de novo não duplica nada):
-
-```bash
-node scripts/importar-produtos.js
-# ou, com outro arquivo de seed:
-node scripts/importar-produtos.js caminho/para/outro-seed.json
-```
+</div>
