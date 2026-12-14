@@ -443,7 +443,12 @@ a { color: var(--azul); }
 .footer a { color: #fff; }
 .footer .linklike { color: #fff; }
 .footer-inner { display: flex; justify-content: space-between; gap: 24px; flex-wrap: wrap; padding-bottom: 0; }
-.linklike { background: none; border: none; color: #ffb37a; padding: 0; font: inherit; text-decoration: underline; }
+/* Link dentro de texto (ex.: "Entrar ou criar conta" no aviso do
+   checkout): azul no tema claro, porque o laranja clarinho (#ffb37a)
+   sobre o fundo claro do aviso quase sumia (contraste ~1,6:1). No
+   rodapé continua branco (.footer .linklike) e no escuro continua
+   laranja clarinho, onde o fundo é escuro e ele aparece bem. */
+.linklike { background: none; border: none; color: var(--azul); padding: 0; font: inherit; font-weight: 700; text-decoration: underline; }
 
 /* Botões */
 .btn-primary {
@@ -560,7 +565,16 @@ legend { font-weight: 700; color: var(--azul); }
   align-items: center;
 }
 .admin-header .brand { grid-column: 2; align-items: center; min-width: 0; }
-.admin-header .btn-ghost { grid-column: 3; justify-self: end; white-space: nowrap; }
+.admin-header .btn-ghost {
+  grid-column: 3; justify-self: end; white-space: nowrap;
+  /* O cabeçalho do lojista é azul nos dois temas, então o "Voltar à
+     loja" não pode usar o azul padrão do .btn-ghost (azul sobre azul
+     sumia no tema claro): texto e borda brancos, 14,4:1 sobre o
+     azul. No escuro a regra do tema (azul bem claro sobre marinho,
+     11,7:1) continua valendo, porque vem depois no arquivo. */
+  border-color: #fff; color: #fff;
+}
+.admin-header .btn-ghost:hover { background: rgba(255, 255, 255, .14); }
 /* "ÁREA DO LOJISTA" centralizada embaixo da logo no cabeçalho do lojista. */
 .admin-header .brand-sub { color: #ffb37a; }
 
