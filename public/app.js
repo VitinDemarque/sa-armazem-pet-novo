@@ -939,9 +939,9 @@ function mensagemWhatsApp(pedido) {
     `Telefone: ${pedido.telefone}`,
   ];
   if (pedido.tipo_entrega === 'retirada') {
-    linhas.push('Entrega: Retirada na loja');
+    linhas.push('Forma de recebimento: Retirada na loja');
   } else {
-    linhas.push('Entrega: Entrega em Muriaé');
+    linhas.push('Forma de recebimento: Entrega');
     linhas.push(`Endereço: ${pedido.endereco}, ${pedido.numero} - ${pedido.bairro}, ${pedido.cidade}`);
   }
   linhas.push(`Pagamento: ${pedido.pagamento}`, '', 'Itens:');
@@ -1029,7 +1029,7 @@ async function atualizarConta() {
         <div class="item-lista">
           <div class="item-info">
             <strong>Pedido #${p.id}</strong> — <span class="status ${esc(p.status)}">${esc(p.status)}</span><br>
-            <small class="muted">${esc(p.criado_em)} · ${esc(p.pagamento)} · ${p.tipo_entrega === 'retirada' ? 'Retirada na loja' : 'Entrega em Muriaé'}</small>
+            <small class="muted">${esc(p.criado_em)} · ${esc(p.pagamento)} · ${p.tipo_entrega === 'retirada' ? 'Retirada na loja' : 'Entrega'}</small>
             <ul class="pedido-itens">${p.itens.map((i) => `<li>${i.quantidade}x ${esc(nomeItemPedido(i))}</li>`).join('')}</ul>
           </div>
           <strong class="pedido-total">${fmt(p.total)}</strong>
