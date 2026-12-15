@@ -31,23 +31,39 @@ WhatsApp da loja.
   "racao gatos", "gatos racao" e "ração para gatos" encontram os mesmos produtos.
 - **Promoções relâmpago agendadas** — o lojista marca preço promocional com
   data e hora de início e fim; a promoção entra e sai sozinha, com selo de
-  desconto e banner na página inicial.
+  desconto.
+- **Carrossel de banners** — na página inicial, os banners passam sozinhos
+  de 5 em 5 segundos (o de promoção fica 12 segundos), com pontinhos para navegar e pausa ao passar o mouse
+  ou tocar: entrega em Muriaé com frete grátis a partir de R$ 100, "Tudo
+  para o seu pet", rações das melhores marcas, retirada na loja sem custo,
+  saúde e cuidado para o seu animal e "Pague na entrega" — mais o banner
+  de promoção, que só aparece quando há promoção ativa valendo. O espaço
+  nunca fica sem banner.
 - **Variações do produto** — o mesmo produto em tamanhos, pesos, numerações
   ou cores, cada variação com seu preço e seu estoque (ex.: ração de 1 kg e 15 kg).
-- **Carrinho que mostra a entrega** — subtotal, entrega (**R$ 7,00** ou
-  **Grátis** a partir de **R$ 100,00**) e total já somado, com barra mostrando
-  quanto falta para o frete grátis. A quantidade nunca passa do estoque.
+- **Carrinho que mostra a entrega e não some** — subtotal, entrega
+  (**R$ 7,00** ou **Grátis** a partir de **R$ 100,00**) e total já somado,
+  com barra mostrando quanto falta para o frete grátis. A quantidade nunca
+  passa do estoque, o carrinho fica salvo ao recarregar a página e, ao
+  voltar, preço, estoque e disponibilidade são conferidos com aviso se
+  algo mudou ou saiu do ar.
 - **Compra como convidado ou com conta** — sem login, é só preencher os dados;
   com conta, os dados vêm pré-preenchidos e dá para acompanhar os pedidos.
 - **Perfil do cliente** — editar nome, telefone e endereço, trocar e-mail e
   senha (sempre confirmando com a senha atual).
+- **Celular com seletor de país** — Brasil (+55) já vem escolhido e a pessoa
+  digita só DDD + número, com máscara (32) 98853-2033; quem é de outro país
+  escolhe no seletor. Por trás, o número fica guardado sempre na mesma
+  forma (código do país + número), então ninguém aparece duplicado.
 - **Pedido no WhatsApp** — ao confirmar, o pedido fica registrado no site e
   abre o WhatsApp da loja (**+55 32 98853-2033**) com a mensagem pronta:
   nome, telefone, endereço ou retirada, pagamento, itens, entrega e total.
 - **Tema claro e escuro** — botão sol/lua na página inicial, escolha salva no
   aparelho e contraste revisado tela por tela nos dois temas.
 - **Responsivo de verdade** — notebook, computador, iPad, iPhone e Android,
-  sem quebrar em nenhum aparelho.
+  sem quebrar em nenhum aparelho. Listas grandes carregam em lotes com
+  botão "Mostrar mais", para não travar o celular, e endereço errado mostra
+  uma página 404 bonita no visual da loja.
 
 ## 🧑‍🌾 Para o lojista
 
@@ -61,17 +77,20 @@ WhatsApp da loja.
 - **Promoções** — preço promocional com agendamento de início e fim, por
   produto e valendo também para as variações.
 - **Pedidos** — lista com status (pendente → confirmado → preparando → pronto
-  → entregue); cancelar um pedido **devolve o estoque** e reabrir desconta de
-  novo, sempre conferindo o estoque antes.
+  → entregue); cancelar pede confirmação, **devolve o estoque** e reabrir
+  desconta de novo, sempre conferindo o estoque antes. Pedido já entregue
+  não pode ser cancelado.
 - **Lembretes de 30 dias** — lista de clientes que compraram há 30 dias ou
   mais e sumiram, com botão que abre o WhatsApp com a mensagem pronta para
   lembrar a pessoa (nada é enviado automaticamente).
 - **Equipe da loja** — ninguém vira lojista sozinho: quem quer acesso pede
   pela página e o **administrador total** aprova ou recusa. Só ele adiciona,
-  aprova e remove lojistas.
+  aprova e remove lojistas. Quem foi removido pode pedir acesso de novo com
+  o mesmo e-mail, voltando para a aprovação.
 - **Meu perfil** — trocar nome, e-mail e senha com confirmação da senha atual.
 - **Configurações** — taxa de entrega, valor do frete grátis, formas de
-  pagamento e WhatsApp da loja, sem mexer no código.
+  pagamento e WhatsApp da loja, sem mexer no código. Tudo é conferido antes
+  de salvar: se um campo estiver errado, nada é gravado pela metade.
 - **Preço sempre com vírgula** — nos campos de dinheiro o ponto não entra
   (vira vírgula na hora) e o valor formatado aparece para conferir antes de
   salvar, para nenhum preço sair 100 vezes maior por engano.
@@ -246,6 +265,6 @@ edições do lojista.
 <div align="center">
 
 **S/A Armazém Pet** · Agropecuária e Petshop · Muriaé/MG
-📱 WhatsApp da loja: **+55 32 98853-2033** · Entrega em Muriaé: **R$ 7,00** · **Grátis acima de R$ 100,00**
+📱 WhatsApp da loja: **+55 32 98853-2033** · Entrega em Muriaé: **R$ 7,00** · **Grátis a partir de R$ 100,00**
 
 </div>
