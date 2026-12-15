@@ -25,7 +25,9 @@ WhatsApp da loja.
   (rações para cães e gatos, brinquedos, saúde e veterinária, agropecuária
   e jardim, petiscos, higiene e beleza, acessórios e mais), com foto,
   descrição e preço de cada produto.
-- **Busca esperta** — não depende de acento nem da ordem das palavras:
+- **Busca esperta e ao vivo** — conforme a pessoa digita, aparecem sugestões
+  com foto, nome e preço logo abaixo do campo, sem precisar apertar pesquisar;
+  e a busca não depende de acento nem da ordem das palavras:
   "racao gatos", "gatos racao" e "ração para gatos" encontram os mesmos produtos.
 - **Promoções relâmpago agendadas** — o lojista marca preço promocional com
   data e hora de início e fim; a promoção entra e sai sozinha, com selo de

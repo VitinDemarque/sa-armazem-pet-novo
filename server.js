@@ -208,7 +208,7 @@ function normalizarBusca(s) {
 }
 
 app.get('/api/produtos', (req, res) => {
-  const { busca = '', categoria = '', promocao = '' } = req.query;
+  const { busca = '', categoria = '', promocao = '', limite = '' } = req.query;
   const condicoes = ['p.ativo = 1'];
   const params = [];
   if (categoria) {
@@ -232,6 +232,10 @@ app.get('/api/produtos', (req, res) => {
   // promocao=1: só os produtos em promoção neste momento (a janela
   // agendada é respeitada aqui, no servidor).
   if (promocao === '1') linhas = linhas.filter((p) => p.em_promocao);
+  // limite=N: devolve só os primeiros N (as sugestões da busca ao vivo
+  // pedem 8, para não baixar centenas de produtos a cada tecla).
+  const teto = Number(limite);
+  if (Number.isFinite(teto) && teto > 0) linhas = linhas.slice(0, Math.min(teto, 50));
   res.json(linhas);
 });
 

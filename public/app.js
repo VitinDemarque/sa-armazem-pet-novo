@@ -257,8 +257,120 @@ async function carregarProdutos() {
   renderProdutos();
 }
 
-function buscar() { sairModoOfertas(); carregarProdutos(); }
-document.getElementById('busca').addEventListener('keydown', (e) => { if (e.key === 'Enter') buscar(); });
+function buscar() { fecharSugestoes(); sairModoOfertas(); carregarProdutos(); }
+
+// ---------------------------------------------------------------------------
+// Busca ao vivo: conforme a pessoa digita, uma lista de sugestões abre
+// logo abaixo do campo (foto, nome e preço), sem precisar apertar Enter
+// nem botão de lupa. Clicar numa sugestão abre o produto; "Ver todos os
+// resultados" (ou o Enter) leva para a grade completa de sempre. A busca
+// continua sem depender de acento nem da ordem das palavras — quem
+// filtra é o servidor, igual à grade.
+// ---------------------------------------------------------------------------
+const campoBusca = document.getElementById('busca');
+const caixaSugestoes = document.getElementById('sugestoes-busca');
+let sugestoesAtuais = [];
+let sugestaoSelecionada = -1;
+let seqSugestoes = 0;
+let timerSugestoes = null;
+
+function fecharSugestoes() {
+  caixaSugestoes.hidden = true;
+  caixaSugestoes.innerHTML = '';
+  sugestoesAtuais = [];
+  sugestaoSelecionada = -1;
+  campoBusca.setAttribute('aria-expanded', 'false');
+  campoBusca.removeAttribute('aria-activedescendant');
+}
+
+function precoSugestao(p) {
+  const promocao = emPromocao(p);
+  if ((p.variantes || []).length) {
+    const menor = Math.min(...p.variantes.map((v) => precoVarianteVigente(p, v)));
+    const menorBase = Math.min(...p.variantes.map((v) => v.preco));
+    return `${promocao ? `<span class="preco-antigo">${fmt(menorBase)}</span> ` : ''}<span class="preco${promocao ? ' promo' : ''}"><small class="muted">A partir de </small>${fmt(menor)}</span>`;
+  }
+  const preco = promocao ? p.preco_promocional : p.preco;
+  return `${promocao ? `<span class="preco-antigo">${fmt(p.preco)}</span> ` : ''}<span class="preco${promocao ? ' promo' : ''}">${fmt(preco)}</span>`;
+}
+
+function renderSugestoes(termo) {
+  if (!sugestoesAtuais.length) {
+    caixaSugestoes.innerHTML = `<p class="sugestao-vazia">Nenhum produto encontrado para “${esc(termo)}”.</p>`;
+  } else {
+    caixaSugestoes.innerHTML = sugestoesAtuais.map((p, i) => `
+      <button type="button" class="sugestao${i === sugestaoSelecionada ? ' ativa' : ''}" id="sugestao-${i}"
+              role="option" aria-selected="${i === sugestaoSelecionada}" onclick="abrirSugestao(${p.id})">
+        ${p.imagem ? `<img class="sugestao-foto" src="${esc(p.imagem)}" alt="" loading="lazy" decoding="async" onerror="this.outerHTML='<span class=&quot;sugestao-foto sem-foto&quot;>Sem foto</span>'">`
+                   : '<span class="sugestao-foto sem-foto">Sem foto</span>'}
+        <span class="sugestao-info">
+          <span class="sugestao-nome">${esc(p.nome)}</span>
+          <span class="sugestao-preco">${precoSugestao(p)}</span>
+        </span>
+      </button>`).join('')
+      + '<button type="button" class="sugestao-ver-todos" onclick="buscar()">Ver todos os resultados</button>';
+  }
+  caixaSugestoes.hidden = false;
+  campoBusca.setAttribute('aria-expanded', 'true');
+  if (sugestaoSelecionada >= 0) {
+    campoBusca.setAttribute('aria-activedescendant', `sugestao-${sugestaoSelecionada}`);
+    const ativa = document.getElementById(`sugestao-${sugestaoSelecionada}`);
+    if (ativa) ativa.scrollIntoView({ block: 'nearest' });
+  } else {
+    campoBusca.removeAttribute('aria-activedescendant');
+  }
+}
+
+async function atualizarSugestoes() {
+  const termo = campoBusca.value.trim();
+  if (termo.length < 2) { fecharSugestoes(); return; }
+  const seq = ++seqSugestoes;
+  const lista = await api('/api/produtos?limite=8&busca=' + encodeURIComponent(termo)).catch(() => null);
+  // Uma digitação mais nova já começou, ou o texto mudou: descarta.
+  if (seq !== seqSugestoes || campoBusca.value.trim() !== termo) return;
+  if (lista === null) { fecharSugestoes(); return; }
+  sugestoesAtuais = lista;
+  sugestaoSelecionada = -1;
+  renderSugestoes(termo);
+}
+
+function abrirSugestao(id) {
+  fecharSugestoes();
+  abrirDetalhe(id);
+}
+
+campoBusca.addEventListener('input', () => {
+  clearTimeout(timerSugestoes);
+  if (campoBusca.value.trim().length < 2) { fecharSugestoes(); return; }
+  timerSugestoes = setTimeout(atualizarSugestoes, 250);
+});
+campoBusca.addEventListener('focus', () => {
+  if (campoBusca.value.trim().length >= 2 && caixaSugestoes.hidden) atualizarSugestoes();
+});
+campoBusca.addEventListener('keydown', (e) => {
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    if (caixaSugestoes.hidden || !sugestoesAtuais.length) return;
+    e.preventDefault();
+    const passo = e.key === 'ArrowDown' ? 1 : -1;
+    sugestaoSelecionada = Math.min(sugestoesAtuais.length - 1, Math.max(-1, sugestaoSelecionada + passo));
+    renderSugestoes(campoBusca.value.trim());
+  } else if (e.key === 'Enter') {
+    e.preventDefault();
+    if (!caixaSugestoes.hidden && sugestaoSelecionada >= 0 && sugestoesAtuais[sugestaoSelecionada]) {
+      abrirSugestao(sugestoesAtuais[sugestaoSelecionada].id);
+    } else {
+      buscar();
+    }
+  } else if (e.key === 'Escape') {
+    fecharSugestoes();
+  }
+});
+// Tocar/clicar fora do campo e da lista fecha as sugestões.
+document.addEventListener('click', (e) => {
+  if (caixaSugestoes.hidden) return;
+  if (e.target.closest('.header-search')) return;
+  fecharSugestoes();
+});
 
 function renderCategorias() {
   const el = document.getElementById('categorias');
