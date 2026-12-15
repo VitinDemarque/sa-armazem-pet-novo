@@ -401,7 +401,7 @@ function menuCategoria(id) {
   fecharMenu();
   mostrarLoja();
   filtrarCategoria(id);
-  document.getElementById('titulo-produtos').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  rolarParaProdutos();
 }
 // Fecha o menu clicando fora dele (no botão ☰ ou dentro do menu, não).
 document.addEventListener('click', (e) => {
@@ -410,6 +410,19 @@ document.addEventListener('click', (e) => {
   if (e.target.closest('#menu') || e.target.closest('#btn-menu')) return;
   fecharMenu();
 });
+// Desce a tela até o título dos produtos, descontando o cabeçalho fixo,
+// para os itens aparecerem de verdade —
+// no notebook a tela é menor e banner + categorias ocupam tudo.
+function rolarParaProdutos() {
+  const titulo = document.getElementById('titulo-produtos');
+  if (!titulo) return;
+  requestAnimationFrame(() => {
+    const cabecalho = document.querySelector('.header');
+    const desconto = (cabecalho ? cabecalho.offsetHeight : 0) + 12;
+    const y = titulo.getBoundingClientRect().top + window.scrollY - desconto;
+    window.scrollTo({ top: Math.max(0, y), behavior: 'smooth' });
+  });
+}
 function mostrarLoja() {
   sairModoOfertas();
   document.getElementById('titulo-produtos').textContent = 'Nossos produtos';
@@ -561,7 +574,7 @@ function bannerAcao(acao) {
   if (bannerArrastou) return; // foi arraste para trocar de banner, não clique
   if (acao === 'ofertas') mostrarOfertas();
   else if (acao === 'produtos') {
-    document.getElementById('titulo-produtos').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    rolarParaProdutos();
   }
 }
 function mostrarBanner(indice) {
@@ -677,8 +690,7 @@ function mostrarOfertas() {
   document.getElementById('titulo-produtos').textContent = 'Produtos em promoção';
   document.getElementById('btn-voltar-ofertas').hidden = false;
   renderCategorias();
-  carregarProdutos();
-  document.getElementById('titulo-produtos').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  carregarProdutos().then(rolarParaProdutos);
 }
 
 function sairModoOfertas() {
@@ -930,7 +942,7 @@ function filtrarCategoria(id) {
     id ? (categorias.find((c) => String(c.id) === String(id))?.nome || 'Produtos') : 'Nossos produtos';
   renderCategorias();
   carregarProdutos();
-  document.getElementById('titulo-produtos').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  rolarParaProdutos();
 }
 
 // Carrossel de categorias: setas para passar para o lado e arrastar com o
