@@ -27,7 +27,7 @@
 <body>
 
   <!-- Barra de frete grátis -->
-  <div class="topbar" id="topbar">Entrega grátis em Muriaé para compras acima de R$ 100</div>
+  <div class="topbar" id="topbar">Entrega grátis em Muriaé para compras a partir de R$ 100</div>
 
   <!-- ============================ VITRINE ============================ -->
   <div id="view-loja">
@@ -67,17 +67,16 @@
       </nav>
     </header>
 
-    <section class="banner">
-      <div class="banner-inner">
-        <div>
-          <h1>Produtos em <span>promoção</span></h1>
-          <p>Rações, petiscos, brinquedos e tudo para o seu pet.</p>
-        </div>
-        <div class="banner-acoes">
-          <div class="banner-badge">Frete grátis acima de R$ 100</div>
-          <button type="button" class="banner-btn" onclick="mostrarOfertas()">Ver ofertas</button>
-        </div>
+    <!-- Carrossel de banners da home: passa sozinho de 5 em 5 segundos,
+         com pontinhos para navegar e pausa ao passar o mouse/tocar.
+         O banner de promoção só entra quando há promoção ativa; os
+         banners padrão garantem que o espaço nunca fica vazio.
+         A lista fica em BANNERS_HOME no app.js, fácil de trocar. -->
+    <section class="banner-carrossel" id="banner-carrossel" aria-roledescription="carrossel" aria-label="Destaques da loja">
+      <div class="banner-janela">
+        <div class="banner-trilho" id="banner-trilho"></div>
       </div>
+      <div class="banner-pontinhos" id="banner-pontinhos"></div>
     </section>
 
     <main class="container">
@@ -96,6 +95,7 @@
           <button type="button" class="btn-ghost" id="btn-voltar-ofertas" onclick="voltarOfertas()" hidden>← Voltar à loja</button>
         </div>
         <div class="produtos" id="produtos"></div>
+        <div id="produtos-mais"></div>
         <p class="empty" id="produtos-vazio" hidden>
           Nenhum produto por aqui ainda. Volte em breve — o lojista está cadastrando o catálogo da loja.
         </p>
@@ -106,7 +106,7 @@
       <section class="info">
         <div class="info-card">
           <h3>Entrega</h3>
-          <p>Taxa de <strong id="info-taxa">R$ 7,00</strong> — <strong>grátis acima de <span id="info-gratis">R$ 100,00</span></strong>.</p>
+          <p>Taxa de <strong id="info-taxa">R$ 7,00</strong> — <strong>grátis a partir de <span id="info-gratis">R$ 100,00</span></strong>.</p>
         </div>
         <div class="info-card">
           <h3>Retirada na loja</h3>
@@ -186,7 +186,7 @@
           <form onsubmit="registrarCliente(event)">
             <label>Nome completo <input type="text" id="reg-nome" required></label>
             <label>E-mail <input type="email" id="reg-email" required></label>
-            <label>Telefone <input type="tel" id="reg-telefone" placeholder="(32) 99999-9999"></label>
+            <label>Telefone (WhatsApp) <span class="campo-telefone"><select class="pais-telefone" data-telefone-para="reg-telefone" aria-label="País do telefone"></select><input type="tel" inputmode="tel" autocomplete="tel-national" id="reg-telefone" placeholder="(32) 98853-2033"></span></label>
             <label>Senha (mín. 6 caracteres) <input type="password" id="reg-senha" minlength="6" required></label>
             <button class="btn-primary btn-block" type="submit">Criar minha conta</button>
           </form>
@@ -207,7 +207,7 @@
           <p class="muted">Estes dados já vêm preenchidos no fechamento do pedido. Mudou de endereço ou de telefone? Atualize aqui.</p>
           <form onsubmit="salvarDadosCliente(event)">
             <label>Nome completo <input type="text" id="perfil-nome" required></label>
-            <label>Telefone (WhatsApp) <input type="tel" id="perfil-telefone" placeholder="(32) 99999-9999"></label>
+            <label>Telefone (WhatsApp) <span class="campo-telefone"><select class="pais-telefone" data-telefone-para="perfil-telefone" aria-label="País do telefone"></select><input type="tel" inputmode="tel" autocomplete="tel-national" id="perfil-telefone" placeholder="(32) 98853-2033"></span></label>
             <label>Endereço (rua/av.) <input type="text" id="perfil-endereco"></label>
             <div class="grid-2">
               <label>Número <input type="text" id="perfil-numero"></label>
@@ -288,6 +288,7 @@
           <form onsubmit="solicitarAcesso(event)">
             <label>Nome <input type="text" id="sol-nome" required></label>
             <label>E-mail <input type="email" id="sol-email" required></label>
+            <label>Celular (WhatsApp, opcional) <span class="campo-telefone"><select class="pais-telefone" data-telefone-para="sol-telefone" aria-label="País do telefone"></select><input type="tel" inputmode="tel" autocomplete="tel-national" id="sol-telefone" placeholder="(32) 98853-2033"></span></label>
             <label>Senha (mín. 6 caracteres) <input type="password" id="sol-senha" minlength="6" required></label>
             <button class="btn-primary btn-block" type="submit">Enviar pedido de acesso</button>
           </form>
@@ -431,7 +432,7 @@
                 <label>Frete grátis a partir de (R$, com vírgula) <input type="text" inputmode="decimal" autocomplete="off" class="campo-dinheiro" id="cfg-gratis" placeholder="0,00" required><small class="previa-dinheiro" data-previa-para="cfg-gratis"></small></label>
               </div>
               <label>Formas de pagamento (separadas por vírgula) <input type="text" id="cfg-pagamentos" required></label>
-              <label>WhatsApp da loja (só números, com DDI+DDD) <input type="text" id="cfg-whatsapp" required></label>
+              <label>WhatsApp da loja <span class="campo-telefone"><select class="pais-telefone" data-telefone-para="cfg-whatsapp" aria-label="País do telefone"></select><input type="tel" inputmode="tel" autocomplete="tel-national" id="cfg-whatsapp" placeholder="(32) 98853-2033" required></span></label>
               <p class="muted small">Confira o WhatsApp com calma: é para esse número que o cliente envia o pedido ao finalizar a compra.</p>
               <button class="btn-primary btn-block" type="submit">Salvar configurações</button>
             </form>
@@ -544,14 +545,14 @@
           <label class="check"><input type="radio" name="tipo_entrega" value="retirada" onchange="alternarEndereco()"> Retirada na loja (grátis)</label>
         </fieldset>
         <label>Nome completo <input type="text" id="ck-nome" required></label>
-        <label>Telefone (WhatsApp) <input type="tel" id="ck-telefone" placeholder="(32) 99999-9999" required></label>
+        <label>Telefone (WhatsApp) <span class="campo-telefone"><select class="pais-telefone" data-telefone-para="ck-telefone" aria-label="País do telefone"></select><input type="tel" inputmode="tel" autocomplete="tel-national" id="ck-telefone" placeholder="(32) 98853-2033" required></span></label>
         <div id="ck-endereco-campos">
           <label>Endereço (rua/av.) <input type="text" id="ck-endereco"></label>
           <div class="grid-2">
             <label>Número <input type="text" id="ck-numero"></label>
             <label>Bairro <input type="text" id="ck-bairro"></label>
           </div>
-          <label>Cidade <input type="text" id="ck-cidade" value="Muriaé"></label>
+          <label>Cidade <input type="text" id="ck-cidade" value="Muriaé" readonly aria-readonly="true" title="A entrega é só em Muriaé"></label>
         </div>
         <label>Forma de pagamento <select id="ck-pagamento" required></select></label>
         <div class="totais-card">

@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Página não encontrada — S/A Armazém Pet</title>
+  <meta name="robots" content="noindex">
+  <meta name="color-scheme" content="light dark">
+  <script>
+    // Mesmo tema do resto da loja (escolha salva ou tema do aparelho),
+    // aplicado antes de desenhar para não piscar o tema errado.
+    (function () {
+      var tema = null;
+      try { tema = localStorage.getItem('tema'); } catch (e) { /* sem acesso ao armazenamento */ }
+      if (tema !== 'claro' && tema !== 'escuro') {
+        tema = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'escuro' : 'claro';
+      }
+      document.documentElement.dataset.tema = tema;
+    })();
+  </script>
+  <link rel="icon" href="/logo.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@500;600;700;800&family=Nunito:wght@400;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <main class="pagina-404">
+    <img src="/logo.svg" alt="S/A Armazém Pet — Agropecuária e Petshop" class="pagina-404-logo">
+    <p class="pagina-404-codigo" aria-hidden="true">404</p>
+    <h1>Página não encontrada</h1>
+    <p class="muted">O endereço que você abriu não existe aqui na loja.<br>
+    Confira se digitou certinho ou volte para a página inicial.</p>
+    <a class="btn-primary pagina-404-botao" href="/">Voltar à loja</a>
+  </main>
+</body>
+</html>
