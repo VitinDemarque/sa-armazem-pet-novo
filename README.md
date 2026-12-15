@@ -38,7 +38,10 @@ WhatsApp da loja.
   para o seu pet", rações das melhores marcas, retirada na loja sem custo,
   saúde e cuidado para o seu animal e "Pague na entrega" — mais o banner
   de promoção, que só aparece quando há promoção ativa valendo. O espaço
-  nunca fica sem banner.
+  nunca fica sem banner. O botão de cada banner leva ao seu tema: "Ver
+  ofertas" mostra as promoções, "Ver rações" as rações de cães, gatos e
+  outros animais, "Ver remédios" a saúde e veterinária e "Ver produtos"
+  todos os produtos — e nenhum clique herda o filtro do anterior.
 - **Variações do produto** — o mesmo produto em tamanhos, pesos, numerações
   ou cores, cada variação com seu preço e seu estoque (ex.: ração de 1 kg e 15 kg).
 - **Carrinho que mostra a entrega e não some** — subtotal, entrega

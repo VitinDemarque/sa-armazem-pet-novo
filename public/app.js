@@ -432,10 +432,21 @@ function rolarParaProdutos() {
   });
 }
 function mostrarLoja() {
-  sairModoOfertas();
-  document.getElementById('titulo-produtos').textContent = 'Nossos produtos';
+  // Só volta para a vitrine, sem mexer no filtro atual: quem chamou
+  // (voltar do detalhe, menu de categorias) decide o que mostrar.
   mostrar(true, false, false);
   carregarProdutos();
+}
+
+// Logo e "início": vitrine do zero, sem busca, categoria, tema de
+// banner nem modo ofertas presos do clique anterior.
+function irParaInicio() {
+  sairModoOfertas();
+  categoriaFiltro = '';
+  document.getElementById('busca').value = '';
+  document.getElementById('titulo-produtos').textContent = 'Nossos produtos';
+  renderCategorias();
+  mostrarLoja();
 }
 
 // Preço que vale agora para o produto: o promocional, quando a promoção
@@ -721,14 +732,16 @@ function mostrarOfertas() {
 }
 
 function sairModoOfertas() {
-  if (!somenteOfertas) return;
   somenteOfertas = false;
+  // Esconde sempre: o botão também aparece nos temas de banner
+  // (rações/remédios), onde somenteOfertas já é falso.
   document.getElementById('btn-voltar-ofertas').hidden = true;
 }
 
 function voltarOfertas() {
   sairModoOfertas();
   categoriaFiltro = '';
+  document.getElementById('busca').value = '';
   document.getElementById('btn-voltar-ofertas').hidden = true;
   renderCategorias();
   document.getElementById('titulo-produtos').textContent = 'Nossos produtos';
@@ -794,7 +807,16 @@ async function carregarProdutos() {
   renderProdutos();
 }
 
-function buscar() { fecharSugestoes(); sairModoOfertas(); carregarProdutos(); }
+function buscar() {
+  fecharSugestoes();
+  sairModoOfertas();
+  // A busca vale para a loja inteira, igual às sugestões: sem isso,
+  // depois de "Ver rações"/"Ver remédios" ela só achava dentro do tema.
+  categoriaFiltro = '';
+  document.getElementById('titulo-produtos').textContent = 'Resultados da busca';
+  renderCategorias();
+  carregarProdutos();
+}
 
 // ---------------------------------------------------------------------------
 // Busca ao vivo: conforme a pessoa digita, uma lista de sugestões abre
@@ -967,6 +989,8 @@ function iconeCategoria(c) {
 
 function filtrarCategoria(id) {
   sairModoOfertas();
+  // Categoria mostra a categoria inteira, sem a busca anterior presa.
+  document.getElementById('busca').value = '';
   categoriaFiltro = id;
   document.getElementById('titulo-produtos').textContent =
     id ? (categorias.find((c) => String(c.id) === String(id))?.nome || 'Produtos') : 'Nossos produtos';
@@ -1729,8 +1753,7 @@ function mostrarConfirmacao(pedido) {
 }
 function fecharConfirmacao() {
   document.getElementById('confirmacao-backdrop').hidden = true;
-  mostrarLoja();
-  carregarProdutos();
+  irParaInicio();
 }
 
 // Tecla Esc fecha o painel que estiver na frente: confirmação,
