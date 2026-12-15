@@ -87,6 +87,120 @@ document.addEventListener('input', (e) => {
   }
 });
 
+
+// ---------------------------------------------------------------------------
+// Celular com seletor de país: Brasil (+55) já vem selecionado e a pessoa
+// digita só DDD + número, com máscara (32) 98853-2033. Quem é de outro
+// país escolhe no seletor. Para o servidor vai sempre a forma canônica
+// (código do país + número, só dígitos), então lembretes, agrupamento
+// por cliente e links de WhatsApp nunca duplicam por formato.
+// ---------------------------------------------------------------------------
+const PAISES_TELEFONE = [
+  ['55', 'Brasil'], ['54', 'Argentina'], ['591', 'Bolívia'], ['56', 'Chile'],
+  ['57', 'Colômbia'], ['595', 'Paraguai'], ['51', 'Peru'], ['598', 'Uruguai'],
+  ['1', 'Estados Unidos / Canadá'], ['52', 'México'], ['351', 'Portugal'],
+  ['34', 'Espanha'], ['33', 'França'], ['49', 'Alemanha'], ['39', 'Itália'],
+  ['44', 'Reino Unido'], ['244', 'Angola'], ['258', 'Moçambique'],
+  ['81', 'Japão'], ['86', 'China'], ['91', 'Índia'], ['61', 'Austrália'],
+];
+
+function seletorPaisDoCampo(idCampo) {
+  return document.querySelector(`.pais-telefone[data-telefone-para="${idCampo}"]`);
+}
+function mascaraTelefoneBrasil(digitos) {
+  const d = String(digitos || '').replace(/\D/g, '').slice(0, 11);
+  if (d.length <= 2) return d ? `(${d}` : '';
+  if (d.length <= 6) return `(${d.slice(0, 2)}) ${d.slice(2)}`;
+  if (d.length <= 10) return `(${d.slice(0, 2)}) ${d.slice(2, 6)}-${d.slice(6)}`;
+  return `(${d.slice(0, 2)}) ${d.slice(2, 7)}-${d.slice(7)}`;
+}
+function aplicarMascaraTelefone(campo) {
+  const seletor = seletorPaisDoCampo(campo.id);
+  const codigo = seletor ? seletor.value : '55';
+  let digitos = campo.value.replace(/\D/g, '');
+  // Colou o número inteiro com o código do país: tira o código, que já
+  // está no seletor, para não duplicar.
+  if (digitos.startsWith(codigo) && digitos.length > 11) digitos = digitos.slice(codigo.length);
+  if (codigo === '55') {
+    campo.value = mascaraTelefoneBrasil(digitos);
+    campo.placeholder = '(32) 98853-2033';
+  } else {
+    campo.value = digitos.slice(0, 15 - codigo.length);
+    campo.placeholder = 'Número com código de área';
+  }
+}
+function montarSeletoresTelefone() {
+  document.querySelectorAll('.pais-telefone').forEach((seletor) => {
+    if (seletor.options.length) return;
+    seletor.innerHTML = PAISES_TELEFONE
+      .map(([codigo, nome]) => `<option value="${codigo}">${nome} (+${codigo})</option>`).join('');
+    seletor.value = '55'; // Brasil é o padrão
+    const campo = document.getElementById(seletor.dataset.telefonePara);
+    if (campo) {
+      seletor.addEventListener('change', () => { aplicarMascaraTelefone(campo); campo.focus(); });
+      campo.addEventListener('input', () => aplicarMascaraTelefone(campo));
+    }
+  });
+}
+montarSeletoresTelefone();
+
+// Lê o campo e devolve a forma canônica (código do país + número, só
+// dígitos); campo vazio devolve ''. Número incompleto vai como está e
+// o servidor responde com a mensagem clara de celular inválido.
+function telefoneDoCampo(idCampo) {
+  const campo = document.getElementById(idCampo);
+  if (!campo) return '';
+  const digitos = campo.value.replace(/\D/g, '');
+  if (!digitos) return '';
+  const seletor = seletorPaisDoCampo(idCampo);
+  const codigo = seletor ? seletor.value : '55';
+  return codigo + digitos;
+}
+
+// Preenche o campo a partir do telefone guardado (canônico, ou antigo
+// brasileiro sem o 55): escolhe o país certo no seletor e mostra o
+// número com a máscara.
+function preencherTelefone(idCampo, valor) {
+  montarSeletoresTelefone();
+  const campo = document.getElementById(idCampo);
+  const seletor = seletorPaisDoCampo(idCampo);
+  if (!campo) return;
+  let digitos = String(valor || '').replace(/\D/g, '');
+  if (!digitos) { campo.value = ''; if (seletor) seletor.value = '55'; return; }
+  if ((digitos.length === 10 || digitos.length === 11) && !digitos.startsWith('55')) {
+    digitos = `55${digitos}`; // antigo sem código do país = Brasil
+  }
+  // País pelo código mais longo que casar (591 Bolívia antes de 51 Peru).
+  const pais = [...PAISES_TELEFONE].sort((a, b) => b[0].length - a[0].length)
+    .find(([codigo]) => digitos.startsWith(codigo) && digitos.length > codigo.length + 5);
+  if (pais && seletor) {
+    seletor.value = pais[0];
+    campo.value = digitos.slice(pais[0].length);
+  } else {
+    if (seletor) seletor.value = '55';
+    campo.value = digitos;
+  }
+  aplicarMascaraTelefone(campo);
+}
+
+// Telefone guardado -> texto bonito para mostrar (pedidos, lembretes,
+// mensagem do WhatsApp): brasileiro vira (32) 98853-2033; outro país
+// vira +código número.
+function formatarTelefone(valor) {
+  let digitos = String(valor || '').replace(/\D/g, '');
+  if (!digitos) return String(valor || '');
+  if ((digitos.length === 10 || digitos.length === 11) && !digitos.startsWith('55')) {
+    digitos = `55${digitos}`;
+  }
+  if (digitos.startsWith('55') && (digitos.length === 12 || digitos.length === 13)) {
+    return mascaraTelefoneBrasil(digitos.slice(2));
+  }
+  const pais = [...PAISES_TELEFONE].sort((a, b) => b[0].length - a[0].length)
+    .find(([codigo]) => digitos.startsWith(codigo) && digitos.length > codigo.length + 5);
+  if (pais) return `+${pais[0]} ${digitos.slice(pais[0].length)}`;
+  return `+${digitos}`;
+}
+
 let config = { taxa_entrega: 7, frete_gratis_acima: 100, formas_pagamento: ['Pix'], whatsapp: '5532988532033' };
 let categorias = [];
 let produtos = [];
@@ -169,6 +283,81 @@ async function api(caminho, { metodo = 'GET', corpo = null, token = null, form =
   const dados = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(dados.erro || 'Erro ao falar com o servidor.');
   return dados;
+}
+
+// ---------------------------------------------------------------------------
+// Carregamento visível: padrão único para nenhum clique parecer travado.
+// Botão de ação fica desabilitado, com spinner e texto de espera, até a
+// chamada terminar — clique duplo não duplica cadastro, produto nem pedido.
+// Lista mostra "Carregando…" na primeira carga e um indicador discreto
+// ("Atualizando…") nas recargas, sem apagar o que já estava na tela.
+// ---------------------------------------------------------------------------
+function botaoCarregando(botao, texto = 'Carregando…') {
+  if (!botao || botao.dataset.carregando) return null;
+  const htmlOriginal = botao.innerHTML;
+  const estavaDesabilitado = botao.disabled;
+  botao.dataset.carregando = '1';
+  botao.disabled = true;
+  botao.setAttribute('aria-busy', 'true');
+  botao.classList.add('btn-carregando');
+  botao.innerHTML = `<span class="spinner" aria-hidden="true"></span>${esc(texto)}`;
+  return () => {
+    delete botao.dataset.carregando;
+    botao.disabled = estavaDesabilitado;
+    botao.removeAttribute('aria-busy');
+    botao.classList.remove('btn-carregando');
+    botao.innerHTML = htmlOriginal;
+  };
+}
+
+async function comBotaoCarregando(botao, texto, acao) {
+  const restaurar = botaoCarregando(botao, texto);
+  if (!restaurar) return undefined; // já está carregando: ignora o clique repetido
+  try {
+    return await acao();
+  } finally {
+    restaurar();
+  }
+}
+
+function botaoDoFormulario(event) {
+  return (event && event.submitter)
+    || (event && event.target && event.target.querySelector
+      ? event.target.querySelector('button[type="submit"], button:not([type])')
+      : null);
+}
+
+async function comFormularioCarregando(event, texto, acao) {
+  return comBotaoCarregando(botaoDoFormulario(event), texto, acao);
+}
+
+function mostrarCarregandoLista(id, texto = 'Carregando…') {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.setAttribute('aria-busy', 'true');
+  if (!el.dataset.carregadoUmaVez) {
+    el.innerHTML = `<p class="carregando-lista"><span class="spinner" aria-hidden="true"></span>${esc(texto)}</p>`;
+  } else {
+    el.classList.add('recarregando-lista');
+  }
+}
+
+function esconderCarregandoLista(id) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.dataset.carregadoUmaVez = '1';
+  el.removeAttribute('aria-busy');
+  el.classList.remove('recarregando-lista');
+}
+
+async function comCarregandoLista(ids, acao) {
+  const lista = Array.isArray(ids) ? ids : [ids];
+  lista.forEach((id) => mostrarCarregandoLista(id));
+  try {
+    return await acao();
+  } finally {
+    lista.forEach(esconderCarregandoLista);
+  }
 }
 
 function mostrar(idLoja, idConta, idAdmin) {
@@ -263,6 +452,219 @@ function fmtDataHora(s) {
   return `${partes[2]}/${partes[1]}/${partes[0]}${hora ? ' ' + hora : ''}`;
 }
 
+
+// ---------------------------------------------------------------------------
+// Carrossel de banners da home: passa sozinho (5 segundos por banner;
+// o de promoção fica 12 segundos), com
+// pontinhos para navegar e pausa ao passar o mouse, tocar ou focar.
+// O banner de promoção SÓ existe quando há promoção ativa valendo
+// (config.tem_promocao_ativa, calculado no servidor); os banners padrão
+// padrão aprovados pelo dono estão sempre lá, então o espaço nunca fica sem
+// banner. Para trocar/acrescentar banners depois, é só editar esta
+// lista — {freteGratis} e {taxaEntrega} viram os valores da loja.
+// ---------------------------------------------------------------------------
+const BANNERS_HOME = [
+  {
+    id: 'promocao',
+    somenteComPromocao: true,
+    duracao: 12000, // promoção fica mais tempo, para a pessoa perceber
+    tema: 'laranja',
+    icone: 'etiqueta',
+    titulo: 'Produtos em <span>promoção</span>',
+    texto: 'Rações, petiscos, brinquedos e tudo para o seu pet, com preço especial.',
+    selo: 'Ofertas valendo agora',
+    botao: 'Ver ofertas',
+    acao: 'ofertas',
+  },
+  {
+    id: 'entrega',
+    tema: 'azul',
+    icone: 'entrega',
+    titulo: 'Entrega em <span>Muriaé</span>',
+    texto: 'Peça pelo site e receba em casa: frete grátis a partir de {freteGratis}.',
+    selo: 'Frete grátis a partir de {freteGratis}',
+    botao: 'Ver produtos',
+    acao: 'produtos',
+  },
+  {
+    id: 'pet',
+    tema: 'verde',
+    icone: 'pata',
+    titulo: 'Tudo para o <span>seu pet</span>',
+    texto: 'Rações, petiscos, brinquedos, higiene e acessórios para o seu melhor amigo.',
+    selo: 'S/A Armazém Pet',
+    botao: 'Ver produtos',
+    acao: 'produtos',
+  },
+  {
+    id: 'racoes',
+    tema: 'laranja',
+    icone: 'racao',
+    titulo: 'Rações das <span>melhores marcas</span>',
+    texto: 'Para cães, gatos e outros animais, com opções para todo tamanho e idade.',
+    selo: 'Qualidade que seu pet merece',
+    botao: 'Ver rações',
+    acao: 'produtos',
+  },
+  {
+    id: 'retirada',
+    tema: 'azul',
+    icone: 'loja',
+    titulo: 'Retire na loja <span>sem custo</span>',
+    texto: 'Comprou pelo site? Retire aqui na S/A Armazém Pet e não pague entrega.',
+    selo: 'Retirada grátis',
+    botao: 'Ver produtos',
+    acao: 'produtos',
+  },
+  {
+    id: 'saude',
+    tema: 'verde',
+    icone: 'saude',
+    titulo: 'Saúde e cuidado <span>para o seu animal</span>',
+    texto: 'Medicamentos, antipulgas, vermífugos e tudo para manter seu pet saudável.',
+    selo: 'Cuidado de verdade',
+    botao: 'Ver produtos',
+    acao: 'produtos',
+  },
+  {
+    id: 'pagamento',
+    tema: 'laranja',
+    icone: 'pagamento',
+    titulo: 'Pague <span>na entrega</span>',
+    texto: 'Pix, cartão ou dinheiro: você só paga quando o pedido chegar.',
+    selo: 'Pix, cartão ou dinheiro',
+    botao: 'Ver produtos',
+    acao: 'produtos',
+  },
+];
+const ICONES_BANNER = {
+  etiqueta: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12.6 2.6A2 2 0 0 0 11.2 2H4a2 2 0 0 0-2 2v7.2a2 2 0 0 0 .6 1.4l8.7 8.7a2.4 2.4 0 0 0 3.4 0l6.6-6.6a2.4 2.4 0 0 0 0-3.4Z"/><circle cx="7.5" cy="7.5" r="1.3"/></svg>',
+  entrega: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h11v10H3z"/><path d="M14 10h4l3 3v4h-7z"/><circle cx="7" cy="19" r="2"/><circle cx="17" cy="19" r="2"/></svg>',
+  racao: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10h16l-1.5 9a2 2 0 0 1-2 1.7h-9A2 2 0 0 1 5.5 19L4 10Z"/><path d="M4 10c2-3 5-4 8-4s6 1 8 4"/><circle cx="9" cy="15" r=".6" fill="currentColor"/><circle cx="13" cy="16.5" r=".6" fill="currentColor"/><circle cx="15.5" cy="14" r=".6" fill="currentColor"/></svg>',
+  loja: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m2 7 4.41-4.41A2 2 0 0 1 7.83 2h8.34a2 2 0 0 1 1.42.59L22 7"/><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><path d="M15 22v-4a2 2 0 0 0-2-2h-2a2 2 0 0 0-2 2v4"/><path d="M2 7h20"/><path d="M22 7v3a2 2 0 0 1-2 2 2.7 2.7 0 0 1-1.59-.63.7.7 0 0 0-.82 0A2.7 2.7 0 0 1 16 12a2.7 2.7 0 0 1-1.59-.63.7.7 0 0 0-.82 0A2.7 2.7 0 0 1 12 12a2.7 2.7 0 0 1-1.59-.63.7.7 0 0 0-.82 0A2.7 2.7 0 0 1 8 12a2.7 2.7 0 0 1-1.59-.63.7.7 0 0 0-.82 0A2.7 2.7 0 0 1 4 12a2 2 0 0 1-2-2V7"/></svg>',
+  saude: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/><path d="M12 8v6M9 11h6"/></svg>',
+  pagamento: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/></svg>',
+  pata: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="16.5" rx="4.5" ry="3.5"/><ellipse cx="6.5" cy="11" rx="1.8" ry="2.4" transform="rotate(-15 6.5 11)"/><ellipse cx="12" cy="8.5" rx="1.8" ry="2.4"/><ellipse cx="17.5" cy="11" rx="1.8" ry="2.4" transform="rotate(15 17.5 11)"/></svg>',
+};
+let bannerAtual = 0;
+let bannersVisiveis = [];
+let timerBanner = null;
+const pausasBanner = new Set();
+let bannerArrastou = false;
+
+function textoBanner(texto) {
+  return String(texto || '')
+    .replaceAll('{freteGratis}', fmt(config.frete_gratis_acima))
+    .replaceAll('{taxaEntrega}', fmt(config.taxa_entrega));
+}
+function bannerAcao(acao) {
+  if (bannerArrastou) return; // foi arraste para trocar de banner, não clique
+  if (acao === 'ofertas') mostrarOfertas();
+  else if (acao === 'produtos') {
+    document.getElementById('titulo-produtos').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+}
+function mostrarBanner(indice) {
+  if (!bannersVisiveis.length) return;
+  bannerAtual = ((indice % bannersVisiveis.length) + bannersVisiveis.length) % bannersVisiveis.length;
+  const trilho = document.getElementById('banner-trilho');
+  if (trilho) trilho.style.transform = `translateX(-${bannerAtual * 100}%)`;
+  document.querySelectorAll('.banner-pontinho').forEach((ponto, i) => {
+    ponto.classList.toggle('ativo', i === bannerAtual);
+    if (i === bannerAtual) ponto.setAttribute('aria-current', 'true');
+    else ponto.removeAttribute('aria-current');
+  });
+  document.querySelectorAll('.banner-slide').forEach((slide, i) => {
+    slide.setAttribute('aria-hidden', i === bannerAtual ? 'false' : 'true');
+    slide.querySelectorAll('button, a').forEach((el) => { el.tabIndex = i === bannerAtual ? 0 : -1; });
+  });
+}
+function reiniciarTimerBanner() {
+  clearTimeout(timerBanner);
+  timerBanner = null;
+  const semMovimento = window.matchMedia
+    && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (semMovimento || bannersVisiveis.length < 2 || pausasBanner.size) return;
+  // Cada banner tem seu tempo: 5 segundos, e o de promoção 12.
+  const duracao = (bannersVisiveis[bannerAtual] && bannersVisiveis[bannerAtual].duracao) || 5000;
+  timerBanner = setTimeout(() => {
+    const carrossel = document.getElementById('banner-carrossel');
+    // Não passa sozinho com a aba escondida ou fora da tela da loja:
+    // espera o próximo ciclo em vez de trocar escondido.
+    if (document.hidden || !carrossel || carrossel.offsetParent === null) {
+      reiniciarTimerBanner();
+      return;
+    }
+    mostrarBanner(bannerAtual + 1);
+    reiniciarTimerBanner();
+  }, duracao);
+}
+function pausarBanner(motivo, pausar) {
+  if (pausar) pausasBanner.add(motivo);
+  else pausasBanner.delete(motivo);
+  reiniciarTimerBanner();
+}
+function renderBannersHome() {
+  const trilho = document.getElementById('banner-trilho');
+  const pontinhos = document.getElementById('banner-pontinhos');
+  if (!trilho || !pontinhos) return;
+  bannersVisiveis = BANNERS_HOME.filter((b) => !b.somenteComPromocao || config.tem_promocao_ativa);
+  if (bannerAtual >= bannersVisiveis.length) bannerAtual = 0;
+  trilho.innerHTML = bannersVisiveis.map((b, i) => `
+    <article class="banner-slide banner-tema-${b.tema}" role="group"
+             aria-roledescription="banner" aria-label="${i + 1} de ${bannersVisiveis.length}"
+             ${b.acao === 'ofertas' ? 'onclick="bannerAcao(\'ofertas\')"' : ''}>
+      <div class="banner-inner">
+        <div class="banner-texto">
+          <span class="banner-icone" aria-hidden="true">${ICONES_BANNER[b.icone] || ''}</span>
+          <div>
+            <h1>${textoBanner(b.titulo)}</h1>
+            <p>${textoBanner(b.texto)}</p>
+          </div>
+        </div>
+        <div class="banner-acoes">
+          <img src="/logo.svg" alt="" class="banner-logo">
+          <div class="banner-badge">${esc(textoBanner(b.selo))}</div>
+          <button type="button" class="banner-btn" onclick="event.stopPropagation(); bannerAcao('${b.acao}')">${esc(b.botao)}</button>
+        </div>
+      </div>
+    </article>`).join('');
+  pontinhos.innerHTML = bannersVisiveis.map((b, i) => `
+    <button type="button" class="banner-pontinho" aria-label="Ver banner ${i + 1}: ${esc(b.id)}"
+            onclick="mostrarBanner(${i}); reiniciarTimerBanner()"></button>`).join('');
+  mostrarBanner(bannerAtual);
+  reiniciarTimerBanner();
+}
+(function ligarCarrosselBanners() {
+  const carrossel = document.getElementById('banner-carrossel');
+  if (!carrossel) return;
+  carrossel.addEventListener('mouseenter', () => pausarBanner('mouse', true));
+  carrossel.addEventListener('mouseleave', () => pausarBanner('mouse', false));
+  carrossel.addEventListener('focusin', () => pausarBanner('foco', true));
+  carrossel.addEventListener('focusout', () => pausarBanner('foco', false));
+  let inicioX = null;
+  carrossel.addEventListener('pointerdown', (e) => {
+    inicioX = e.clientX;
+    bannerArrastou = false;
+    pausarBanner('toque', true);
+  });
+  carrossel.addEventListener('pointerup', (e) => {
+    if (inicioX != null && Math.abs(e.clientX - inicioX) > 40) {
+      bannerArrastou = true;
+      mostrarBanner(bannerAtual + (e.clientX < inicioX ? 1 : -1));
+      setTimeout(() => { bannerArrastou = false; }, 50);
+    }
+    inicioX = null;
+    pausarBanner('toque', false);
+  });
+  carrossel.addEventListener('pointercancel', () => {
+    inicioX = null;
+    pausarBanner('toque', false);
+  });
+  document.addEventListener('visibilitychange', reiniciarTimerBanner);
+})();
+renderBannersHome(); // banners padrão já aparecem, mesmo antes da config chegar
+
 // ---------------------------------------------------------------------------
 // Ofertas relâmpago: o banner "Ver ofertas" mostra só os produtos em
 // promoção neste momento; "Voltar" devolve a vitrine normal. Buscar ou
@@ -303,10 +705,11 @@ async function carregarTudo() {
   try {
     config = await api('/api/config');
     document.getElementById('topbar').textContent =
-      `Entrega grátis em Muriaé para compras acima de ${fmt(config.frete_gratis_acima)}`;
+      `Entrega grátis em Muriaé para compras a partir de ${fmt(config.frete_gratis_acima)}`;
     document.getElementById('info-taxa').textContent = fmt(config.taxa_entrega);
     document.getElementById('info-gratis').textContent = fmt(config.frete_gratis_acima);
     document.getElementById('link-whatsapp').href = `https://wa.me/${config.whatsapp}`;
+    renderBannersHome();
     const sel = document.getElementById('ck-pagamento');
     sel.innerHTML = config.formas_pagamento.map((f) => `<option>${esc(f)}</option>`).join('');
   } catch (e) { console.error(e); }
@@ -315,11 +718,21 @@ async function carregarTudo() {
   renderCategorias();
   await carregarProdutos();
   atualizarCarrinho();
+  conferirCarrinho();
   atualizarBotaoConta();
 }
 
 let carregandoProdutos = false;
 let seqCarregar = 0;
+// Grade grande (categoria/busca/ofertas): desenha em lotes para o
+// celular não travar com centenas de cartões de uma vez. A busca
+// continua valendo para o conjunto inteiro — o lote é só desenho.
+const LOTE_GRADE = 48;
+let limiteGrade = LOTE_GRADE;
+function mostrarMaisGrade() {
+  limiteGrade += LOTE_GRADE;
+  renderProdutos();
+}
 
 async function carregarProdutos() {
   const busca = document.getElementById('busca').value.trim();
@@ -329,6 +742,7 @@ async function carregarProdutos() {
   // No modo ofertas, o servidor devolve só quem está em promoção agora.
   if (somenteOfertas) params.set('promocao', '1');
   const seq = ++seqCarregar;
+  limiteGrade = LOTE_GRADE;
   carregandoProdutos = true;
   renderProdutos();
   const lista = await api('/api/produtos?' + params.toString()).catch(() => []);
@@ -381,7 +795,7 @@ function renderSugestoes(termo) {
   } else {
     caixaSugestoes.innerHTML = sugestoesAtuais.map((p, i) => `
       <button type="button" class="sugestao${i === sugestaoSelecionada ? ' ativa' : ''}" id="sugestao-${i}"
-              role="option" aria-selected="${i === sugestaoSelecionada}" onclick="abrirSugestao(${p.id})">
+              role="option" aria-selected="${i === sugestaoSelecionada}" onclick="abrirSugestao(${p.id}, this)">
         ${p.imagem ? `<img class="sugestao-foto" src="${esc(p.imagem)}" alt="" loading="lazy" decoding="async" onerror="this.outerHTML='<span class=&quot;sugestao-foto sem-foto&quot;>Sem foto</span>'">`
                    : '<span class="sugestao-foto sem-foto">Sem foto</span>'}
         <span class="sugestao-info">
@@ -406,7 +820,16 @@ async function atualizarSugestoes() {
   const termo = campoBusca.value.trim();
   if (termo.length < 2) { fecharSugestoes(); return; }
   const seq = ++seqSugestoes;
+  // Se a resposta demorar, a lista avisa "Buscando…" em vez de parecer
+  // travada ou continuar mostrando a sugestão do termo anterior.
+  const timerBuscando = setTimeout(() => {
+    if (seq !== seqSugestoes || campoBusca.value.trim() !== termo) return;
+    caixaSugestoes.innerHTML = '<p class="sugestao-vazia sugestao-buscando"><span class="spinner" aria-hidden="true"></span>Buscando…</p>';
+    caixaSugestoes.hidden = false;
+    campoBusca.setAttribute('aria-expanded', 'true');
+  }, 300);
   const lista = await api('/api/produtos?limite=8&busca=' + encodeURIComponent(termo)).catch(() => null);
+  clearTimeout(timerBuscando);
   // Uma digitação mais nova já começou, ou o texto mudou: descarta.
   if (seq !== seqSugestoes || campoBusca.value.trim() !== termo) return;
   if (lista === null) { fecharSugestoes(); return; }
@@ -415,9 +838,9 @@ async function atualizarSugestoes() {
   renderSugestoes(termo);
 }
 
-function abrirSugestao(id) {
+function abrirSugestao(id, elemento) {
   fecharSugestoes();
-  abrirDetalhe(id);
+  abrirDetalhe(id, elemento);
 }
 
 campoBusca.addEventListener('input', () => {
@@ -438,7 +861,7 @@ campoBusca.addEventListener('keydown', (e) => {
   } else if (e.key === 'Enter') {
     e.preventDefault();
     if (!caixaSugestoes.hidden && sugestaoSelecionada >= 0 && sugestoesAtuais[sugestaoSelecionada]) {
-      abrirSugestao(sugestoesAtuais[sugestaoSelecionada].id);
+      abrirSugestao(sugestoesAtuais[sugestaoSelecionada].id, document.getElementById(`sugestao-${sugestaoSelecionada}`));
     } else {
       buscar();
     }
@@ -570,7 +993,7 @@ function emPromocao(p) { return p.em_promocao ?? (p.preco_promocional != null); 
 function acaoCard(p) {
   const temVariantes = (p.variantes || []).length > 0;
   if (temVariantes) {
-    return `<button class="btn-primary" type="button" onclick="event.stopPropagation(); abrirDetalhe(${p.id})">Ver opções</button>`;
+    return `<button class="btn-primary" type="button" onclick="event.stopPropagation(); abrirDetalhe(${p.id}, this)">Ver opções</button>`;
   }
   const item = carrinho.find((i) => i.produto_id === p.id && !i.variante_id);
   if (item) {
@@ -617,7 +1040,7 @@ function cartaoProduto(p) {
   const desconto = promocao && p.preco > 0 && p.preco_promocional != null
     ? Math.round((1 - p.preco_promocional / p.preco) * 100) : 0;
   return `
-  <article class="produto" data-produto-id="${p.id}" onclick="abrirDetalhe(${p.id})">
+  <article class="produto" data-produto-id="${p.id}" onclick="abrirDetalhe(${p.id}, this)">
     ${desconto > 0 ? `<span class="selo-desconto">-${desconto}%</span>` : ''}
     ${esgotado ? `<span class="selo-esgotado">Esgotado</span>` : ''}
     ${p.imagem ? `<img class="foto-produto" data-src="${esc(p.imagem)}" alt="${esc(p.nome)}" loading="lazy" decoding="async">`
@@ -677,11 +1100,13 @@ function renderProdutos() {
   // de categoria ou modo ofertas: a grade única de antes.
   const modoSecoes = !categoriaFiltro && !somenteOfertas && !busca;
 
+  const mais = document.getElementById('produtos-mais');
   if (carregandoProdutos) {
     tituloLinha.hidden = true;
     el.hidden = false;
     secoes.hidden = true;
     vazio.hidden = true;
+    if (mais) mais.innerHTML = '';
     el.innerHTML = '<p class="carregando">Carregando a loja…</p>';
     return;
   }
@@ -698,11 +1123,20 @@ function renderProdutos() {
     el.hidden = true;
     secoes.hidden = produtos.length === 0;
     secoes.innerHTML = secoesHome();
+    if (mais) mais.innerHTML = '';
   } else {
     tituloLinha.hidden = false;
     el.hidden = false;
     secoes.hidden = true;
-    el.innerHTML = produtos.map(cartaoProduto).join('');
+    const desenhados = produtos.slice(0, limiteGrade);
+    el.innerHTML = desenhados.map(cartaoProduto).join('');
+    if (mais) {
+      mais.innerHTML = produtos.length > desenhados.length
+        ? `<div class="mostrar-mais"><p class="muted small">Mostrando ${desenhados.length} de ${produtos.length} produtos</p>
+           <button type="button" class="btn-ver-mais" onclick="mostrarMaisGrade()">Mostrar mais produtos</button></div>`
+        : (produtos.length > LOTE_GRADE
+          ? `<div class="mostrar-mais"><p class="muted small">Mostrando todos os ${produtos.length} produtos</p></div>` : '');
+    }
   }
   observarFotos();
 }
@@ -716,19 +1150,41 @@ let detalheProduto = null;
 let detalheVarianteId = null;
 let detalheQtd = 1;
 
-async function abrirDetalhe(id) {
+let seqDetalhe = 0;
+async function abrirDetalhe(id, elemento) {
+  const seq = ++seqDetalhe;
+  // Feedback imediato do clique: o cartão/sugestão marca que está
+  // abrindo e a tela de detalhe já aparece com "Carregando…", em vez
+  // de a loja ficar parada até a resposta chegar.
+  if (elemento) {
+    elemento.classList.add('abrindo-produto');
+    elemento.setAttribute('aria-busy', 'true');
+  }
+  document.getElementById('detalhe-conteudo').innerHTML =
+    '<p class="carregando"><span class="spinner" aria-hidden="true"></span>Carregando produto…</p>';
+  document.getElementById('view-loja').hidden = true;
+  document.getElementById('view-conta').hidden = true;
+  document.getElementById('view-admin').hidden = true;
+  document.getElementById('view-detalhe').hidden = false;
+  window.scrollTo(0, 0);
   try {
     const p = await api(`/api/produtos/${id}`);
+    if (seq !== seqDetalhe) return;
     detalheProduto = p;
     detalheVarianteId = (p.variantes || []).length ? p.variantes[0].id : null;
     detalheQtd = 1;
     renderDetalhe();
-    document.getElementById('view-loja').hidden = true;
-    document.getElementById('view-conta').hidden = true;
-    document.getElementById('view-admin').hidden = true;
-    document.getElementById('view-detalhe').hidden = false;
-    window.scrollTo(0, 0);
-  } catch (e) { toast(e.message); }
+  } catch (e) {
+    if (seq !== seqDetalhe) return;
+    document.getElementById('detalhe-conteudo').innerHTML =
+      `<p class="empty">${esc(e.message)}<br><span class="small">Volte à loja e tente abrir o produto de novo.</span></p>`;
+    toast(e.message);
+  } finally {
+    if (elemento) {
+      elemento.classList.remove('abrindo-produto');
+      elemento.removeAttribute('aria-busy');
+    }
+  }
 }
 
 function fecharDetalhe() {
@@ -1031,9 +1487,77 @@ function atualizarCarrinho() {
     fmt(carrinho.length === 0 ? 0 : subtotal + entrega);
 }
 
+
+// O carrinho fica salvo no navegador e não some ao recarregar a
+// página. Ao voltar (e ao abrir o carrinho), confere preço, estoque
+// e disponibilidade atuais de cada item: o que saiu do ar é retirado,
+// quantidade acima do estoque é ajustada e preço novo entra valendo —
+// sempre avisando o cliente do que mudou.
+let conferindoCarrinho = false;
+async function conferirCarrinho(avisar = true) {
+  if (!carrinho.length || conferindoCarrinho) return;
+  conferindoCarrinho = true;
+  try {
+    const ids = [...new Set(carrinho.map((i) => i.produto_id))];
+    const atuais = new Map();
+    await Promise.all(ids.map(async (id) => {
+      try { atuais.set(id, await api(`/api/produtos/${id}`)); }
+      catch (e) { atuais.set(id, null); } // saiu do ar / foi excluído
+    }));
+    const avisos = [];
+    const novoCarrinho = [];
+    for (const item of carrinho) {
+      const p = atuais.get(item.produto_id);
+      const nome = (p && p.nome) || item.nome || 'Um produto';
+      if (!p) {
+        avisos.push(`"${nome}" não está mais disponível e saiu do carrinho.`);
+        continue;
+      }
+      const v = item.variante_id
+        ? (p.variantes || []).find((x) => x.id === item.variante_id) : null;
+      if (item.variante_id && !v) {
+        avisos.push(`A opção escolhida de "${nome}" não existe mais e saiu do carrinho.`);
+        continue;
+      }
+      const estoque = v ? v.estoque : p.estoque;
+      if (estoque <= 0) {
+        avisos.push(`"${nome}" esgotou e saiu do carrinho.`);
+        continue;
+      }
+      if (item.quantidade > estoque) {
+        avisos.push(`Só temos ${estoque} de "${nome}" em estoque; ajustei a quantidade.`);
+        item.quantidade = estoque;
+      }
+      const precoAtual = precoVarianteVigente(p, v);
+      if (Math.abs(precoAtual - (Number(item.preco) || 0)) > 0.004) {
+        avisos.push(`O preço de "${nome}" mudou para ${fmt(precoAtual)}.`);
+        item.preco = precoAtual;
+      }
+      item.nome = p.nome;
+      if (v) item.variante_rotulo = v.rotulo;
+      novoCarrinho.push(item);
+    }
+    const mudou = avisos.length > 0 || novoCarrinho.length !== carrinho.length;
+    carrinho = novoCarrinho;
+    if (mudou) salvarCarrinho();
+    else atualizarCarrinho();
+    if (avisar && avisos.length) {
+      toast(avisos.length === 1 ? avisos[0]
+        : `Seu carrinho foi atualizado: ${avisos.join(' ')}`);
+    }
+  } catch (e) {
+    // Sem rede, mantém o carrinho como está; o servidor confere de
+    // novo na hora de fechar o pedido.
+    console.error(e);
+  } finally {
+    conferindoCarrinho = false;
+  }
+}
+
 function abrirCarrinho() {
   fecharMenu();
   atualizarCarrinho();
+  conferirCarrinho();
   document.getElementById('carrinho').hidden = false;
   document.getElementById('drawer-backdrop').hidden = false;
 }
@@ -1061,7 +1585,7 @@ function abrirCheckout() {
   if (tokenCliente()) {
     api('/api/auth/eu', { token: tokenCliente() }).then((c) => {
       document.getElementById('ck-nome').value = c.nome || '';
-      document.getElementById('ck-telefone').value = c.telefone || '';
+      preencherTelefone('ck-telefone', c.telefone || '');
       document.getElementById('ck-endereco').value = c.endereco || '';
       document.getElementById('ck-numero').value = c.numero || '';
       document.getElementById('ck-bairro').value = c.bairro || '';
@@ -1095,7 +1619,7 @@ async function finalizarPedido(event) {
   const tipo = document.querySelector('input[name="tipo_entrega"]:checked').value;
   const corpo = {
     cliente_nome: document.getElementById('ck-nome').value.trim(),
-    telefone: document.getElementById('ck-telefone').value.trim(),
+    telefone: telefoneDoCampo('ck-telefone'),
     tipo_entrega: tipo,
     endereco: document.getElementById('ck-endereco').value.trim(),
     numero: document.getElementById('ck-numero').value.trim(),
@@ -1129,7 +1653,7 @@ function mensagemWhatsApp(pedido) {
     '',
     `Pedido nº ${pedido.id}`,
     `Nome: ${pedido.cliente_nome}`,
-    `Telefone: ${pedido.telefone}`,
+    `Telefone: ${formatarTelefone(pedido.telefone)}`,
   ];
   if (pedido.tipo_entrega === 'retirada') {
     linhas.push('Forma de recebimento: Retirada na loja');
@@ -1209,7 +1733,7 @@ async function atualizarConta() {
     document.getElementById('conta-email').textContent = c.email;
     // Perfil pré-preenchido com os dados atuais da conta.
     document.getElementById('perfil-nome').value = c.nome || '';
-    document.getElementById('perfil-telefone').value = c.telefone || '';
+    preencherTelefone('perfil-telefone', c.telefone || '');
     document.getElementById('perfil-endereco').value = c.endereco || '';
     document.getElementById('perfil-numero').value = c.numero || '';
     document.getElementById('perfil-bairro').value = c.bairro || '';
@@ -1254,7 +1778,7 @@ async function registrarCliente(event) {
     const r = await api('/api/auth/registro', { metodo: 'POST', corpo: {
       nome: document.getElementById('reg-nome').value,
       email: document.getElementById('reg-email').value,
-      telefone: document.getElementById('reg-telefone').value,
+      telefone: telefoneDoCampo('reg-telefone'),
       senha: document.getElementById('reg-senha').value,
     }});
     localStorage.setItem('token_cliente', r.token);
@@ -1278,7 +1802,7 @@ async function salvarDadosCliente(event) {
   try {
     const c = await api('/api/auth/perfil', { metodo: 'PUT', corpo: {
       nome: document.getElementById('perfil-nome').value,
-      telefone: document.getElementById('perfil-telefone').value,
+      telefone: telefoneDoCampo('perfil-telefone'),
       endereco: document.getElementById('perfil-endereco').value,
       numero: document.getElementById('perfil-numero').value,
       bairro: document.getElementById('perfil-bairro').value,
@@ -1331,6 +1855,7 @@ async function solicitarAcesso(event) {
     await api('/api/admin/solicitar-acesso', { metodo: 'POST', corpo: {
       nome: document.getElementById('sol-nome').value,
       email: document.getElementById('sol-email').value,
+      telefone: telefoneDoCampo('sol-telefone'),
       senha: document.getElementById('sol-senha').value,
     }});
     toast('Pedido enviado! O administrador total precisa aprovar seu acesso antes de você entrar.');
@@ -1432,6 +1957,15 @@ async function carregarAdminProdutos() {
 let buscaAdmin = '';
 let filtroSemFotoAdmin = false;
 let selecionadosAdmin = new Set();
+// Lista pesada no celular: desenha em lotes de 60 linhas. Busca,
+// filtro e seleção em massa continuam valendo para o conjunto
+// filtrado inteiro — o lote é só o desenho na tela.
+const LOTE_ADMIN = 60;
+let limiteAdminProdutos = LOTE_ADMIN;
+function mostrarMaisAdminProdutos() {
+  limiteAdminProdutos += LOTE_ADMIN;
+  renderAdminProdutos();
+}
 
 function normalizarBusca(s) {
   return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
@@ -1489,7 +2023,8 @@ function renderAdminProdutos() {
         <button class="btn-ghost btn-limpar-busca" type="button" onclick="limparBuscaAdmin()">Limpar busca</button>`;
     }
   } else {
-    el.innerHTML = visiveis.map((p) => `
+    const desenhados = visiveis.slice(0, limiteAdminProdutos);
+    el.innerHTML = desenhados.map((p) => `
       <div class="item-lista">
         <input type="checkbox" class="selecao-produto" value="${p.id}" ${selecionadosAdmin.has(p.id) ? 'checked' : ''} onchange="atualizarBarraExclusao()" aria-label="Selecionar ${esc(p.nome)}">
         ${p.imagem
@@ -1503,9 +2038,14 @@ function renderAdminProdutos() {
         </div>
         <div class="acoes">
           <button class="btn-small" type="button" onclick="editarProduto(${p.id})">Editar</button>
-          <button class="btn-small perigo" type="button" onclick="excluirProduto(${p.id})">Excluir</button>
+          <button class="btn-small perigo" type="button" onclick="excluirProduto(${p.id}, this)">Excluir</button>
         </div>
-      </div>`).join('');
+      </div>`).join('')
+      + (visiveis.length > desenhados.length
+        ? `<div class="mostrar-mais"><p class="muted small">Mostrando ${desenhados.length} de ${visiveis.length} produtos</p>
+           <button type="button" class="btn-ver-mais" onclick="mostrarMaisAdminProdutos()">Mostrar mais produtos</button></div>`
+        : (visiveis.length > LOTE_ADMIN
+          ? `<div class="mostrar-mais"><p class="muted small">Mostrando todos os ${visiveis.length} produtos</p></div>` : ''));
   }
   atualizarBarraExclusao();
   // As miniaturas usam o mesmo carregamento preguiçoso da vitrine.
@@ -1514,18 +2054,22 @@ function renderAdminProdutos() {
 
 function filtrarAdminProdutos() {
   buscaAdmin = document.getElementById('busca-admin').value;
+  limiteAdminProdutos = LOTE_ADMIN;
   renderAdminProdutos();
 }
 function alternarFiltroSemFotoAdmin() {
   filtroSemFotoAdmin = !filtroSemFotoAdmin;
+  limiteAdminProdutos = LOTE_ADMIN;
   renderAdminProdutos();
 }
 function limparBuscaAdmin() {
+  limiteAdminProdutos = LOTE_ADMIN;
   document.getElementById('busca-admin').value = '';
   buscaAdmin = '';
   renderAdminProdutos();
 }
 function limparBuscaEFiltroAdmin() {
+  limiteAdminProdutos = LOTE_ADMIN;
   document.getElementById('busca-admin').value = '';
   buscaAdmin = '';
   filtroSemFotoAdmin = false;
@@ -1549,8 +2093,9 @@ function atualizarBarraExclusao() {
     if (c.checked) selecionadosAdmin.add(id);
     else selecionadosAdmin.delete(id);
   });
-  const visiveis = document.querySelectorAll('.selecao-produto');
-  const selecionadosVisiveis = [...visiveis].filter((c) => c.checked).length;
+  const filtrados = produtosVisiveisAdmin();
+  const selecionadosVisiveis = filtrados.filter((p) => selecionadosAdmin.has(p.id)).length;
+  const visiveis = filtrados;
   const totalSelecionados = selecionadosAdmin.size;
   const barra = document.getElementById('barra-exclusao');
   barra.hidden = (window._produtosAdmin || []).length === 0;
@@ -1568,6 +2113,12 @@ function atualizarBarraExclusao() {
 }
 
 function alternarSelecionarTodos(marcar) {
+  // Vale para o conjunto filtrado inteiro, mesmo o que ainda não foi
+  // desenhado pelo "mostrar mais" — o contador mostra o total.
+  for (const p of produtosVisiveisAdmin()) {
+    if (marcar) selecionadosAdmin.add(p.id);
+    else selecionadosAdmin.delete(p.id);
+  }
   document.querySelectorAll('.selecao-produto').forEach((c) => { c.checked = marcar; });
   atualizarBarraExclusao();
 }
@@ -1580,8 +2131,8 @@ async function excluirSelecionados() {
   const amostra = nomes.slice(0, 5).join(', ') + (nomes.length > 5 ? ` e mais ${nomes.length - 5}` : '');
   if (!confirm(`Excluir ${ids.length} produto(s)?\n${amostra}\nEsta ação não pode ser desfeita.`)) return;
   const botao = document.getElementById('btn-excluir-selecionados');
-  botao.disabled = true;
-  botao.textContent = 'Excluindo...';
+  const restaurarBotao = botaoCarregando(botao, 'Excluindo…');
+  if (!restaurarBotao) return;
   const falhas = [];
   for (const id of ids) {
     try {
@@ -1589,6 +2140,7 @@ async function excluirSelecionados() {
     } catch (e) { falhas.push(id); }
   }
   const excluidos = ids.length - falhas.length;
+  restaurarBotao();
   toast(falhas.length === 0
     ? `${excluidos} produto(s) excluído(s).`
     : `${excluidos} excluído(s), ${falhas.length} falharam. Tente de novo os que ficaram.`);
@@ -1678,8 +2230,8 @@ async function aplicarEdicaoMassa() {
   if (ativo !== '') mudancas.push(ativo === '1' ? 'Ativo: sim' : 'Ativo: não');
   if (!confirm(`Aplicar a ${ids.length} produto(s)?\n${mudancas.join('\n')}\nOs campos em branco ficam como estão.`)) return;
   const botao = document.getElementById('btn-aplicar-massa');
-  botao.disabled = true;
-  botao.textContent = 'Aplicando...';
+  const restaurarBotao = botaoCarregando(botao, 'Aplicando…');
+  if (!restaurarBotao) return;
   const falhas = [];
   for (const id of ids) {
     const p = (window._produtosAdmin || []).find((x) => x.id === id);
@@ -1700,8 +2252,7 @@ async function aplicarEdicaoMassa() {
     : `${alterados} atualizado(s), ${falhas.length} falharam. Tente de novo os que ficaram.`);
   fecharEdicaoMassa();
   selecionadosAdmin.clear();
-  botao.disabled = false;
-  botao.textContent = 'Aplicar aos produtos';
+  restaurarBotao();
   await carregarAdminProdutos();
   await carregarProdutos();
 }
@@ -1829,14 +2380,16 @@ async function reduzirFoto(arquivo) {
   }
 }
 
-async function excluirProduto(id) {
+async function excluirProduto(id, botao) {
   if (!confirm('Excluir este produto?')) return;
-  try {
-    await api(`/api/admin/produtos/${id}`, { metodo: 'DELETE', token: tokenAdmin() });
-    toast('Produto excluído.');
-    await carregarAdminProdutos();
-    await carregarProdutos();
-  } catch (e) { toast(e.message); }
+  await comBotaoCarregando(botao, 'Excluindo…', async () => {
+    try {
+      await api(`/api/admin/produtos/${id}`, { metodo: 'DELETE', token: tokenAdmin() });
+      toast('Produto excluído.');
+      await carregarAdminProdutos();
+      await carregarProdutos();
+    } catch (e) { toast(e.message); }
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -1894,7 +2447,7 @@ function linhaProdutoCategoriaAdmin(p) {
       </label>
       <div class="acoes">
         <button class="btn-small" type="button" onclick="editarProdutoDaCategoriaAdmin(${p.id})">Editar</button>
-        <button class="btn-small perigo" type="button" onclick="excluirProdutoDaCategoriaAdmin(${p.id})">Excluir</button>
+        <button class="btn-small perigo" type="button" onclick="excluirProdutoDaCategoriaAdmin(${p.id}, this)">Excluir</button>
       </div>
     </div>`;
 }
@@ -1951,7 +2504,7 @@ function blocoCategoriaAdmin({ chave, categoria, nome, produtos }) {
   const aberta = categoriaAbertaAdmin === chave;
   const acoes = categoria
     ? `<button class="btn-small" type="button" onclick="renomearCategoria(${categoria.id}, '${esc(categoria.nome)}')">Renomear</button>
-       <button class="btn-small perigo" type="button" onclick="excluirCategoria(${categoria.id})">Excluir</button>`
+       <button class="btn-small perigo" type="button" onclick="excluirCategoria(${categoria.id}, this)">Excluir</button>`
     : '<small class="muted">Produtos ainda sem categoria</small>';
   return `
     <section class="categoria-admin ${aberta ? 'aberta' : ''}">
@@ -2103,8 +2656,8 @@ async function aplicarEdicaoMassaCategoriaAdmin() {
   if (ativo !== '') mudancas.push(ativo === '1' ? 'Ativo: sim' : 'Ativo: não');
   if (!confirm(`Aplicar a ${ids.length} produto(s)?\n${mudancas.join('\n')}\nOs campos em branco ficam como estão.`)) return;
   const botao = document.getElementById('btn-aplicar-massa-categoria');
-  botao.disabled = true;
-  botao.textContent = 'Aplicando...';
+  const restaurarBotao = botaoCarregando(botao, 'Aplicando…');
+  if (!restaurarBotao) return;
   const falhas = [];
   for (const id of ids) {
     const p = (window._produtosAdmin || []).find((x) => x.id === id);
@@ -2125,8 +2678,7 @@ async function aplicarEdicaoMassaCategoriaAdmin() {
     : `${alterados} atualizado(s), ${falhas.length} falharam. Tente de novo os que ficaram.`);
   fecharEdicaoMassaCategoriaAdmin();
   selecionadosCategoriaAdmin.clear();
-  botao.disabled = false;
-  botao.textContent = 'Aplicar aos produtos';
+  restaurarBotao();
   await carregarAdminCategorias();
   await carregarProdutos();
 }
@@ -2164,15 +2716,17 @@ async function editarProdutoDaCategoriaAdmin(id) {
   editarProduto(id);
 }
 
-async function excluirProdutoDaCategoriaAdmin(id) {
+async function excluirProdutoDaCategoriaAdmin(id, botao) {
   if (!confirm('Excluir este produto?')) return;
-  try {
-    await api(`/api/admin/produtos/${id}`, { metodo: 'DELETE', token: tokenAdmin() });
-    selecionadosCategoriaAdmin.delete(id);
-    toast('Produto excluído.');
-    await carregarAdminCategorias();
-    await carregarProdutos();
-  } catch (e) { toast(e.message); }
+  await comBotaoCarregando(botao, 'Excluindo…', async () => {
+    try {
+      await api(`/api/admin/produtos/${id}`, { metodo: 'DELETE', token: tokenAdmin() });
+      selecionadosCategoriaAdmin.delete(id);
+      toast('Produto excluído.');
+      await carregarAdminCategorias();
+      await carregarProdutos();
+    } catch (e) { toast(e.message); }
+  });
 }
 
 async function criarCategoria(event) {
@@ -2200,16 +2754,18 @@ async function renomearCategoria(id, nomeAtual) {
   } catch (e) { toast(e.message); }
 }
 
-async function excluirCategoria(id) {
+async function excluirCategoria(id, botao) {
   if (!confirm('Excluir esta categoria? Os produtos dela ficam sem categoria.')) return;
-  try {
-    await api(`/api/admin/categorias/${id}`, { metodo: 'DELETE', token: tokenAdmin() });
-    toast('Categoria excluída.');
-    await carregarAdminCategorias();
-    categorias = await api('/api/categorias');
-    renderCategorias();
-    await carregarProdutos();
-  } catch (e) { toast(e.message); }
+  await comBotaoCarregando(botao, 'Excluindo…', async () => {
+    try {
+      await api(`/api/admin/categorias/${id}`, { metodo: 'DELETE', token: tokenAdmin() });
+      toast('Categoria excluída.');
+      await carregarAdminCategorias();
+      categorias = await api('/api/categorias');
+      renderCategorias();
+      await carregarProdutos();
+    } catch (e) { toast(e.message); }
+  });
 }
 
 async function carregarAdminPedidos() {
@@ -2223,14 +2779,14 @@ async function carregarAdminPedidos() {
       <div class="item-lista">
         <div class="item-info">
           <strong>Pedido #${p.id}</strong> — <span class="status ${esc(p.status)}">${esc(p.status)}</span><br>
-          <small class="muted">${esc(p.criado_em)} · ${esc(p.cliente_nome)} · ${esc(p.telefone)} · ${esc(p.pagamento)}</small><br>
+          <small class="muted">${esc(p.criado_em)} · ${esc(p.cliente_nome)} · ${esc(formatarTelefone(p.telefone))} · ${esc(p.pagamento)}</small><br>
           <small>${p.tipo_entrega === 'retirada' ? 'Retirada na loja' : `Entrega: ${esc(p.endereco)}, ${esc(p.numero)} - ${esc(p.bairro)}, ${esc(p.cidade)}`}</small>
           <ul class="pedido-itens">${p.itens.map((i) => `<li>${i.quantidade}x ${esc(nomeItemPedido(i))} — ${fmt(i.preco * i.quantidade)}</li>`).join('')}</ul>
           <small>Taxa: ${p.taxa_entrega === 0 ? 'Grátis' : fmt(p.taxa_entrega)}</small>
         </div>
         <div class="acoes pedido-acoes">
           <label class="status-pedido">Status
-          <select onchange="mudarStatusPedido(${p.id}, this.value)" aria-label="Status do pedido ${p.id}">
+          <select data-status-atual="${esc(p.status)}" onchange="mudarStatusPedido(${p.id}, this)" aria-label="Status do pedido ${p.id}">
             ${['pendente', 'confirmado', 'preparando', 'pronto', 'entregue', 'cancelado']
               .map((s) => `<option value="${s}" ${s === p.status ? 'selected' : ''}>${s}</option>`).join('')}
           </select></label>
@@ -2239,7 +2795,20 @@ async function carregarAdminPedidos() {
       </div>`).join('');
 }
 
-async function mudarStatusPedido(id, status) {
+async function mudarStatusPedido(id, select) {
+  const status = select.value;
+  const anterior = select.dataset.statusAtual || '';
+  if (status === anterior) return;
+  // Cancelar devolve o estoque: pede confirmação para um toque errado
+  // no seletor não cancelar o pedido do cliente sem querer.
+  if (status === 'cancelado'
+      && !confirm(`Cancelar o pedido #${id}? O estoque dos itens volta para a loja.`)) {
+    select.value = anterior;
+    return;
+  }
+  select.disabled = true;
+  select.setAttribute('aria-busy', 'true');
+  select.classList.add('carregando-select');
   try {
     await api(`/api/admin/pedidos/${id}`, { metodo: 'PATCH', corpo: { status }, token: tokenAdmin() });
     toast(status === 'cancelado' ? 'Pedido cancelado e estoque devolvido!' : 'Status atualizado!');
@@ -2248,6 +2817,10 @@ async function mudarStatusPedido(id, status) {
     toast(e.message);
     // Recarrega para o seletor voltar ao status que vale de verdade.
     await carregarAdminPedidos().catch(() => {});
+  } finally {
+    select.disabled = false;
+    select.removeAttribute('aria-busy');
+    select.classList.remove('carregando-select');
   }
 }
 
@@ -2265,12 +2838,12 @@ async function carregarAdminLembretes() {
     : lista.map((c, i) => `
       <div class="item-lista">
         <div class="item-info">
-          <strong>${esc(c.nome)}</strong> · ${esc(c.telefone)}<br>
+          <strong>${esc(c.nome)}</strong> · ${esc(formatarTelefone(c.telefone))}<br>
           <small class="muted">Última compra há ${c.dias_sem_comprar} dias (${fmtData(c.ultima_compra)}) · Pedido #${c.pedido_id} · ${fmt(c.total)}</small>
           ${c.itens && c.itens.length ? `<br><small>Comprou: ${c.itens.map((item) => `${item.quantidade}x ${esc(item.nome)}`).join(' · ')}</small>` : ''}
         </div>
         <div class="acoes">
-          <button class="btn-lembrete-whats" type="button" onclick="lembrarCliente(${i})">Lembrar no WhatsApp</button>
+          <button class="btn-lembrete-whats" type="button" onclick="lembrarCliente(${i}, this)">Lembrar no WhatsApp</button>
         </div>
       </div>`).join('');
 }
@@ -2283,18 +2856,19 @@ function fmtData(s) {
   return `${partes[2]}/${partes[1]}/${partes[0]}`;
 }
 
-async function lembrarCliente(indice) {
+async function lembrarCliente(indice, botao) {
   const c = (window._lembretesAdmin || [])[indice];
   if (!c) return;
   const primeiroNome = String(c.nome || '').trim().split(/\s+/)[0] || '';
   const mensagem = `Olá, ${primeiroNome}! Aqui é da S/A Armazém Pet 🐾 Faz um mês da sua última compra com a gente. Está precisando de ração ou de alguma coisa para o seu pet? É só chamar por aqui que a gente entrega aí!`;
-  // Telefone com DDD (10-11 dígitos) ganha o 55 do Brasil na frente;
-  // se já vier com 55, não duplica.
+  // telefone_digitos já vem canônico do servidor (código do país +
+  // número); telefone antigo brasileiro sem o 55 ganha o código aqui.
   let digitos = String(c.telefone_digitos || c.telefone || '').replace(/\D/g, '');
-  if (digitos.length === 10 || digitos.length === 11) digitos = `55${digitos}`;
+  if (!c.telefone_digitos && (digitos.length === 10 || digitos.length === 11)) digitos = `55${digitos}`;
   // Abre o WhatsApp primeiro (ainda no clique, para o navegador não
   // bloquear a aba nova) e só depois registra o lembrete.
   window.open(`https://wa.me/${digitos}?text=${encodeURIComponent(mensagem)}`, '_blank', 'noopener');
+  const restaurarBotao = botaoCarregando(botao, 'Registrando…');
   try {
     await api('/api/admin/lembretes', {
       metodo: 'POST',
@@ -2306,6 +2880,8 @@ async function lembrarCliente(indice) {
   } catch (e) {
     toast(`O WhatsApp abriu, mas não consegui registrar o lembrete: ${e.message}`);
     await carregarAdminLembretes().catch(() => {});
+  } finally {
+    if (restaurarBotao) restaurarBotao();
   }
 }
 
@@ -2314,7 +2890,7 @@ async function carregarAdminConfig() {
   definirCampoDinheiro('cfg-taxa', cfg.taxa_entrega);
   definirCampoDinheiro('cfg-gratis', cfg.frete_gratis_acima);
   document.getElementById('cfg-pagamentos').value = cfg.formas_pagamento.join(', ');
-  document.getElementById('cfg-whatsapp').value = cfg.whatsapp;
+  preencherTelefone('cfg-whatsapp', cfg.whatsapp);
 }
 
 async function salvarConfig(event) {
@@ -2324,7 +2900,7 @@ async function salvarConfig(event) {
       taxa_entrega: document.getElementById('cfg-taxa').value,
       frete_gratis_acima: document.getElementById('cfg-gratis').value,
       formas_pagamento: document.getElementById('cfg-pagamentos').value,
-      whatsapp: document.getElementById('cfg-whatsapp').value,
+      whatsapp: telefoneDoCampo('cfg-whatsapp'),
     }, token: tokenAdmin() });
     config = cfg;
     toast('Configurações salvas!');
@@ -2348,7 +2924,7 @@ async function carregarEquipe() {
       </div>
       <div class="acoes">
         ${ehTotal && a.id !== eu.id
-          ? `<button class="btn-small perigo" type="button" onclick="removerLojista(${a.id}, '${esc(a.nome)}')">Remover</button>`
+          ? `<button class="btn-small perigo" type="button" onclick="removerLojista(${a.id}, '${esc(a.nome)}', this)">Remover</button>`
           : ''}
       </div>
     </div>`).join('');
@@ -2360,39 +2936,45 @@ async function carregarEquipe() {
       ? '<p class="empty empty-compact">Nenhum pedido de acesso pendente.<br><span class="small">Novos pedidos aparecem aqui para o administrador total aprovar ou recusar.</span></p>'
       : pendentes.map((s) => `
         <div class="item-lista">
-          <div class="item-info"><strong>${esc(s.nome)}</strong><br><small class="muted">${esc(s.email)}</small></div>
+          <div class="item-info"><strong>${esc(s.nome)}</strong><br><small class="muted">${esc(s.email)}${s.telefone ? ` · ${esc(formatarTelefone(s.telefone))}` : ''}</small></div>
           <div class="acoes">
-            <button class="btn-small" type="button" onclick="aprovarSolicitacao(${s.id})">Aprovar</button>
-            <button class="btn-small perigo" type="button" onclick="recusarSolicitacao(${s.id})">Recusar</button>
+            <button class="btn-small" type="button" onclick="aprovarSolicitacao(${s.id}, this)">Aprovar</button>
+            <button class="btn-small perigo" type="button" onclick="recusarSolicitacao(${s.id}, this)">Recusar</button>
           </div>
         </div>`).join('');
   }
 }
 
-async function aprovarSolicitacao(id) {
-  try {
-    await api(`/api/admin/solicitacoes/${id}/aprovar`, { metodo: 'POST', token: tokenAdmin() });
-    toast('Acesso aprovado! O novo lojista já pode entrar.');
-    await carregarEquipe();
-  } catch (e) { toast(e.message); }
+async function aprovarSolicitacao(id, botao) {
+  await comBotaoCarregando(botao, 'Aprovando…', async () => {
+    try {
+      await api(`/api/admin/solicitacoes/${id}/aprovar`, { metodo: 'POST', token: tokenAdmin() });
+      toast('Acesso aprovado! O novo lojista já pode entrar.');
+      await carregarEquipe();
+    } catch (e) { toast(e.message); }
+  });
 }
 
-async function recusarSolicitacao(id) {
+async function recusarSolicitacao(id, botao) {
   if (!confirm('Recusar este pedido de acesso?')) return;
-  try {
-    await api(`/api/admin/solicitacoes/${id}/recusar`, { metodo: 'POST', token: tokenAdmin() });
-    toast('Pedido recusado.');
-    await carregarEquipe();
-  } catch (e) { toast(e.message); }
+  await comBotaoCarregando(botao, 'Recusando…', async () => {
+    try {
+      await api(`/api/admin/solicitacoes/${id}/recusar`, { metodo: 'POST', token: tokenAdmin() });
+      toast('Pedido recusado.');
+      await carregarEquipe();
+    } catch (e) { toast(e.message); }
+  });
 }
 
-async function removerLojista(id, nome) {
+async function removerLojista(id, nome, botao) {
   if (!confirm(`Remover o lojista ${nome}? Ele não vai mais conseguir entrar.`)) return;
-  try {
-    await api(`/api/admin/equipe/${id}`, { metodo: 'DELETE', token: tokenAdmin() });
-    toast('Lojista removido.');
-    await carregarEquipe();
-  } catch (e) { toast(e.message); }
+  await comBotaoCarregando(botao, 'Removendo…', async () => {
+    try {
+      await api(`/api/admin/equipe/${id}`, { metodo: 'DELETE', token: tokenAdmin() });
+      toast('Lojista removido.');
+      await carregarEquipe();
+    } catch (e) { toast(e.message); }
+  });
 }
 
 async function adicionarLojista(event) {
@@ -2501,6 +3083,50 @@ function ligarOlhosSenha() {
     botao.addEventListener('click', () => alternarSenha(campo.id, botao));
     envoltorio.appendChild(botao);
   });
+}
+
+// ---------------------------------------------------------------------------
+// Liga o carregamento visível nos formulários e nas listas: um padrão
+// só, sem repetir a trava em cada função. Formulário: o botão de enviar
+// mostra spinner + texto de espera e não aceita clique duplo. Lista:
+// "Carregando…" na primeira carga e "Atualizando…" discreto depois.
+// ---------------------------------------------------------------------------
+const FORMULARIOS_COM_CARREGAMENTO = {
+  loginCliente: 'Entrando…',
+  registrarCliente: 'Criando conta…',
+  salvarDadosCliente: 'Salvando…',
+  trocarEmailCliente: 'Trocando e-mail…',
+  trocarSenhaCliente: 'Trocando senha…',
+  solicitarAcesso: 'Enviando pedido…',
+  loginAdmin: 'Entrando…',
+  salvarProduto: 'Salvando produto…',
+  criarCategoria: 'Adicionando…',
+  salvarConfig: 'Salvando…',
+  adicionarLojista: 'Adicionando…',
+  salvarNomeAdmin: 'Salvando…',
+  trocarEmailAdmin: 'Trocando e-mail…',
+  trocarSenhaAdmin: 'Trocando senha…',
+};
+for (const [nome, texto] of Object.entries(FORMULARIOS_COM_CARREGAMENTO)) {
+  const original = window[nome];
+  if (typeof original !== 'function') continue;
+  window[nome] = (event) => comFormularioCarregando(event, texto, () => original(event));
+}
+
+const LISTAS_COM_CARREGAMENTO = {
+  carregarAdminProdutos: ['lista-produtos-admin'],
+  carregarAdminCategorias: ['lista-categorias-admin'],
+  carregarAdminPedidos: ['lista-pedidos-admin'],
+  carregarAdminLembretes: ['lista-lembretes-admin'],
+  carregarEquipe: ['lista-equipe', 'lista-solicitacoes'],
+  carregarAdminConfig: ['aba-config'],
+  carregarPerfilAdmin: ['aba-perfil'],
+  atualizarConta: ['meus-pedidos'],
+};
+for (const [nome, ids] of Object.entries(LISTAS_COM_CARREGAMENTO)) {
+  const original = window[nome];
+  if (typeof original !== 'function') continue;
+  window[nome] = (...args) => comCarregandoLista(ids, () => original(...args));
 }
 
 // ---------------------------------------------------------------------------
