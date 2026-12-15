@@ -42,6 +42,7 @@ db.exec(`
     nome TEXT NOT NULL,
     email TEXT NOT NULL UNIQUE,
     senha_hash TEXT NOT NULL,
+    telefone TEXT DEFAULT '', -- celular canônico (código do país + número)
     status TEXT NOT NULL DEFAULT 'pendente', -- 'pendente', 'aprovado' ou 'recusado'
     criado_em TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
   );
@@ -154,6 +155,12 @@ if (!colunasProdutos.includes('promo_fim')) {
 const colunasVariantes = db.prepare('PRAGMA table_info(variantes)').all().map((c) => c.name);
 if (!colunasVariantes.includes('ordem')) {
   db.exec(`ALTER TABLE variantes ADD COLUMN ordem INTEGER NOT NULL DEFAULT 0`);
+}
+
+// ---- Migração: telefone na solicitação de acesso (bancos antigos) ----
+const colunasSolicitacoes = db.prepare('PRAGMA table_info(solicitacoes_acesso)').all().map((c) => c.name);
+if (!colunasSolicitacoes.includes('telefone')) {
+  db.exec(`ALTER TABLE solicitacoes_acesso ADD COLUMN telefone TEXT DEFAULT ''`);
 }
 
 // ---- Configurações da loja (chave/valor) ----
