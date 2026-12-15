@@ -1529,3 +1529,17 @@ body { overflow-x: clip; }
 }
 [data-tema="escuro"] { background: #17120f; }
 [data-tema="escuro"] .categoria.selecionada > span:not(.circulo) { color: #ffb37a; }
+
+/* Campo de dinheiro do lojista: preço só com vírgula, com a prévia do
+   valor formatado embaixo para conferir antes de salvar. */
+.previa-dinheiro {
+  display: block;
+  min-height: 16px;
+  margin-top: 3px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.campo-dinheiro-wrap { display: block; min-width: 0; }
+.campo-dinheiro-wrap input { width: 100%; }
+.variante-linha { align-items: start; }

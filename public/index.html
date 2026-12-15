@@ -272,7 +272,6 @@
             <label>Senha <input type="password" id="admin-senha" required></label>
             <button class="btn-primary btn-block" type="submit">Entrar</button>
           </form>
-          <p class="auth-dica">Esqueceu a senha? Só o administrador total pode trocar a senha da conta — fale com ele.</p>
         </div>
         <p class="auth-divisor"><span>ou</span></p>
         <div class="card" id="admin-solicitar-card">
@@ -330,8 +329,8 @@
               <label>Nome <input type="text" id="prod-nome" required></label>
               <label>Descrição <textarea id="prod-descricao" rows="2"></textarea></label>
               <div class="grid-2">
-                <label>Preço (R$) <input type="number" id="prod-preco" step="0.01" min="0" required></label>
-                <label>Preço promocional (R$, opcional) <input type="number" id="prod-promo" step="0.01" min="0"></label>
+                <label>Preço (R$, com vírgula) <input type="text" inputmode="decimal" autocomplete="off" class="campo-dinheiro" id="prod-preco" placeholder="0,00" required><small class="previa-dinheiro" data-previa-para="prod-preco"></small></label>
+                <label>Preço promocional (R$, opcional) <input type="text" inputmode="decimal" autocomplete="off" class="campo-dinheiro" id="prod-promo" placeholder="0,00" ><small class="previa-dinheiro" data-previa-para="prod-promo"></small></label>
               </div>
               <div class="grid-2">
                 <label>Início da promoção <input type="datetime-local" id="prod-promo-inicio"></label>
@@ -376,7 +375,7 @@
               <label>Produto ativo <select id="massa-ativo"><option value="">Manter como está</option><option value="1">Ativo</option><option value="0">Inativo</option></select></label>
             </div>
             <div class="grid-2">
-              <label>Preço (R$) <input type="number" id="massa-preco" step="0.01" min="0" placeholder="Manter o preço"></label>
+              <label>Preço (R$, com vírgula) <input type="text" inputmode="decimal" autocomplete="off" class="campo-dinheiro" id="massa-preco" placeholder="Manter o preço"><small class="previa-dinheiro" data-previa-para="massa-preco"></small></label>
               <label>Estoque <input type="number" id="massa-estoque" min="0" step="1" placeholder="Manter o estoque"></label>
             </div>
             <div class="form-actions">
@@ -428,8 +427,8 @@
             <p class="muted">Estes valores aparecem para o cliente na loja e no fechamento do pedido.</p>
             <form onsubmit="salvarConfig(event)">
               <div class="grid-2">
-                <label>Taxa de entrega (R$) <input type="number" id="cfg-taxa" step="0.01" min="0" required></label>
-                <label>Frete grátis acima de (R$) <input type="number" id="cfg-gratis" step="0.01" min="0" required></label>
+                <label>Taxa de entrega (R$, com vírgula) <input type="text" inputmode="decimal" autocomplete="off" class="campo-dinheiro" id="cfg-taxa" placeholder="0,00" required><small class="previa-dinheiro" data-previa-para="cfg-taxa"></small></label>
+                <label>Frete grátis a partir de (R$, com vírgula) <input type="text" inputmode="decimal" autocomplete="off" class="campo-dinheiro" id="cfg-gratis" placeholder="0,00" required><small class="previa-dinheiro" data-previa-para="cfg-gratis"></small></label>
               </div>
               <label>Formas de pagamento (separadas por vírgula) <input type="text" id="cfg-pagamentos" required></label>
               <label>WhatsApp da loja (só números, com DDI+DDD) <input type="text" id="cfg-whatsapp" required></label>

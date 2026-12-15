@@ -4,6 +4,19 @@
 // Banco: ./data/loja.db (arquivo SQLite, criado sozinho na 1ª execução).
 const path = require('node:path');
 const fs = require('node:fs');
+const crypto = require('node:crypto');
+
+// Lê o arquivo .env (se existir) ANTES de carregar o banco e a
+// autenticação, para JWT_SECRET, PORT, DB_PATH e UPLOADS_DIR dele
+// valerem de verdade. Variável já definida no ambiente tem prioridade
+// sobre a do .env. Sem .env, segue só com o ambiente, como antes.
+try {
+  const caminhoEnv = path.join(__dirname, '.env');
+  if (fs.existsSync(caminhoEnv)) process.loadEnvFile(caminhoEnv);
+} catch (err) {
+  console.warn(`[aviso] Não consegui ler o arquivo .env: ${err.message}`);
+}
+
 const express = require('express');
 const multer = require('multer');
 const { db, getAllConfig, setConfig } = require('./src/db');
@@ -11,6 +24,44 @@ const { hashSenha, confereSenha, gerarToken, exigirCliente, exigirAdmin, exigirA
 
 const app = express();
 const PORT = process.env.PORT || 3000;
+app.disable('x-powered-by');
+// Atrás de um proxy reverso (Nginx na VPS), TRUST_PROXY=1 faz o
+// limite de tentativas enxergar o IP real de cada visitante. Sem
+// proxy, deixe desligado: senão dá para falsificar o IP no cabeçalho.
+if (process.env.TRUST_PROXY === '1') app.set('trust proxy', 1);
+
+// Cabeçalhos de segurança em toda resposta. A CSP mantém
+// 'unsafe-inline' em script-src/style-src porque o site usa onclick
+// inline e um script de tema no <head> — sem isso a loja quebraria.
+// Mesmo assim ela bloqueia script de fora, objeto embutido, formulário
+// para outro site e a loja dentro de iframe de terceiros. As fotos de
+// produto podem vir de sites externos (http/https), por isso img-src
+// é aberto; foto enviada pelo lojista é validada pelo conteúdo real.
+app.use((req, res, next) => {
+  res.set({
+    'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'DENY',
+    'Referrer-Policy': 'strict-origin-when-cross-origin',
+    'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=()',
+    'Content-Security-Policy': [
+      "default-src 'self'",
+      "script-src 'self' 'unsafe-inline'",
+      "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+      "font-src 'self' https://fonts.gstatic.com",
+      "img-src 'self' data: blob: http: https:",
+      "connect-src 'self'",
+      "object-src 'none'",
+      "base-uri 'self'",
+      "form-action 'self'",
+      "frame-ancestors 'none'",
+    ].join('; '),
+  });
+  // HSTS só faz sentido com HTTPS (direto ou atrás do proxy).
+  if (req.secure || req.headers['x-forwarded-proto'] === 'https') {
+    res.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  }
+  next();
+});
 
 // Pasta das fotos dos produtos: configurável por UPLOADS_DIR (padrão ./uploads),
 // igual ao DB_PATH do banco. Assim as fotos podem ficar num volume persistente
@@ -20,33 +71,90 @@ const PASTA_UPLOADS = process.env.UPLOADS_DIR
   : path.join(__dirname, 'uploads');
 fs.mkdirSync(PASTA_UPLOADS, { recursive: true });
 
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
-app.use('/uploads', express.static(PASTA_UPLOADS));
-app.use(express.static(path.join(__dirname, 'public')));
+app.use(express.json({ limit: '100kb' }));
+app.use(express.urlencoded({ extended: true, limit: '100kb' }));
+// Fotos enviadas pelo lojista: nosniff + CSP sandbox garantem que,
+// mesmo se algum arquivo estranho parar aqui, o navegador nunca o
+// execute como página/script no endereço da loja.
+app.use('/uploads', express.static(PASTA_UPLOADS, {
+  index: false,
+  dotfiles: 'deny',
+  setHeaders: (res) => {
+    res.set({
+      'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy': 'sandbox',
+    });
+  },
+}));
+app.use(express.static(path.join(__dirname, 'public'), { index: false, dotfiles: 'deny' }));
 
 // ---------------------------------------------------------------------------
 // Upload de foto do produto
 // ---------------------------------------------------------------------------
+// O arquivo chega em memória e só é gravado depois de conferir o
+// CONTEÚDO real (magic bytes): nome e mimetype enviados pelo navegador
+// não valem nada — HTML/SVG disfarçado de foto é recusado, e a extensão
+// gravada vem do tipo detectado, nunca do nome que a pessoa mandou.
 const upload = multer({
-  storage: multer.diskStorage({
-    destination: PASTA_UPLOADS,
-    filename: (_req, arquivo, cb) => {
-      const ext = path.extname(arquivo.originalname).toLowerCase();
-      cb(null, `${Date.now()}-${Math.round(Math.random() * 1e9)}${ext}`);
-    },
-  }),
-  limits: { fileSize: 5 * 1024 * 1024 }, // 5 MB
-  fileFilter: (_req, arquivo, cb) => {
-    if (/^image\/(jpeg|png|webp|gif)$/.test(arquivo.mimetype)) cb(null, true);
-    else cb(new Error('A foto do produto precisa ser uma imagem (JPG, PNG, WebP ou GIF).'));
-  },
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 5 * 1024 * 1024, files: 1 }, // 5 MB
 });
 
+function detectarTipoImagem(buffer) {
+  if (!buffer || buffer.length < 12) return null;
+  if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) return { ext: '.jpg' };
+  if (buffer.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) {
+    return { ext: '.png' };
+  }
+  const inicio = buffer.subarray(0, 6).toString('ascii');
+  if (inicio === 'GIF87a' || inicio === 'GIF89a') return { ext: '.gif' };
+  if (buffer.subarray(0, 4).toString('ascii') === 'RIFF'
+      && buffer.subarray(8, 12).toString('ascii') === 'WEBP') {
+    return { ext: '.webp' };
+  }
+  return null;
+}
+
+const MENSAGEM_FOTO_INVALIDA = 'A foto do produto precisa ser uma imagem de verdade (JPG, PNG, WebP ou GIF).';
+
+// Middleware do campo "imagem": recebe, valida o conteúdo e grava com
+// nome novo e extensão do tipo detectado. Arquivo inválido nem chega
+// ao disco. req.file.filename é o nome gravado, como antes.
+function uploadFotoProduto(req, res, next) {
+  upload.single('imagem')(req, res, (err) => {
+    if (err) {
+      const mensagem = err.code === 'LIMIT_FILE_SIZE'
+        ? 'A foto do produto é grande demais (máximo 5 MB).'
+        : MENSAGEM_FOTO_INVALIDA;
+      return erro(res, 400, mensagem);
+    }
+    if (!req.file) return next();
+    const tipo = detectarTipoImagem(req.file.buffer);
+    if (!tipo) return erro(res, 400, MENSAGEM_FOTO_INVALIDA);
+    const nomeArquivo = `${Date.now()}-${crypto.randomBytes(8).toString('hex')}${tipo.ext}`;
+    try {
+      fs.writeFileSync(path.join(PASTA_UPLOADS, nomeArquivo), req.file.buffer);
+    } catch (errEscrita) {
+      console.error(errEscrita);
+      return erro(res, 500, 'Não foi possível salvar a foto do produto.');
+    }
+    req.file.filename = nomeArquivo;
+    next();
+  });
+}
+
+// Apaga uma foto local (/uploads/...). URL externa de foto antiga não
+// apaga nada no disco — só arquivo nosso sai daqui.
 function apagarArquivo(caminho) {
-  if (!caminho) return;
+  if (!caminho || !String(caminho).startsWith('/uploads/')) return;
   const absoluto = path.join(PASTA_UPLOADS, path.basename(caminho));
   fs.unlink(absoluto, () => {});
+}
+
+// Apaga a foto recém-enviada quando o salvamento do produto falha,
+// para não deixar arquivo órfão ocupando o servidor.
+function apagarUploadNovo(req) {
+  if (req.file && req.file.filename) apagarArquivo(`/uploads/${req.file.filename}`);
 }
 
 // ---------------------------------------------------------------------------
@@ -59,6 +167,80 @@ function erro(res, status, mensagem) {
 function numero(valor, padrao = null) {
   const n = Number(valor);
   return Number.isFinite(n) ? n : padrao;
+}
+
+// Dinheiro no padrão brasileiro, sem nunca interpretar errado:
+// "89,90" e "89.90" valem 89,90; "1.234,56" vale 1234,56; "1.234"
+// (ponto de milhar, sem centavos) vale 1234; número JSON vale ele
+// mesmo. Qualquer outra coisa (letra, sinal, 3 casas decimais) volta
+// null e quem chamou recusa com erro claro — preço errado em silêncio
+// é o erro que não pode acontecer. Negativo também volta null.
+function dinheiro(valor) {
+  if (typeof valor === 'number') {
+    return Number.isFinite(valor) && valor >= 0 ? Math.round(valor * 100) / 100 : null;
+  }
+  if (typeof valor !== 'string') return null;
+  const s = valor.trim().replace(/^R\$\s*/i, '').replace(/\s/g, '');
+  if (!s) return null;
+  let texto = null;
+  if (/^\d+$/.test(s)) texto = s;
+  else if (/^\d+,\d{1,2}$/.test(s)) texto = s.replace(',', '.');
+  else if (/^\d{1,3}(\.\d{3})+(,\d{1,2})?$/.test(s)) texto = s.replace(/\./g, '').replace(',', '.');
+  else if (/^\d+\.\d{1,2}$/.test(s)) texto = s;
+  if (texto == null) return null;
+  const n = Number(texto);
+  return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) / 100 : null;
+}
+
+// ---------------------------------------------------------------------------
+// Limite de tentativas (força bruta): contador simples em memória, por
+// IP + e-mail (ou só IP). Depois de muitas falhas seguidas, a rota
+// responde 429 com o tempo de espera; acertar limpa o contador. É em
+// memória de propósito: reiniciar o servidor zera as esperas, o que é
+// aceitável para uma loja deste tamanho e dispensa biblioteca nova.
+// ---------------------------------------------------------------------------
+const tentativas = new Map(); // chave -> { falhas, bloqueadoAte, ultima }
+
+function chaveTentativa(req, escopo, email) {
+  const ip = req.ip || req.socket?.remoteAddress || 'sem-ip';
+  return `${escopo}|${ip}|${String(email || '').trim().toLowerCase()}`;
+}
+
+// Se a chave está bloqueada, responde 429 e devolve true.
+function bloqueadoPorTentativas(req, res, escopo, email, mensagem) {
+  const registro = tentativas.get(chaveTentativa(req, escopo, email));
+  if (!registro || registro.bloqueadoAte <= Date.now()) return false;
+  const minutos = Math.max(1, Math.ceil((registro.bloqueadoAte - Date.now()) / 60000));
+  res.set('Retry-After', String(Math.ceil((registro.bloqueadoAte - Date.now()) / 1000)));
+  erro(res, 429, `${mensagem} Tente de novo em ${minutos} ${minutos === 1 ? 'minuto' : 'minutos'}.`);
+  return true;
+}
+
+function registrarFalhaTentativa(req, escopo, email, maxFalhas, bloqueioMs) {
+  const chave = chaveTentativa(req, escopo, email);
+  const agora = Date.now();
+  let registro = tentativas.get(chave);
+  // Falha velha (mais de 15 min sem tentar) não conta mais.
+  if (!registro || agora - registro.ultima > 15 * 60 * 1000) {
+    registro = { falhas: 0, bloqueadoAte: 0, ultima: agora };
+  }
+  registro.falhas += 1;
+  registro.ultima = agora;
+  if (registro.falhas >= maxFalhas) {
+    registro.bloqueadoAte = agora + bloqueioMs;
+    registro.falhas = 0;
+  }
+  tentativas.set(chave, registro);
+  // Limpeza ocasional para o mapa não crescer para sempre.
+  if (tentativas.size > 5000) {
+    for (const [k, v] of tentativas) {
+      if (v.bloqueadoAte <= agora && agora - v.ultima > 15 * 60 * 1000) tentativas.delete(k);
+    }
+  }
+}
+
+function limparTentativas(req, escopo, email) {
+  tentativas.delete(chaveTentativa(req, escopo, email));
 }
 
 // Hora local no formato "AAAA-MM-DDTHH:MM", igual ao que o campo
@@ -137,7 +319,7 @@ function lerVariantes(valor) {
   const lista = [];
   for (const v of arr) {
     const rotulo = String(v.rotulo ?? '').trim();
-    const preco = numero(v.preco);
+    const preco = dinheiro(v.preco);
     const estoque = Math.max(0, Math.floor(numero(v.estoque, 0)));
     if (!rotulo) return { lista: [], erro: 'Toda variação precisa de um rótulo (ex.: 1kg, 15kg, 37, Amarela).' };
     if (preco == null || !(preco > 0)) {
@@ -254,6 +436,10 @@ app.get('/api/produtos/:id', (req, res) => {
 // ---------------------------------------------------------------------------
 app.post('/api/auth/registro', (req, res) => {
   const { nome, email, senha, telefone = '', endereco = '', numero = '', bairro = '' } = req.body;
+  if (bloqueadoPorTentativas(req, res, 'registro-cliente', email,
+    'Muitas tentativas de cadastro seguidas.')) return;
+  registrarFalhaTentativa(req, 'registro-cliente', email, 5, 15 * 60 * 1000);
+  registrarFalhaTentativa(req, 'registro-cliente-ip', '', 20, 15 * 60 * 1000);
   if (!nome || !email || !senha) return erro(res, 400, 'Informe nome, e-mail e senha.');
   if (String(senha).length < 6) return erro(res, 400, 'A senha precisa ter pelo menos 6 caracteres.');
   const emailNormalizado = String(email).trim().toLowerCase();
@@ -263,6 +449,7 @@ app.post('/api/auth/registro', (req, res) => {
   const r = db.prepare(
     'INSERT INTO clientes (nome, email, senha_hash, telefone, endereco, numero, bairro) VALUES (?, ?, ?, ?, ?, ?, ?)'
   ).run(nome.trim(), emailNormalizado, hashSenha(senha), telefone, endereco, numero, bairro);
+  limparTentativas(req, 'registro-cliente', email);
   const cliente = db.prepare('SELECT * FROM clientes WHERE id = ?').get(r.lastInsertRowid);
   res.status(201).json({
     token: gerarToken({ tipo: 'cliente', id: cliente.id, nome: cliente.nome, email: cliente.email }),
@@ -273,10 +460,14 @@ app.post('/api/auth/registro', (req, res) => {
 app.post('/api/auth/login', (req, res) => {
   const { email, senha } = req.body;
   if (!email || !senha) return erro(res, 400, 'Informe e-mail e senha.');
+  if (bloqueadoPorTentativas(req, res, 'login-cliente', email,
+    'Muitas tentativas de entrar com a senha errada.')) return;
   const cliente = db.prepare('SELECT * FROM clientes WHERE email = ?').get(String(email).trim().toLowerCase());
   if (!cliente || !confereSenha(senha, cliente.senha_hash)) {
+    registrarFalhaTentativa(req, 'login-cliente', email, 10, 15 * 60 * 1000);
     return erro(res, 401, 'E-mail ou senha incorretos.');
   }
+  limparTentativas(req, 'login-cliente', email);
   res.json({
     token: gerarToken({ tipo: 'cliente', id: cliente.id, nome: cliente.nome, email: cliente.email }),
     cliente: clientePublico(cliente),
@@ -382,6 +573,9 @@ app.put('/api/auth/senha', exigirCliente, (req, res) => {
 const STATUS_VALIDOS = ['pendente', 'confirmado', 'preparando', 'pronto', 'entregue', 'cancelado'];
 
 app.post('/api/pedidos', (req, res) => {
+  if (bloqueadoPorTentativas(req, res, 'criar-pedido', '',
+    'Muitos pedidos seguidos deste aparelho.')) return;
+  registrarFalhaTentativa(req, 'criar-pedido', '', 30, 60 * 60 * 1000);
   const config = getAllConfig();
   const {
     cliente_nome, telefone, tipo_entrega = 'entrega',
@@ -417,6 +611,12 @@ app.post('/api/pedidos', (req, res) => {
     const quantidade = Math.max(1, Math.floor(Number(item.quantidade) || 1));
     let variante = null;
     let varianteRotulo = '';
+    // Produto com opções exige a opção escolhida: sem ela, o pedido
+    // sairia pelo preço base e baixaria o estoque errado.
+    if ((item.variante_id == null || item.variante_id === '')
+        && db.prepare('SELECT 1 FROM variantes WHERE produto_id = ? LIMIT 1').get(produto.id)) {
+      return erro(res, 400, `Escolha uma opção de ${produto.nome} (ex.: tamanho ou peso) para continuar.`);
+    }
     if (item.variante_id != null && item.variante_id !== '') {
       variante = db.prepare('SELECT * FROM variantes WHERE id = ? AND produto_id = ?')
         .get(item.variante_id, produto.id);
@@ -512,6 +712,10 @@ app.get('/api/pedidos', exigirCliente, (req, res) => {
 // pediu NÃO consegue fazer login enquanto o administrador total não aprovar.
 app.post('/api/admin/solicitar-acesso', (req, res) => {
   const { nome, email, senha } = req.body;
+  if (bloqueadoPorTentativas(req, res, 'solicitar-acesso', email,
+    'Muitos pedidos de acesso seguidos.')) return;
+  registrarFalhaTentativa(req, 'solicitar-acesso', email, 5, 15 * 60 * 1000);
+  registrarFalhaTentativa(req, 'solicitar-acesso-ip', '', 20, 15 * 60 * 1000);
   if (!nome || !email || !senha) return erro(res, 400, 'Informe nome, e-mail e senha.');
   if (String(senha).length < 6) return erro(res, 400, 'A senha precisa ter pelo menos 6 caracteres.');
   const emailNormalizado = String(email).trim().toLowerCase();
@@ -537,16 +741,21 @@ app.post('/api/admin/solicitar-acesso', (req, res) => {
        VALUES (?, ?, ?, 'pendente')`
     ).run(nome.trim(), emailNormalizado, hashSenha(senha));
   }
+  limparTentativas(req, 'solicitar-acesso', email);
   res.status(201).json({ ok: true, mensagem: 'Pedido enviado. O administrador total precisa aprovar seu acesso antes de você entrar.' });
 });
 
 app.post('/api/admin/login', (req, res) => {
   const { email, senha } = req.body;
   if (!email || !senha) return erro(res, 400, 'Informe e-mail e senha.');
+  if (bloqueadoPorTentativas(req, res, 'login-lojista', email,
+    'Muitas tentativas de entrar com a senha errada.')) return;
   const admin = db.prepare('SELECT * FROM admins WHERE email = ?').get(String(email).trim().toLowerCase());
   if (!admin || !confereSenha(senha, admin.senha_hash)) {
+    registrarFalhaTentativa(req, 'login-lojista', email, 10, 15 * 60 * 1000);
     return erro(res, 401, 'E-mail ou senha incorretos.');
   }
+  limparTentativas(req, 'login-lojista', email);
   res.json({
     token: gerarToken({ tipo: 'admin', id: admin.id, nome: admin.nome, email: admin.email, papel: admin.papel || 'lojista' }),
     admin: adminPublico(admin),
@@ -645,11 +854,18 @@ function lerProdutoDoForm(req) {
     erroPromo = 'O fim da promoção precisa ser depois do início.';
   }
   const vars = lerVariantes(variantes);
+  const precoPromocional = preco_promocional === '' || preco_promocional == null
+    ? null : dinheiro(preco_promocional);
   return {
     nome: nome ? String(nome).trim() : '',
     descricao: String(descricao || ''),
-    preco: numero(preco),
-    preco_promocional: preco_promocional === '' || preco_promocional == null ? null : numero(preco_promocional),
+    preco: dinheiro(preco),
+    preco_promocional: precoPromocional,
+    // Preço promocional preenchido mas ilegível não pode virar "sem
+    // promoção" em silêncio: é erro, para o lojista conferir o valor.
+    erro_preco_promocional: preco_promocional !== '' && preco_promocional != null && precoPromocional == null
+      ? 'Informe um preço promocional válido, com vírgula (ex.: 79,90).'
+      : null,
     promo_inicio: inicio.valor,
     promo_fim: fim.valor,
     erro_promo: erroPromo,
@@ -661,15 +877,33 @@ function lerProdutoDoForm(req) {
   };
 }
 
-app.post('/api/admin/produtos', exigirAdmin, upload.single('imagem'), (req, res) => {
-  const dados = lerProdutoDoForm(req);
-  if (!dados.nome) return erro(res, 400, 'Informe o nome do produto.');
-  if (dados.preco == null || dados.preco < 0) return erro(res, 400, 'Informe um preço válido.');
-  if (dados.preco_promocional != null && (dados.preco_promocional < 0 || dados.preco_promocional >= dados.preco)) {
-    return erro(res, 400, 'O preço promocional precisa ser menor que o preço normal.');
+// Valida o produto ANTES de gravar qualquer coisa (inclusive antes de
+// apagar a foto antiga): se algo está errado, nada muda no banco nem
+// no disco, e a foto recém-enviada é apagada para não ficar órfã.
+// Devolve a mensagem de erro, ou null se está tudo certo.
+function validarProduto(dados) {
+  if (!dados.nome) return 'Informe o nome do produto.';
+  if (dados.preco == null) return 'Informe um preço válido, com vírgula (ex.: 89,90).';
+  if (dados.erro_preco_promocional) return dados.erro_preco_promocional;
+  if (dados.preco_promocional != null && dados.preco_promocional >= dados.preco) {
+    return 'O preço promocional precisa ser menor que o preço normal.';
   }
-  if (dados.erro_promo) return erro(res, 400, dados.erro_promo);
-  if (dados.erro_variantes) return erro(res, 400, dados.erro_variantes);
+  if (dados.erro_promo) return dados.erro_promo;
+  if (dados.erro_variantes) return dados.erro_variantes;
+  if (dados.categoria_id != null
+      && !db.prepare('SELECT 1 FROM categorias WHERE id = ?').get(dados.categoria_id)) {
+    return 'A categoria escolhida não existe mais. Recarregue a página e escolha outra.';
+  }
+  return null;
+}
+
+app.post('/api/admin/produtos', exigirAdmin, uploadFotoProduto, (req, res) => {
+  const dados = lerProdutoDoForm(req);
+  const problema = validarProduto(dados);
+  if (problema) {
+    apagarUploadNovo(req);
+    return erro(res, 400, problema);
+  }
   const imagem = req.file ? `/uploads/${req.file.filename}` : '';
   db.exec('BEGIN');
   try {
@@ -682,23 +916,26 @@ app.post('/api/admin/produtos', exigirAdmin, upload.single('imagem'), (req, res)
     res.status(201).json(comVariantes(db.prepare('SELECT * FROM produtos WHERE id = ?').get(r.lastInsertRowid)));
   } catch (err) {
     try { db.exec('ROLLBACK'); } catch { /* já sem transação */ }
+    apagarUploadNovo(req);
+    console.error(err);
     return erro(res, 500, 'Não foi possível salvar o produto.');
   }
 });
 
-app.put('/api/admin/produtos/:id', exigirAdmin, upload.single('imagem'), (req, res) => {
+app.put('/api/admin/produtos/:id', exigirAdmin, uploadFotoProduto, (req, res) => {
   const atual = db.prepare('SELECT * FROM produtos WHERE id = ?').get(req.params.id);
-  if (!atual) return erro(res, 404, 'Produto não encontrado.');
-  const dados = lerProdutoDoForm(req);
-  if (!dados.nome) return erro(res, 400, 'Informe o nome do produto.');
-  if (dados.preco == null || dados.preco < 0) return erro(res, 400, 'Informe um preço válido.');
-  if (dados.preco_promocional != null && (dados.preco_promocional < 0 || dados.preco_promocional >= dados.preco)) {
-    return erro(res, 400, 'O preço promocional precisa ser menor que o preço normal.');
+  if (!atual) {
+    apagarUploadNovo(req);
+    return erro(res, 404, 'Produto não encontrado.');
   }
-  if (dados.erro_promo) return erro(res, 400, dados.erro_promo);
-  if (dados.erro_variantes) return erro(res, 400, dados.erro_variantes);
+  const dados = lerProdutoDoForm(req);
+  const problema = validarProduto(dados);
+  if (problema) {
+    // Nada foi gravado e a foto antiga continua no lugar.
+    apagarUploadNovo(req);
+    return erro(res, 400, problema);
+  }
   const imagem = req.file ? `/uploads/${req.file.filename}` : atual.imagem;
-  if (req.file && atual.imagem) apagarArquivo(atual.imagem);
   db.exec('BEGIN');
   try {
     db.prepare(
@@ -707,11 +944,15 @@ app.put('/api/admin/produtos/:id', exigirAdmin, upload.single('imagem'), (req, r
     ).run(dados.nome, dados.descricao, dados.preco, dados.preco_promocional, dados.promo_inicio, dados.promo_fim, dados.categoria_id, imagem, dados.estoque, dados.ativo, req.params.id);
     salvarVariantes(req.params.id, dados.variantes);
     db.exec('COMMIT');
-    res.json(comVariantes(db.prepare('SELECT * FROM produtos WHERE id = ?').get(req.params.id)));
   } catch (err) {
     try { db.exec('ROLLBACK'); } catch { /* já sem transação */ }
+    apagarUploadNovo(req);
+    console.error(err);
     return erro(res, 500, 'Não foi possível salvar o produto.');
   }
+  // Só depois de salvar com sucesso a foto antiga sai do disco.
+  if (req.file && atual.imagem && atual.imagem !== imagem) apagarArquivo(atual.imagem);
+  res.json(comVariantes(db.prepare('SELECT * FROM produtos WHERE id = ?').get(req.params.id)));
 });
 
 app.delete('/api/admin/produtos/:id', exigirAdmin, (req, res) => {
@@ -888,12 +1129,12 @@ app.get('/api/admin/config', exigirAdmin, (_req, res) => {
 app.put('/api/admin/config', exigirAdmin, (req, res) => {
   const { taxa_entrega, frete_gratis_acima, formas_pagamento, whatsapp } = req.body;
   if (taxa_entrega != null) {
-    const v = numero(taxa_entrega);
+    const v = dinheiro(taxa_entrega);
     if (v == null || v < 0) return erro(res, 400, 'Taxa de entrega inválida.');
     setConfig('taxa_entrega', v);
   }
   if (frete_gratis_acima != null) {
-    const v = numero(frete_gratis_acima);
+    const v = dinheiro(frete_gratis_acima);
     if (v == null || v < 0) return erro(res, 400, 'Valor do frete grátis inválido.');
     setConfig('frete_gratis_acima', v);
   }
@@ -983,6 +1224,7 @@ app.delete('/api/admin/equipe/:id', exigirAdminTotal, (req, res) => {
   res.json({ ok: true });
 });
 
+
 // ---------------------------------------------------------------------------
 // SPA: qualquer outra rota GET abre o site
 // ---------------------------------------------------------------------------
@@ -994,6 +1236,12 @@ app.get('*', (_req, res) => {
 // Tratamento de erros
 // ---------------------------------------------------------------------------
 app.use((err, _req, res, _next) => {
+  if (err && err.type === 'entity.too.large') {
+    return erro(res, 413, 'O que você enviou é grande demais. Tente de novo com menos conteúdo.');
+  }
+  if (err && (err.type === 'entity.parse.failed' || err instanceof SyntaxError)) {
+    return erro(res, 400, 'Os dados enviados vieram em formato inválido. Recarregue a página e tente de novo.');
+  }
   if (err instanceof multer.MulterError || /foto do produto/i.test(err.message || '')) {
     return erro(res, 400, err.message);
   }

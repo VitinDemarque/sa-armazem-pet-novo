@@ -6,6 +6,87 @@
 const BRL = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
 const fmt = (v) => BRL.format(Number(v) || 0);
 
+
+// ---------------------------------------------------------------------------
+// Campos de dinheiro do lojista: preço SEMPRE com vírgula, ponto nunca
+// entra. Digitar ponto vira vírgula na hora ("89.90" aparece "89,90"),
+// letra não entra, e só cabem 2 casas depois da vírgula. Embaixo do
+// campo aparece a prévia formatada (R$ 1.234,56) para conferir antes
+// de salvar. Colar "1.234,56" também funciona: o ponto de milhar some
+// do campo e o valor continua o mesmo. O servidor confere de novo.
+// ---------------------------------------------------------------------------
+function parseDinheiroCliente(texto) {
+  const s = String(texto ?? '').trim().replace(/\s/g, '');
+  if (!s) return null;
+  let t = null;
+  if (/^\d+$/.test(s)) t = s;
+  else if (/^\d+,\d{1,2}$/.test(s)) t = s.replace(',', '.');
+  else if (/^\d{1,3}(\.\d{3})+(,\d{1,2})?$/.test(s)) t = s.replace(/\./g, '').replace(',', '.');
+  else if (/^\d+\.\d{1,2}$/.test(s)) t = s;
+  if (t == null) return null;
+  const n = Number(t);
+  return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) / 100 : null;
+}
+
+// Texto do campo a partir de um número: 1234.5 -> "1234,50" (sem ponto).
+function textoDinheiro(valor) {
+  if (valor == null || valor === '') return '';
+  const n = Number(valor);
+  return Number.isFinite(n) ? n.toFixed(2).replace('.', ',') : '';
+}
+
+function limparCampoDinheiro(campo) {
+  let v = campo.value.replace(/[^\d.,]/g, '');
+  if (/^\d{1,3}(\.\d{3})+(,\d{0,2})?$/.test(v)) v = v.replace(/\./g, '');
+  else v = v.replace(/\./g, ',');
+  const partes = v.split(',');
+  let inteiro = (partes[0] || '').replace(/^0+(?=\d)/, '');
+  if (partes.length > 1) {
+    if (!inteiro) inteiro = '0';
+    v = `${inteiro},${partes.slice(1).join('').slice(0, 2)}`;
+  } else {
+    v = inteiro;
+  }
+  if (v !== campo.value) {
+    const pos = campo.selectionStart;
+    campo.value = v;
+    try { campo.setSelectionRange(Math.min(pos, v.length), Math.min(pos, v.length)); } catch (e) { /* sem cursor */ }
+  }
+  atualizarPreviaDinheiro(campo);
+}
+
+function atualizarPreviaDinheiro(campo) {
+  const previa = campo.closest('label, .campo-dinheiro-wrap')?.querySelector('.previa-dinheiro')
+    || (campo.id ? document.querySelector(`[data-previa-para="${campo.id}"]`) : null);
+  if (!previa) return;
+  const texto = campo.value.trim();
+  if (!texto) { previa.textContent = ''; return; }
+  const valor = parseDinheiroCliente(texto);
+  previa.textContent = valor == null
+    ? 'Confira o valor: use vírgula, ex.: 89,90'
+    : `Valor: ${fmt(valor)}`;
+}
+
+function atualizarPreviasDinheiro() {
+  document.querySelectorAll('.campo-dinheiro').forEach(atualizarPreviaDinheiro);
+}
+
+// Preenche um campo de dinheiro a partir de um número e mostra a prévia.
+function definirCampoDinheiro(id, valor) {
+  const campo = document.getElementById(id);
+  if (!campo) return;
+  campo.value = textoDinheiro(valor);
+  atualizarPreviaDinheiro(campo);
+}
+
+// Um ouvinte só para todos os campos de dinheiro, inclusive os que
+// nascem depois (linhas de variação e edição em massa da categoria).
+document.addEventListener('input', (e) => {
+  if (e.target.classList && e.target.classList.contains('campo-dinheiro')) {
+    limparCampoDinheiro(e.target);
+  }
+});
+
 let config = { taxa_entrega: 7, frete_gratis_acima: 100, formas_pagamento: ['Pix'], whatsapp: '5532988532033' };
 let categorias = [];
 let produtos = [];
@@ -1536,8 +1617,8 @@ function formAtualizacaoProduto(p, mudancas = {}) {
   const form = new FormData();
   form.append('nome', p.nome);
   form.append('descricao', p.descricao || '');
-  form.append('preco', mudancas.preco != null ? String(mudancas.preco) : String(p.preco));
-  form.append('preco_promocional', p.preco_promocional ?? '');
+  form.append('preco', textoDinheiro(mudancas.preco != null ? mudancas.preco : p.preco));
+  form.append('preco_promocional', textoDinheiro(p.preco_promocional));
   form.append('promo_inicio', p.promo_inicio || '');
   form.append('promo_fim', p.promo_fim || '');
   form.append('categoria_id', mudancas.categoriaId !== undefined
@@ -1566,6 +1647,7 @@ function fecharEdicaoMassa() {
   document.getElementById('massa-ativo').value = '';
   document.getElementById('massa-preco').value = '';
   document.getElementById('massa-estoque').value = '';
+  atualizarPreviasDinheiro();
 }
 
 async function aplicarEdicaoMassa() {
@@ -1579,7 +1661,7 @@ async function aplicarEdicaoMassa() {
     toast('Escolha pelo menos um campo para mudar.');
     return;
   }
-  const preco = precoTexto === '' ? null : Number(precoTexto);
+  const preco = precoTexto === '' ? null : parseDinheiroCliente(precoTexto);
   const estoque = estoqueTexto === '' ? null : Math.floor(Number(estoqueTexto));
   if ((preco != null && (Number.isNaN(preco) || preco < 0)) ||
       (estoque != null && (Number.isNaN(estoque) || estoque < 0))) {
@@ -1631,6 +1713,7 @@ function limparFormProduto() {
   document.getElementById('form-produto-titulo').textContent = 'Adicionar produto';
   document.getElementById('prod-imagem-atual').textContent = '';
   renderEditorVariantes([]);
+  atualizarPreviasDinheiro();
 }
 
 // ---------------------------------------------------------------------------
@@ -1641,13 +1724,14 @@ function limparFormProduto() {
 function renderEditorVariantes(lista) {
   const el = document.getElementById('variantes-editor');
   el.innerHTML = (lista || []).map((v) => linhaVariante(v)).join('');
+  atualizarPreviasDinheiro();
 }
 
 function linhaVariante(v = {}) {
   return `
   <div class="variante-linha" data-variante-id="${v.id ?? ''}">
     <input type="text" placeholder="Rótulo (ex.: 1kg)" value="${esc(v.rotulo ?? '')}">
-    <input type="number" step="0.01" min="0" placeholder="Preço (R$)" value="${v.preco ?? ''}">
+    <span class="campo-dinheiro-wrap"><input type="text" inputmode="decimal" autocomplete="off" class="campo-dinheiro" placeholder="Preço (R$, com vírgula)" value="${textoDinheiro(v.preco)}"><small class="previa-dinheiro"></small></span>
     <input type="number" min="0" placeholder="Estoque" value="${v.estoque ?? ''}">
     <button type="button" class="btn-small perigo" onclick="this.closest('.variante-linha').remove()">Remover</button>
   </div>`;
@@ -1665,7 +1749,7 @@ function lerVariantesForm() {
       return {
         id: linha.dataset.varianteId ? Number(linha.dataset.varianteId) : null,
         rotulo: rotulo.value.trim(),
-        preco: preco.value === '' ? null : Number(preco.value),
+        preco: preco.value === '' ? null : parseDinheiroCliente(preco.value),
         estoque: estoque.value === '' ? 0 : Number(estoque.value),
       };
     })
@@ -1678,8 +1762,8 @@ function editarProduto(id) {
   document.getElementById('prod-id').value = p.id;
   document.getElementById('prod-nome').value = p.nome;
   document.getElementById('prod-descricao').value = p.descricao || '';
-  document.getElementById('prod-preco').value = p.preco;
-  document.getElementById('prod-promo').value = p.preco_promocional ?? '';
+  definirCampoDinheiro('prod-preco', p.preco);
+  definirCampoDinheiro('prod-promo', p.preco_promocional);
   document.getElementById('prod-promo-inicio').value = p.promo_inicio || '';
   document.getElementById('prod-promo-fim').value = p.promo_fim || '';
   document.getElementById('prod-categoria').value = p.categoria_id ?? '';
@@ -1839,7 +1923,7 @@ function painelEdicaoMassaCategoriaAdmin() {
         </select></label>
       </div>
       <div class="grid-2">
-        <label>Preço (R$) <input type="number" id="cat-massa-preco" step="0.01" min="0" placeholder="Manter o preço" value="${esc(campos.preco)}" oninput="guardarCampoMassaCategoriaAdmin('preco', this.value)"></label>
+        <label>Preço (R$, com vírgula) <input type="text" inputmode="decimal" autocomplete="off" class="campo-dinheiro" id="cat-massa-preco" placeholder="Manter o preço" value="${esc(campos.preco)}" oninput="limparCampoDinheiro(this); guardarCampoMassaCategoriaAdmin('preco', this.value)"><small class="previa-dinheiro" data-previa-para="cat-massa-preco"></small></label>
         <label>Estoque <input type="number" id="cat-massa-estoque" min="0" step="1" placeholder="Manter o estoque" value="${esc(campos.estoque)}" oninput="guardarCampoMassaCategoriaAdmin('estoque', this.value)"></label>
       </div>
       <div class="form-actions">
@@ -1915,6 +1999,7 @@ function renderAdminCategorias() {
   const contador = document.getElementById('contador-tab-categorias');
   if (contador) contador.textContent = categoriasAdmin.length ? `(${categoriasAdmin.length})` : '';
   atualizarBarraCategoriaAdmin();
+  atualizarPreviasDinheiro();
   observarFotos();
 }
 
@@ -1985,6 +2070,7 @@ function fecharEdicaoMassaCategoriaAdmin() {
   document.getElementById('cat-massa-ativo').value = '';
   document.getElementById('cat-massa-preco').value = '';
   document.getElementById('cat-massa-estoque').value = '';
+  atualizarPreviasDinheiro();
 }
 
 async function aplicarEdicaoMassaCategoriaAdmin() {
@@ -1998,7 +2084,7 @@ async function aplicarEdicaoMassaCategoriaAdmin() {
     toast('Escolha pelo menos um campo para mudar.');
     return;
   }
-  const preco = precoTexto === '' ? null : Number(precoTexto);
+  const preco = precoTexto === '' ? null : parseDinheiroCliente(precoTexto);
   const estoque = estoqueTexto === '' ? null : Math.floor(Number(estoqueTexto));
   if ((preco != null && (Number.isNaN(preco) || preco < 0)) ||
       (estoque != null && (Number.isNaN(estoque) || estoque < 0))) {
@@ -2225,8 +2311,8 @@ async function lembrarCliente(indice) {
 
 async function carregarAdminConfig() {
   const cfg = await api('/api/admin/config', { token: tokenAdmin() });
-  document.getElementById('cfg-taxa').value = cfg.taxa_entrega;
-  document.getElementById('cfg-gratis').value = cfg.frete_gratis_acima;
+  definirCampoDinheiro('cfg-taxa', cfg.taxa_entrega);
+  definirCampoDinheiro('cfg-gratis', cfg.frete_gratis_acima);
   document.getElementById('cfg-pagamentos').value = cfg.formas_pagamento.join(', ');
   document.getElementById('cfg-whatsapp').value = cfg.whatsapp;
 }

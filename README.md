@@ -72,6 +72,12 @@ WhatsApp da loja.
 - **Meu perfil** — trocar nome, e-mail e senha com confirmação da senha atual.
 - **Configurações** — taxa de entrega, valor do frete grátis, formas de
   pagamento e WhatsApp da loja, sem mexer no código.
+- **Preço sempre com vírgula** — nos campos de dinheiro o ponto não entra
+  (vira vírgula na hora) e o valor formatado aparece para conferir antes de
+  salvar, para nenhum preço sair 100 vezes maior por engano.
+- **Segurança reforçada** — limite de tentativas de senha, foto de produto
+  conferida pelo conteúdo real do arquivo (arquivo disfarçado é recusado),
+  cabeçalhos de proteção do navegador e senhas guardadas com hash.
 
 ## 🚀 Como rodar
 
@@ -122,7 +128,11 @@ cp .env.example .env
 No `.env` dá para mudar a porta, o WhatsApp da loja, os caminhos do banco
 (`DB_PATH`) e das fotos (`UPLOADS_DIR`) e, principalmente, o `JWT_SECRET`
 (segredo dos logins — gere um valor longo e aleatório; sem ele, todo mundo
-é deslogado a cada reinício do servidor). O arquivo `.env` nunca vai para o Git.
+é deslogado a cada reinício do servidor). O servidor lê o `.env` sozinho ao
+iniciar; variável já definida no ambiente tem prioridade sobre a do arquivo.
+Atrás de proxy reverso (Nginx), defina também `TRUST_PROXY=1` para o limite
+de tentativas de login enxergar o IP real de cada visitante. O arquivo
+`.env` nunca vai para o Git.
 Em produção, rode também com `TZ=America/Sao_Paulo` para as promoções
 agendadas seguirem o horário da loja.
 
