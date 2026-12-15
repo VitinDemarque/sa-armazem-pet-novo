@@ -334,6 +334,18 @@ function emPromocao(p, agora) {
   return true;
 }
 
+// Promoção vencida some sozinha: passou o fim agendado, o preço
+// promocional e as datas são apagados do produto, para o lojista não
+// ver promoção velha na lista nem ela voltar a valer por engano.
+// Roda ao ligar o servidor e antes das leituras principais.
+function limparPromocoesVencidas() {
+  db.prepare(
+    `UPDATE produtos
+     SET preco_promocional = NULL, promo_inicio = NULL, promo_fim = NULL
+     WHERE promo_fim IS NOT NULL AND promo_fim < ?`
+  ).run(agoraLocal());
+}
+
 // Preço que vale agora para o produto: o promocional, quando a
 // promoção está vigente; fora da janela, o preço normal.
 function precoVigente(p, agora) {
@@ -465,6 +477,7 @@ function configPublica() {
 }
 
 app.get('/api/config', (_req, res) => {
+  limparPromocoesVencidas();
   res.json(configPublica());
 });
 
@@ -481,6 +494,7 @@ function normalizarBusca(s) {
 }
 
 app.get('/api/produtos', (req, res) => {
+  limparPromocoesVencidas();
   const { busca = '', categoria = '', promocao = '', limite = '' } = req.query;
   const condicoes = ['p.ativo = 1'];
   const params = [];
@@ -679,6 +693,7 @@ app.put('/api/auth/senha', exigirCliente, (req, res) => {
 const STATUS_VALIDOS = ['pendente', 'confirmado', 'preparando', 'pronto', 'entregue', 'cancelado'];
 
 app.post('/api/pedidos', (req, res) => {
+  limparPromocoesVencidas();
   if (bloqueadoPorTentativas(req, res, 'criar-pedido', '',
     'Muitos pedidos seguidos deste aparelho.')) return;
   registrarFalhaTentativa(req, 'criar-pedido', '', 30, 60 * 60 * 1000);
@@ -967,6 +982,7 @@ app.delete('/api/admin/categorias/:id', exigirAdmin, (req, res) => {
 // Produtos (admin)
 // Produtos (admin) — lista TODOS, inclusive inativos
 app.get('/api/admin/produtos', exigirAdmin, (_req, res) => {
+  limparPromocoesVencidas();
   const agora = agoraLocal();
   const linhas = db.prepare(
     `SELECT p.*, c.nome AS categoria_nome
@@ -1508,6 +1524,7 @@ app.use((err, _req, res, _next) => {
   erro(res, 500, 'Erro interno do servidor.');
 });
 
+limparPromocoesVencidas();
 app.listen(PORT, () => {
   console.log(`S/A Armazém Pet rodando em http://localhost:${PORT}`);
   console.log(`Banco SQLite: ${process.env.DB_PATH || './data/loja.db'}`);
