@@ -414,12 +414,20 @@ document.addEventListener('click', (e) => {
 // para os itens aparecerem de verdade —
 // no notebook a tela é menor e banner + categorias ocupam tudo.
 function rolarParaProdutos() {
+  // Na página inicial em seções por categoria, o título "Nossos produtos"
+  // fica escondido — rolar até ele não desce nada (era o erro no notebook).
+  // Nesse caso o destino é a primeira seção de produtos.
   const titulo = document.getElementById('titulo-produtos');
-  if (!titulo) return;
+  const linha = titulo ? titulo.closest('.titulo-linha') : null;
+  const secoes = document.getElementById('secoes-categorias');
+  const destino = (linha && !linha.hidden) ? titulo
+    : (secoes && !secoes.hidden && secoes.firstElementChild) ? secoes.firstElementChild
+    : titulo;
+  if (!destino) return;
   requestAnimationFrame(() => {
     const cabecalho = document.querySelector('.header');
     const desconto = (cabecalho ? cabecalho.offsetHeight : 0) + 12;
-    const y = titulo.getBoundingClientRect().top + window.scrollY - desconto;
+    const y = destino.getBoundingClientRect().top + window.scrollY - desconto;
     window.scrollTo({ top: Math.max(0, y), behavior: 'smooth' });
   });
 }
