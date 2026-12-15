@@ -82,7 +82,8 @@ db.exec(`
     produto_id INTEGER NOT NULL REFERENCES produtos(id) ON DELETE CASCADE,
     rotulo TEXT NOT NULL,
     preco REAL NOT NULL,
-    estoque INTEGER NOT NULL DEFAULT 0
+    estoque INTEGER NOT NULL DEFAULT 0,
+    ordem INTEGER NOT NULL DEFAULT 0
   );
 
   CREATE TABLE IF NOT EXISTS pedidos (
@@ -142,6 +143,17 @@ if (!colunasProdutos.includes('promo_inicio')) {
 }
 if (!colunasProdutos.includes('promo_fim')) {
   db.exec(`ALTER TABLE produtos ADD COLUMN promo_fim TEXT`);
+}
+
+// ---- Migração: ordem das variações (bancos criados antes) ----
+// A ordem em que as opções aparecem (1kg antes de 15kg) fica guardada
+// na coluna `ordem`, para editar/reordenar um produto não precisar
+// apagar e recriar as variações — o carrinho do cliente guarda o id
+// da opção escolhida. Bancos antigos ganham a coluna com 0 e a ordem
+// continua sendo a do id até a próxima edição do produto.
+const colunasVariantes = db.prepare('PRAGMA table_info(variantes)').all().map((c) => c.name);
+if (!colunasVariantes.includes('ordem')) {
+  db.exec(`ALTER TABLE variantes ADD COLUMN ordem INTEGER NOT NULL DEFAULT 0`);
 }
 
 // ---- Configurações da loja (chave/valor) ----

@@ -99,7 +99,7 @@ function comFlagPromocao(p, agora) {
 // na ordem em que foram cadastradas.
 function variantesDe(produtoId) {
   return db.prepare(
-    'SELECT id, produto_id, rotulo, preco, estoque FROM variantes WHERE produto_id = ? ORDER BY id'
+    'SELECT id, produto_id, rotulo, preco, estoque FROM variantes WHERE produto_id = ? ORDER BY ordem, id'
   ).all(produtoId);
 }
 
@@ -143,19 +143,37 @@ function lerVariantes(valor) {
     if (preco == null || !(preco > 0)) {
       return { lista: [], erro: `A variação "${rotulo}" precisa de um preço maior que zero.` };
     }
-    lista.push({ rotulo, preco, estoque });
+    const id = Math.floor(numero(v.id, 0));
+    lista.push({ id: id > 0 ? id : null, rotulo, preco, estoque });
   }
   return { lista, erro: null };
 }
 
-// Substitui as variações de um produto (apaga as antigas e insere
-// as novas). Chamar dentro de uma transação junto com o produto.
+// Salva as variações de um produto mantendo o id das que já existiam:
+// o carrinho do cliente guarda o id da opção escolhida, então apagar e
+// recriar tudo a cada edição quebraria o checkout de quem já tinha o
+// item no carrinho. Opção existente é atualizada (rótulo/preço/estoque/
+// ordem), opção nova é inserida e só a removida é apagada. Chamar
+// dentro de uma transação junto com o produto.
 function salvarVariantes(produtoId, lista) {
-  db.prepare('DELETE FROM variantes WHERE produto_id = ?').run(produtoId);
+  const existentes = variantesDe(produtoId);
+  const manter = new Set();
   const inserir = db.prepare(
-    'INSERT INTO variantes (produto_id, rotulo, preco, estoque) VALUES (?, ?, ?, ?)'
+    'INSERT INTO variantes (produto_id, rotulo, preco, estoque, ordem) VALUES (?, ?, ?, ?, ?)'
   );
-  for (const v of lista) inserir.run(produtoId, v.rotulo, v.preco, v.estoque);
+  const atualizar = db.prepare(
+    'UPDATE variantes SET rotulo = ?, preco = ?, estoque = ?, ordem = ? WHERE id = ? AND produto_id = ?'
+  );
+  lista.forEach((v, ordem) => {
+    if (v.id && existentes.some((e) => e.id === v.id) && !manter.has(v.id)) {
+      atualizar.run(v.rotulo, v.preco, v.estoque, ordem, v.id, produtoId);
+      manter.add(v.id);
+    } else {
+      inserir.run(produtoId, v.rotulo, v.preco, v.estoque, ordem);
+    }
+  });
+  const apagar = db.prepare('DELETE FROM variantes WHERE id = ? AND produto_id = ?');
+  for (const e of existentes) if (!manter.has(e.id)) apagar.run(e.id, produtoId);
 }
 
 function clientePublico(linha) {

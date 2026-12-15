@@ -1533,7 +1533,7 @@ function renderEditorVariantes(lista) {
 
 function linhaVariante(v = {}) {
   return `
-  <div class="variante-linha">
+  <div class="variante-linha" data-variante-id="${v.id ?? ''}">
     <input type="text" placeholder="Rótulo (ex.: 1kg)" value="${esc(v.rotulo ?? '')}">
     <input type="number" step="0.01" min="0" placeholder="Preço (R$)" value="${v.preco ?? ''}">
     <input type="number" min="0" placeholder="Estoque" value="${v.estoque ?? ''}">
@@ -1551,6 +1551,7 @@ function lerVariantesForm() {
     .map((linha) => {
       const [rotulo, preco, estoque] = linha.querySelectorAll('input');
       return {
+        id: linha.dataset.varianteId ? Number(linha.dataset.varianteId) : null,
         rotulo: rotulo.value.trim(),
         preco: preco.value === '' ? null : Number(preco.value),
         estoque: estoque.value === '' ? 0 : Number(estoque.value),
