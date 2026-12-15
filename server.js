@@ -499,8 +499,13 @@ app.get('/api/produtos', (req, res) => {
   const condicoes = ['p.ativo = 1'];
   const params = [];
   if (categoria) {
-    condicoes.push('p.categoria_id = ?');
-    params.push(Number(categoria));
+    // Uma categoria ("3") ou várias juntas ("1,2,4", o banner de rações
+    // mostra cães, gatos e outros animais de uma vez).
+    const ids = String(categoria).split(',').map(Number).filter((n) => Number.isInteger(n) && n > 0);
+    if (ids.length) {
+      condicoes.push(`p.categoria_id IN (${ids.map(() => '?').join(',')})`);
+      params.push(...ids);
+    }
   }
   const agora = agoraLocal();
   let linhas = db.prepare(

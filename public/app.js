@@ -525,7 +525,9 @@ const BANNERS_HOME = [
     texto: 'Para cães, gatos e outros animais, com opções para todo tamanho e idade.',
     selo: 'Qualidade que seu pet merece',
     botao: 'Ver rações',
-    acao: 'produtos',
+    acao: 'categorias',
+    categorias: [1, 2, 4], // rações de cães, gatos e outros animais
+    tituloProdutos: 'Rações',
   },
   {
     id: 'retirada',
@@ -544,8 +546,10 @@ const BANNERS_HOME = [
     titulo: 'Saúde e cuidado <span>para o seu animal</span>',
     texto: 'Medicamentos, antipulgas, vermífugos e tudo para manter seu pet saudável.',
     selo: 'Cuidado de verdade',
-    botao: 'Ver produtos',
-    acao: 'produtos',
+    botao: 'Ver remédios',
+    acao: 'categorias',
+    categorias: [5], // saúde e veterinária
+    tituloProdutos: 'Saúde e Veterinária',
   },
   {
     id: 'pagamento',
@@ -578,12 +582,27 @@ function textoBanner(texto) {
     .replaceAll('{freteGratis}', fmt(config.frete_gratis_acima))
     .replaceAll('{taxaEntrega}', fmt(config.taxa_entrega));
 }
-function bannerAcao(acao) {
+function bannerAcao(acao, bannerId) {
   if (bannerArrastou) return; // foi arraste para trocar de banner, não clique
-  if (acao === 'ofertas') mostrarOfertas();
-  else if (acao === 'produtos') {
-    rolarParaProdutos();
+  const banner = BANNERS_HOME.find((b) => b.id === bannerId);
+  if (acao === 'ofertas') { mostrarOfertas(); return; }
+  // Cada banner leva ao seu tema: rações mostra rações de cães, gatos e
+  // outros animais; saúde mostra remédios; os demais mostram todos os
+  // produtos. Sair do modo ofertas aqui é o que evita "Ver produtos"
+  // cair de novo nos produtos em promoção.
+  sairModoOfertas();
+  document.getElementById('busca').value = '';
+  if (acao === 'categorias' && banner && banner.categorias) {
+    categoriaFiltro = banner.categorias.join(',');
+    document.getElementById('titulo-produtos').textContent = banner.tituloProdutos || 'Produtos';
+    document.getElementById('btn-voltar-ofertas').hidden = false;
+  } else {
+    categoriaFiltro = '';
+    document.getElementById('titulo-produtos').textContent = 'Nossos produtos';
+    document.getElementById('btn-voltar-ofertas').hidden = true;
   }
+  renderCategorias();
+  carregarProdutos().then(rolarParaProdutos);
 }
 function mostrarBanner(indice) {
   if (!bannersVisiveis.length) return;
@@ -634,7 +653,7 @@ function renderBannersHome() {
   trilho.innerHTML = bannersVisiveis.map((b, i) => `
     <article class="banner-slide banner-tema-${b.tema}" role="group"
              aria-roledescription="banner" aria-label="${i + 1} de ${bannersVisiveis.length}"
-             ${b.acao === 'ofertas' ? 'onclick="bannerAcao(\'ofertas\')"' : ''}>
+             onclick="bannerAcao('${b.acao}', '${b.id}')">
       <div class="banner-inner">
         <div class="banner-texto">
           <span class="banner-icone" aria-hidden="true">${ICONES_BANNER[b.icone] || ''}</span>
@@ -646,7 +665,7 @@ function renderBannersHome() {
         <div class="banner-acoes">
           <img src="/logo.svg" alt="" class="banner-logo">
           <div class="banner-badge">${esc(textoBanner(b.selo))}</div>
-          <button type="button" class="banner-btn" onclick="event.stopPropagation(); bannerAcao('${b.acao}')">${esc(b.botao)}</button>
+          <button type="button" class="banner-btn" onclick="event.stopPropagation(); bannerAcao('${b.acao}', '${b.id}')">${esc(b.botao)}</button>
         </div>
       </div>
     </article>`).join('');
@@ -709,6 +728,9 @@ function sairModoOfertas() {
 
 function voltarOfertas() {
   sairModoOfertas();
+  categoriaFiltro = '';
+  document.getElementById('btn-voltar-ofertas').hidden = true;
+  renderCategorias();
   document.getElementById('titulo-produtos').textContent = 'Nossos produtos';
   carregarProdutos();
 }
