@@ -4,9 +4,14 @@
   --laranja: #f9530b;
   --laranja-claro: #ff7a2f;
   --laranja-escuro: #d63f04;
+  /* Laranja dos botões no claro: um tom mais fechado que o da marca
+     para o texto branco passar de 4,5:1 (4,96:1; no hover, 6,60:1).
+     O cabeçalho e o banner mantêm o laranja vivo da identidade. */
+  --laranja-botao: #c74308;
+  --laranja-botao-hover: #a93403;
   --azul: #0b0b8f;
   --azul-escuro: #070766;
-  --verde: #5da33a;
+  --verde: #417c26; /* verde mais fechado no claro: 5,08:1 com branco e sobre branco */
   --verde-whats: #25d366;
   --verde-whats-escuro: #1da851;
   --fundo: #fff9f4;
@@ -251,51 +256,96 @@ a { color: var(--azul); }
 .btn-cart:hover { background: var(--azul-escuro); }
 .icone-carrinho { width: 22px; height: 22px; flex: 0 0 auto; }
 .cart-count {
-  background: var(--laranja-claro);
+  background: var(--laranja-botao);
   border-radius: 999px;
   padding: 1px 8px;
 }
 
-/* Banner */
-.banner {
-  background: linear-gradient(115deg, var(--laranja) 0%, #ff7a2f 60%, var(--laranja-claro) 100%);
-  color: #fff;
+/* Carrossel de banners da home: promoção (só com promoção ativa),
+   entrega e WhatsApp, nas cores da loja. Passa sozinho, com
+   pontinhos; sem foto externa, só cor, ícone, logo e texto. */
+.banner-carrossel {
   max-width: 1100px;
   width: calc(100% - 32px);
   margin: 16px auto 0;
+}
+.banner-janela {
+  overflow: hidden;
   border-radius: 24px;
   box-shadow: 0 4px 16px rgba(43, 33, 24, .15);
 }
-.banner-inner > div:first-child { flex: 1 1 0; min-width: 0; }
-.banner-acoes { flex: 0 0 auto; }
+.banner-trilho {
+  display: flex;
+  transition: transform .55s ease;
+}
+.banner-slide {
+  flex: 0 0 100%;
+  min-width: 0;
+  color: #fff;
+}
+.banner-tema-laranja { background: linear-gradient(115deg, var(--laranja) 0%, #ff7a2f 60%, var(--laranja-claro) 100%); cursor: pointer; }
+.banner-tema-azul { background: linear-gradient(115deg, var(--azul-escuro) 0%, var(--azul) 55%, #1b3fae 100%); }
+.banner-tema-verde { background: linear-gradient(115deg, #174d24 0%, #256b31 55%, var(--verde) 100%); }
 .banner-inner {
   max-width: 1100px;
   margin: 0 auto;
-  padding: 36px 16px;
+  min-height: 216px;
+  padding: 32px 28px;
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 16px;
+  gap: 20px;
   flex-wrap: wrap;
 }
-.banner h1 { color: var(--azul); font-size: 42px; margin: 0; text-transform: uppercase; line-height: 1.05; }
-.banner h1 span { background: transparent; color: #fff; padding: 0; }
-.banner p { margin: 10px 0 0; font-size: 17px; }
+.banner-texto { display: flex; align-items: center; gap: 18px; flex: 1 1 320px; min-width: 0; }
+.banner-icone {
+  flex: 0 0 auto;
+  width: 68px; height: 68px;
+  display: grid; place-items: center;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, .18);
+  border: 2px solid rgba(255, 255, 255, .55);
+  color: #fff;
+}
+.banner-icone svg { width: 34px; height: 34px; }
+.banner-slide h1 { color: #fff; font-size: 42px; margin: 0; text-transform: uppercase; line-height: 1.05; }
+.banner-slide h1 span { color: #ffe1c2; }
+.banner-tema-laranja h1 { color: var(--azul); }
+.banner-tema-laranja h1 span { color: #fff; }
+.banner-slide p { margin: 10px 0 0; font-size: 17px; font-weight: 700; }
+.banner-tema-laranja p { color: #2b1400; }
+.banner-acoes { display: flex; flex-direction: column; gap: 12px; align-items: flex-end; flex: 0 0 auto; }
+.banner-logo { height: 54px; width: auto; max-width: 190px; object-fit: contain; }
 .banner-badge {
   background: #fff;
   color: var(--azul);
   font-weight: 800;
   padding: 12px 18px;
   border-radius: 999px;
+  text-align: center;
 }
-/* Botão "Ver ofertas" do banner: leva aos produtos em promoção do dia. */
-.banner-acoes { display: flex; flex-direction: column; gap: 12px; align-items: flex-end; }
+.banner-tema-verde .banner-badge { color: #174d24; }
 .banner-btn {
   background: var(--azul); color: #fff; border: none; border-radius: 999px;
   padding: 12px 22px; font-weight: 800; font-size: 16px;
   font-family: 'Baloo 2', 'Nunito', system-ui, sans-serif;
 }
 .banner-btn:hover { background: var(--azul-escuro); }
+.banner-tema-azul .banner-btn { background: var(--laranja-botao); }
+.banner-tema-azul .banner-btn:hover { background: var(--laranja-botao-hover); }
+.banner-tema-verde .banner-btn { background: #fff; color: #174d24; }
+.banner-tema-verde .banner-btn:hover { background: #e4f5e8; }
+.banner-pontinhos { display: flex; justify-content: center; gap: 8px; padding: 10px 0 2px; }
+.banner-pontinho {
+  width: 11px; height: 11px; padding: 0;
+  border-radius: 999px; border: 2px solid var(--laranja-botao);
+  background: transparent;
+  transition: width .3s ease, background .3s ease;
+}
+.banner-pontinho.ativo { width: 30px; background: var(--laranja-botao); }
+@media (prefers-reduced-motion: reduce) {
+  .banner-trilho { transition: none; }
+}
 
 /* Título da grade com o botão "Voltar" do modo ofertas. */
 .titulo-linha { display: flex; align-items: center; gap: 12px; flex-wrap: nowrap; }
@@ -344,14 +394,14 @@ a { color: var(--azul); }
 .categoria .circulo svg { width: 34px; height: 34px; }
 .categoria:nth-child(even) .circulo { border-color: var(--azul); }
 .categoria.selecionada .circulo {
-  background: var(--laranja); color: #fff;
-  box-shadow: 0 0 0 2px var(--fundo), 0 0 0 6px var(--laranja);
+  background: var(--laranja-botao); color: #fff;
+  box-shadow: 0 0 0 2px var(--fundo), 0 0 0 6px var(--laranja-botao);
 }
 .categoria:nth-child(even).selecionada .circulo {
   background: var(--azul);
   box-shadow: 0 0 0 2px var(--fundo), 0 0 0 6px var(--azul);
 }
-.categoria.selecionada > span:not(.circulo) { color: var(--laranja); }
+.categoria.selecionada > span:not(.circulo) { color: var(--laranja-escuro); }
 .categoria span { font-weight: 700; color: var(--azul); font-size: 12px; line-height: 1.25; }
 /* Nome da categoria com altura fixa de 2 linhas: todas ficam alinhadas
    na mesma linha, mesmo quando o nome quebra em duas linhas. */
@@ -409,7 +459,7 @@ a { color: var(--azul); }
   background: linear-gradient(135deg, var(--foto-fundo) 0%, #ffe8d6 50%, var(--foto-fundo) 100%);
 }
 /* Sem foto: bloco laranja com o nome da loja em branco, como no protótipo. */
-.produto .sem-foto { background: var(--laranja); color: #fff; }
+.produto .sem-foto { background: var(--laranja-botao); color: #fff; }
 /* Selos sobre a foto: desconto verde no canto esquerdo, esgotado no direito. */
 .selo-desconto, .selo-esgotado {
   position: absolute; top: 10px; z-index: 2;
@@ -425,7 +475,7 @@ a { color: var(--azul); }
 .preco { font-size: 18px; font-weight: 800; color: var(--azul); font-family: 'Baloo 2', 'Nunito', system-ui, sans-serif; }
 .preco.promo { color: var(--verde); }
 .preco .etiqueta {
-  background: var(--laranja); color: #fff; font-size: 11px;
+  background: var(--laranja-botao); color: #fff; font-size: 11px;
   padding: 2px 6px; border-radius: 4px; vertical-align: middle; margin-left: 6px;
 }
 .promo-ate { color: var(--laranja-escuro); font-weight: 700; }
@@ -468,7 +518,7 @@ a { color: var(--azul); }
 .info-card strong { color: #ffb37a; }
 
 /* Rodapé */
-.footer { background: var(--laranja); color: #fff; padding: 28px 0; }
+.footer { background: var(--laranja-botao); color: #fff; padding: 28px 0; }
 .footer a { color: #fff; }
 .footer .linklike { color: #fff; }
 .footer-inner { display: flex; justify-content: space-between; gap: 24px; flex-wrap: wrap; padding-bottom: 0; }
@@ -481,7 +531,7 @@ a { color: var(--azul); }
 
 /* Botões */
 .btn-primary {
-  background: var(--laranja);
+  background: var(--laranja-botao);
   color: #fff;
   border: none;
   border-radius: 999px;
@@ -490,13 +540,14 @@ a { color: var(--azul); }
   font-family: 'Baloo 2', 'Nunito', system-ui, sans-serif;
   transition: background .2s, transform .15s;
 }
-.btn-primary:hover { background: var(--laranja-claro); transform: translateY(-1px); }
+.btn-primary:hover { background: var(--laranja-botao-hover); transform: translateY(-1px); }
 .btn-primary:disabled { background: var(--borda); color: var(--muted); cursor: not-allowed; }
 .btn-block { width: 100%; margin-top: 8px; }
 .btn-whatsapp {
   display: block;
   background: var(--verde-whats);
-  color: #fff;
+  /* Texto bem escuro sobre o verde vivo: 7,76:1 (branco era 1,98:1). */
+  color: #062b16;
   text-align: center;
   text-decoration: none;
   font-weight: 800;
@@ -510,7 +561,7 @@ a { color: var(--azul); }
 /* Botão da aba Lembretes: abre o WhatsApp do cliente com a mensagem
    pronta. Verde do WhatsApp, na mesma linha das ações da lista. */
 .btn-lembrete-whats {
-  background: var(--verde-whats); color: #fff; border: none;
+  background: var(--verde-whats); color: #062b16; border: none;
   border-radius: 999px; padding: 10px 16px;
   font: inherit; font-weight: 800; white-space: nowrap; cursor: pointer;
   transition: background .15s, transform .15s;
@@ -542,12 +593,12 @@ a { color: var(--azul); }
 .auth-troca { text-align: center; margin: 16px 0 4px; color: var(--muted); }
 .link-troca {
   background: none; border: none; padding: 0; cursor: pointer;
-  color: var(--laranja); font: inherit; font-weight: 800;
+  color: var(--laranja-escuro); font: inherit; font-weight: 800;
 }
 .link-troca:hover { text-decoration: underline; }
 .auth-icone {
   width: 64px; height: 64px; border-radius: 50%;
-  background: var(--laranja); color: #fff;
+  background: var(--laranja-botao); color: #fff;
   display: inline-flex; align-items: center; justify-content: center;
   box-shadow: 0 6px 18px rgba(249, 83, 11, .35);
 }
@@ -703,10 +754,10 @@ legend { font-weight: 700; color: var(--azul); }
 }
 .btn-filtro-sem-foto:hover { background: var(--foto-fundo); transform: translateY(-1px); }
 .btn-filtro-sem-foto.ativo {
-  background: var(--laranja); color: #fff;
+  background: var(--laranja-botao); color: #fff;
   box-shadow: 0 4px 12px rgba(249, 83, 11, .3);
 }
-.btn-filtro-sem-foto.ativo:hover { background: var(--laranja-claro); }
+.btn-filtro-sem-foto.ativo:hover { background: var(--laranja-botao-hover); }
 
 /* Herói do painel do lojista: boas-vindas com nome e papel. */
 .admin-hero {
@@ -720,7 +771,7 @@ legend { font-weight: 700; color: var(--azul); }
 .admin-hero p { margin: 0; }
 .admin-hero-icone {
   width: 56px; height: 56px; border-radius: 50%; flex: 0 0 auto;
-  background: var(--laranja); color: #fff;
+  background: var(--laranja-botao); color: #fff;
   display: flex; align-items: center; justify-content: center;
   box-shadow: 0 6px 18px rgba(249, 83, 11, .35);
 }
@@ -881,7 +932,7 @@ legend { font-weight: 700; color: var(--azul); }
 }
 .detalhe-foto.sem-foto {
   display: flex; align-items: center; justify-content: center;
-  background: var(--laranja); color: #fff; font-weight: 700;
+  background: var(--laranja-botao); color: #fff; font-weight: 700;
 }
 .detalhe-info h2 { margin: 0 0 8px; font-size: 26px; }
 .detalhe-desc { color: var(--texto); font-size: 16px; line-height: 1.5; }
@@ -893,7 +944,7 @@ legend { font-weight: 700; color: var(--azul); }
   transition: background .2s, color .2s, transform .15s;
 }
 .variante-btn:hover { transform: translateY(-1px); background: rgba(11, 11, 143, .06); }
-.variante-btn.selecionada { background: var(--laranja); border-color: var(--laranja); color: #fff; }
+.variante-btn.selecionada { background: var(--laranja-botao); border-color: var(--laranja-botao); color: #fff; }
 .detalhe-preco { display: block; font-size: 28px; margin: 8px 0; }
 .detalhe-compra { display: flex; gap: 12px; align-items: center; margin: 16px 0; }
 .detalhe-compra .btn-block { margin-top: 0; }
@@ -921,7 +972,7 @@ legend { font-weight: 700; color: var(--azul); }
 
 @media (max-width: 640px) {
   .produtos { grid-template-columns: repeat(2, 1fr); }
-  .banner h1 { font-size: 30px; }
+  .banner-slide h1 { font-size: 30px; }
   .logo { height: 52px; }
   .grid-2 { grid-template-columns: 1fr; }
   .header-inner { gap: 10px; }
@@ -1012,7 +1063,7 @@ legend { padding: 0 6px; font-family: 'Baloo 2', 'Nunito', system-ui, sans-serif
 .categoria-admin-vazia { margin-bottom: 0; }
 .carrinho-sem-foto {
   width: 56px; height: 56px; flex: 0 0 auto; border-radius: 16px;
-  background: var(--laranja); color: #fff;
+  background: var(--laranja-botao); color: #fff;
   display: flex; align-items: center; justify-content: center;
   font-family: 'Baloo 2', 'Nunito', system-ui, sans-serif; font-weight: 800;
 }
@@ -1138,7 +1189,7 @@ body { overflow-x: clip; }
 /* Palavras muito longas (nome de produto, e-mail) quebram dentro do
    próprio bloco em vez de empurrar o cartão para fora da tela. */
 .produto-body h3, .produto-body .desc, .section-title,
-.banner h1, .banner p, .footer, #conta-email, #admin-quem {
+.banner-slide h1, .banner-slide p, .footer, #conta-email, #admin-quem {
   overflow-wrap: anywhere;
 }
 /* O rádio escondido do checkout fica preso ao próprio cartão de opção. */
@@ -1198,7 +1249,7 @@ body { overflow-x: clip; }
 @media (max-width: 900px) {
   .header-search { order: 3; flex-basis: 100%; min-width: 0; }
   .header-actions { margin-left: auto; }
-  .banner h1 { font-size: 36px; }
+  .banner-slide h1 { font-size: 36px; }
   .banner-inner { padding: 28px 20px; }
   .detalhe {
     grid-template-columns: minmax(220px, 360px) 1fr;
@@ -1236,10 +1287,10 @@ body { overflow-x: clip; }
   .btn-cart { padding: 8px 12px; }
   .menu { left: 12px; width: min(320px, calc(100vw - 24px)); }
   .topbar { padding: 7px 10px; }
-  .banner { width: calc(100% - 24px); margin-top: 12px; }
+  .banner-carrossel { width: calc(100% - 24px); margin-top: 12px; }
   .banner-inner { padding: 24px 16px; }
-  .banner h1 { font-size: 28px; }
-  .banner p { font-size: 15px; }
+  .banner-slide h1 { font-size: 28px; }
+  .banner-slide p { font-size: 15px; }
   .banner-badge { padding: 10px 14px; text-align: center; }
   .banner-btn { width: 100%; }
   .section-title { font-size: 22px; margin: 24px 0 12px; }
@@ -1307,7 +1358,7 @@ body { overflow-x: clip; }
 @media (max-width: 380px) {
   .logo { height: 40px; }
   .btn-ghost { padding: 8px 10px; font-size: 15px; }
-  .banner h1 { font-size: 25px; }
+  .banner-slide h1 { font-size: 25px; }
   .barra-exclusao .btn-small { flex-basis: 100%; }
   .busca-admin .btn-filtro-sem-foto { flex: 1 1 auto; }
   .item-lista { gap: 10px; }
@@ -1340,6 +1391,8 @@ body { overflow-x: clip; }
 [data-tema="escuro"] {
   color-scheme: dark;
   --laranja: #c74308;
+  --laranja-botao: #c74308;
+  --laranja-botao-hover: #d63f04;
   --laranja-claro: #d63f04;
   --laranja-escuro: #ffb37a;
   --azul: #b9c2ff;
@@ -1462,13 +1515,18 @@ body { overflow-x: clip; }
 [data-tema="escuro"] .btn-primary:disabled { background: var(--areia); color: var(--muted); }
 
 /* Banner e rodapé: laranja mais fechado, texto branco legível. */
-[data-tema="escuro"] .banner {
+[data-tema="escuro"] .banner-janela { box-shadow: 0 6px 20px rgba(0, 0, 0, .5); }
+[data-tema="escuro"] .banner-tema-laranja {
   background: linear-gradient(115deg, #8f2f04 0%, var(--laranja) 60%, #d63f04 100%);
-  box-shadow: 0 6px 20px rgba(0, 0, 0, .5);
 }
-[data-tema="escuro"] .banner h1 { color: #fff; }
-[data-tema="escuro"] .banner h1 span { color: #ffe1c2; }
+[data-tema="escuro"] .banner-tema-azul { background: linear-gradient(115deg, #05053d 0%, #0b0b8f 55%, #17337f 100%); }
+[data-tema="escuro"] .banner-tema-verde { background: linear-gradient(115deg, #0d3317 0%, #1a5427 55%, #2c6e35 100%); }
+[data-tema="escuro"] .banner-slide h1 { color: #fff; }
+[data-tema="escuro"] .banner-slide h1 span { color: #ffe1c2; }
+[data-tema="escuro"] .banner-tema-laranja p { color: #fff3e6; }
 [data-tema="escuro"] .banner-badge { background: #fff; color: #0b0b8f; }
+[data-tema="escuro"] .banner-pontinho { border-color: #ff8a3d; }
+[data-tema="escuro"] .banner-pontinho.ativo { background: #ff8a3d; }
 [data-tema="escuro"] .footer { background: #8f2f04; }
 [data-tema="escuro"] .linklike { color: #ffb37a; }
 [data-tema="escuro"] .footer a,
@@ -1543,3 +1601,91 @@ body { overflow-x: clip; }
 .campo-dinheiro-wrap { display: block; min-width: 0; }
 .campo-dinheiro-wrap input { width: 100%; }
 .variante-linha { align-items: start; }
+
+/* ---------------------------------------------------------------------------
+   Carregamento visível: spinner nos botões de ação, "Carregando…" nas
+   listas na primeira carga e "Atualizando…" discreto nas recargas.
+   Nenhum clique parece travado e clique duplo não duplica a ação.
+   --------------------------------------------------------------------------- */
+.spinner {
+  display: inline-block;
+  width: 16px; height: 16px;
+  margin-right: 8px;
+  vertical-align: -3px;
+  border: 2px solid currentColor;
+  border-top-color: transparent;
+  border-radius: 50%;
+  animation: girar-spinner .7s linear infinite;
+}
+@keyframes girar-spinner { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .spinner { animation-duration: 1.6s; }
+}
+.btn-carregando { opacity: .85; cursor: wait; }
+button:disabled.btn-carregando, select.carregando-select { cursor: wait; }
+.carregando-lista {
+  display: flex; align-items: center; justify-content: center;
+  color: var(--muted); font-weight: 700; text-align: center;
+  padding: 36px 16px; margin: 0;
+}
+.recarregando-lista { position: relative; }
+.recarregando-lista::before {
+  content: 'Atualizando…';
+  position: sticky; top: 8px; z-index: 5;
+  display: block; width: fit-content; margin: 0 auto 8px;
+  background: var(--azul); color: #fff;
+  font-size: 12.5px; font-weight: 800;
+  padding: 4px 12px; border-radius: 999px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, .2);
+}
+[data-tema="escuro"] .recarregando-lista::before { background: #2528a8; }
+.sugestao-buscando { display: flex; align-items: center; }
+.produto.abrindo-produto, .sugestao.abrindo-produto { opacity: .65; pointer-events: none; }
+
+/* Página 404: endereço que não existe, no visual da loja e no tema
+   que a pessoa já usa (claro ou escuro). */
+.pagina-404 {
+  min-height: 100dvh;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  text-align: center; padding: 32px 16px;
+  background: var(--fundo); color: var(--texto);
+}
+.pagina-404-logo { width: min(300px, 80vw); height: auto; }
+.pagina-404-codigo {
+  margin: 18px 0 0;
+  font-family: 'Baloo 2', 'Nunito', system-ui, sans-serif;
+  font-size: 72px; font-weight: 800; line-height: 1;
+  color: var(--laranja-botao);
+}
+[data-tema="escuro"] .pagina-404-codigo { color: #ffb37a; }
+.pagina-404 h1 { margin: 8px 0; }
+.pagina-404 p { line-height: 1.55; }
+.pagina-404-botao {
+  display: inline-block; margin-top: 18px;
+  padding: 13px 28px; text-decoration: none; font-size: 17px;
+}
+
+/* Campo de celular com seletor de país: Brasil (+55) já vem escolhido;
+   a pessoa digita só DDD + número, com máscara brasileira. */
+.campo-telefone { display: flex; gap: 8px; align-items: stretch; }
+.campo-telefone .pais-telefone { flex: 0 1 44%; min-width: 0; width: auto; }
+.campo-telefone input { flex: 1 1 auto; min-width: 0; width: auto; }
+@media (max-width: 420px) {
+  .campo-telefone .pais-telefone { flex-basis: 48%; }
+}
+
+@media (max-width: 640px) {
+  .banner-inner { min-height: 0; padding: 24px 18px; }
+  .banner-texto { flex-basis: 100%; }
+  .banner-icone { width: 52px; height: 52px; }
+  .banner-icone svg { width: 26px; height: 26px; }
+  .banner-logo { height: 42px; }
+}
+
+/* "Mostrar mais" das listas pesadas (grade da loja e produtos do
+   lojista): contador do total + botão para desenhar o próximo lote. */
+.mostrar-mais {
+  display: flex; flex-direction: column; align-items: center; gap: 8px;
+  padding: 18px 0 6px; text-align: center;
+}
+.mostrar-mais p { margin: 0; }
