@@ -1547,6 +1547,21 @@ body { overflow-x: clip; }
 [data-tema="escuro"] .banner-slide h1 span { color: #ffe1c2; }
 [data-tema="escuro"] .banner-tema-laranja p { color: #fff3e6; }
 [data-tema="escuro"] .banner-badge { background: #fff; color: #0b0b8f; }
+/* Botões dos banners no escuro, tema a tema: a regra genérica lá em
+   cima ([data-tema="escuro"] .banner-btn) tem a mesma força das regras
+   por tema do claro e vinha depois, então pintava TODOS os botões de
+   azul-marinho — no banner verde sobrava o texto verde-escuro sobre o
+   azul, apagado (1,09:1, foto do dono). Aqui cada tema ganha fundo e
+   texto juntos, com força maior: laranja = branco no azul-marinho
+   (10,78:1; hover 8,25:1), azul = branco no laranja de botão
+   (4,96:1; hover 6,60:1), verde = verde-escuro no branco
+   (9,89:1; hover 8,72:1). */
+[data-tema="escuro"] .banner-tema-laranja .banner-btn { background: #2528a8; color: #fff; }
+[data-tema="escuro"] .banner-tema-laranja .banner-btn:hover { background: #3438c8; color: #fff; }
+[data-tema="escuro"] .banner-tema-azul .banner-btn { background: #c74308; color: #fff; }
+[data-tema="escuro"] .banner-tema-azul .banner-btn:hover { background: #a93403; color: #fff; }
+[data-tema="escuro"] .banner-tema-verde .banner-btn { background: #fff; color: #174d24; }
+[data-tema="escuro"] .banner-tema-verde .banner-btn:hover { background: #e4f5e8; color: #174d24; }
 [data-tema="escuro"] .banner-pontinho { border-color: #ff8a3d; }
 [data-tema="escuro"] .banner-pontinho.ativo { background: #ff8a3d; }
 [data-tema="escuro"] .footer { background: #8f2f04; }
