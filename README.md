@@ -254,6 +254,7 @@ de produtos.
 | `scripts/importar-produtos.js` | Importar/reimportar o catálogo do seed, sincronizando preço, estoque, categoria, descrição e foto sem duplicar |
 | `scripts/atualizar-fotos.js` | Atualizar só as fotos no banco local a partir do seed, sem tocar em preço, estoque nem nas edições do lojista |
 | `scripts/pedido-teste-lembrete.js` | Criar um pedido de teste antigo para exercitar a aba Lembretes (`--apagar` remove o teste) |
+| `scripts/pedido-teste-som.js` | Criar um pedido de teste agora, com o painel do lojista aberto, para ouvir o aviso sonoro de pedido novo (`--apagar` remove o teste) |
 | `scripts/deploy.sh` | Atualizar o site na VPS sem apagar dados e fotos |
 | `scripts/backup.sh` | Backup de `data/` e `uploads/` com a data no nome |
 
