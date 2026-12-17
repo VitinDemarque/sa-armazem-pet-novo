@@ -187,6 +187,16 @@
             <label>Nome completo <input type="text" id="reg-nome" required></label>
             <label>E-mail <input type="email" id="reg-email" required></label>
             <label>Telefone (WhatsApp) <span class="campo-telefone"><select class="pais-telefone" data-telefone-para="reg-telefone" aria-label="País do telefone"></select><input type="tel" inputmode="tel" autocomplete="tel-national" id="reg-telefone" placeholder="(32) 98853-2033"></span></label>
+            <p class="muted small">Endereço de onde você mora (opcional) — pode ser de outra cidade. A entrega do pedido é só em Muriaé, e o endereço de entrega você informa ao finalizar.</p>
+            <label>Endereço (rua/av.) <input type="text" id="reg-endereco" autocomplete="street-address"></label>
+            <div class="grid-2">
+              <label>Número <input type="text" id="reg-numero"></label>
+              <label>Bairro <input type="text" id="reg-bairro"></label>
+            </div>
+            <div class="grid-2">
+              <label>Cidade onde mora <input type="text" id="reg-cidade" autocomplete="address-level2"></label>
+              <label>CEP onde mora <input type="text" class="campo-cep" id="reg-cep" inputmode="numeric" autocomplete="postal-code" placeholder="00000-000" maxlength="9"></label>
+            </div>
             <label>Senha (mín. 6 caracteres) <input type="password" id="reg-senha" minlength="6" required></label>
             <button class="btn-primary btn-block" type="submit">Criar minha conta</button>
           </form>
@@ -204,7 +214,7 @@
             <span class="card-icone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg></span>
             <h3>Meus dados</h3>
           </div>
-          <p class="muted">Estes dados já vêm preenchidos no fechamento do pedido. Mudou de endereço ou de telefone? Atualize aqui.</p>
+          <p class="muted">Este é o endereço de onde você mora — pode ser de outra cidade. Ele só preenche a entrega se for de Muriaé; a entrega do pedido é sempre num endereço de Muriaé.</p>
           <form onsubmit="salvarDadosCliente(event)">
             <label>Nome completo <input type="text" id="perfil-nome" required></label>
             <label>Telefone (WhatsApp) <span class="campo-telefone"><select class="pais-telefone" data-telefone-para="perfil-telefone" aria-label="País do telefone"></select><input type="tel" inputmode="tel" autocomplete="tel-national" id="perfil-telefone" placeholder="(32) 98853-2033"></span></label>
@@ -213,7 +223,10 @@
               <label>Número <input type="text" id="perfil-numero"></label>
               <label>Bairro <input type="text" id="perfil-bairro"></label>
             </div>
-            <label>Cidade <input type="text" id="perfil-cidade"></label>
+            <div class="grid-2">
+              <label>Cidade onde mora <input type="text" id="perfil-cidade" autocomplete="address-level2"></label>
+              <label>CEP onde mora <input type="text" class="campo-cep" id="perfil-cep" inputmode="numeric" autocomplete="postal-code" placeholder="00000-000" maxlength="9"></label>
+            </div>
             <button class="btn-primary btn-block" type="submit">Salvar dados</button>
           </form>
         </div>
@@ -538,7 +551,7 @@
       </div>
       <form onsubmit="finalizarPedido(event)">
         <div id="checkout-aviso-conta" class="aviso" hidden>
-          Você está comprando como convidado. <button type="button" class="linklike" onclick="fecharCheckout(); abrirConta();">Entrar ou criar conta</button> para preencher automático e acompanhar o pedido.
+          Você está comprando como convidado. <button type="button" class="linklike" onclick="irEntrarDoCheckout()">Entrar ou criar conta</button> para acompanhar o pedido — o que você já digitou aqui continua guardado.
         </div>
         <fieldset>
           <legend>Como quer receber?</legend>
@@ -548,13 +561,19 @@
         <label>Nome completo <input type="text" id="ck-nome" required></label>
         <label>Telefone (WhatsApp) <span class="campo-telefone"><select class="pais-telefone" data-telefone-para="ck-telefone" aria-label="País do telefone"></select><input type="tel" inputmode="tel" autocomplete="tel-national" id="ck-telefone" placeholder="(32) 98853-2033" required></span></label>
         <div id="ck-endereco-campos">
-          <label>Endereço (rua/av.) <input type="text" id="ck-endereco"></label>
+          <div id="ck-aviso-endereco" class="aviso" hidden></div>
+          <p class="muted small">Endereço de entrega em Muriaé — mesmo que você more em outra cidade, o pedido é entregue num endereço daqui.</p>
+          <label>Endereço (rua/av.) <input type="text" id="ck-endereco" autocomplete="street-address"></label>
           <div class="grid-2">
             <label>Número <input type="text" id="ck-numero"></label>
             <label>Bairro <input type="text" id="ck-bairro"></label>
           </div>
-          <label>Cidade <input type="text" id="ck-cidade" value="Muriaé" readonly aria-readonly="true" title="A entrega é só em Muriaé"></label>
+          <div class="grid-2">
+            <label>Cidade <input type="text" id="ck-cidade" value="Muriaé" readonly aria-readonly="true" title="A entrega é só em Muriaé"></label>
+            <label>CEP da entrega <input type="text" class="campo-cep" id="ck-cep" inputmode="numeric" autocomplete="postal-code" placeholder="36880-000" maxlength="9"></label>
+          </div>
         </div>
+        <label>Observações (opcional) <textarea id="ck-observacoes" rows="2" placeholder="Ex.: entregar depois das 18h, casa com portão verde…"></textarea></label>
         <label>Forma de pagamento <select id="ck-pagamento" required></select></label>
         <div class="totais-card">
           <div class="linha"><span>Subtotal</span><strong id="ck-subtotal"></strong></div>

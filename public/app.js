@@ -183,6 +183,32 @@ function preencherTelefone(idCampo, valor) {
   aplicarMascaraTelefone(campo);
 }
 
+// CEP: no cadastro/perfil é o de onde a pessoa mora (qualquer cidade);
+// na entrega do pedido tem que ser de Muriaé (36880-000 a 36889-999).
+// O servidor confere de novo — aqui é só máscara e aviso rápido.
+function cepDigitosCliente(valor) {
+  return String(valor || '').replace(/\D/g, '').slice(0, 8);
+}
+function cepEhMuriaeCliente(valor) {
+  const d = cepDigitosCliente(valor);
+  if (d.length !== 8) return false;
+  const prefixo = Number(d.slice(0, 5));
+  return prefixo >= 36880 && prefixo <= 36889;
+}
+function cidadeEhMuriaeCliente(valor) {
+  return String(valor || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .trim().toLowerCase() === 'muriae';
+}
+function formatarCepCliente(valor) {
+  const d = cepDigitosCliente(valor);
+  return d.length > 5 ? `${d.slice(0, 5)}-${d.slice(5)}` : d;
+}
+document.addEventListener('input', (e) => {
+  if (e.target.classList && e.target.classList.contains('campo-cep')) {
+    e.target.value = formatarCepCliente(e.target.value);
+  }
+});
+
 // Telefone guardado -> texto bonito para mostrar (pedidos, lembretes,
 // mensagem do WhatsApp): brasileiro vira (32) 98853-2033; outro país
 // vira +código número.
@@ -206,7 +232,44 @@ let categorias = [];
 let produtos = [];
 let categoriaFiltro = '';
 let somenteOfertas = false; // vitrine filtrada: só os produtos em promoção agora
-let carrinho = JSON.parse(localStorage.getItem('carrinho') || '[]');
+// Carrinho salvo no navegador: conteúdo corrompido ou de formato
+// antigo não pode quebrar a loja inteira. Só entra item válido —
+// produto com id inteiro, quantidade inteira de 1 em diante (fração
+// vira o inteiro de baixo, zero/negativo/texto sai) — e repetidos do
+// mesmo produto/opção somam numa linha só.
+function carregarCarrinhoSalvo() {
+  let bruto = null;
+  try { bruto = JSON.parse(localStorage.getItem('carrinho') || '[]'); }
+  catch (e) { bruto = null; }
+  if (!Array.isArray(bruto)) return [];
+  const porChave = new Map();
+  for (const item of bruto) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const produtoId = Number(item.produto_id);
+    if (!Number.isInteger(produtoId) || produtoId < 1) continue;
+    const quantidade = Math.floor(Number(item.quantidade));
+    if (!Number.isFinite(quantidade) || quantidade < 1) continue;
+    const varianteId = Number(item.variante_id);
+    const variante = Number.isInteger(varianteId) && varianteId >= 1 ? varianteId : null;
+    const chave = `${produtoId}|${variante || ''}`;
+    const preco = Number(item.preco);
+    const existente = porChave.get(chave);
+    if (existente) {
+      existente.quantidade = Math.min(999, existente.quantidade + quantidade);
+    } else {
+      porChave.set(chave, {
+        produto_id: produtoId,
+        variante_id: variante,
+        variante_rotulo: typeof item.variante_rotulo === 'string' ? item.variante_rotulo : '',
+        nome: typeof item.nome === 'string' ? item.nome : '',
+        preco: Number.isFinite(preco) && preco >= 0 ? preco : 0,
+        quantidade: Math.min(999, quantidade),
+      });
+    }
+  }
+  return [...porChave.values()];
+}
+let carrinho = carregarCarrinhoSalvo();
 
 const tokenCliente = () => localStorage.getItem('token_cliente');
 const tokenAdmin = () => localStorage.getItem('token_admin');
@@ -281,7 +344,11 @@ async function api(caminho, { metodo = 'GET', corpo = null, token = null, form =
     body: form || (corpo ? JSON.stringify(corpo) : null),
   });
   const dados = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(dados.erro || 'Erro ao falar com o servidor.');
+  if (!res.ok) {
+    const e = new Error(dados.erro || 'Erro ao falar com o servidor.');
+    e.status = res.status;
+    throw e;
+  }
   return dados;
 }
 
@@ -778,6 +845,7 @@ async function carregarTudo() {
 }
 
 let carregandoProdutos = false;
+let erroCarregarProdutos = false;
 let seqCarregar = 0;
 // Grade grande (categoria/busca/ofertas): desenha em lotes para o
 // celular não travar com centenas de cartões de uma vez. A busca
@@ -799,8 +867,20 @@ async function carregarProdutos() {
   const seq = ++seqCarregar;
   limiteGrade = LOTE_GRADE;
   carregandoProdutos = true;
+  erroCarregarProdutos = false;
   renderProdutos();
-  const lista = await api('/api/produtos?' + params.toString()).catch(() => []);
+  let lista;
+  try {
+    lista = await api('/api/produtos?' + params.toString());
+  } catch (e) {
+    if (seq !== seqCarregar) return;
+    // Falha de rede/servidor não é "nenhum produto": mostra o erro
+    // com botão de tentar de novo e mantém o que já estava na tela.
+    carregandoProdutos = false;
+    erroCarregarProdutos = true;
+    renderProdutos();
+    return;
+  }
   if (seq !== seqCarregar) return; // uma busca mais recente já começou
   produtos = lista;
   carregandoProdutos = false;
@@ -1177,6 +1257,19 @@ function renderProdutos() {
     return;
   }
 
+  if (erroCarregarProdutos) {
+    tituloLinha.hidden = !categoriaFiltro && !somenteOfertas && !busca;
+    el.hidden = produtos.length === 0 || modoSecoes;
+    secoes.hidden = produtos.length === 0 || !modoSecoes;
+    if (produtos.length && modoSecoes) secoes.innerHTML = secoesHome();
+    if (mais) mais.innerHTML = '';
+    vazio.hidden = false;
+    vazio.innerHTML = 'Não consegui carregar os produtos agora. Confira sua internet e tente de novo.<br>'
+      + '<button type="button" class="btn-ver-mais" onclick="carregarProdutos()">Tentar de novo</button>';
+    observarFotos();
+    return;
+  }
+
   vazio.hidden = produtos.length > 0;
   vazio.textContent = somenteOfertas
     ? 'Nenhum produto em promoção agora. Volte em breve — as ofertas relâmpago mudam sempre!'
@@ -1442,7 +1535,8 @@ function observarFotos() {
 // Carrinho
 // ---------------------------------------------------------------------------
 function salvarCarrinho() {
-  localStorage.setItem('carrinho', JSON.stringify(carrinho));
+  try { localStorage.setItem('carrinho', JSON.stringify(carrinho)); }
+  catch (e) { /* sem espaço/permissão: o carrinho segue nesta aba */ }
   atualizarCarrinho();
 }
 
@@ -1527,10 +1621,24 @@ function atualizarCarrinho() {
       const idVar = item.variante_id || null;
       const r = restanteEstoque(item.produto_id, idVar);
       const noLimite = r ? r.restante <= 0 : false;
+      // Item antigo, de antes de o produto ganhar opções: em vez de
+      // travar no checkout, o cliente escolhe a opção aqui no carrinho.
+      const opcoes = (p && (p.variantes || []).length) ? p.variantes
+        : (item.opcoes_disponiveis || []);
+      const precisaOpcao = !idVar && opcoes.length > 0;
+      const seletorOpcao = precisaOpcao ? `
+        <span class="carrinho-opcao">
+          <label>Escolha uma opção para continuar:
+            <select onchange="selecionarOpcaoCarrinho(${item.produto_id}, this.value)" aria-label="Opção de ${esc(nome)}">
+              <option value="">Selecione…</option>
+              ${opcoes.map((v) => `<option value="${v.id}" ${v.estoque <= 0 ? 'disabled' : ''}>${esc(v.rotulo)} — ${fmt(precoVarianteVigente(p || item, v))}${v.estoque <= 0 ? ' (esgotado)' : ''}</option>`).join('')}
+            </select>
+          </label>
+        </span>` : '';
       return `
       <div class="carrinho-item">
         ${p && p.imagem ? `<img src="${esc(p.imagem)}" alt="" loading="lazy" decoding="async">` : '<span class="carrinho-sem-foto" aria-hidden="true">S/A</span>'}
-        <span class="nome">${esc(nome)}${rotulo}<br><small class="muted">${fmt(preco)} cada</small></span>
+        <span class="nome">${esc(nome)}${rotulo}<br><small class="muted">${fmt(preco)} cada</small>${seletorOpcao}</span>
         <span class="qtd">
           <button type="button" onclick="alterarQtd(${item.produto_id}, -1, ${idVar})" aria-label="Diminuir">−</button>
           ${item.quantidade}
@@ -1559,6 +1667,44 @@ function atualizarCarrinho() {
 // e disponibilidade atuais de cada item: o que saiu do ar é retirado,
 // quantidade acima do estoque é ajustada e preço novo entra valendo —
 // sempre avisando o cliente do que mudou.
+// Escolher a opção de um item antigo direto no carrinho. Se a mesma
+// opção já estiver no carrinho, as quantidades somam numa linha só.
+function selecionarOpcaoCarrinho(produtoId, varianteId) {
+  const vid = Number(varianteId);
+  if (!Number.isInteger(vid) || vid < 1) return;
+  const item = carrinho.find((i) => i.produto_id === produtoId && !i.variante_id);
+  if (!item) return;
+  const p = produtos.find((x) => x.id === produtoId);
+  const opcoes = (p && (p.variantes || []).length) ? p.variantes : (item.opcoes_disponiveis || []);
+  const v = opcoes.find((x) => x.id === vid);
+  if (!v || v.estoque <= 0) { toast('Essa opção está esgotada. Escolha outra.'); atualizarCarrinho(); return; }
+  const existente = carrinho.find((i) => i.produto_id === produtoId && i.variante_id === vid);
+  if (existente) {
+    existente.quantidade = Math.min(v.estoque, existente.quantidade + item.quantidade);
+    carrinho = carrinho.filter((i) => i !== item);
+  } else {
+    item.variante_id = vid;
+    item.variante_rotulo = v.rotulo;
+    item.preco = precoVarianteVigente(p || item, v);
+    item.quantidade = Math.min(v.estoque, item.quantidade);
+    delete item.opcoes_disponiveis;
+    delete item.precisa_opcao;
+  }
+  salvarCarrinho();
+  toast('Opção escolhida!', true);
+  conferirCarrinho(false);
+}
+
+// Ainda falta escolher opção em algum item? (conferido ou já conhecido)
+function itemCarrinhoSemOpcao() {
+  return carrinho.find((item) => {
+    if (item.variante_id) return false;
+    if (item.precisa_opcao) return true;
+    const p = produtos.find((x) => x.id === item.produto_id);
+    return !!(p && (p.variantes || []).length);
+  }) || null;
+}
+
 let conferindoCarrinho = false;
 async function conferirCarrinho(avisar = true) {
   if (!carrinho.length || conferindoCarrinho) return;
@@ -1567,16 +1713,27 @@ async function conferirCarrinho(avisar = true) {
     const ids = [...new Set(carrinho.map((i) => i.produto_id))];
     const atuais = new Map();
     await Promise.all(ids.map(async (id) => {
-      try { atuais.set(id, await api(`/api/produtos/${id}`)); }
-      catch (e) { atuais.set(id, null); } // saiu do ar / foi excluído
+      try {
+        atuais.set(id, { produto: await api(`/api/produtos/${id}`) });
+      } catch (e) {
+        // Só 404 confirmado é "saiu do ar". Rede caída, 500 ou qualquer
+        // outra falha é passageira: o item FICA no carrinho e o
+        // servidor confere de novo na hora de fechar o pedido.
+        atuais.set(id, { produto: null, saiuDoAr: e && e.status === 404 });
+      }
     }));
     const avisos = [];
     const novoCarrinho = [];
     for (const item of carrinho) {
-      const p = atuais.get(item.produto_id);
+      const resultado = atuais.get(item.produto_id) || {};
+      const p = resultado.produto;
       const nome = (p && p.nome) || item.nome || 'Um produto';
       if (!p) {
-        avisos.push(`"${nome}" não está mais disponível e saiu do carrinho.`);
+        if (resultado.saiuDoAr) {
+          avisos.push(`"${nome}" não está mais disponível e saiu do carrinho.`);
+          continue;
+        }
+        novoCarrinho.push(item); // falha passageira: mantém como está
         continue;
       }
       const v = item.variante_id
@@ -1585,6 +1742,26 @@ async function conferirCarrinho(avisar = true) {
         avisos.push(`A opção escolhida de "${nome}" não existe mais e saiu do carrinho.`);
         continue;
       }
+      // Item antigo sem opção, de produto que ganhou opções depois:
+      // fica no carrinho com seletor de opção (ver atualizarCarrinho),
+      // em vez de só falhar no checkout sem caminho de correção.
+      if (!item.variante_id && (p.variantes || []).length) {
+        const jaSabia = !!item.precisa_opcao;
+        item.precisa_opcao = true;
+        item.opcoes_disponiveis = p.variantes.map((x) => ({
+          id: x.id, rotulo: x.rotulo, preco: x.preco, estoque: x.estoque,
+        }));
+        item.nome = p.nome;
+        item.preco_promocional = p.preco_promocional;
+        item.em_promocao = p.em_promocao;
+        if (!jaSabia) {
+          avisos.push(`"${nome}" agora tem opções: escolha uma no carrinho para continuar.`);
+        }
+        novoCarrinho.push(item);
+        continue;
+      }
+      delete item.precisa_opcao;
+      delete item.opcoes_disponiveis;
       const estoque = v ? v.estoque : p.estoque;
       if (estoque <= 0) {
         avisos.push(`"${nome}" esgotou e saiu do carrinho.`);
@@ -1635,8 +1812,32 @@ function fecharCarrinho() {
 // ---------------------------------------------------------------------------
 // Checkout
 // ---------------------------------------------------------------------------
-function abrirCheckout() {
+// Quem foi entrar/criar conta a partir do checkout volta para ele
+// depois do login, com tudo o que já tinha digitado no lugar.
+let checkoutAguardandoLogin = false;
+function irEntrarDoCheckout() {
+  checkoutAguardandoLogin = true;
+  fecharCheckout();
+  abrirConta();
+}
+function voltarAoCheckoutAposLogin() {
+  if (!checkoutAguardandoLogin) return false;
+  checkoutAguardandoLogin = false;
+  mostrarLoja();
+  abrirCheckout();
+  return true;
+}
+
+async function abrirCheckout() {
   if (carrinho.length === 0) { toast('Seu carrinho está vazio.'); return; }
+  await conferirCarrinho(false);
+  if (carrinho.length === 0) { toast('Seu carrinho está vazio.'); abrirCarrinho(); return; }
+  const semOpcao = itemCarrinhoSemOpcao();
+  if (semOpcao) {
+    abrirCarrinho();
+    toast(`Escolha uma opção de "${semOpcao.nome || 'um produto'}" no carrinho para continuar.`);
+    return;
+  }
   fecharCarrinho();
   const subtotal = subtotalCarrinho();
   const tipo = document.querySelector('input[name="tipo_entrega"]:checked').value;
@@ -1647,17 +1848,50 @@ function abrirCheckout() {
   document.getElementById('checkout-aviso-conta').hidden = !!tokenCliente();
   alternarEndereco();
   document.getElementById('checkout-backdrop').hidden = false;
-  // Pré-preenche com os dados da conta, quando logado.
+  // Pré-preenche com os dados da conta, quando logado — só os campos
+  // vazios: o que a pessoa já digitou (inclusive antes de entrar na
+  // conta no meio do checkout) nunca é apagado por cima.
   if (tokenCliente()) {
     api('/api/auth/eu', { token: tokenCliente() }).then((c) => {
-      document.getElementById('ck-nome').value = c.nome || '';
-      preencherTelefone('ck-telefone', c.telefone || '');
-      document.getElementById('ck-endereco').value = c.endereco || '';
-      document.getElementById('ck-numero').value = c.numero || '';
-      document.getElementById('ck-bairro').value = c.bairro || '';
-    }).catch(() => {});
+      const preencherSeVazio = (id, valor) => {
+        const campo = document.getElementById(id);
+        if (campo && !campo.value.trim() && valor) campo.value = valor;
+      };
+      preencherSeVazio('ck-nome', c.nome || '');
+      if (!document.getElementById('ck-telefone').value.trim() && c.telefone) {
+        preencherTelefone('ck-telefone', c.telefone);
+      }
+      // Endereço salvo é o de onde a pessoa mora. Só preenche a
+      // ENTREGA se for de Muriaé; se for de outra cidade (ex.: mora
+      // em Belo Horizonte e está de passagem), a entrega fica em
+      // branco para ela informar o endereço daqui — sem apagar o perfil.
+      const perfilEhMuriae = (cidadeEhMuriaeCliente(c.cidade) && (!c.cep || cepEhMuriaeCliente(c.cep)))
+        || (!String(c.cidade || '').trim() && cepEhMuriaeCliente(c.cep));
+      const avisoEndereco = document.getElementById('ck-aviso-endereco');
+      if (perfilEhMuriae) {
+        preencherSeVazio('ck-endereco', c.endereco || '');
+        preencherSeVazio('ck-numero', c.numero || '');
+        preencherSeVazio('ck-bairro', c.bairro || '');
+        preencherSeVazio('ck-cep', c.cep ? formatarCepCliente(c.cep) : '');
+        if (avisoEndereco) avisoEndereco.hidden = true;
+      } else if (c.endereco || c.cidade || c.cep) {
+        if (avisoEndereco) {
+          avisoEndereco.textContent = 'Seu endereço salvo é de outra cidade, então não preenchi a entrega com ele. Informe o endereço de Muriaé onde o pedido vai ser entregue.';
+          avisoEndereco.hidden = false;
+        }
+      }
+    }).catch((e) => {
+      if (e && e.status === 401) {
+        localStorage.removeItem('token_cliente');
+        atualizarBotaoConta();
+        document.getElementById('checkout-aviso-conta').hidden = false;
+        toast('Sua sessão expirou. Entre de novo para o pedido ficar salvo na sua conta — o que você digitou continua aqui.');
+      }
+      // Falha de rede: mantém tudo como está, sem deslogar ninguém.
+    });
   }
 }
+
 function fecharCheckout() { document.getElementById('checkout-backdrop').hidden = true; }
 
 function alternarEndereco() {
@@ -1666,6 +1900,7 @@ function alternarEndereco() {
   campos.style.display = tipo === 'retirada' ? 'none' : 'block';
   document.getElementById('ck-endereco').required = tipo === 'entrega';
   document.getElementById('ck-bairro').required = tipo === 'entrega';
+  document.getElementById('ck-cep').required = tipo === 'entrega';
   const subtotal = subtotalCarrinho();
   const frete = taxaEntrega(subtotal, tipo);
   document.getElementById('ck-frete').textContent = frete === 0 ? 'Grátis' : fmt(frete);
@@ -1700,14 +1935,32 @@ async function finalizarPedido(event) {
   const textoBtn = btn.textContent;
   btn.textContent = 'Enviando pedido…';
   const tipo = document.querySelector('input[name="tipo_entrega"]:checked').value;
+  const semOpcao = itemCarrinhoSemOpcao();
+  if (semOpcao) {
+    btn.disabled = false;
+    btn.textContent = textoBtn;
+    fecharCheckout();
+    abrirCarrinho();
+    toast(`Escolha uma opção de "${semOpcao.nome || 'um produto'}" no carrinho para continuar.`);
+    return;
+  }
+  if (tipo === 'entrega' && !cepEhMuriaeCliente(document.getElementById('ck-cep').value)) {
+    btn.disabled = false;
+    btn.textContent = textoBtn;
+    toast('O CEP da entrega precisa ser de Muriaé (36880-000 a 36889-999). Informe o endereço de Muriaé onde o pedido vai ser entregue.');
+    document.getElementById('ck-cep').focus();
+    return;
+  }
   const corpo = {
     cliente_nome: document.getElementById('ck-nome').value.trim(),
     telefone: telefoneDoCampo('ck-telefone'),
     tipo_entrega: tipo,
-    endereco: document.getElementById('ck-endereco').value.trim(),
-    numero: document.getElementById('ck-numero').value.trim(),
-    bairro: document.getElementById('ck-bairro').value.trim(),
-    cidade: document.getElementById('ck-cidade').value.trim() || 'Muriaé',
+    endereco: tipo === 'entrega' ? document.getElementById('ck-endereco').value.trim() : '',
+    numero: tipo === 'entrega' ? document.getElementById('ck-numero').value.trim() : '',
+    bairro: tipo === 'entrega' ? document.getElementById('ck-bairro').value.trim() : '',
+    cidade: 'Muriaé',
+    cep: tipo === 'entrega' ? cepDigitosCliente(document.getElementById('ck-cep').value) : '',
+    observacoes: document.getElementById('ck-observacoes').value.trim(),
     pagamento: document.getElementById('ck-pagamento').value,
     itens: carrinho.map((i) => ({
       produto_id: i.produto_id,
@@ -1724,7 +1977,17 @@ async function finalizarPedido(event) {
     salvarCarrinho();
     fecharCheckout();
     mostrarConfirmacao(pedido);
-  } catch (e) { toast(e.message); } finally {
+  } catch (e) {
+    if (e && e.status === 401 && tokenCliente()) {
+      // Sessão expirada não vira pedido de convidado em silêncio:
+      // avisa, mantém o checkout aberto com tudo digitado e oferece
+      // entrar de novo pelo aviso no topo do checkout.
+      localStorage.removeItem('token_cliente');
+      atualizarBotaoConta();
+      document.getElementById('checkout-aviso-conta').hidden = false;
+    }
+    toast(e.message);
+  } finally {
     btn.disabled = false;
     btn.textContent = textoBtn;
   }
@@ -1745,8 +2008,9 @@ function mensagemWhatsApp(pedido) {
     linhas.push('Forma de recebimento: Retirada na loja');
   } else {
     linhas.push('Forma de recebimento: Entrega');
-    linhas.push(`Endereço: ${pedido.endereco}, ${pedido.numero} - ${pedido.bairro}, ${pedido.cidade}`);
+    linhas.push(`Endereço: ${pedido.endereco}, ${pedido.numero} - ${pedido.bairro}, ${pedido.cidade}${pedido.cep ? ` - CEP ${formatarCepCliente(pedido.cep)}` : ''}`);
   }
+  if (pedido.observacoes) linhas.push(`Observações: ${pedido.observacoes}`);
   linhas.push(`Pagamento: ${pedido.pagamento}`, '', 'Itens:');
   for (const item of pedido.itens) {
     linhas.push(`- ${item.quantidade}x ${nomeItemPedido(item)} — ${fmt(item.preco * item.quantidade)}`);
@@ -1823,6 +2087,7 @@ async function atualizarConta() {
     document.getElementById('perfil-numero').value = c.numero || '';
     document.getElementById('perfil-bairro').value = c.bairro || '';
     document.getElementById('perfil-cidade').value = c.cidade || '';
+    document.getElementById('perfil-cep').value = c.cep ? formatarCepCliente(c.cep) : '';
     document.getElementById('perfil-email-atual').textContent = c.email;
     const pedidos = await api('/api/pedidos', { token: tokenCliente() });
     document.getElementById('meus-pedidos').innerHTML = pedidos.length === 0
@@ -1837,9 +2102,17 @@ async function atualizarConta() {
           <strong class="pedido-total">${fmt(p.total)}</strong>
         </div>`).join('');
   } catch (e) {
-    localStorage.removeItem('token_cliente');
-    atualizarConta();
-    toast(e.message);
+    if (e && (e.status === 401 || e.status === 403)) {
+      // Sessão de verdade inválida/expirada: aí sim volta para o login.
+      localStorage.removeItem('token_cliente');
+      atualizarBotaoConta();
+      atualizarConta();
+      toast('Sua sessão expirou. Entre de novo para ver sua conta.');
+    } else {
+      // Falha de rede/servidor não desloga ninguém: mantém a conta
+      // aberta e avisa que não deu para atualizar agora.
+      toast('Não consegui atualizar sua conta agora. Confira sua internet e tente de novo.');
+    }
   }
 }
 
@@ -1853,7 +2126,7 @@ async function loginCliente(event) {
     localStorage.setItem('token_cliente', r.token);
     toast(`Bem-vindo(a), ${r.cliente.nome}!`);
     atualizarBotaoConta();
-    atualizarConta();
+    if (!voltarAoCheckoutAposLogin()) atualizarConta();
   } catch (e) { toast(e.message); }
 }
 
@@ -1864,12 +2137,18 @@ async function registrarCliente(event) {
       nome: document.getElementById('reg-nome').value,
       email: document.getElementById('reg-email').value,
       telefone: telefoneDoCampo('reg-telefone'),
+      // Endereço de onde a pessoa mora (opcional, qualquer cidade).
+      endereco: document.getElementById('reg-endereco').value,
+      numero: document.getElementById('reg-numero').value,
+      bairro: document.getElementById('reg-bairro').value,
+      cidade: document.getElementById('reg-cidade').value,
+      cep: cepDigitosCliente(document.getElementById('reg-cep').value),
       senha: document.getElementById('reg-senha').value,
     }});
     localStorage.setItem('token_cliente', r.token);
     toast('Conta criada com sucesso!');
     atualizarBotaoConta();
-    atualizarConta();
+    if (!voltarAoCheckoutAposLogin()) atualizarConta();
   } catch (e) { toast(e.message); }
 }
 
@@ -1892,6 +2171,7 @@ async function salvarDadosCliente(event) {
       numero: document.getElementById('perfil-numero').value,
       bairro: document.getElementById('perfil-bairro').value,
       cidade: document.getElementById('perfil-cidade').value,
+      cep: cepDigitosCliente(document.getElementById('perfil-cep').value),
     }, token: tokenCliente() });
     document.getElementById('conta-nome').textContent = `Olá, ${c.nome}!`;
     toast('Dados salvos!', true);
@@ -2875,7 +3155,8 @@ async function carregarAdminPedidos() {
         <div class="item-info">
           <strong>Pedido #${p.id}</strong> — <span class="status ${esc(p.status)}">${esc(p.status)}</span><br>
           <small class="muted">${esc(p.criado_em)} · ${esc(p.cliente_nome)} · ${esc(formatarTelefone(p.telefone))} · ${esc(p.pagamento)}</small><br>
-          <small>${p.tipo_entrega === 'retirada' ? 'Retirada na loja' : `Entrega: ${esc(p.endereco)}, ${esc(p.numero)} - ${esc(p.bairro)}, ${esc(p.cidade)}`}</small>
+          <small>${p.tipo_entrega === 'retirada' ? 'Retirada na loja' : `Entrega: ${esc(p.endereco)}, ${esc(p.numero)} - ${esc(p.bairro)}, ${esc(p.cidade)}${p.cep ? ` - CEP ${esc(formatarCepCliente(p.cep))}` : ''}`}</small>
+          ${p.observacoes ? `<br><small>Observações: ${esc(p.observacoes)}</small>` : ''}
           <ul class="pedido-itens">${p.itens.map((i) => `<li>${i.quantidade}x ${esc(nomeItemPedido(i))} — ${fmt(i.preco * i.quantidade)}</li>`).join('')}</ul>
           <small>Taxa: ${p.taxa_entrega === 0 ? 'Grátis' : fmt(p.taxa_entrega)}</small>
         </div>

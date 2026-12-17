@@ -868,6 +868,10 @@ legend { font-weight: 700; color: var(--azul); }
 .carrinho-item { display: flex; gap: 10px; align-items: center; flex-wrap: nowrap; padding: 10px 0; border-bottom: 1px solid var(--borda); }
 .carrinho-item img { width: 56px; height: 56px; flex: 0 0 auto; object-fit: cover; border-radius: 16px; }
 .carrinho-item .nome { flex: 1 1 0; min-width: 0; font-weight: 600; }
+/* Item antigo sem opção: seletor dentro do carrinho, sem travar no checkout. */
+.carrinho-opcao { display: block; margin-top: 6px; font-weight: 600; font-size: 13px; }
+.carrinho-opcao label { display: block; }
+.carrinho-opcao select { width: 100%; min-width: 0; margin-top: 4px; padding: 8px 10px; border-radius: 12px; }
 .qtd { display: flex; gap: 6px; align-items: center; flex: 0 0 auto; flex-wrap: nowrap; }
 .qtd button { width: 28px; height: 28px; border-radius: 999px; border: none; background: var(--fundo); font-weight: 800; }
 .drawer-footer { padding: 16px; border-top: 1px solid var(--borda); }
