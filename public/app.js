@@ -1083,11 +1083,17 @@ document.addEventListener('click', (e) => {
 function renderCategorias() {
   const el = document.getElementById('categorias');
   const todas = [{ id: '', nome: 'Todas' }, ...categorias];
+  // Só na faixa da home o nome longo encurta para caber em 2 linhas,
+  // igual às outras categorias; no banco e no resto do site o nome
+  // continua "Rações para Outros Animais".
+  const nomeNaFaixa = (nome) =>
+    nome === 'Rações para Outros Animais' ? 'Rações Outros Animais' : nome;
   el.innerHTML = todas.map((c) => `
     <button type="button" class="categoria ${String(categoriaFiltro) === String(c.id) ? 'selecionada' : ''}"
+            aria-label="${esc(c.nome)}"
             onclick="filtrarCategoria('${c.id}')">
       <span class="circulo">${iconeCategoria(c)}</span>
-      <span>${esc(c.nome)}</span>
+      <span>${esc(nomeNaFaixa(c.nome))}</span>
     </button>`).join('');
   renderMenuCategorias();
 }

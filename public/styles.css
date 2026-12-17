@@ -367,7 +367,7 @@ a { color: var(--azul); }
 .seta-categorias:hover:not(:disabled) { background: var(--azul-escuro); }
 .seta-categorias:disabled { opacity: .35; cursor: default; }
 .categorias {
-  display: flex; gap: 16px; flex-wrap: nowrap; flex: 1; min-width: 0;
+  display: flex; gap: 10px; flex-wrap: nowrap; flex: 1; min-width: 0;
   overflow-x: auto; scroll-behavior: smooth; scrollbar-width: none;
   padding: 4px 2px;
 }
@@ -378,7 +378,9 @@ a { color: var(--azul); }
    a rolagem lateral continua alcançando todas. */
 .categorias .categoria:first-child { margin-left: auto; }
 .categorias .categoria:last-child { margin-right: auto; }
-.categoria { background: none; border: none; text-align: center; width: 76px; padding: 0; flex: 0 0 auto; }
+/* Largura que deixa "Outros Animais" caber numa linha só do rótulo:
+   nenhuma categoria passa de 2 linhas e todas ficam da mesma altura. */
+.categoria { background: none; border: none; text-align: center; width: 88px; padding: 0; flex: 0 0 auto; }
 .categoria .circulo {
   width: 68px; height: 68px;
   border-radius: 50%;
@@ -403,9 +405,11 @@ a { color: var(--azul); }
 }
 .categoria.selecionada > span:not(.circulo) { color: var(--laranja-escuro); }
 .categoria span { font-weight: 700; color: var(--azul); font-size: 12px; line-height: 1.25; }
-/* Nome da categoria com altura fixa de 2 linhas: todas ficam alinhadas
-   na mesma linha, mesmo quando o nome quebra em duas linhas. */
-.categoria > span:not(.circulo) { display: block; min-height: 30px; }
+/* Nome da categoria com altura de 2 linhas para todas: quem tem nome
+   curto ocupa o mesmo espaço de quem quebra em duas linhas, e a faixa
+   inteira fica uniforme (sem cortar texto: o excesso, se um dia
+   existir, transborda em vez de sumir). */
+.categoria > span:not(.circulo) { display: block; height: 30px; }
 
 /* Seções da página inicial (como no protótipo): uma por categoria, com
    até 4 produtos e um botão "Ver mais (N produtos)". */
@@ -1313,7 +1317,8 @@ body { overflow-x: clip; }
   .section-title { font-size: 22px; margin: 24px 0 12px; }
   .secao-categoria { margin-top: 24px; }
   .carrossel-categorias { gap: 8px; }
-  .categoria { width: 72px; }
+  .categorias { gap: 6px; }
+  .categoria { width: 88px; }
   .categoria .circulo { width: 64px; height: 64px; }
   .categoria .circulo svg { width: 32px; height: 32px; }
   .produtos { gap: 10px; }
