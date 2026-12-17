@@ -1765,3 +1765,16 @@ input.campo-faltando, select.campo-faltando, textarea.campo-faltando {
 .sem-numero { font-size: 14px; cursor: pointer; }
 .sem-numero input { width: 18px; height: 18px; cursor: pointer; }
 input:disabled { opacity: .55; cursor: not-allowed; }
+
+/* Busca de endereço por CEP (ViaCEP): aviso embaixo do CEP, com
+   girinho enquanto busca. O CEP é o primeiro campo do endereço. */
+.cep-status { margin: -4px 0 10px; }
+.cep-status.cep-buscando::before {
+  content: ''; display: inline-block; width: 12px; height: 12px;
+  margin-right: 7px; vertical-align: -2px;
+  border: 2px solid currentColor; border-top-color: transparent;
+  border-radius: 50%; animation: girar-carregando .8s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .cep-status.cep-buscando::before { animation-duration: 1.6s; }
+}

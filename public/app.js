@@ -209,6 +209,129 @@ document.addEventListener('input', (e) => {
   }
 });
 
+// ---------------------------------------------------------------------------
+// Busca de endereço por CEP (ViaCEP, gratuita e sem chave): o CEP é o
+// primeiro campo do endereço — a pessoa digita o CEP, rua/bairro/cidade
+// preenchem sozinhos e ela só completa o número (ou marca Sem número).
+// Vale no cadastro, no perfil e na entrega do checkout. CEP não
+// encontrado ou falha de rede não trava nada nem apaga o digitado:
+// avisa e a digitação manual continua liberada. Campo que a pessoa
+// digitou à mão nesta visita nunca é sobrescrito pela busca.
+// ---------------------------------------------------------------------------
+const CEP_PREFIXOS = { 'reg-cep': 'reg', 'perfil-cep': 'perfil', 'ck-cep': 'ck' };
+const cepUltimaBusca = {}; // prefixo -> CEP (8 dígitos) já buscado
+const cepBuscaEmAndamento = {}; // prefixo -> token da busca atual
+const cepCacheViaCep = new Map(); // CEP -> resposta interpretada
+const cepCamposManuais = new Set(); // ids digitados à mão nesta visita
+
+function interpretarRespostaViaCep(dados) {
+  if (!dados || typeof dados !== 'object' || dados.erro === true || dados.erro === 'true') {
+    return { encontrado: false, endereco: '', bairro: '', cidade: '' };
+  }
+  return {
+    encontrado: true,
+    endereco: String(dados.logradouro || '').trim(),
+    bairro: String(dados.bairro || '').trim(),
+    cidade: String(dados.localidade || '').trim(),
+  };
+}
+function mostrarStatusCep(prefixo, texto, buscando) {
+  const status = document.getElementById(`${prefixo}-cep-status`);
+  if (!status) return;
+  status.textContent = texto || '';
+  status.hidden = !texto;
+  status.classList.toggle('cep-buscando', !!buscando);
+  const campo = document.getElementById(`${prefixo}-cep`);
+  if (campo) campo.setAttribute('aria-busy', buscando ? 'true' : 'false');
+}
+// Preenche rua/bairro/cidade com a resposta, sem sobrescrever o que a
+// pessoa digitou à mão e sem apagar nada quando a ViaCEP não traz a
+// rua (CEP genérico da cidade). Devolve quantos campos preencheu.
+function aplicarEnderecoViaCep(prefixo, resultado) {
+  let preenchidos = 0;
+  const campos = [
+    ['endereco', resultado.endereco],
+    ['bairro', resultado.bairro],
+    ['cidade', resultado.cidade],
+  ];
+  for (const [sufixo, valor] of campos) {
+    if (!valor) continue;
+    const campo = document.getElementById(`${prefixo}-${sufixo}`);
+    if (!campo || campo.readOnly) continue; // cidade da entrega é travada
+    if (cepCamposManuais.has(campo.id) && campo.value.trim()
+      && campo.value.trim() !== valor) continue;
+    if (campo.value !== valor) { campo.value = valor; preenchidos += 1; }
+  }
+  return preenchidos;
+}
+async function buscarEnderecoPorCep(prefixo, cep) {
+  const token = (cepBuscaEmAndamento[prefixo] || 0) + 1;
+  cepBuscaEmAndamento[prefixo] = token;
+  cepUltimaBusca[prefixo] = cep;
+  mostrarStatusCep(prefixo, 'Buscando endereço pelo CEP…', true);
+  let resultado = cepCacheViaCep.get(cep);
+  if (!resultado) {
+    try {
+      const controle = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const relogio = controle ? setTimeout(() => controle.abort(), 8000) : null;
+      const resposta = await fetch(`https://viacep.com.br/ws/${cep}/json/`,
+        controle ? { signal: controle.signal } : undefined);
+      if (relogio) clearTimeout(relogio);
+      if (!resposta.ok) throw new Error(`ViaCEP respondeu ${resposta.status}`);
+      resultado = interpretarRespostaViaCep(await resposta.json());
+      cepCacheViaCep.set(cep, resultado);
+    } catch (e) {
+      if (cepBuscaEmAndamento[prefixo] !== token) return;
+      mostrarStatusCep(prefixo,
+        'Não consegui buscar o CEP agora. Pode preencher o endereço na mão, sem problema.', false);
+      return;
+    }
+  }
+  // A pessoa já mudou o CEP enquanto buscava: a resposta velha não vale.
+  if (cepBuscaEmAndamento[prefixo] !== token) return;
+  const campoCep = document.getElementById(`${prefixo}-cep`);
+  if (!campoCep || cepDigitosCliente(campoCep.value) !== cep) return;
+  if (!resultado.encontrado) {
+    mostrarStatusCep(prefixo,
+      'CEP não encontrado. Confira os números ou preencha o endereço na mão.', false);
+    return;
+  }
+  const preenchidos = aplicarEnderecoViaCep(prefixo, resultado);
+  if (prefixo === 'ck' && resultado.cidade && !cidadeEhMuriaeCliente(resultado.cidade)) {
+    mostrarStatusCep(prefixo,
+      `Esse CEP é de ${resultado.cidade} e a entrega é só em Muriaé. Informe o CEP do endereço de Muriaé onde o pedido vai ser entregue.`, false);
+  } else if (!resultado.endereco && !resultado.bairro) {
+    mostrarStatusCep(prefixo,
+      'CEP encontrado, mas sem rua cadastrada. Preencha o endereço na mão.', false);
+  } else if (preenchidos || resultado.endereco || resultado.bairro) {
+    mostrarStatusCep(prefixo,
+      'Endereço preenchido pelo CEP. Confira e complete o número (ou marque Sem número).', false);
+  }
+  if (prefixo === 'reg') atualizarFaltandoCliente('reg', true);
+  if (prefixo === 'perfil') atualizarFaltandoCliente('perfil', false);
+  const numero = document.getElementById(`${prefixo}-numero`);
+  if (preenchidos && numero && !numero.value.trim() && !semNumeroMarcado(prefixo)
+    && document.activeElement === campoCep) {
+    numero.focus();
+  }
+}
+document.addEventListener('input', (e) => {
+  const id = e.target && e.target.id;
+  if (!id) return;
+  if (/^(reg|perfil|ck)-(endereco|bairro|cidade)$/.test(id)) cepCamposManuais.add(id);
+  const prefixo = CEP_PREFIXOS[id];
+  if (!prefixo) return;
+  const cep = cepDigitosCliente(e.target.value);
+  if (cep.length < 8) {
+    cepUltimaBusca[prefixo] = '';
+    cepBuscaEmAndamento[prefixo] = (cepBuscaEmAndamento[prefixo] || 0) + 1;
+    mostrarStatusCep(prefixo, '', false);
+    return;
+  }
+  if (cep !== cepUltimaBusca[prefixo]) buscarEnderecoPorCep(prefixo, cep);
+});
+// Fim da busca de endereço por CEP (ViaCEP).
+
 // Telefone guardado -> texto bonito para mostrar (pedidos, lembretes,
 // mensagem do WhatsApp): brasileiro vira (32) 98853-2033; outro país
 // vira +código número.
@@ -2344,11 +2467,11 @@ function camposObrigatoriosCliente(prefixo, incluirConta) {
       { id: `${prefixo}-email`, rotulo: 'e-mail válido', valido: () => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(valor('email').trim()) },
     ] : []),
     { id: `${prefixo}-telefone`, rotulo: 'celular válido com DDD', valido: () => telefoneClienteValido(`${prefixo}-telefone`) },
+    { id: `${prefixo}-cep`, rotulo: 'CEP com 8 dígitos', valido: () => cepDigitosCliente(valor('cep')).length === 8 },
     { id: `${prefixo}-endereco`, rotulo: 'endereço', valido: () => textoClientePreenchido(valor('endereco')) },
     { id: `${prefixo}-numero`, rotulo: 'número (ou marque Sem número)', valido: () => semNumeroMarcado(prefixo) || textoClientePreenchido(valor('numero')) },
     { id: `${prefixo}-bairro`, rotulo: 'bairro', valido: () => textoClientePreenchido(valor('bairro')) },
     { id: `${prefixo}-cidade`, rotulo: 'cidade', valido: () => textoClientePreenchido(valor('cidade')) },
-    { id: `${prefixo}-cep`, rotulo: 'CEP com 8 dígitos', valido: () => cepDigitosCliente(valor('cep')).length === 8 },
     ...(incluirConta ? [
       { id: `${prefixo}-senha`, rotulo: 'senha com pelo menos 6 caracteres', valido: () => valor('senha').length >= 6 },
     ] : []),

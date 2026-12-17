@@ -68,6 +68,11 @@ WhatsApp da loja.
   Casa sem número tem a caixinha **Sem número** (cadastro, perfil e
   entrega do checkout): marcada, o campo número desabilita, sai da
   lista do que falta e o endereço fica guardado como S/N.
+  O **CEP é o primeiro campo** do endereço e busca rua, bairro e
+  cidade sozinho pela ViaCEP (gratuita, sem chave): a pessoa digita o
+  CEP e só completa o número. CEP não encontrado ou falha de rede não
+  trava nada — avisa e a digitação manual continua liberada, sem
+  apagar o que já foi digitado.
   Na entrega do pedido o endereço tem que ser de
   Muriaé: o checkout pede o CEP da entrega e confere a faixa de Muriaé
   (36880-000 a 36889-999), com a cidade travada. O endereço salvo só
