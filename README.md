@@ -49,11 +49,21 @@ WhatsApp da loja.
   com barra mostrando quanto falta para o frete grátis. A quantidade nunca
   passa do estoque, o carrinho fica salvo ao recarregar a página e, ao
   voltar, preço, estoque e disponibilidade são conferidos com aviso se
-  algo mudou ou saiu do ar.
+  algo mudou ou saiu do ar. Falha passageira de rede não tira item do
+  carrinho, e item antigo de produto que ganhou opções ganha um seletor
+  de opção dentro do próprio carrinho.
 - **Compra como convidado ou com conta** — sem login, é só preencher os dados;
   com conta, os dados vêm pré-preenchidos e dá para acompanhar os pedidos.
-- **Perfil do cliente** — editar nome, telefone e endereço, trocar e-mail e
-  senha (sempre confirmando com a senha atual).
+  Entrar ou criar conta no meio do checkout não apaga nada do que já foi
+  digitado, e sessão expirada avisa em vez de virar pedido de convidado.
+- **Endereço de casa x endereço de entrega** — no cadastro e no perfil a
+  pessoa informa onde mora, com CEP e cidade dela (pode ser outra cidade,
+  ex.: Belo Horizonte). Na entrega do pedido o endereço tem que ser de
+  Muriaé: o checkout pede o CEP da entrega e confere a faixa de Muriaé
+  (36880-000 a 36889-999), com a cidade travada. O endereço salvo só
+  preenche a entrega se for de Muriaé; retirada na loja não pede endereço.
+- **Perfil do cliente** — editar nome, telefone e endereço de onde mora,
+  trocar e-mail e senha (sempre confirmando com a senha atual).
 - **Celular com seletor de país** — Brasil (+55) já vem escolhido e a pessoa
   digita só DDD + número, com máscara (32) 98853-2033; quem é de outro país
   escolhe no seletor. Por trás, o número fica guardado sempre na mesma
