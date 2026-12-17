@@ -371,7 +371,14 @@ a { color: var(--azul); }
 .categorias {
   display: flex; gap: 10px; flex-wrap: nowrap; flex: 1; min-width: 0;
   overflow-x: auto; scroll-behavior: smooth; scrollbar-width: none;
-  padding: 4px 2px;
+  /* Respiro interno para o hover não cortar: a rolagem lateral também
+     corta na vertical, e o círculo cresce no hover (scale) somado ao
+     anel da categoria selecionada (box-shadow de 6px), passando de
+     8px para fora da caixa. O respiro de 12px em cima/embaixo e 8px
+     nas pontas guarda esse crescimento; a margem negativa compensa
+     para o espaçamento da página ficar como era. */
+  padding: 12px 8px;
+  margin: -8px 0;
 }
 .categorias::-webkit-scrollbar { display: none; }
 /* Quando as categorias cabem na largura (tela larga), o grupo fica
