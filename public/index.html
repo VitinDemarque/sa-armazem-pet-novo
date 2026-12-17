@@ -441,7 +441,7 @@
         <div id="aba-pedidos" class="aba" hidden>
           <div class="aba-cabecalho">
             <h3>Pedidos</h3>
-            <p class="muted">Pedidos dos clientes, os mais recentes primeiro. Mude o status de cada um conforme for preparando e entregando.</p>
+            <p class="muted">Pedidos dos clientes, os mais recentes primeiro. Toque no andamento de cada um conforme for preparando e entregando.</p>
           </div>
           <div class="busca-admin busca-pedidos">
             <input type="search" id="busca-pedidos-admin" placeholder="Buscar por número, cliente, telefone ou produto..." aria-label="Buscar pedidos" oninput="filtrarAdminPedidos()">
@@ -647,6 +647,20 @@
       </span>
     </button>
     <button type="button" class="aviso-pedido-fechar" onclick="fecharAvisoPedidoNovo()" aria-label="Fechar aviso de pedido novo">✕</button>
+  </div>
+
+  <!-- Depois de mudar o andamento, oferece a mensagem prontinha de
+       WhatsApp para o cliente: o lojista toca, confere e só aperta
+       enviar no WhatsApp. Nada é enviado sozinho. -->
+  <div class="aviso-pedido aviso-whats-status" id="aviso-whats-status" role="alert" hidden>
+    <a class="aviso-pedido-corpo" id="aviso-whats-status-link" href="#" target="_blank" rel="noopener" onclick="fecharAvisoWhatsStatus()">
+      <span class="aviso-pedido-texto">
+        <strong id="aviso-whats-status-titulo">Avisar o cliente?</strong>
+        <small id="aviso-whats-status-detalhe"></small>
+        <small class="aviso-pedido-acao">Toque para abrir o WhatsApp com a mensagem pronta</small>
+      </span>
+    </a>
+    <button type="button" class="aviso-pedido-fechar" onclick="fecharAvisoWhatsStatus()" aria-label="Não avisar agora">✕</button>
   </div>
 
   <div class="toast" id="toast" hidden></div>

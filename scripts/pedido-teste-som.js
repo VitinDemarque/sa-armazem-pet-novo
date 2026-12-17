@@ -1,18 +1,19 @@
 #!/usr/bin/env node
 // S/A Armazém Pet — criar um PEDIDO DE TESTE agora para exercitar o
 // aviso sonoro de pedido novo do lojista (pop-up + campainha).
-// Uso (no terminal, dentro da pasta do projeto), COM o painel do
-// lojista aberto no navegador e já clicado uma vez na página para
-// liberar o som:
+// Uso (no terminal, dentro da pasta do projeto):
 //   node scripts/pedido-teste-som.js
 //   node scripts/pedido-teste-som.js --nome "Junior" --telefone 32991382020
 //
 // Cria um pedido pendente neste instante, com um item simples do
 // catálogo, SEM baixar estoque e sem mexer em nenhum outro pedido.
-// Em até 10 segundos o painel mostra o pop-up apitando, igual a um
-// pedido de verdade. Para apagar o teste depois, exclua o pedido
-// pelo painel ou rode de novo com --apagar (remove só os pedidos de
-// teste do som).
+// Com o painel do lojista aberto, em até 10 segundos ele mostra o
+// pop-up apitando; se o painel estiver fechado, o aviso aparece ao
+// abrir a área do lojista, igual a um pedido que chegou de
+// madrugada. O som começa no primeiro clique na página, porque o
+// navegador só libera áudio depois de um toque. Para apagar o teste
+// depois, exclua o pedido pelo painel ou rode de novo com --apagar
+// (remove só os pedidos de teste do som).
 const { db } = require('../src/db');
 
 const MARCA_TESTE = 'Pedido de teste do som — pode apagar';
@@ -23,7 +24,9 @@ function arg(nome) {
 }
 
 const nome = arg('nome') || 'Cliente teste do som';
-const telefoneBruto = (arg('telefone') || '32999999999').replace(/\D/g, '');
+// Padrão é o número do dono da loja: pedido de teste nunca deve
+// gerar WhatsApp para outra pessoa.
+const telefoneBruto = (arg('telefone') || '32991382020').replace(/\D/g, '');
 const apagar = process.argv.includes('--apagar');
 // Forma canônica igual à do site: código do país + DDD + número.
 const telefone = telefoneBruto.startsWith('55') && telefoneBruto.length >= 12
@@ -66,5 +69,5 @@ const info = db.prepare(`
 `).run(nome, telefone, MARCA_TESTE, produto.preco, produto.preco, itens);
 
 console.log(`Pedido de teste nº ${info.lastInsertRowid} criado agora: ${nome}, item "${produto.nome}".`);
-console.log('Com o painel do lojista aberto, o pop-up apitando aparece em até 10 segundos.');
+console.log('Com o painel aberto, o pop-up aparece em até 10 segundos; fechado, ele avisa ao abrir a área do lojista. O som começa no primeiro clique na página.');
 console.log('Para apagar o teste depois: node scripts/pedido-teste-som.js --apagar');

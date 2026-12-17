@@ -890,8 +890,10 @@ legend { font-weight: 700; color: var(--azul); }
 .pedido-itens { margin: 8px 0; padding-left: 18px; color: var(--muted); }
 .status { font-weight: 800; text-transform: capitalize; }
 .status.pendente { color: #b26a00; }
-.status.confirmado, .status.preparando { color: var(--azul); }
-.status.pronto, .status.entregue { color: #1a7a2e; }
+.status.confirmado { color: #1d4ed8; }
+.status.preparando { color: #6d28d9; }
+.status.pronto { color: #0f766e; }
+.status.entregue { color: #177245; }
 .status.cancelado { color: #c00; }
 
 /* Carrinho (drawer) */
@@ -1041,6 +1043,8 @@ legend { font-weight: 700; color: var(--azul); }
   animation: aviso-pedido-entra .3s ease;
 }
 .aviso-pedido[hidden] { display: none; }
+.aviso-whats-status { background: #128c4a; box-shadow: 0 14px 36px rgba(6, 80, 40, .45); }
+a.aviso-pedido-corpo { text-decoration: none; }
 @keyframes aviso-pedido-entra {
   from { opacity: 0; transform: translateY(14px); }
   to { opacity: 1; transform: none; }
@@ -1178,21 +1182,54 @@ legend { padding: 0 6px; font-family: 'Baloo 2', 'Nunito', system-ui, sans-serif
   font-family: 'Baloo 2', 'Nunito', system-ui, sans-serif;
   color: var(--azul); font-size: 19px; white-space: nowrap; flex: 0 0 auto;
 }
-.pedido-acoes { align-items: end; }
+/* Andamento do pedido: botõezinhos um embaixo do outro, cada status
+   com sua cor; o atual preenchido, os permitidos clicáveis e os fora
+   da sequência apagados. Coluna de largura fixa para todas as linhas
+   de pedido ficarem uniformes. */
+.pedido-acoes { flex-direction: column; align-items: stretch; gap: 8px; }
+.pedido-acoes .pedido-total { text-align: right; }
 .status-pedido {
-  display: flex; flex-direction: column; gap: 3px; margin: 0;
-  flex: 0 1 170px; min-width: 140px;
-  font-size: 12px; font-weight: 800; color: var(--muted);
-  text-transform: uppercase; letter-spacing: .5px;
+  display: flex; flex-direction: column; gap: 5px; margin: 0;
+  width: 152px; flex: 0 0 auto;
 }
-.status-pedido select { width: 100%; min-width: 0; margin-top: 0; padding: 8px 10px; border-radius: 12px; text-transform: capitalize; }
+.status-pedido-rotulo {
+  font-size: 12px; font-weight: 800; color: var(--muted);
+  text-transform: uppercase; letter-spacing: .5px; text-align: right;
+}
+.btn-status-pedido {
+  --status-cor: var(--azul); --status-fundo: #e0eaff;
+  width: 100%; min-height: 34px; padding: 6px 10px;
+  border: 2px solid var(--status-cor); border-radius: 999px;
+  background: var(--status-fundo); color: var(--status-cor);
+  font: inherit; font-size: 13.5px; font-weight: 800; line-height: 1.25;
+  white-space: nowrap; cursor: pointer;
+  transition: background .15s, color .15s, transform .15s, opacity .15s;
+}
+.btn-status-pedido.pendente { --status-cor: #9a5b00; --status-solida: #9a5b00; --status-fundo: #fff0d6; }
+.btn-status-pedido.confirmado { --status-cor: #1d4ed8; --status-solida: #1d4ed8; --status-fundo: #e0eaff; }
+.btn-status-pedido.preparando { --status-cor: #6d28d9; --status-solida: #6d28d9; --status-fundo: #efe6ff; }
+.btn-status-pedido.pronto { --status-cor: #0f766e; --status-solida: #0f766e; --status-fundo: #d9f3ee; }
+.btn-status-pedido.entregue { --status-cor: #177245; --status-solida: #177245; --status-fundo: #e2f2d8; }
+.btn-status-pedido.cancelado { --status-cor: #b91c1c; --status-solida: #b91c1c; --status-fundo: #ffe1e1; }
+.btn-status-pedido:hover:not(:disabled) {
+  background: var(--status-solida); color: #fff; transform: translateY(-1px);
+}
+.btn-status-pedido.atual {
+  background: var(--status-solida); color: #fff; cursor: default;
+  box-shadow: 0 3px 8px rgba(43, 33, 24, .18);
+}
+.btn-status-pedido:disabled { opacity: .38; cursor: not-allowed; }
+.btn-status-pedido.atual:disabled { opacity: 1; }
+.btn-status-pedido.btn-carregando:disabled { opacity: .85; cursor: wait; }
 .status {
   display: inline-block; border-radius: 999px; padding: 2px 9px;
   font-size: 12px; line-height: 1.45; vertical-align: 1px;
 }
 .status.pendente { background: #fff0d6; }
-.status.confirmado, .status.preparando { background: #e3e3ff; }
-.status.pronto, .status.entregue { background: #e2f2d8; }
+.status.confirmado { background: #e0eaff; }
+.status.preparando { background: #efe6ff; }
+.status.pronto { background: #d9f3ee; }
+.status.entregue { background: #e2f2d8; }
 .status.cancelado { background: #ffe1e1; }
 .categoria-admin-cabecalho:hover { transform: none; }
 .categoria-admin-toggle { padding: 2px; border-radius: 12px; }
@@ -1288,9 +1325,12 @@ legend { padding: 0 6px; font-family: 'Baloo 2', 'Nunito', system-ui, sans-serif
   #lista-solicitacoes .item-info,
   #meus-pedidos .item-info { flex: 1 1 100%; }
   #meus-pedidos .pedido-total { margin-left: auto; }
-  .pedido-acoes { width: 100%; justify-content: space-between; margin-left: 0; }
-  .status-pedido { flex: 1 1 0; min-width: 0; }
-  .status-pedido select { width: 100%; min-width: 0; }
+  .pedido-acoes {
+    width: 100%; flex-direction: row; align-items: flex-start;
+    justify-content: space-between; margin-left: 0;
+  }
+  .status-pedido { width: min(180px, 62%); }
+  .status-pedido-rotulo { text-align: left; }
   .categoria-admin-corpo { padding: 8px; }
   .detalhe-compra { flex-direction: column; align-items: stretch; }
   .detalhe-compra .qtd { align-self: flex-start; }
@@ -1712,11 +1752,19 @@ body { overflow-x: clip; }
 /* Status, estoque e avisos coloridos: fundo escuro da mesma cor,
    texto claro da mesma família. */
 [data-tema="escuro"] .status.pendente { background: #4a3510; color: #ffd28a; }
-[data-tema="escuro"] .status.confirmado,
-[data-tema="escuro"] .status.preparando { background: #252a63; color: #c3cbff; }
-[data-tema="escuro"] .status.pronto,
+[data-tema="escuro"] .status.confirmado { background: #252a63; color: #c3cbff; }
+[data-tema="escuro"] .status.preparando { background: #3b2163; color: #e3ccff; }
+[data-tema="escuro"] .status.pronto { background: #123f3a; color: #9fe8dc; }
 [data-tema="escuro"] .status.entregue { background: #234d1e; color: #b9e7a5; }
 [data-tema="escuro"] .status.cancelado { background: #5c1d1d; color: #ffb3b3; }
+[data-tema="escuro"] .btn-status-pedido.pendente { --status-cor: #c98a1b; --status-fundo: #4a3510; color: #ffd28a; }
+[data-tema="escuro"] .btn-status-pedido.confirmado { --status-cor: #5b7fe0; --status-fundo: #252a63; color: #c3cbff; }
+[data-tema="escuro"] .btn-status-pedido.preparando { --status-cor: #9a6ae0; --status-fundo: #3b2163; color: #e3ccff; }
+[data-tema="escuro"] .btn-status-pedido.pronto { --status-cor: #2a9d8f; --status-fundo: #123f3a; color: #9fe8dc; }
+[data-tema="escuro"] .btn-status-pedido.entregue { --status-cor: #3f9e4d; --status-fundo: #234d1e; color: #b9e7a5; }
+[data-tema="escuro"] .btn-status-pedido.cancelado { --status-cor: #e05252; --status-fundo: #5c1d1d; color: #ffb3b3; }
+[data-tema="escuro"] .btn-status-pedido:hover:not(:disabled),
+[data-tema="escuro"] .btn-status-pedido.atual { color: #fff; }
 [data-tema="escuro"] .estoque-info.disponivel { color: #a8dd8a; }
 [data-tema="escuro"] .estoque-info.esgotado { color: #ff9a9a; }
 
@@ -1775,7 +1823,7 @@ body { overflow-x: clip; }
   .spinner { animation-duration: 1.6s; }
 }
 .btn-carregando { opacity: .85; cursor: wait; }
-button:disabled.btn-carregando, select.carregando-select { cursor: wait; }
+button:disabled.btn-carregando { cursor: wait; }
 .carregando-lista {
   display: flex; align-items: center; justify-content: center;
   color: var(--muted); font-weight: 700; text-align: center;

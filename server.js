@@ -1121,6 +1121,17 @@ app.get('/api/pedidos', exigirCliente, (req, res) => {
   res.json(pedidos);
 });
 
+// Consulta leve do aviso de andamento: com o site aberto, o cliente
+// logado confere de tempos em tempos só id/status dos pedidos dele
+// (sem itens nem dados pessoais) para ser avisado na tela quando o
+// lojista mudar o andamento. Só pedidos da própria conta.
+app.get('/api/pedidos/andamento', exigirCliente, (req, res) => {
+  const pedidos = db.prepare(
+    `SELECT id, status, tipo_entrega FROM pedidos
+      WHERE cliente_id = ? ORDER BY id DESC LIMIT 30`).all(req.cliente.id);
+  res.json({ pedidos });
+});
+
 // ---------------------------------------------------------------------------
 // Área do lojista (admin)
 // ---------------------------------------------------------------------------
@@ -1616,22 +1627,33 @@ app.get('/api/admin/pedidos', exigirAdmin, (req, res) => {
 });
 
 // Aviso de pedido novo no painel: consulta leve que o navegador do
-// lojista repete de tempos em tempos. Sem "desde_id", devolve só o
-// último pedido que já existe (ponto de partida ao abrir o painel —
-// pedido antigo não dispara aviso). Com "desde_id", devolve os
-// pedidos que chegaram depois dele, com o mínimo para o pop-up
-// (número, cliente, total), mais o contador de pendentes da aba.
+// lojista faz ao abrir o painel e repete de tempos em tempos.
+// "desde_id" é o último pedido já visto naquele navegador (ou o
+// último já conferido com o painel aberto): devolve os pedidos
+// ainda pendentes depois dele — inclusive o que chegou com a loja
+// fechada, para apitar já na abertura — com o mínimo para o pop-up
+// (número, cliente, total), o total dessa fila (para o navegador
+// saber se a resposta veio cortada no limite) e o contador de
+// pendentes da aba. Sem "desde_id" válido, considera desde o zero.
 app.get('/api/admin/pedidos/novos', exigirAdmin, (req, res) => {
   const ultimo = db.prepare('SELECT MAX(id) AS id FROM pedidos').get().id || 0;
   const pendentes = db.prepare(
     "SELECT COUNT(*) AS n FROM pedidos WHERE status = 'pendente'").get().n;
-  const desde = Number(req.query.desde_id);
-  const novos = Number.isInteger(desde) && desde >= 0
-    ? db.prepare(
-      `SELECT id, cliente_nome, total, tipo_entrega, criado_em
-         FROM pedidos WHERE id > ? ORDER BY id ASC LIMIT 20`).all(desde)
-    : [];
-  res.json({ ultimo_id: ultimo, pendentes_total: pendentes, novos });
+  const desdeBruto = Number(req.query.desde_id);
+  const desde = Number.isInteger(desdeBruto) && desdeBruto >= 0 ? desdeBruto : 0;
+  const novosTotal = db.prepare(
+    "SELECT COUNT(*) AS n FROM pedidos WHERE status = 'pendente' AND id > ?")
+    .get(desde).n;
+  const novos = db.prepare(
+    `SELECT id, cliente_nome, total, tipo_entrega, criado_em
+       FROM pedidos WHERE status = 'pendente' AND id > ?
+       ORDER BY id ASC LIMIT 100`).all(desde);
+  res.json({
+    ultimo_id: ultimo,
+    pendentes_total: pendentes,
+    novos_total: novosTotal,
+    novos,
+  });
 });
 
 // Ajusta o estoque dos itens de um pedido: sinal +1 devolve (pedido

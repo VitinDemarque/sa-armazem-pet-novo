@@ -133,20 +133,36 @@ ninguém ficar logado dos dois lados ao mesmo tempo e se confundir.
   produto e valendo também para as variações.
 - **Pedidos** — lista paginada com busca (número, cliente, telefone ou
   produto), filtro por status e "Mostrar mais": pedido antigo nunca some da
-  vista e o contador de pendentes enxerga todos. Status (pendente →
-  confirmado → preparando → pronto
-  → entregue); cancelar pede confirmação, **devolve o estoque** e reabrir
+  vista e o contador de pendentes enxerga todos. O andamento de cada
+  pedido é uma fileira de **botõezinhos coloridos, um embaixo do
+  outro** (pendente → confirmado → preparando → pronto → entregue, e
+  cancelado): o atual fica preenchido e é só clicar no próximo, sem
+  abrir lista suspensa; status fora da sequência aparece apagado e
+  não clica. Ao mudar o andamento (confirmado, preparando,
+  pronto/saiu para entrega, entregue, cancelado), o site oferece a
+  **mensagem de WhatsApp prontinha** para o telefone do cliente — o
+  lojista toca, confere e só aperta enviar; nada é enviado sozinho
+  nem precisa de API paga. E o **cliente logado com o site aberto
+  recebe aviso na tela** da mudança de andamento do pedido dele
+  (conferência leve de tempos em tempos, sem avisar andamento antigo
+  ao abrir nem repetir o mesmo andamento), além de ver em Meus
+  pedidos. Cancelar pede confirmação, **devolve o estoque** e reabrir
   desconta de novo, sempre conferindo o estoque antes. Pedido já entregue
   não pode ser cancelado. Repetir o envio do mesmo pedido (rede caiu depois
   de gravar) devolve o pedido já criado, sem duplicar nem baixar estoque
-  de novo. Com o painel aberto, **pedido novo avisa na hora**: pop-up
-  clicável (leva à aba Pedidos) e um toque sonoro gerado no navegador,
-  repetindo até o lojista ver — estilo aplicativo de delivery, sem
-  arquivo de som e sem custo. Pedido que já existia ao abrir o painel
-  não avisa; o botão **"Som de pedido novo"** no topo do painel
-  silencia ou reativa o toque (o pop-up continua) e a escolha fica
-  guardada naquele navegador. Como o navegador só libera som depois de
-  um toque na página, o primeiro clique no painel já libera o aviso.
+  de novo. **Pedido novo avisa com som**: pop-up clicável (leva à aba
+  Pedidos) e um toque sonoro gerado no navegador, repetindo até o
+  lojista ver — estilo aplicativo de delivery, sem arquivo de som e
+  sem custo. Vale com o painel aberto e também ao abrir a área do
+  lojista: pedido pendente que chegou com a loja fechada (ex.: de
+  madrugada) já apita na abertura. Ver os pedidos ou fechar o pop-up
+  guarda naquele navegador até qual pedido já foi visto, então o
+  mesmo pedido não apita de novo a cada abertura; sair da conta sem
+  ver não marca como visto. O botão **"Som de pedido novo"** no topo
+  do painel silencia ou reativa o toque (o pop-up continua) e a
+  escolha fica guardada naquele navegador. Como o navegador só libera
+  som depois de um toque na página, o pop-up aparece já na abertura e
+  o toque começa no primeiro clique, com esse aviso escrito nele.
 - **Lembretes de 30 dias** — lista de clientes que compraram há 30 dias ou
   mais e sumiram, com botão que abre o WhatsApp com a mensagem pronta para
   lembrar a pessoa (nada é enviado automaticamente).
@@ -254,7 +270,7 @@ de produtos.
 | `scripts/importar-produtos.js` | Importar/reimportar o catálogo do seed, sincronizando preço, estoque, categoria, descrição e foto sem duplicar |
 | `scripts/atualizar-fotos.js` | Atualizar só as fotos no banco local a partir do seed, sem tocar em preço, estoque nem nas edições do lojista |
 | `scripts/pedido-teste-lembrete.js` | Criar um pedido de teste antigo para exercitar a aba Lembretes (`--apagar` remove o teste) |
-| `scripts/pedido-teste-som.js` | Criar um pedido de teste agora, com o painel do lojista aberto, para ouvir o aviso sonoro de pedido novo (`--apagar` remove o teste) |
+| `scripts/pedido-teste-som.js` | Criar um pedido de teste agora para ouvir o aviso sonoro de pedido novo, com o painel do lojista aberto ou ao abrir o painel depois (`--apagar` remove o teste) |
 | `scripts/deploy.sh` | Atualizar o site na VPS sem apagar dados e fotos |
 | `scripts/backup.sh` | Backup de `data/` e `uploads/` com a data no nome |
 
@@ -291,12 +307,13 @@ de produtos.
 | `PUT /api/auth/email` · `PUT /api/auth/senha` | Trocar e-mail/senha do cliente (exige a senha atual) |
 | `POST /api/pedidos` | Criar pedido (convidado ou cliente logado) |
 | `GET /api/pedidos` | Pedidos do cliente logado, paginados com `?busca=` e `?status=` |
+| `GET /api/pedidos/andamento` | Consulta leve do aviso de andamento: id/status dos pedidos do cliente logado |
 | `POST /api/admin/solicitar-acesso` | Pedir acesso de lojista (fica pendente até a aprovação) |
 | `POST /api/admin/login` | Login do lojista |
 | `GET/POST/PUT/DELETE /api/admin/produtos` · `GET .../:id` · `PATCH .../:id/campos` | Produtos paginados com busca/categoria/sem-foto e contadores (`?ids=1` para seleção em massa); atualização parcial (massa/categoria) — só lojista |
 | `GET/POST/PUT/DELETE /api/admin/categorias` | Categorias — só lojista |
 | `GET /api/admin/pedidos` · `PATCH /api/admin/pedidos/:id` | Pedidos paginados com busca/status e contador de pendentes; mudança de status (cancelar devolve o estoque) — só lojista |
-| `GET /api/admin/pedidos/novos?desde_id=` | Consulta leve do aviso de pedido novo: pedidos que chegaram depois do id informado e contador de pendentes — só lojista |
+| `GET /api/admin/pedidos/novos?desde_id=` | Consulta leve do aviso de pedido novo: pedidos pendentes depois do último id visto/conferido naquele navegador e contador de pendentes — só lojista |
 | `GET/POST /api/admin/lembretes` | Clientes para lembrar após 30 dias — só lojista |
 | `GET/PUT /api/admin/config` | Taxa de entrega, frete grátis, pagamentos e WhatsApp — só lojista |
 | `PUT /api/admin/perfil` · `/email` · `/senha` | Perfil do lojista (exige a senha atual) |

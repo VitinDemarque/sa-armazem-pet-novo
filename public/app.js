@@ -597,6 +597,7 @@ function encerrarSessaoAdmin() {
 }
 function encerrarSessaoCliente() {
   const tinha = !!tokenCliente();
+  pararAvisoAndamentoCliente();
   localStorage.removeItem('token_cliente');
   limparNomeCliente();
   enderecoPerfilAplicado = null;
@@ -618,6 +619,7 @@ function entrarComoCliente(token, nome = '') {
   if (limpo) localStorage.setItem('nome_cliente', limpo);
   else localStorage.removeItem('nome_cliente');
   atualizarBotaoConta();
+  iniciarAvisoAndamentoCliente();
   return saiuLojista;
 }
 // Entrar como lojista: idem, encerrando a sessão de cliente.
@@ -644,7 +646,23 @@ window.addEventListener('storage', (e) => {
     document.getElementById('admin-panel').hidden = true;
     document.getElementById('admin-auth').hidden = false;
   }
+  if (e.key === 'aviso_pedidos_visto_ate') {
+    // Visto/dispensado numa aba do painel: as outras abas do mesmo
+    // navegador param de apitar pelo mesmo pedido.
+    const vistoAte = Math.max(0, Math.floor(Number(e.newValue) || 0));
+    if (vistoAte > estadoAvisoPedidos.vistoAte) {
+      estadoAvisoPedidos.vistoAte = vistoAte;
+      estadoAvisoPedidos.ultimoId =
+        Math.max(estadoAvisoPedidos.ultimoId, vistoAte);
+      estadoAvisoPedidos.pendentesAviso =
+        estadoAvisoPedidos.pendentesAviso.filter((p) => p.id > vistoAte);
+      if (estadoAvisoPedidos.pendentesAviso.length) mostrarAvisoPedidoNovo();
+      else fecharAvisoPedidoNovo(false);
+    }
+  }
   if (e.key === 'token_cliente') {
+    if (e.newValue) iniciarAvisoAndamentoCliente();
+    else pararAvisoAndamentoCliente();
     atualizarBotaoConta();
     if (!document.getElementById('view-conta').hidden) atualizarConta();
   }
@@ -2980,6 +2998,104 @@ function renderMeusPedidos() {
         : '');
 }
 
+
+// Aviso de andamento para o cliente logado com o site aberto: confere
+// de tempos em tempos só id/status dos pedidos dele e avisa na tela
+// quando o lojista mudar o andamento (além de atualizar Meus pedidos
+// se a lista estiver carregada). A primeira conferência só marca o
+// ponto de partida — andamento antigo, de antes de abrir, não avisa;
+// e cada andamento avisa uma vez só, porque o mapa guarda o último
+// status conhecido de cada pedido. Pedido novo que aparece no meio
+// (a própria pessoa acabou de comprar) também entra sem avisar.
+// [andamento-cliente:inicio-logica] Lógica pura da detecção (testável).
+function novoEstadoAndamentoCliente() {
+  return { conhecidos: {}, primeiraVerificacao: true };
+}
+function processarAndamentosCliente(estado, pedidos) {
+  const mudancas = [];
+  for (const p of pedidos || []) {
+    if (!p || !Number.isFinite(Number(p.id)) || !p.status) continue;
+    const anterior = estado.conhecidos[p.id];
+    if (anterior === undefined) {
+      estado.conhecidos[p.id] = p.status; // ponto de partida, sem avisar
+    } else if (anterior !== p.status) {
+      estado.conhecidos[p.id] = p.status;
+      if (!estado.primeiraVerificacao) {
+        mudancas.push({ id: p.id, status: p.status, anterior,
+          tipo_entrega: p.tipo_entrega || '' });
+      }
+    }
+  }
+  estado.primeiraVerificacao = false;
+  return mudancas;
+}
+function textoAvisoAndamentoCliente(mudanca) {
+  const textos = {
+    confirmado: `Seu pedido #${mudanca.id} foi confirmado ✅`,
+    preparando: `Seu pedido #${mudanca.id} está sendo preparado 🐾`,
+    pronto: mudanca.tipo_entrega === 'retirada'
+      ? `Seu pedido #${mudanca.id} está pronto para retirada na loja!`
+      : `Seu pedido #${mudanca.id} saiu para entrega 🛵`,
+    entregue: `Seu pedido #${mudanca.id} foi entregue. Obrigado pela preferência!`,
+    cancelado: `Seu pedido #${mudanca.id} foi cancelado. Qualquer dúvida, fale com a loja.`,
+    pendente: `Seu pedido #${mudanca.id} voltou para pendente.`,
+  };
+  return textos[mudanca.status] || `Seu pedido #${mudanca.id} agora está ${mudanca.status}.`;
+}
+// [andamento-cliente:fim-logica]
+
+const INTERVALO_ANDAMENTO_CLIENTE_MS = 15000;
+let estadoAndamentoCliente = novoEstadoAndamentoCliente();
+let timerAndamentoCliente = null;
+let verificandoAndamentoCliente = false;
+function iniciarAvisoAndamentoCliente() {
+  if (timerAndamentoCliente || !tokenCliente()) return;
+  estadoAndamentoCliente = novoEstadoAndamentoCliente();
+  verificarAndamentoCliente();
+  timerAndamentoCliente = setInterval(verificarAndamentoCliente,
+    INTERVALO_ANDAMENTO_CLIENTE_MS);
+}
+function pararAvisoAndamentoCliente() {
+  clearInterval(timerAndamentoCliente);
+  timerAndamentoCliente = null;
+  estadoAndamentoCliente = novoEstadoAndamentoCliente();
+}
+async function verificarAndamentoCliente() {
+  if (!tokenCliente() || verificandoAndamentoCliente) return;
+  verificandoAndamentoCliente = true;
+  const token = tokenCliente();
+  try {
+    const r = await api('/api/pedidos/andamento', { token });
+    if (tokenCliente() !== token) return; // trocou de conta no meio
+    const mudancas = processarAndamentosCliente(estadoAndamentoCliente, r.pedidos);
+    if (!mudancas.length) return;
+    // Meus pedidos já carregado acompanha na hora, sem recarregar.
+    let mexeuNaLista = false;
+    for (const m of mudancas) {
+      const naLista = listaMeusPedidos.find((p) => p.id === m.id);
+      if (naLista && naLista.status !== m.status) {
+        naLista.status = m.status;
+        mexeuNaLista = true;
+      }
+    }
+    if (mexeuNaLista) renderMeusPedidos();
+    const ultima = mudancas[mudancas.length - 1];
+    toast(mudancas.length === 1
+      ? textoAvisoAndamentoCliente(ultima)
+      : `${mudancas.length} pedidos seus mudaram de andamento. Último: ${textoAvisoAndamentoCliente(ultima)}`,
+      ultima.status !== 'cancelado', 8000);
+  } catch (e) {
+    // Sessão vencida: para de conferir em silêncio. Falha de rede:
+    // tenta de novo no próximo ciclo, sem avisar nada errado.
+    if (e && e.status === 401) pararAvisoAndamentoCliente();
+  } finally {
+    verificandoAndamentoCliente = false;
+  }
+}
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) verificarAndamentoCliente();
+});
+
 async function loginCliente(event) {
   event.preventDefault();
   try {
@@ -3145,8 +3261,9 @@ async function entrarPainelAdmin() {
     document.getElementById('admin-quem').textContent =
       `Olá, ${eu.nome} · ${eu.papel === 'total' ? 'Administrador total' : 'Lojista'}`;
     await abaAdmin('produtos');
-    // Aviso de pedido novo: a partir daqui, pedido que fechar com o
-    // painel aberto apita e mostra pop-up (pedido antigo, não).
+    // Aviso de pedido novo: pendente ainda não visto neste navegador
+    // apita já ao abrir o painel (ex.: pedido da madrugada) e pedido
+    // que fechar com o painel aberto também avisa na hora.
     iniciarAvisoPedidos();
     // Contador da aba Lembretes já na entrada do painel, para o
     // lojista ver de cara se tem cliente para lembrar.
@@ -3177,48 +3294,82 @@ async function abaAdmin(aba) {
 
 // ---------------------------------------------------------------------------
 // Aviso de pedido novo para o lojista (estilo iFood, com som próprio):
-// com o painel aberto, o navegador confere de 10 em 10 segundos se
-// fechou pedido novo; se fechou, mostra um pop-up clicável e toca um
-// toque gerado no próprio navegador (sem arquivo de som), repetindo
-// até o lojista clicar para ver os pedidos ou fechar o aviso. Pedido
-// que já existia ao abrir o painel não avisa — só o que chegar
-// depois. O botão no topo do painel silencia/ativa o som e a escolha
-// fica guardada neste navegador.
+// ao abrir o painel, pedido pendente ainda não visto neste navegador
+// já mostra pop-up e apita (ex.: cliente pediu de madrugada, com a
+// loja fechada); com o painel aberto, o navegador também confere de
+// 10 em 10 segundos se fechou pedido novo. O toque é gerado no
+// próprio navegador (sem arquivo de som) e repete até o lojista ver
+// os pedidos ou fechar o aviso. Ver/fechar guarda neste navegador
+// até qual pedido já foi visto, então o mesmo pedido não apita de
+// novo a cada abertura. O botão no topo do painel silencia/ativa o
+// som e a escolha também fica guardada neste navegador.
 // ---------------------------------------------------------------------------
 // [aviso-pedidos:inicio-logica] Lógica pura da detecção (testável).
-function novoEstadoAvisoPedidos(somAtivo) {
-  return { ultimoId: null, pendentesAviso: [], somAtivo: !!somAtivo };
+function novoEstadoAvisoPedidos(somAtivo, vistoAte = 0) {
+  const visto = Math.max(0, Math.floor(Number(vistoAte) || 0));
+  return {
+    ultimoId: visto,
+    vistoAte: visto,
+    pendentesAviso: [],
+    somAtivo: !!somAtivo,
+    primeiraVerificacao: true,
+    suprimirPrimeiroAviso: false,
+  };
 }
-// Primeira resposta só marca o ponto de partida (nada de avisar
-// pedido antigo). Depois, só pedido com id maior que o conhecido —
-// e ainda não avisado — dispara o pop-up; o som só toca se estiver
-// ativado (silenciado mostra o pop-up sem apitar).
+// A consulta pede só pedidos pendentes com id maior que o último
+// conhecido (na abertura, maior que o último visto guardado no
+// navegador). Se a resposta vier cortada no limite, o último
+// conhecido avança só até o último pedido devolvido: o restante
+// entra na conferência seguinte, sem pular nenhum. O som só toca se
+// estiver ativado (silenciado mostra o pop-up sem apitar).
 function processarRespostaAvisoPedidos(estado, resposta) {
   const ultimoServidor = Number(resposta && resposta.ultimo_id) || 0;
-  if (estado.ultimoId === null) {
-    estado.ultimoId = ultimoServidor;
-    return { alertar: [], tocarSom: false };
-  }
-  const alertar = ((resposta && resposta.novos) || []).filter((p) =>
-    p && p.id > estado.ultimoId
+  const novos = ((resposta && resposta.novos) || []).filter((p) =>
+    p && Number.isFinite(Number(p.id)));
+  const alertar = novos.filter((p) =>
+    p.id > estado.ultimoId
     && !estado.pendentesAviso.some((x) => x.id === p.id));
   estado.pendentesAviso.push(...alertar);
-  estado.ultimoId = Math.max(estado.ultimoId, ultimoServidor,
-    ...alertar.map((p) => p.id));
-  return { alertar, tocarSom: alertar.length > 0 && estado.somAtivo };
+  const maiorRetornado = novos.reduce(
+    (maior, p) => Math.max(maior, Number(p.id) || 0), estado.ultimoId);
+  const totalNovos = Number(resposta && resposta.novos_total);
+  const buscouTodos = !Number.isFinite(totalNovos) || novos.length >= totalNovos;
+  estado.ultimoId = buscouTodos
+    ? Math.max(estado.ultimoId, ultimoServidor, maiorRetornado)
+    : Math.max(estado.ultimoId, maiorRetornado);
+  const primeiraVerificacao = !!estado.primeiraVerificacao;
+  estado.primeiraVerificacao = false;
+  return {
+    alertar,
+    tocarSom: alertar.length > 0 && estado.somAtivo,
+    primeiraVerificacao,
+  };
 }
 function deveRepetirSomAviso(estado) {
   return estado.pendentesAviso.length > 0 && estado.somAtivo;
 }
+// Ver os pedidos ou fechar o pop-up marca como visto tudo que já
+// chegou até aqui. Devolve o novo marco para guardar no navegador.
 function marcarAvisosPedidosVistos(estado) {
+  estado.vistoAte = Math.max(
+    estado.vistoAte || 0,
+    estado.ultimoId || 0,
+    ...estado.pendentesAviso.map((p) => Number(p.id) || 0));
   estado.pendentesAviso = [];
+  return estado.vistoAte;
 }
 // [aviso-pedidos:fim-logica]
 
 const INTERVALO_VERIFICAR_PEDIDOS_MS = 10000;
 const INTERVALO_REPETIR_SOM_MS = 8000;
+const CHAVE_AVISO_PEDIDOS_VISTO_ATE = 'aviso_pedidos_visto_ate';
+function avisoPedidosVistoAteGuardado() {
+  return Math.max(0,
+    Math.floor(Number(localStorage.getItem(CHAVE_AVISO_PEDIDOS_VISTO_ATE)) || 0));
+}
 let estadoAvisoPedidos = novoEstadoAvisoPedidos(
-  localStorage.getItem('aviso_pedidos_som') !== '0');
+  localStorage.getItem('aviso_pedidos_som') !== '0',
+  avisoPedidosVistoAteGuardado());
 let avisoPedidosAtivo = false;
 let verificandoPedidosNovos = false;
 let timerVerificarPedidos = null;
@@ -3231,8 +3382,14 @@ function iniciarAvisoPedidos() {
   atualizarBotaoSomPedidos();
   if (avisoPedidosAtivo) { verificarPedidosNovos(); return; }
   avisoPedidosAtivo = true;
-  estadoAvisoPedidos = novoEstadoAvisoPedidos(estadoAvisoPedidos.somAtivo);
-  verificarPedidosNovos(); // primeira vez: só o ponto de partida
+  // Se o lojista já abriu a aba Pedidos enquanto o painel carregava,
+  // ele já viu a lista: a primeira conferência não apita por ela.
+  const suprimirPrimeiroAviso = estadoAvisoPedidos.suprimirPrimeiroAviso;
+  estadoAvisoPedidos = novoEstadoAvisoPedidos(
+    estadoAvisoPedidos.somAtivo, avisoPedidosVistoAteGuardado());
+  estadoAvisoPedidos.suprimirPrimeiroAviso = suprimirPrimeiroAviso;
+  // Já na abertura: pendente ainda não visto neste navegador avisa.
+  verificarPedidosNovos();
   timerVerificarPedidos = setInterval(verificarPedidosNovos,
     INTERVALO_VERIFICAR_PEDIDOS_MS);
 }
@@ -3240,26 +3397,46 @@ function pararAvisoPedidos() {
   avisoPedidosAtivo = false;
   clearInterval(timerVerificarPedidos);
   timerVerificarPedidos = null;
-  fecharAvisoPedidoNovo();
+  // Sair da conta/sessão vencida não é "ver" o pedido: esconde o
+  // pop-up sem marcar como visto, para avisar de novo ao voltar.
+  fecharAvisoPedidoNovo(false);
 }
 async function verificarPedidosNovos() {
   if (!avisoPedidosAtivo || verificandoPedidosNovos || !tokenAdmin()) return;
   verificandoPedidosNovos = true;
   try {
-    const desde = estadoAvisoPedidos.ultimoId;
-    const caminho = '/api/admin/pedidos/novos'
-      + (desde === null ? '' : `?desde_id=${desde}`);
-    const r = await api(caminho, { token: tokenAdmin() });
+    let r = await api(
+      `/api/admin/pedidos/novos?desde_id=${estadoAvisoPedidos.ultimoId}`,
+      { token: tokenAdmin() });
+    // Marco guardado maior que qualquer pedido do servidor só pode
+    // ser de outro banco (ex.: banco local refeito): recomeça do
+    // zero para pendente de verdade não ficar sem aviso.
+    if (estadoAvisoPedidos.ultimoId > 0
+      && (Number(r.ultimo_id) || 0) < estadoAvisoPedidos.ultimoId) {
+      estadoAvisoPedidos.ultimoId = 0;
+      estadoAvisoPedidos.vistoAte = 0;
+      r = await api('/api/admin/pedidos/novos?desde_id=0',
+        { token: tokenAdmin() });
+    }
+    if (!avisoPedidosAtivo) return; // saiu da conta durante a consulta
     const contador = document.getElementById('contador-tab-pedidos');
     if (contador) {
       contador.textContent = r.pendentes_total ? `(${r.pendentes_total} pendentes)` : '';
     }
-    const { alertar, tocarSom } = processarRespostaAvisoPedidos(estadoAvisoPedidos, r);
-    if (alertar.length) {
-      mostrarAvisoPedidoNovo();
-      if (tocarSom) tocarSomPedidoNovo();
-      agendarRepeticaoSomAviso();
+    const { alertar, tocarSom, primeiraVerificacao } =
+      processarRespostaAvisoPedidos(estadoAvisoPedidos, r);
+    if (!alertar.length) return;
+    const abaPedidos = document.getElementById('aba-pedidos');
+    if (primeiraVerificacao
+      && (estadoAvisoPedidos.suprimirPrimeiroAviso
+        || (abaPedidos && !abaPedidos.hidden))) {
+      // O lojista já está vendo a lista de pedidos: conta como visto.
+      fecharAvisoPedidoNovo();
+      return;
     }
+    mostrarAvisoPedidoNovo();
+    if (tocarSom) tocarSomPedidoNovo();
+    agendarRepeticaoSomAviso();
   } catch (e) {
     // Sessão vencida: para de conferir em silêncio (o painel avisa
     // pelo caminho normal). Falha de rede: tenta no próximo ciclo.
@@ -3279,14 +3456,23 @@ function mostrarAvisoPedidoNovo() {
     + ` · ${ultimo.tipo_entrega === 'retirada' ? 'retirada na loja' : 'entrega'}`;
   document.querySelector('.aviso-pedido-acao').textContent =
     estadoAvisoPedidos.somAtivo && !audioAvisoLiberado()
-      ? 'Toque para ver os pedidos e liberar o som do aviso'
+      ? 'Toque na tela para liberar o som ou aqui para ver os pedidos'
       : 'Toque para ver os pedidos';
   document.getElementById('aviso-pedido-novo').hidden = false;
   if (tituloOriginalPagina === null) tituloOriginalPagina = document.title;
   document.title = '🔔 Pedido novo! — S/A Armazém Pet';
 }
-function fecharAvisoPedidoNovo() {
-  marcarAvisosPedidosVistos(estadoAvisoPedidos);
+function fecharAvisoPedidoNovo(marcarVisto = true) {
+  if (marcarVisto) {
+    // Abrir a aba Pedidos antes da primeira conferência também é
+    // ver: guarda a intenção para a resposta que ainda vai chegar.
+    if (estadoAvisoPedidos.primeiraVerificacao) {
+      estadoAvisoPedidos.suprimirPrimeiroAviso = true;
+    }
+    localStorage.setItem(CHAVE_AVISO_PEDIDOS_VISTO_ATE,
+      String(marcarAvisosPedidosVistos(estadoAvisoPedidos)));
+  }
+  tocarSomAoLiberarAudio = false;
   clearInterval(timerRepetirSomAviso);
   timerRepetirSomAviso = null;
   const aviso = document.getElementById('aviso-pedido-novo');
@@ -3325,6 +3511,9 @@ function liberarAudioAviso() {
     contextoAudioAviso.resume().then(() => {
       if (tocarSomAoLiberarAudio || deveRepetirSomAviso(estadoAvisoPedidos)) {
         tocarSomAoLiberarAudio = false;
+        // Atualiza o texto do pop-up (não precisa mais pedir o toque
+        // para liberar o som) e apita já neste primeiro clique.
+        mostrarAvisoPedidoNovo();
         tocarSomPedidoNovo();
       }
     }).catch(() => {});
@@ -4428,11 +4617,7 @@ function renderAdminPedidos() {
           <small>Taxa: ${p.taxa_entrega === 0 ? 'Grátis' : fmt(p.taxa_entrega)}</small>
         </div>
         <div class="acoes pedido-acoes">
-          <label class="status-pedido">Status
-          <select data-status-atual="${esc(p.status)}" onchange="mudarStatusPedido(${p.id}, this)" aria-label="Status do pedido ${p.id}">
-            ${['pendente', 'confirmado', 'preparando', 'pronto', 'entregue', 'cancelado']
-              .map((st) => `<option value="${st}" ${st === p.status ? 'selected' : ''}>${st}</option>`).join('')}
-          </select></label>
+          ${botoesStatusPedido(p)}
           <strong class="pedido-total">${fmt(p.total)}</strong>
         </div>
       </div>`).join('')
@@ -4453,32 +4638,123 @@ async function recarregarAdminPedidosAbertos() {
   }
 }
 
-async function mudarStatusPedido(id, select) {
-  const status = select.value;
-  const anterior = select.dataset.statusAtual || '';
-  if (status === anterior) return;
-  // Cancelar devolve o estoque: pede confirmação para um toque errado
-  // no seletor não cancelar o pedido do cliente sem querer.
-  if (status === 'cancelado'
-      && !confirm(`Cancelar o pedido #${id}? O estoque dos itens volta para a loja.`)) {
-    select.value = anterior;
+// Andamento do pedido em botõezinhos clicáveis, um embaixo do outro,
+// cada status com sua cor: o atual fica preenchido e os outros é só
+// clicar, sem abrir lista suspensa. As transições espelham as do
+// servidor (TRANSICOES_PEDIDO): o que não vale na sequência aparece
+// apagado e não clica — entregue não cancela nem volta, cancelado só
+// reabre para pendente, e voltar é só uma etapa para corrigir clique.
+const STATUS_PEDIDO = ['pendente', 'confirmado', 'preparando', 'pronto', 'entregue', 'cancelado'];
+const TRANSICOES_PEDIDO = {
+  pendente: ['pendente', 'confirmado', 'preparando', 'pronto', 'entregue', 'cancelado'],
+  confirmado: ['confirmado', 'pendente', 'preparando', 'pronto', 'entregue', 'cancelado'],
+  preparando: ['preparando', 'confirmado', 'pronto', 'entregue', 'cancelado'],
+  pronto: ['pronto', 'preparando', 'entregue', 'cancelado'],
+  entregue: ['entregue'],
+  cancelado: ['cancelado', 'pendente'],
+};
+function rotuloStatusPedido(status) {
+  return status ? status.charAt(0).toUpperCase() + status.slice(1) : '';
+}
+function botoesStatusPedido(pedido) {
+  const permitidos = TRANSICOES_PEDIDO[pedido.status] || [pedido.status];
+  const botoes = STATUS_PEDIDO.map((st) => {
+    const atual = st === pedido.status;
+    const permitido = permitidos.includes(st);
+    const titulo = atual
+      ? `Pedido ${pedido.id} está ${st}`
+      : permitido
+        ? `Mudar o pedido ${pedido.id} para ${st}`
+        : pedido.status === 'entregue'
+          ? 'Pedido entregue não pode ser cancelado nem voltar de etapa'
+          : `Não dá para mudar um pedido ${pedido.status} direto para ${st}`;
+    return `<button type="button" class="btn-status-pedido ${st}${atual ? ' atual' : ''}"
+      data-status-atual="${esc(pedido.status)}" data-novo-status="${st}"
+      ${atual ? 'aria-current="true"' : ''}
+      ${permitido && !atual ? '' : 'disabled'} title="${esc(titulo)}"
+      onclick="mudarStatusPedido(${pedido.id}, '${st}', this)">${atual ? '✓ ' : ''}${rotuloStatusPedido(st)}</button>`;
+  }).join('');
+  return `<div class="status-pedido" role="group" aria-label="Andamento do pedido ${pedido.id}">
+    <span class="status-pedido-rotulo">Andamento</span>${botoes}</div>`;
+}
+
+
+// Mensagem prontinha de WhatsApp para avisar o cliente do andamento:
+// o lojista só confere e aperta enviar — nada sai automático e não
+// precisa de API paga. "Pronto" vira "saiu para entrega" ou "pronto
+// para retirada" conforme o pedido. Reabrir para pendente não oferece.
+function mensagemWhatsAppStatus(pedido, status) {
+  const nome = String((pedido && pedido.cliente_nome) || '').trim().split(/\s+/)[0] || '';
+  const ola = nome ? `Olá, ${nome}!` : 'Olá!';
+  const id = pedido && pedido.id;
+  const textos = {
+    confirmado: `${ola} Aqui é da S/A Armazém Pet 🐾 Seu pedido #${id} foi confirmado ✅ Já já começamos a preparar.`,
+    preparando: `${ola} Aqui é da S/A Armazém Pet 🐾 Seu pedido #${id} está sendo preparado.`,
+    pronto: pedido && pedido.tipo_entrega === 'retirada'
+      ? `${ola} Aqui é da S/A Armazém Pet 🐾 Seu pedido #${id} está pronto para retirada na loja!`
+      : `${ola} Aqui é da S/A Armazém Pet 🐾 Seu pedido #${id} saiu para entrega 🛵`,
+    entregue: `${ola} Aqui é da S/A Armazém Pet 🐾 Seu pedido #${id} foi entregue. Obrigado pela preferência!`,
+    cancelado: `${ola} Aqui é da S/A Armazém Pet. Seu pedido #${id} foi cancelado. Qualquer dúvida, é só chamar por aqui.`,
+  };
+  return textos[status] || '';
+}
+function linkWhatsAppStatus(pedido, status) {
+  const mensagem = mensagemWhatsAppStatus(pedido, status);
+  let digitos = String((pedido && pedido.telefone) || '').replace(/\D/g, '');
+  // Telefone antigo brasileiro sem o 55 ganha o código do país.
+  if (digitos.length === 10 || digitos.length === 11) digitos = `55${digitos}`;
+  if (!mensagem || digitos.length < 12) return '';
+  return `https://wa.me/${digitos}?text=${encodeURIComponent(mensagem)}`;
+}
+function oferecerWhatsAppStatus(pedido, status) {
+  const link = linkWhatsAppStatus(pedido, status);
+  const aviso = document.getElementById('aviso-whats-status');
+  if (!link || !aviso) return false;
+  document.getElementById('aviso-whats-status-link').href = link;
+  document.getElementById('aviso-whats-status-detalhe').textContent =
+    `Pedido #${pedido.id} · ${pedido.cliente_nome} · agora está ${status}`;
+  aviso.hidden = false;
+  return true;
+}
+function fecharAvisoWhatsStatus() {
+  const aviso = document.getElementById('aviso-whats-status');
+  if (aviso) aviso.hidden = true;
+}
+
+async function mudarStatusPedido(id, status, botao) {
+  const anterior = botao?.dataset.statusAtual || '';
+  if (!status || status === anterior) return;
+  if (!(TRANSICOES_PEDIDO[anterior] || []).includes(status)) {
+    toast(anterior === 'entregue'
+      ? 'Este pedido já foi entregue e não pode ser cancelado nem voltar de etapa.'
+      : `Não dá para mudar um pedido ${anterior} direto para ${status}.`);
     return;
   }
-  select.disabled = true;
-  select.setAttribute('aria-busy', 'true');
-  select.classList.add('carregando-select');
+  // Cancelar devolve o estoque: pede confirmação para um toque errado
+  // no botão não cancelar o pedido do cliente sem querer.
+  if (status === 'cancelado'
+      && !confirm(`Cancelar o pedido #${id}? O estoque dos itens volta para a loja.`)) {
+    return;
+  }
+  // Enquanto salva, nenhum botão do andamento aceita outro clique.
+  const pedido = listaPedidosAdmin.find((p) => p.id === id) || { id };
+  const grupo = botao.closest('.status-pedido');
+  const botoes = grupo ? [...grupo.querySelectorAll('.btn-status-pedido')] : [botao];
+  const estavamDesabilitados = botoes.map((b) => b.disabled);
+  botoes.forEach((b) => { b.disabled = true; });
+  const restaurar = botaoCarregando(botao, 'Salvando…');
   try {
     await api(`/api/admin/pedidos/${id}`, { metodo: 'PATCH', corpo: { status }, token: tokenAdmin() });
     toast(status === 'cancelado' ? 'Pedido cancelado e estoque devolvido!' : 'Status atualizado!');
+    oferecerWhatsAppStatus(pedido, status);
     await recarregarAdminPedidosAbertos();
   } catch (e) {
     toast(e.message);
-    // Recarrega para o seletor voltar ao status que vale de verdade.
+    // Recarrega para os botões voltarem ao status que vale de verdade.
     await recarregarAdminPedidosAbertos().catch(() => {});
   } finally {
-    select.disabled = false;
-    select.removeAttribute('aria-busy');
-    select.classList.remove('carregando-select');
+    if (restaurar) restaurar();
+    botoes.forEach((b, i) => { b.disabled = estavamDesabilitados[i]; });
   }
 }
 
@@ -4792,4 +5068,5 @@ for (const [nome, ids] of Object.entries(LISTAS_COM_CARREGAMENTO)) {
 ligarOlhosSenha();
 resolverLoginDuplicadoAntigo();
 atualizarBotaoConta(); // já nasce certo, sem piscar o rótulo errado
+iniciarAvisoAndamentoCliente(); // cliente já logado: andamento avisa na tela
 carregarTudo();
