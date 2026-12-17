@@ -2986,7 +2986,7 @@ function renderMeusPedidos() {
     : listaMeusPedidos.map((p) => `
         <div class="item-lista">
           <div class="item-info">
-            <strong>Pedido #${p.id}</strong> — <span class="status ${esc(p.status)}">${esc(p.status)}</span><br>
+            <strong>Pedido #${p.id}</strong> — <span class="status ${esc(p.status)}">${esc(rotuloStatusPedido(p.status))}</span><br>
             <small class="muted">${esc(p.criado_em)} · ${esc(p.pagamento)} · ${p.tipo_entrega === 'retirada' ? 'Retirada na loja' : 'Entrega'}</small>
             <ul class="pedido-itens">${p.itens.map((i) => `<li>${i.quantidade}x ${esc(nomeItemPedido(i))}</li>`).join('')}</ul>
           </div>
@@ -3035,12 +3035,13 @@ function textoAvisoAndamentoCliente(mudanca) {
     preparando: `Seu pedido #${mudanca.id} está sendo preparado 🐾`,
     pronto: mudanca.tipo_entrega === 'retirada'
       ? `Seu pedido #${mudanca.id} está pronto para retirada na loja!`
-      : `Seu pedido #${mudanca.id} saiu para entrega 🛵`,
+      : `Seu pedido #${mudanca.id} está pronto e já já sai para entrega 🐾`,
+    a_caminho: `Seu pedido #${mudanca.id} saiu para entrega e está a caminho 🛵`,
     entregue: `Seu pedido #${mudanca.id} foi entregue. Obrigado pela preferência!`,
     cancelado: `Seu pedido #${mudanca.id} foi cancelado. Qualquer dúvida, fale com a loja.`,
     pendente: `Seu pedido #${mudanca.id} voltou para pendente.`,
   };
-  return textos[mudanca.status] || `Seu pedido #${mudanca.id} agora está ${mudanca.status}.`;
+  return textos[mudanca.status] || `Seu pedido #${mudanca.id} agora está ${rotuloStatusPedido(mudanca.status).toLowerCase()}.`;
 }
 // [andamento-cliente:fim-logica]
 
@@ -4609,7 +4610,7 @@ function renderAdminPedidos() {
     : pedidos.map((p) => `
       <div class="item-lista">
         <div class="item-info">
-          <strong>Pedido #${p.id}</strong> — <span class="status ${esc(p.status)}">${esc(p.status)}</span><br>
+          <strong>Pedido #${p.id}</strong> — <span class="status ${esc(p.status)}">${esc(rotuloStatusPedido(p.status))}</span><br>
           <small class="muted">${esc(p.criado_em)} · ${esc(p.cliente_nome)} · ${esc(formatarTelefone(p.telefone))} · ${esc(p.pagamento)}</small><br>
           <small>${p.tipo_entrega === 'retirada' ? 'Retirada na loja' : `Entrega: ${esc(p.endereco)}, ${esc(p.numero)} - ${esc(p.bairro)}, ${esc(p.cidade)}${p.cep ? ` - CEP ${esc(formatarCepCliente(p.cep))}` : ''}`}</small>
           ${p.observacoes ? `<br><small>Observações: ${esc(p.observacoes)}</small>` : ''}
@@ -4641,35 +4642,59 @@ async function recarregarAdminPedidosAbertos() {
 // Andamento do pedido em botõezinhos clicáveis, um embaixo do outro,
 // cada status com sua cor: o atual fica preenchido e os outros é só
 // clicar, sem abrir lista suspensa. As transições espelham as do
-// servidor (TRANSICOES_PEDIDO): o que não vale na sequência aparece
+// servidor (transicoesPedido): o que não vale na sequência aparece
 // apagado e não clica — entregue não cancela nem volta, cancelado só
 // reabre para pendente, e voltar é só uma etapa para corrigir clique.
-const STATUS_PEDIDO = ['pendente', 'confirmado', 'preparando', 'pronto', 'entregue', 'cancelado'];
-const TRANSICOES_PEDIDO = {
+// "A caminho" (saiu com o motoboy) fica entre pronto e entregue e só
+// aparece em pedido de entrega: retirada vai de pronto para entregue.
+const STATUS_PEDIDO = ['pendente', 'confirmado', 'preparando', 'pronto', 'a_caminho', 'entregue', 'cancelado'];
+const TRANSICOES_PEDIDO_ENTREGA = {
+  pendente: ['pendente', 'confirmado', 'preparando', 'pronto', 'a_caminho', 'entregue', 'cancelado'],
+  confirmado: ['confirmado', 'pendente', 'preparando', 'pronto', 'a_caminho', 'entregue', 'cancelado'],
+  preparando: ['preparando', 'confirmado', 'pronto', 'a_caminho', 'entregue', 'cancelado'],
+  pronto: ['pronto', 'preparando', 'a_caminho', 'entregue', 'cancelado'],
+  a_caminho: ['a_caminho', 'pronto', 'entregue', 'cancelado'],
+  entregue: ['entregue'],
+  cancelado: ['cancelado', 'pendente'],
+};
+const TRANSICOES_PEDIDO_RETIRADA = {
   pendente: ['pendente', 'confirmado', 'preparando', 'pronto', 'entregue', 'cancelado'],
   confirmado: ['confirmado', 'pendente', 'preparando', 'pronto', 'entregue', 'cancelado'],
   preparando: ['preparando', 'confirmado', 'pronto', 'entregue', 'cancelado'],
   pronto: ['pronto', 'preparando', 'entregue', 'cancelado'],
+  a_caminho: ['a_caminho', 'pronto', 'entregue', 'cancelado'],
   entregue: ['entregue'],
   cancelado: ['cancelado', 'pendente'],
 };
+function transicoesPedido(status, tipoEntrega) {
+  const mapa = tipoEntrega === 'retirada'
+    ? TRANSICOES_PEDIDO_RETIRADA : TRANSICOES_PEDIDO_ENTREGA;
+  return mapa[status] || [];
+}
 function rotuloStatusPedido(status) {
+  if (status === 'a_caminho') return 'A caminho';
   return status ? status.charAt(0).toUpperCase() + status.slice(1) : '';
 }
 function botoesStatusPedido(pedido) {
-  const permitidos = TRANSICOES_PEDIDO[pedido.status] || [pedido.status];
-  const botoes = STATUS_PEDIDO.map((st) => {
+  const permitidos = transicoesPedido(pedido.status, pedido.tipo_entrega);
+  // Retirada não tem motoboy: o botão A caminho nem aparece (só se um
+  // dado antigo tiver deixado o pedido nesse status, para poder sair).
+  const statusVisiveis = STATUS_PEDIDO.filter((st) =>
+    st !== 'a_caminho' || pedido.tipo_entrega !== 'retirada'
+    || pedido.status === 'a_caminho');
+  const botoes = statusVisiveis.map((st) => {
     const atual = st === pedido.status;
     const permitido = permitidos.includes(st);
     const titulo = atual
-      ? `Pedido ${pedido.id} está ${st}`
+      ? `Pedido ${pedido.id} está ${rotuloStatusPedido(st).toLowerCase()}`
       : permitido
-        ? `Mudar o pedido ${pedido.id} para ${st}`
+        ? `Mudar o pedido ${pedido.id} para ${rotuloStatusPedido(st).toLowerCase()}`
         : pedido.status === 'entregue'
           ? 'Pedido entregue não pode ser cancelado nem voltar de etapa'
-          : `Não dá para mudar um pedido ${pedido.status} direto para ${st}`;
+          : `Não dá para mudar um pedido ${rotuloStatusPedido(pedido.status).toLowerCase()} direto para ${rotuloStatusPedido(st).toLowerCase()}`;
     return `<button type="button" class="btn-status-pedido ${st}${atual ? ' atual' : ''}"
       data-status-atual="${esc(pedido.status)}" data-novo-status="${st}"
+      data-tipo-entrega="${esc(pedido.tipo_entrega || 'entrega')}"
       ${atual ? 'aria-current="true"' : ''}
       ${permitido && !atual ? '' : 'disabled'} title="${esc(titulo)}"
       onclick="mudarStatusPedido(${pedido.id}, '${st}', this)">${atual ? '✓ ' : ''}${rotuloStatusPedido(st)}</button>`;
@@ -4681,8 +4706,9 @@ function botoesStatusPedido(pedido) {
 
 // Mensagem prontinha de WhatsApp para avisar o cliente do andamento:
 // o lojista só confere e aperta enviar — nada sai automático e não
-// precisa de API paga. "Pronto" vira "saiu para entrega" ou "pronto
-// para retirada" conforme o pedido. Reabrir para pendente não oferece.
+// precisa de API paga. "Pronto" é pronto para retirada ou pronto para
+// sair; quem avisa que saiu com o motoboy é o "A caminho". Reabrir
+// para pendente não oferece.
 function mensagemWhatsAppStatus(pedido, status) {
   const nome = String((pedido && pedido.cliente_nome) || '').trim().split(/\s+/)[0] || '';
   const ola = nome ? `Olá, ${nome}!` : 'Olá!';
@@ -4692,7 +4718,8 @@ function mensagemWhatsAppStatus(pedido, status) {
     preparando: `${ola} Aqui é da S/A Armazém Pet 🐾 Seu pedido #${id} está sendo preparado.`,
     pronto: pedido && pedido.tipo_entrega === 'retirada'
       ? `${ola} Aqui é da S/A Armazém Pet 🐾 Seu pedido #${id} está pronto para retirada na loja!`
-      : `${ola} Aqui é da S/A Armazém Pet 🐾 Seu pedido #${id} saiu para entrega 🛵`,
+      : `${ola} Aqui é da S/A Armazém Pet 🐾 Seu pedido #${id} está pronto e já já sai para entrega.`,
+    a_caminho: `${ola} Aqui é da S/A Armazém Pet 🐾 Seu pedido #${id} saiu para entrega e está a caminho 🛵`,
     entregue: `${ola} Aqui é da S/A Armazém Pet 🐾 Seu pedido #${id} foi entregue. Obrigado pela preferência!`,
     cancelado: `${ola} Aqui é da S/A Armazém Pet. Seu pedido #${id} foi cancelado. Qualquer dúvida, é só chamar por aqui.`,
   };
@@ -4712,7 +4739,7 @@ function oferecerWhatsAppStatus(pedido, status) {
   if (!link || !aviso) return false;
   document.getElementById('aviso-whats-status-link').href = link;
   document.getElementById('aviso-whats-status-detalhe').textContent =
-    `Pedido #${pedido.id} · ${pedido.cliente_nome} · agora está ${status}`;
+    `Pedido #${pedido.id} · ${pedido.cliente_nome} · agora está ${rotuloStatusPedido(status).toLowerCase()}`;
   aviso.hidden = false;
   return true;
 }
@@ -4724,10 +4751,12 @@ function fecharAvisoWhatsStatus() {
 async function mudarStatusPedido(id, status, botao) {
   const anterior = botao?.dataset.statusAtual || '';
   if (!status || status === anterior) return;
-  if (!(TRANSICOES_PEDIDO[anterior] || []).includes(status)) {
+  if (!transicoesPedido(anterior, botao?.dataset.tipoEntrega).includes(status)) {
     toast(anterior === 'entregue'
       ? 'Este pedido já foi entregue e não pode ser cancelado nem voltar de etapa.'
-      : `Não dá para mudar um pedido ${anterior} direto para ${status}.`);
+      : status === 'a_caminho' && botao?.dataset.tipoEntrega === 'retirada'
+        ? 'Pedido de retirada não passa por A caminho: de pronto ele vai direto para entregue.'
+        : `Não dá para mudar um pedido ${rotuloStatusPedido(anterior).toLowerCase()} direto para ${rotuloStatusPedido(status).toLowerCase()}.`);
     return;
   }
   // Cancelar devolve o estoque: pede confirmação para um toque errado

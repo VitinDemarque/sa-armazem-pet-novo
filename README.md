@@ -135,11 +135,14 @@ ninguém ficar logado dos dois lados ao mesmo tempo e se confundir.
   produto), filtro por status e "Mostrar mais": pedido antigo nunca some da
   vista e o contador de pendentes enxerga todos. O andamento de cada
   pedido é uma fileira de **botõezinhos coloridos, um embaixo do
-  outro** (pendente → confirmado → preparando → pronto → entregue, e
-  cancelado): o atual fica preenchido e é só clicar no próximo, sem
-  abrir lista suspensa; status fora da sequência aparece apagado e
-  não clica. Ao mudar o andamento (confirmado, preparando,
-  pronto/saiu para entrega, entregue, cancelado), o site oferece a
+  outro** (pendente → confirmado → preparando → pronto → a caminho →
+  entregue, e cancelado): o atual fica preenchido e é só clicar no
+  próximo, sem abrir lista suspensa; status fora da sequência aparece
+  apagado e não clica. **A caminho** é a etapa do motoboy, entre
+  pronto e entregue, e só existe para entrega — pedido de retirada
+  nem mostra esse botão e vai de pronto direto para entregue. Ao
+  mudar o andamento (confirmado, preparando, pronto, a caminho,
+  entregue, cancelado), o site oferece a
   **mensagem de WhatsApp prontinha** para o telefone do cliente — o
   lojista toca, confere e só aperta enviar; nada é enviado sozinho
   nem precisa de API paga. E o **cliente logado com o site aberto

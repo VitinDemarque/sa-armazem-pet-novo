@@ -878,7 +878,7 @@ app.put('/api/auth/senha', exigirCliente, (req, res) => {
 // ---------------------------------------------------------------------------
 // Pedidos (checkout): sem login (convidado) ou com login de cliente
 // ---------------------------------------------------------------------------
-const STATUS_VALIDOS = ['pendente', 'confirmado', 'preparando', 'pronto', 'entregue', 'cancelado'];
+const STATUS_VALIDOS = ['pendente', 'confirmado', 'preparando', 'pronto', 'a_caminho', 'entregue', 'cancelado'];
 
 // Idempotência do checkout: a tela gera uma chave única para aquela
 // tentativa de compra e manda junto. Se a resposta se perder (rede
@@ -1707,24 +1707,45 @@ function ajustarEstoquePedido(itens, sinal) {
 // qualquer etapa antes da entrega, e pedido cancelado reabre para
 // pendente. Pedido ENTREGUE não cancela nem volta — o produto já está
 // com o cliente, e cancelar devolveria ao estoque o que foi entregue.
-const TRANSICOES_PEDIDO = {
+// "A caminho" é a etapa do motoboy, entre pronto e entregue, e só
+// existe para entrega: pedido de retirada vai de pronto direto para
+// entregue. Se um pedido de retirada estiver em a_caminho por algum
+// dado antigo, ele ainda consegue sair de lá (pronto/entregue/cancelar).
+const TRANSICOES_PEDIDO_ENTREGA = {
+  pendente: ['pendente', 'confirmado', 'preparando', 'pronto', 'a_caminho', 'entregue', 'cancelado'],
+  confirmado: ['confirmado', 'pendente', 'preparando', 'pronto', 'a_caminho', 'entregue', 'cancelado'],
+  preparando: ['preparando', 'confirmado', 'pronto', 'a_caminho', 'entregue', 'cancelado'],
+  pronto: ['pronto', 'preparando', 'a_caminho', 'entregue', 'cancelado'],
+  a_caminho: ['a_caminho', 'pronto', 'entregue', 'cancelado'],
+  entregue: ['entregue'],
+  cancelado: ['cancelado', 'pendente'],
+};
+const TRANSICOES_PEDIDO_RETIRADA = {
   pendente: ['pendente', 'confirmado', 'preparando', 'pronto', 'entregue', 'cancelado'],
   confirmado: ['confirmado', 'pendente', 'preparando', 'pronto', 'entregue', 'cancelado'],
   preparando: ['preparando', 'confirmado', 'pronto', 'entregue', 'cancelado'],
   pronto: ['pronto', 'preparando', 'entregue', 'cancelado'],
+  a_caminho: ['a_caminho', 'pronto', 'entregue', 'cancelado'],
   entregue: ['entregue'],
   cancelado: ['cancelado', 'pendente'],
 };
+function transicoesPedido(status, tipoEntrega) {
+  const mapa = tipoEntrega === 'retirada'
+    ? TRANSICOES_PEDIDO_RETIRADA : TRANSICOES_PEDIDO_ENTREGA;
+  return mapa[status] || [];
+}
 
 app.patch('/api/admin/pedidos/:id', exigirAdmin, (req, res) => {
   const { status } = req.body;
   if (!STATUS_VALIDOS.includes(status)) return erro(res, 400, 'Status inválido.');
   const atual = db.prepare('SELECT * FROM pedidos WHERE id = ?').get(req.params.id);
   if (!atual) return erro(res, 404, 'Pedido não encontrado.');
-  if (!(TRANSICOES_PEDIDO[atual.status] || []).includes(status)) {
+  if (!transicoesPedido(atual.status, atual.tipo_entrega).includes(status)) {
     return erro(res, 400, atual.status === 'entregue'
       ? 'Este pedido já foi entregue e não pode ser cancelado nem voltar de etapa.'
-      : `Não dá para mudar um pedido ${atual.status} direto para ${status}.`);
+      : status === 'a_caminho' && atual.tipo_entrega === 'retirada'
+        ? 'Pedido de retirada não passa por A caminho: de pronto ele vai direto para entregue.'
+        : `Não dá para mudar um pedido ${atual.status.replace('_', ' ')} direto para ${status.replace('_', ' ')}.`);
   }
   // Cancelar devolve o estoque baixado na compra; tirar do cancelado
   // baixa de novo (conferindo se ainda há estoque). Sem isso, pedido

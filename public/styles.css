@@ -904,6 +904,7 @@ legend { font-weight: 700; color: var(--azul); }
 .status.confirmado { color: #1d4ed8; }
 .status.preparando { color: #6d28d9; }
 .status.pronto { color: #0f766e; }
+.status.a_caminho { color: #be185d; }
 .status.entregue { color: #177245; }
 .status.cancelado { color: #c00; }
 
@@ -1220,6 +1221,7 @@ legend { padding: 0 6px; font-family: 'Baloo 2', 'Nunito', system-ui, sans-serif
 .btn-status-pedido.confirmado { --status-cor: #1d4ed8; --status-solida: #1d4ed8; --status-fundo: #e0eaff; }
 .btn-status-pedido.preparando { --status-cor: #6d28d9; --status-solida: #6d28d9; --status-fundo: #efe6ff; }
 .btn-status-pedido.pronto { --status-cor: #0f766e; --status-solida: #0f766e; --status-fundo: #d9f3ee; }
+.btn-status-pedido.a_caminho { --status-cor: #be185d; --status-solida: #be185d; --status-fundo: #ffe0ef; }
 .btn-status-pedido.entregue { --status-cor: #177245; --status-solida: #177245; --status-fundo: #e2f2d8; }
 .btn-status-pedido.cancelado { --status-cor: #b91c1c; --status-solida: #b91c1c; --status-fundo: #ffe1e1; }
 .btn-status-pedido:hover:not(:disabled) {
@@ -1240,6 +1242,7 @@ legend { padding: 0 6px; font-family: 'Baloo 2', 'Nunito', system-ui, sans-serif
 .status.confirmado { background: #e0eaff; }
 .status.preparando { background: #efe6ff; }
 .status.pronto { background: #d9f3ee; }
+.status.a_caminho { background: #ffe0ef; }
 .status.entregue { background: #e2f2d8; }
 .status.cancelado { background: #ffe1e1; }
 .categoria-admin-cabecalho:hover { transform: none; }
@@ -1766,12 +1769,14 @@ body { overflow-x: clip; }
 [data-tema="escuro"] .status.confirmado { background: #252a63; color: #c3cbff; }
 [data-tema="escuro"] .status.preparando { background: #3b2163; color: #e3ccff; }
 [data-tema="escuro"] .status.pronto { background: #123f3a; color: #9fe8dc; }
+[data-tema="escuro"] .status.a_caminho { background: #571c38; color: #ffb9d6; }
 [data-tema="escuro"] .status.entregue { background: #234d1e; color: #b9e7a5; }
 [data-tema="escuro"] .status.cancelado { background: #5c1d1d; color: #ffb3b3; }
 [data-tema="escuro"] .btn-status-pedido.pendente { --status-cor: #c98a1b; --status-fundo: #4a3510; color: #ffd28a; }
 [data-tema="escuro"] .btn-status-pedido.confirmado { --status-cor: #5b7fe0; --status-fundo: #252a63; color: #c3cbff; }
 [data-tema="escuro"] .btn-status-pedido.preparando { --status-cor: #9a6ae0; --status-fundo: #3b2163; color: #e3ccff; }
 [data-tema="escuro"] .btn-status-pedido.pronto { --status-cor: #2a9d8f; --status-fundo: #123f3a; color: #9fe8dc; }
+[data-tema="escuro"] .btn-status-pedido.a_caminho { --status-cor: #e05a94; --status-fundo: #571c38; color: #ffb9d6; }
 [data-tema="escuro"] .btn-status-pedido.entregue { --status-cor: #3f9e4d; --status-fundo: #234d1e; color: #b9e7a5; }
 [data-tema="escuro"] .btn-status-pedido.cancelado { --status-cor: #e05252; --status-fundo: #5c1d1d; color: #ffb3b3; }
 [data-tema="escuro"] .btn-status-pedido:hover:not(:disabled),
