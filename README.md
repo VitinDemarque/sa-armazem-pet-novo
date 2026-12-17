@@ -31,7 +31,10 @@ WhatsApp da loja.
   "racao gatos", "gatos racao" e "ração para gatos" encontram os mesmos produtos.
 - **Promoções relâmpago agendadas** — o lojista marca preço promocional com
   data e hora de início e fim; a promoção entra e sai sozinha, com selo de
-  desconto.
+  desconto. "Melhores Promoções" vem ordenada pelo maior desconto, promoção
+  já vencida não é aceita ao salvar, e preço "a partir de"/selo nunca vêm de
+  opção esgotada (o detalhe já abre numa opção com estoque e foto quebrada
+  mostra "Sem foto", no detalhe e no carrinho).
 - **Carrossel de banners** — na página inicial, os banners passam sozinhos
   de 5 em 5 segundos (o de promoção fica 12 segundos), com pontinhos para navegar e pausa ao passar o mouse
   ou tocar: entrega em Muriaé com frete grátis a partir de R$ 100, "Tudo
@@ -94,7 +97,10 @@ WhatsApp da loja.
   categoria direto na lista. Edição em massa e troca de categoria mudam só o
   campo escolhido, sem restaurar estoque/preço de uma tela aberta há muito
   tempo; em produto com opções, preço/estoque em massa são pulados com aviso
-  (vale o preço e o estoque de cada opção).
+  (vale o preço e o estoque de cada opção). Preço zero em massa é barrado na
+  tela e estoque fracionado é recusado sem arredondar. Categoria, produto ou
+  opção repetidos só mudando caixa/acento são recusados, sem duplicar na
+  vitrine.
 - **Promoções** — preço promocional com agendamento de início e fim, por
   produto e valendo também para as variações.
 - **Pedidos** — lista paginada com busca (número, cliente, telefone ou
@@ -120,9 +126,12 @@ WhatsApp da loja.
 - **Preço sempre com vírgula** — nos campos de dinheiro o ponto não entra
   (vira vírgula na hora) e o valor formatado aparece para conferir antes de
   salvar, para nenhum preço sair 100 vezes maior por engano.
-- **Segurança reforçada** — limite de tentativas de senha, foto de produto
-  conferida pelo conteúdo real do arquivo (arquivo disfarçado é recusado),
-  cabeçalhos de proteção do navegador e senhas guardadas com hash.
+- **Segurança reforçada** — limite de tentativas de senha (inclusive ao
+  trocar e-mail/senha confirmando a atual), foto de produto conferida pelo
+  conteúdo real do arquivo (arquivo disfarçado é recusado), cabeçalhos de
+  proteção do navegador e senhas guardadas com hash — senha longa conta
+  inteira, sem corte silencioso. Parâmetro inválido na vitrine responde erro
+  claro, nunca o catálogo inteiro.
 
 ## 🚀 Como rodar
 
