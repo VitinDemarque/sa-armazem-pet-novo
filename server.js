@@ -208,6 +208,18 @@ function dinheiro(valor) {
 function ehTexto(valor) { return typeof valor === 'string'; }
 function textoLimpo(valor) { return ehTexto(valor) ? valor.trim() : ''; }
 function textoOpcionalValido(valor) { return valor == null || ehTexto(valor); }
+// Campo de perfil nunca grava o texto "null"/"undefined": cliente de
+// API que manda a palavra em vez de valor vazio vira campo vazio, não
+// uma cidade chamada "null" no cadastro da pessoa.
+function textoPerfil(valor) {
+  const t = textoLimpo(valor);
+  return /^(null|undefined)$/i.test(t) ? '' : t;
+}
+// Chave para comparar nomes sem depender de caixa, acento nem espaço
+// repetido: "Brinquedos", "brinquedos" e "BRÍNQUEDOS" são o mesmo nome.
+function chaveNome(valor) {
+  return normalizarBusca(valor).trim().replace(/\s+/g, ' ');
+}
 function inteiroValido(valor, minimo = 0) {
   return Number.isInteger(valor) && valor >= minimo;
 }
@@ -422,6 +434,7 @@ function lerVariantes(valor) {
   }
   if (!Array.isArray(arr)) return { lista: [], erro: 'Variações inválidas.' };
   const lista = [];
+  const rotulosVistos = new Set();
   for (const v of arr) {
     if (!v || typeof v !== 'object' || Array.isArray(v)) {
       return { lista: [], erro: 'Variações inválidas.' };
@@ -430,6 +443,12 @@ function lerVariantes(valor) {
     const preco = dinheiro(v.preco);
     const estoqueBruto = v.estoque == null || v.estoque === '' ? 0 : Number(v.estoque);
     if (!rotulo) return { lista: [], erro: 'Toda variação precisa de um rótulo (ex.: 1kg, 15kg, 37, Amarela).' };
+    // Rótulo repetido (mesmo mudando caixa/acento) confunde o cliente
+    // e a devolução de estoque pelo rótulo no cancelamento: recusado.
+    if (rotulosVistos.has(chaveNome(rotulo))) {
+      return { lista: [], erro: `A opção "${rotulo}" está repetida. Cada opção precisa de um nome diferente.` };
+    }
+    rotulosVistos.add(chaveNome(rotulo));
     if (preco == null || !(preco > 0)) {
       return { lista: [], erro: `A variação "${rotulo}" precisa de um preço maior que zero.` };
     }
@@ -546,6 +565,11 @@ function normalizarBusca(s) {
 app.get('/api/produtos', (req, res) => {
   limparPromocoesVencidas();
   const { busca = '', categoria = '', promocao = '', limite = '', secoes = '' } = req.query;
+  // Parâmetro inválido é erro claro, nunca o catálogo inteiro disfarçado
+  // de resposta: categoria=abc ou limite=-5 não podem virar "tudo".
+  if (limite !== '' && (!/^\d+$/.test(String(limite)) || Number(limite) < 1)) {
+    return erro(res, 400, 'Limite de produtos inválido.');
+  }
   const condicoes = ['p.ativo = 1'];
   const params = [];
   if (categoria === 'sem') {
@@ -553,11 +577,13 @@ app.get('/api/produtos', (req, res) => {
   } else if (categoria) {
     // Uma categoria ("3") ou várias juntas ("1,2,4", o banner de rações
     // mostra cães, gatos e outros animais de uma vez).
-    const ids = String(categoria).split(',').map(Number).filter((n) => Number.isInteger(n) && n > 0);
-    if (ids.length) {
-      condicoes.push(`p.categoria_id IN (${ids.map(() => '?').join(',')})`);
-      params.push(...ids);
+    const partes = String(categoria).split(',');
+    const ids = partes.map(Number);
+    if (ids.some((n) => !Number.isInteger(n) || n < 1)) {
+      return erro(res, 400, 'Categoria inválida.');
     }
+    condicoes.push(`p.categoria_id IN (${ids.map(() => '?').join(',')})`);
+    params.push(...ids);
   }
   const agora = agoraLocal();
   // Sem comVariantes aqui: as opções só são buscadas para os produtos
@@ -577,13 +603,21 @@ app.get('/api/produtos', (req, res) => {
   }
   // promocao=1: só os produtos em promoção neste momento (a janela
   // agendada é respeitada aqui, no servidor).
-  if (promocao === '1') linhas = linhas.filter((p) => p.em_promocao);
+  // Maior desconto primeiro: "Melhores Promoções" é ordenada pelo
+  // tamanho do desconto, não pela ordem de cadastro.
+  const descontoPct = (p) => (p.preco > 0 && p.preco_promocional != null
+    ? 1 - p.preco_promocional / p.preco : 0);
+  if (promocao === '1') {
+    linhas = linhas.filter((p) => p.em_promocao)
+      .sort((a, b) => descontoPct(b) - descontoPct(a) || b.id - a.id);
+  }
   const comOpcoes = (lista) => lista.map((p) => ({ ...p, variantes: variantesDe(p.id) }));
   // secoes=1: página inicial pronta do servidor — promoções e uma seção
   // por categoria com os 4 primeiros e o total de cada uma. A home não
   // baixa mais o catálogo inteiro só para desenhar as seções.
   if (secoes === '1') {
-    const promos = linhas.filter((p) => p.em_promocao);
+    const promos = linhas.filter((p) => p.em_promocao)
+      .sort((a, b) => descontoPct(b) - descontoPct(a) || b.id - a.id);
     const cats = db.prepare('SELECT id, nome FROM categorias ORDER BY nome').all();
     const semCategoria = linhas.filter((p) => p.categoria_id == null);
     return res.json({
@@ -610,6 +644,7 @@ app.get('/api/produtos', (req, res) => {
 });
 
 app.get('/api/produtos/:id', (req, res) => {
+  limparPromocoesVencidas();
   const linha = db.prepare(
     `SELECT p.*, c.nome AS categoria_nome
      FROM produtos p LEFT JOIN categorias c ON c.id = p.categoria_id
@@ -694,7 +729,7 @@ function emailValido(email) {
 // Troca de e-mail igual para cliente e lojista, cada um na sua tabela
 // ('clientes' ou 'admins' — nome fixo do código, nunca vindo do pedido).
 // Devolve { status, mensagem } se não trocou; null se trocou.
-function trocarEmail(tabela, id, corpo, mensagemJaExiste) {
+function trocarEmail(req, tabela, id, corpo, mensagemJaExiste) {
   const { novo_email, senha_atual } = corpo;
   if (!textoLimpo(novo_email) || !ehTexto(senha_atual) || !senha_atual) {
     return { status: 400, mensagem: 'Informe o novo e-mail e a sua senha atual.' };
@@ -703,9 +738,18 @@ function trocarEmail(tabela, id, corpo, mensagemJaExiste) {
   if (!emailValido(emailNormalizado)) return { status: 400, mensagem: 'Informe um e-mail válido.' };
   const conta = db.prepare(`SELECT * FROM ${tabela} WHERE id = ?`).get(id);
   if (!conta) return { status: 401, mensagem: 'Conta não encontrada.' };
+  // Senha atual errada repetida trava igual ao login: sem limite, quem
+  // pega uma sessão aberta poderia adivinhar a senha na base da tentativa.
+  const escopo = `trocar-email-${tabela}-${id}`;
+  const registro = tentativas.get(chaveTentativa(req, escopo, conta.email));
+  if (registro && registro.bloqueadoAte > Date.now()) {
+    return { status: 429, mensagem: 'Muitas tentativas com a senha atual errada. Tente de novo em alguns minutos.' };
+  }
   if (!confereSenha(senha_atual, conta.senha_hash)) {
+    registrarFalhaTentativa(req, escopo, conta.email, 5, 15 * 60 * 1000);
     return { status: 400, mensagem: 'Senha atual incorreta. O e-mail não foi trocado.' };
   }
+  limparTentativas(req, escopo, conta.email);
   if (emailNormalizado === conta.email) {
     return { status: 400, mensagem: 'Este já é o seu e-mail atual.' };
   }
@@ -718,7 +762,7 @@ function trocarEmail(tabela, id, corpo, mensagemJaExiste) {
 
 // Troca de senha igual para cliente e lojista, cada um na sua tabela.
 // Devolve { status, mensagem } se não trocou; null se trocou.
-function trocarSenha(tabela, id, corpo) {
+function trocarSenha(req, tabela, id, corpo) {
   const { senha_atual, nova_senha } = corpo;
   if (!ehTexto(senha_atual) || !senha_atual || !ehTexto(nova_senha) || !nova_senha) {
     return { status: 400, mensagem: 'Informe a senha atual e a nova senha.' };
@@ -728,9 +772,16 @@ function trocarSenha(tabela, id, corpo) {
   }
   const conta = db.prepare(`SELECT * FROM ${tabela} WHERE id = ?`).get(id);
   if (!conta) return { status: 401, mensagem: 'Conta não encontrada.' };
+  const escopo = `trocar-senha-${tabela}-${id}`;
+  const registro = tentativas.get(chaveTentativa(req, escopo, conta.email));
+  if (registro && registro.bloqueadoAte > Date.now()) {
+    return { status: 429, mensagem: 'Muitas tentativas com a senha atual errada. Tente de novo em alguns minutos.' };
+  }
   if (!confereSenha(senha_atual, conta.senha_hash)) {
+    registrarFalhaTentativa(req, escopo, conta.email, 5, 15 * 60 * 1000);
     return { status: 400, mensagem: 'Senha atual incorreta. A senha não foi trocada.' };
   }
+  limparTentativas(req, escopo, conta.email);
   db.prepare(`UPDATE ${tabela} SET senha_hash = ? WHERE id = ?`).run(hashSenha(nova_senha), id);
   return null;
 }
@@ -740,20 +791,20 @@ function trocarSenha(tabela, id, corpo) {
 // já atualiza o pré-preenchimento da próxima compra.
 app.put('/api/auth/perfil', exigirCliente, (req, res) => {
   const { nome, telefone = '', endereco = '', numero = '', bairro = '', cidade = '', cep = '' } = req.body;
-  if (!textoLimpo(nome)) return erro(res, 400, 'Informe o seu nome.');
+  if (!textoPerfil(nome)) return erro(res, 400, 'Informe o seu nome.');
   if (![telefone, endereco, numero, bairro, cidade, cep].every(textoOpcionalValido)) {
     return erro(res, 400, 'Confira os dados informados e tente de novo.');
   }
-  if (textoLimpo(telefone) && !telefoneCanonico(telefone)) {
+  if (textoPerfil(telefone) && !telefoneCanonico(telefone)) {
     return erro(res, 400, MENSAGEM_TELEFONE);
   }
   // Endereço do perfil é onde a pessoa mora: CEP/cidade de fora valem.
-  if (textoLimpo(cep) && !cepValido(cep)) return erro(res, 400, MENSAGEM_CEP);
+  if (textoPerfil(cep) && !cepValido(cep)) return erro(res, 400, MENSAGEM_CEP);
   const r = db.prepare(
     'UPDATE clientes SET nome = ?, telefone = ?, endereco = ?, numero = ?, bairro = ?, cidade = ?, cep = ? WHERE id = ?'
   ).run(
-    textoLimpo(nome), telefoneCanonico(telefone) || '', textoLimpo(endereco),
-    textoLimpo(numero), textoLimpo(bairro), textoLimpo(cidade), cepDigitos(cep),
+    textoPerfil(nome), telefoneCanonico(textoPerfil(telefone)) || '', textoPerfil(endereco),
+    textoPerfil(numero), textoPerfil(bairro), textoPerfil(cidade), cepDigitos(textoPerfil(cep)),
     req.cliente.id
   );
   if (r.changes === 0) return erro(res, 401, 'Conta não encontrada.');
@@ -762,14 +813,14 @@ app.put('/api/auth/perfil', exigirCliente, (req, res) => {
 });
 
 app.put('/api/auth/email', exigirCliente, (req, res) => {
-  const e = trocarEmail('clientes', req.cliente.id, req.body, 'Já existe uma conta com este e-mail.');
+  const e = trocarEmail(req, 'clientes', req.cliente.id, req.body, 'Já existe uma conta com este e-mail.');
   if (e) return erro(res, e.status, e.mensagem);
   const cliente = db.prepare('SELECT * FROM clientes WHERE id = ?').get(req.cliente.id);
   res.json(clientePublico(cliente));
 });
 
 app.put('/api/auth/senha', exigirCliente, (req, res) => {
-  const e = trocarSenha('clientes', req.cliente.id, req.body);
+  const e = trocarSenha(req, 'clientes', req.cliente.id, req.body);
   if (e) return erro(res, e.status, e.mensagem);
   res.json({ ok: true, mensagem: 'Senha trocada! Da próxima vez que entrar, use a senha nova.' });
 });
@@ -1099,21 +1150,21 @@ app.get('/api/admin/eu', exigirAdmin, (req, res) => {
 // disso é o administrador total, na aba Equipe da loja.
 app.put('/api/admin/perfil', exigirAdmin, (req, res) => {
   const { nome } = req.body;
-  if (!textoLimpo(nome)) return erro(res, 400, 'Informe o seu nome.');
-  db.prepare('UPDATE admins SET nome = ? WHERE id = ?').run(textoLimpo(nome), req.admin.id);
+  if (!textoPerfil(nome)) return erro(res, 400, 'Informe o seu nome.');
+  db.prepare('UPDATE admins SET nome = ? WHERE id = ?').run(textoPerfil(nome), req.admin.id);
   const admin = db.prepare('SELECT * FROM admins WHERE id = ?').get(req.admin.id);
   res.json(adminPublico(admin));
 });
 
 app.put('/api/admin/email', exigirAdmin, (req, res) => {
-  const e = trocarEmail('admins', req.admin.id, req.body, 'Já existe um lojista com este e-mail.');
+  const e = trocarEmail(req, 'admins', req.admin.id, req.body, 'Já existe um lojista com este e-mail.');
   if (e) return erro(res, e.status, e.mensagem);
   const admin = db.prepare('SELECT * FROM admins WHERE id = ?').get(req.admin.id);
   res.json(adminPublico(admin));
 });
 
 app.put('/api/admin/senha', exigirAdmin, (req, res) => {
-  const e = trocarSenha('admins', req.admin.id, req.body);
+  const e = trocarSenha(req, 'admins', req.admin.id, req.body);
   if (e) return erro(res, e.status, e.mensagem);
   res.json({ ok: true, mensagem: 'Senha trocada! Da próxima vez que entrar, use a senha nova.' });
 });
@@ -1122,6 +1173,11 @@ app.put('/api/admin/senha', exigirAdmin, (req, res) => {
 app.post('/api/admin/categorias', exigirAdmin, (req, res) => {
   const { nome } = req.body;
   if (!textoLimpo(nome)) return erro(res, 400, 'Informe o nome da categoria.');
+  // "brinquedos" ao lado de "Brinquedos" é a mesma categoria duas
+  // vezes na vitrine: caixa e acento não criam categoria nova.
+  const existente = db.prepare('SELECT nome FROM categorias').all()
+    .find((c) => chaveNome(c.nome) === chaveNome(nome));
+  if (existente) return erro(res, 409, `Já existe a categoria "${existente.nome}".`);
   try {
     const r = db.prepare('INSERT INTO categorias (nome) VALUES (?)').run(textoLimpo(nome));
     res.status(201).json(db.prepare('SELECT * FROM categorias WHERE id = ?').get(r.lastInsertRowid));
@@ -1133,6 +1189,9 @@ app.post('/api/admin/categorias', exigirAdmin, (req, res) => {
 app.put('/api/admin/categorias/:id', exigirAdmin, (req, res) => {
   const { nome } = req.body;
   if (!textoLimpo(nome)) return erro(res, 400, 'Informe o nome da categoria.');
+  const existente = db.prepare('SELECT id, nome FROM categorias WHERE id != ?').all(req.params.id)
+    .find((c) => chaveNome(c.nome) === chaveNome(nome));
+  if (existente) return erro(res, 409, `Já existe a categoria "${existente.nome}".`);
   try {
     const r = db.prepare('UPDATE categorias SET nome = ? WHERE id = ?').run(textoLimpo(nome), req.params.id);
     if (r.changes === 0) return erro(res, 404, 'Categoria não encontrada.');
@@ -1288,7 +1347,7 @@ function lerProdutoDoForm(req) {
 // apagar a foto antiga): se algo está errado, nada muda no banco nem
 // no disco, e a foto recém-enviada é apagada para não ficar órfã.
 // Devolve a mensagem de erro, ou null se está tudo certo.
-function validarProduto(dados) {
+function validarProduto(dados, atual = null) {
   if (dados.erro_tipos) return dados.erro_tipos;
   if (!dados.nome) return 'Informe o nome do produto.';
   if (dados.preco == null || !(dados.preco > 0)) {
@@ -1304,6 +1363,21 @@ function validarProduto(dados) {
     return 'O preço promocional precisa ser menor que o preço normal.';
   }
   if (dados.erro_promo) return dados.erro_promo;
+  // Promoção já vencida não é aceita ao salvar: sem isso ela nascia
+  // morta e sumia sozinha na próxima leitura, confundindo o lojista.
+  if (dados.promo_fim && dados.promo_fim < agoraLocal()) {
+    return 'O fim da promoção já passou. Escolha uma data futura ou deixe o fim vazio.';
+  }
+  // Nome idêntico a outro produto (caixa/acento não diferenciam) é
+  // recusado na criação e ao renomear; editar um produto antigo que
+  // já tinha um xará no catálogo continua permitido sem trocar o nome.
+  if (!atual || chaveNome(dados.nome) !== chaveNome(atual.nome)) {
+    const xara = db.prepare('SELECT id, nome FROM produtos WHERE id != ?').all(atual ? atual.id : -1)
+      .find((p) => chaveNome(p.nome) === chaveNome(dados.nome));
+    if (xara) {
+      return `Já existe um produto chamado "${xara.nome}". Confira se não é o mesmo produto antes de cadastrar de novo.`;
+    }
+  }
   if (dados.erro_variantes) return dados.erro_variantes;
   if (dados.categoria_id != null
       && !db.prepare('SELECT 1 FROM categorias WHERE id = ?').get(dados.categoria_id)) {
@@ -1354,7 +1428,7 @@ app.put('/api/admin/produtos/:id', exigirAdmin, uploadFotoProduto, (req, res) =>
     }
   }
   const dados = lerProdutoDoForm(req);
-  const problema = validarProduto(dados);
+  const problema = validarProduto(dados, atual);
   if (problema) {
     // Nada foi gravado e a foto antiga continua no lugar.
     apagarUploadNovo(req);
@@ -1833,7 +1907,7 @@ app.delete('/api/admin/equipe/:id', exigirAdminTotal, (req, res) => {
 app.use('/api', (_req, res) => erro(res, 404, 'Endereço não encontrado.'));
 app.use((req, res) => {
   const caminho = req.path || '/';
-  if (req.method === 'GET' && (caminho === '/' || caminho === '/index.html')) {
+  if ((req.method === 'GET' || req.method === 'HEAD') && (caminho === '/' || caminho === '/index.html')) {
     return res.sendFile(path.join(__dirname, 'public', 'index.html'));
   }
   const ehArquivo = caminho.startsWith('/uploads/') || /\.[a-z0-9]+$/i.test(caminho);

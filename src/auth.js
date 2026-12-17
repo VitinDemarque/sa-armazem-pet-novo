@@ -16,12 +16,29 @@ const JWT_SECRET = process.env.JWT_SECRET || (() => {
   return gerado;
 })();
 
+// O bcrypt só enxerga os primeiros 72 bytes da senha: sem cuidado,
+// duas senhas longas que só diferem depois disso valeriam como a
+// mesma. Por isso a senha passa antes por um SHA-256 (base64, 44
+// caracteres) e é esse resumo que o bcrypt guarda — senha de qualquer
+// tamanho conta inteira, sem corte silencioso.
+function resumoSenha(senha) {
+  return crypto.createHash('sha256').update(String(senha), 'utf8').digest('base64');
+}
+
 function hashSenha(senha) {
-  return bcrypt.hashSync(senha, 10);
+  return bcrypt.hashSync(resumoSenha(senha), 10);
 }
 
 function confereSenha(senha, hash) {
-  return bcrypt.compareSync(senha, hash);
+  if (!hash) return false;
+  try {
+    if (bcrypt.compareSync(resumoSenha(senha), hash)) return true;
+  } catch { return false; }
+  // Conta antiga, de antes do resumo: o hash guardado é da senha
+  // direto. Confere do jeito velho para ninguém ficar trancado fora;
+  // ao trocar a senha, o hash novo já nasce com o resumo. Senha velha
+  // com mais de 72 bytes continua valendo pelo começo até a troca.
+  try { return bcrypt.compareSync(String(senha), hash); } catch { return false; }
 }
 
 function gerarToken(payload) {
