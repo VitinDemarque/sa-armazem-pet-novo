@@ -49,7 +49,9 @@ app.use((req, res, next) => {
       "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
       "font-src 'self' https://fonts.gstatic.com",
       "img-src 'self' data: blob: http: https:",
-      "connect-src 'self'",
+      // 'self' para a API da loja e só a ViaCEP para a busca de
+      // endereço por CEP (fetch do navegador); nada mais é liberado.
+      "connect-src 'self' https://viacep.com.br",
       "object-src 'none'",
       "base-uri 'self'",
       "form-action 'self'",

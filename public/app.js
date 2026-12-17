@@ -292,8 +292,12 @@ async function buscarEnderecoPorCep(prefixo, cep) {
   const campoCep = document.getElementById(`${prefixo}-cep`);
   if (!campoCep || cepDigitosCliente(campoCep.value) !== cep) return;
   if (!resultado.encontrado) {
-    mostrarStatusCep(prefixo,
-      'CEP não encontrado. Confira os números ou preencha o endereço na mão.', false);
+    // CEP genérico da cidade (ex.: 36880-000) não está na base da
+    // ViaCEP: não é erro de digitação, é só preencher na mão.
+    const faixaMuriae = cep >= '36880000' && cep <= '36889999';
+    mostrarStatusCep(prefixo, faixaMuriae
+      ? 'Esse é o CEP geral de Muriaé, sem rua cadastrada. Preencha a rua e o bairro na mão — ou informe o CEP da sua rua para preencher sozinho.'
+      : 'CEP não encontrado. Confira os números ou preencha o endereço na mão.', false);
     return;
   }
   const preenchidos = aplicarEnderecoViaCep(prefixo, resultado);
@@ -301,8 +305,14 @@ async function buscarEnderecoPorCep(prefixo, cep) {
     mostrarStatusCep(prefixo,
       `Esse CEP é de ${resultado.cidade} e a entrega é só em Muriaé. Informe o CEP do endereço de Muriaé onde o pedido vai ser entregue.`, false);
   } else if (!resultado.endereco && !resultado.bairro) {
+    // CEP genérico da cidade (ex.: 36880-000, de Muriaé): a ViaCEP
+    // devolve só a cidade, sem rua/bairro. A cidade já foi preenchida
+    // acima; avisa para completar rua e bairro na mão, sem tratar
+    // como erro de busca.
     mostrarStatusCep(prefixo,
-      'CEP encontrado, mas sem rua cadastrada. Preencha o endereço na mão.', false);
+      resultado.cidade
+        ? `CEP de ${resultado.cidade} encontrado. Complete a rua e o bairro na mão.`
+        : 'CEP encontrado. Complete a rua e o bairro na mão.', false);
   } else if (preenchidos || resultado.endereco || resultado.bairro) {
     mostrarStatusCep(prefixo,
       'Endereço preenchido pelo CEP. Confira e complete o número (ou marque Sem número).', false);
@@ -310,7 +320,12 @@ async function buscarEnderecoPorCep(prefixo, cep) {
   if (prefixo === 'reg') atualizarFaltandoCliente('reg', true);
   if (prefixo === 'perfil') atualizarFaltandoCliente('perfil', false);
   const numero = document.getElementById(`${prefixo}-numero`);
-  if (preenchidos && numero && !numero.value.trim() && !semNumeroMarcado(prefixo)
+  const rua = document.getElementById(`${prefixo}-endereco`);
+  if (document.activeElement === campoCep && !resultado.endereco
+    && rua && !rua.value.trim()) {
+    // CEP genérico: a rua ainda falta, o foco vai para ela.
+    rua.focus();
+  } else if (preenchidos && numero && !numero.value.trim() && !semNumeroMarcado(prefixo)
     && document.activeElement === campoCep) {
     numero.focus();
   }
