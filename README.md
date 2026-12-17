@@ -70,7 +70,10 @@ WhatsApp da loja.
   lista do que falta e o endereço fica guardado como S/N.
   O **CEP é o primeiro campo** do endereço e busca rua, bairro e
   cidade sozinho pela ViaCEP (gratuita, sem chave): a pessoa digita o
-  CEP e só completa o número. CEP não encontrado ou falha de rede não
+  CEP e só completa o número. Enter no CEP não envia o formulário:
+  ele aguarda a busca e leva ao próximo campo, e criar conta, salvar
+  o perfil ou confirmar o pedido durante a busca espera o endereço
+  voltar antes de validar. CEP não encontrado ou falha de rede não
   trava nada — avisa e a digitação manual continua liberada, sem
   apagar o que já foi digitado.
   Na entrega do pedido o endereço tem que ser de

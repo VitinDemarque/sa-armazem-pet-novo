@@ -221,8 +221,78 @@ document.addEventListener('input', (e) => {
 const CEP_PREFIXOS = { 'reg-cep': 'reg', 'perfil-cep': 'perfil', 'ck-cep': 'ck' };
 const cepUltimaBusca = {}; // prefixo -> CEP (8 dígitos) já buscado
 const cepBuscaEmAndamento = {}; // prefixo -> token da busca atual
+const cepBuscasPendentes = {}; // prefixo -> { cep, token, controle, promessa }
 const cepCacheViaCep = new Map(); // CEP -> resposta interpretada
 const cepCamposManuais = new Set(); // ids digitados à mão nesta visita
+const enviosEnderecoEmAndamento = {}; // prefixo -> cadastro/perfil/pedido enviando
+
+function botaoEnvioEndereco(prefixo) {
+  if (prefixo === 'ck') return document.getElementById('btn-confirmar-pedido');
+  const form = document.getElementById(
+    prefixo === 'reg' ? 'form-criar-conta' : 'form-perfil-cliente');
+  return form ? form.querySelector('button[type="submit"]') : null;
+}
+function tipoEntregaCheckout() {
+  return document.querySelector('input[name="tipo_entrega"]:checked')?.value || 'entrega';
+}
+// Enquanto a ViaCEP não responde, o botão de criar conta/salvar/
+// confirmar fica desabilitado. Os envios também aguardam a promessa
+// (aguardarBuscaCep), para Enter em outro campo ou clique programático
+// nunca validar/salvar com rua, bairro e cidade ainda a caminho.
+function atualizarBotaoEnvioCep(prefixo) {
+  const botao = botaoEnvioEndereco(prefixo);
+  if (!botao) return;
+  const bloquear = !!cepBuscasPendentes[prefixo]
+    && (prefixo !== 'ck' || tipoEntregaCheckout() === 'entrega');
+  if (enviosEnderecoEmAndamento[prefixo]) {
+    // Cadastro/perfil/pedido já está enviando: continua desabilitado e
+    // quem restaura o texto é o próprio envio, ao terminar.
+    botao.disabled = true;
+    return;
+  }
+  if (bloquear) {
+    if (!botao.dataset.bloqueadoPorCep) {
+      botao.dataset.bloqueadoPorCep = '1';
+      botao.dataset.textoAntesCep = botao.textContent;
+    }
+    botao.disabled = true;
+    botao.setAttribute('aria-busy', 'true');
+    botao.textContent = 'Buscando CEP…';
+  } else if (botao.dataset.bloqueadoPorCep) {
+    const texto = botao.dataset.textoAntesCep;
+    delete botao.dataset.bloqueadoPorCep;
+    delete botao.dataset.textoAntesCep;
+    botao.disabled = false;
+    botao.removeAttribute('aria-busy');
+    if (texto) botao.textContent = texto;
+  }
+}
+function cancelarBuscaCep(prefixo) {
+  const pendente = cepBuscasPendentes[prefixo];
+  cepBuscaEmAndamento[prefixo] = (cepBuscaEmAndamento[prefixo] || 0) + 1;
+  if (pendente) {
+    delete cepBuscasPendentes[prefixo];
+    if (pendente.controle) pendente.controle.abort();
+  }
+  atualizarBotaoEnvioCep(prefixo);
+}
+async function aguardarBuscaCep(prefixo) {
+  while (true) {
+    if (prefixo === 'ck' && tipoEntregaCheckout() !== 'entrega') return;
+    const pendente = cepBuscasPendentes[prefixo];
+    if (!pendente) return;
+    const campo = document.getElementById(`${prefixo}-cep`);
+    if (!campo || cepDigitosCliente(campo.value) !== pendente.cep) {
+      // O CEP mudou/apagou depois que a busca começou: a resposta
+      // velha não segura o envio nem pode preencher o endereço novo.
+      cancelarBuscaCep(prefixo);
+      continue;
+    }
+    await pendente.promessa.catch(() => {});
+    // Se a pessoa trocou o CEP durante a espera, o laço aguarda a
+    // busca nova também; só libera quando não há busca do CEP atual.
+  }
+}
 
 function interpretarRespostaViaCep(dados) {
   if (!dados || typeof dados !== 'object' || dados.erro === true || dados.erro === 'true') {
@@ -264,72 +334,146 @@ function aplicarEnderecoViaCep(prefixo, resultado) {
   }
   return preenchidos;
 }
-async function buscarEnderecoPorCep(prefixo, cep) {
+function buscarEnderecoPorCep(prefixo, cep) {
+  const pendente = cepBuscasPendentes[prefixo];
+  if (pendente && pendente.cep === cep) return pendente.promessa;
+  if (pendente) cancelarBuscaCep(prefixo);
+
   const token = (cepBuscaEmAndamento[prefixo] || 0) + 1;
   cepBuscaEmAndamento[prefixo] = token;
   cepUltimaBusca[prefixo] = cep;
+  const registro = { cep, token, controle: null, promessa: null };
+  cepBuscasPendentes[prefixo] = registro;
   mostrarStatusCep(prefixo, 'Buscando endereço pelo CEP…', true);
-  let resultado = cepCacheViaCep.get(cep);
-  if (!resultado) {
+  atualizarBotaoEnvioCep(prefixo);
+
+  registro.promessa = (async () => {
     try {
-      const controle = typeof AbortController !== 'undefined' ? new AbortController() : null;
-      const relogio = controle ? setTimeout(() => controle.abort(), 8000) : null;
-      const resposta = await fetch(`https://viacep.com.br/ws/${cep}/json/`,
-        controle ? { signal: controle.signal } : undefined);
-      if (relogio) clearTimeout(relogio);
-      if (!resposta.ok) throw new Error(`ViaCEP respondeu ${resposta.status}`);
-      resultado = interpretarRespostaViaCep(await resposta.json());
-      cepCacheViaCep.set(cep, resultado);
-    } catch (e) {
-      if (cepBuscaEmAndamento[prefixo] !== token) return;
-      mostrarStatusCep(prefixo,
-        'Não consegui buscar o CEP agora. Pode preencher o endereço na mão, sem problema.', false);
-      return;
+      let resultado = cepCacheViaCep.get(cep);
+      if (!resultado) {
+        try {
+          const controle = typeof AbortController !== 'undefined' ? new AbortController() : null;
+          registro.controle = controle;
+          const relogio = controle ? setTimeout(() => controle.abort(), 8000) : null;
+          try {
+            const resposta = await fetch(`https://viacep.com.br/ws/${cep}/json/`,
+              controle ? { signal: controle.signal } : undefined);
+            if (!resposta.ok) throw new Error(`ViaCEP respondeu ${resposta.status}`);
+            resultado = interpretarRespostaViaCep(await resposta.json());
+          } finally {
+            if (relogio) clearTimeout(relogio);
+          }
+          cepCacheViaCep.set(cep, resultado);
+        } catch (e) {
+          if (cepBuscaEmAndamento[prefixo] !== token) return { cancelada: true };
+          mostrarStatusCep(prefixo,
+            'Não consegui buscar o CEP agora. Pode preencher o endereço na mão, sem problema.', false);
+          return { encontrado: false, erroBusca: true, endereco: '', bairro: '', cidade: '' };
+        }
+      }
+      // A pessoa já mudou o CEP enquanto buscava: a resposta velha não vale.
+      if (cepBuscaEmAndamento[prefixo] !== token) return { cancelada: true };
+      const campoCep = document.getElementById(`${prefixo}-cep`);
+      if (!campoCep || cepDigitosCliente(campoCep.value) !== cep) return { cancelada: true };
+      if (!resultado.encontrado) {
+        // CEP genérico da cidade (ex.: 36880-000) não está na base da
+        // ViaCEP: não é erro de digitação, é só preencher na mão.
+        const faixaMuriae = cep >= '36880000' && cep <= '36889999';
+        mostrarStatusCep(prefixo, faixaMuriae
+          ? 'Esse é o CEP geral de Muriaé, sem rua cadastrada. Preencha a rua e o bairro na mão — ou informe o CEP da sua rua para preencher sozinho.'
+          : 'CEP não encontrado. Confira os números ou preencha o endereço na mão.', false);
+        return resultado;
+      }
+      const preenchidos = aplicarEnderecoViaCep(prefixo, resultado);
+      if (prefixo === 'ck' && resultado.cidade && !cidadeEhMuriaeCliente(resultado.cidade)) {
+        mostrarStatusCep(prefixo,
+          `Esse CEP é de ${resultado.cidade} e a entrega é só em Muriaé. Informe o CEP do endereço de Muriaé onde o pedido vai ser entregue.`, false);
+      } else if (!resultado.endereco && !resultado.bairro) {
+        // CEP genérico da cidade (ex.: 36880-000, de Muriaé): a ViaCEP
+        // devolve só a cidade, sem rua/bairro. A cidade já foi preenchida
+        // acima; avisa para completar rua e bairro na mão, sem tratar
+        // como erro de busca.
+        mostrarStatusCep(prefixo,
+          resultado.cidade
+            ? `CEP de ${resultado.cidade} encontrado. Complete a rua e o bairro na mão.`
+            : 'CEP encontrado. Complete a rua e o bairro na mão.', false);
+      } else if (preenchidos || resultado.endereco || resultado.bairro) {
+        mostrarStatusCep(prefixo,
+          'Endereço preenchido pelo CEP. Confira e complete o número (ou marque Sem número).', false);
+      }
+      if (prefixo === 'reg') atualizarFaltandoCliente('reg', true);
+      if (prefixo === 'perfil') atualizarFaltandoCliente('perfil', false);
+      const numero = document.getElementById(`${prefixo}-numero`);
+      const rua = document.getElementById(`${prefixo}-endereco`);
+      if (document.activeElement === campoCep && !resultado.endereco
+        && rua && !rua.value.trim()) {
+        // CEP genérico: a rua ainda falta, o foco vai para ela.
+        rua.focus();
+      } else if (preenchidos && numero && !numero.value.trim() && !semNumeroMarcado(prefixo)
+        && document.activeElement === campoCep) {
+        numero.focus();
+      }
+      return resultado;
+    } finally {
+      if (cepBuscasPendentes[prefixo] === registro) {
+        delete cepBuscasPendentes[prefixo];
+      }
+      atualizarBotaoEnvioCep(prefixo);
     }
-  }
-  // A pessoa já mudou o CEP enquanto buscava: a resposta velha não vale.
-  if (cepBuscaEmAndamento[prefixo] !== token) return;
+  })();
+  return registro.promessa;
+}
+// Depois que a busca volta, o Enter no CEP leva ao próximo campo que
+// ainda falta no endereço: rua (CEP genérico/não encontrado), número,
+// bairro ou cidade. Se o endereço já está completo, vai para o campo
+// seguinte do formulário ou para o botão — mas nunca envia sozinho.
+function focarProximoCampoEndereco(prefixo) {
   const campoCep = document.getElementById(`${prefixo}-cep`);
-  if (!campoCep || cepDigitosCliente(campoCep.value) !== cep) return;
-  if (!resultado.encontrado) {
-    // CEP genérico da cidade (ex.: 36880-000) não está na base da
-    // ViaCEP: não é erro de digitação, é só preencher na mão.
-    const faixaMuriae = cep >= '36880000' && cep <= '36889999';
-    mostrarStatusCep(prefixo, faixaMuriae
-      ? 'Esse é o CEP geral de Muriaé, sem rua cadastrada. Preencha a rua e o bairro na mão — ou informe o CEP da sua rua para preencher sozinho.'
-      : 'CEP não encontrado. Confira os números ou preencha o endereço na mão.', false);
+  if (!campoCep || document.activeElement !== campoCep) return;
+  const cep = cepDigitosCliente(campoCep.value);
+  if (cep.length < 8) return;
+  if (prefixo === 'ck' && !cepEhMuriaeCliente(cep)) return; // fica para corrigir
+  const rua = document.getElementById(`${prefixo}-endereco`);
+  if (rua && !rua.value.trim()) { rua.focus(); return; }
+  const numero = document.getElementById(`${prefixo}-numero`);
+  if (numero && !semNumeroMarcado(prefixo) && !numero.value.trim()) {
+    numero.focus();
     return;
   }
-  const preenchidos = aplicarEnderecoViaCep(prefixo, resultado);
-  if (prefixo === 'ck' && resultado.cidade && !cidadeEhMuriaeCliente(resultado.cidade)) {
-    mostrarStatusCep(prefixo,
-      `Esse CEP é de ${resultado.cidade} e a entrega é só em Muriaé. Informe o CEP do endereço de Muriaé onde o pedido vai ser entregue.`, false);
-  } else if (!resultado.endereco && !resultado.bairro) {
-    // CEP genérico da cidade (ex.: 36880-000, de Muriaé): a ViaCEP
-    // devolve só a cidade, sem rua/bairro. A cidade já foi preenchida
-    // acima; avisa para completar rua e bairro na mão, sem tratar
-    // como erro de busca.
-    mostrarStatusCep(prefixo,
-      resultado.cidade
-        ? `CEP de ${resultado.cidade} encontrado. Complete a rua e o bairro na mão.`
-        : 'CEP encontrado. Complete a rua e o bairro na mão.', false);
-  } else if (preenchidos || resultado.endereco || resultado.bairro) {
-    mostrarStatusCep(prefixo,
-      'Endereço preenchido pelo CEP. Confira e complete o número (ou marque Sem número).', false);
-  }
-  if (prefixo === 'reg') atualizarFaltandoCliente('reg', true);
-  if (prefixo === 'perfil') atualizarFaltandoCliente('perfil', false);
-  const numero = document.getElementById(`${prefixo}-numero`);
-  const rua = document.getElementById(`${prefixo}-endereco`);
-  if (document.activeElement === campoCep && !resultado.endereco
-    && rua && !rua.value.trim()) {
-    // CEP genérico: a rua ainda falta, o foco vai para ela.
-    rua.focus();
-  } else if (preenchidos && numero && !numero.value.trim() && !semNumeroMarcado(prefixo)
-    && document.activeElement === campoCep) {
-    numero.focus();
-  }
+  const bairro = document.getElementById(`${prefixo}-bairro`);
+  if (bairro && !bairro.value.trim()) { bairro.focus(); return; }
+  const cidade = document.getElementById(`${prefixo}-cidade`);
+  if (cidade && !cidade.readOnly && !cidade.value.trim()) { cidade.focus(); return; }
+  const proximoId = prefixo === 'reg' ? 'reg-senha'
+    : prefixo === 'ck' ? 'ck-observacoes' : null;
+  const proximo = proximoId ? document.getElementById(proximoId) : null;
+  if (proximo) proximo.focus();
+  else botaoEnvioEndereco(prefixo)?.focus();
 }
+async function tratarEnterNoCep(prefixo) {
+  const campoCep = document.getElementById(`${prefixo}-cep`);
+  if (!campoCep) return;
+  const cep = cepDigitosCliente(campoCep.value);
+  if (cep.length < 8) {
+    mostrarStatusCep(prefixo, 'Digite os 8 dígitos do CEP para buscar o endereço.', false);
+    return;
+  }
+  // Dispara a busca se ainda não foi feita (ou reaproveita a que já
+  // está em andamento) e só depois move o foco — sem enviar o form.
+  await buscarEnderecoPorCep(prefixo, cep);
+  await aguardarBuscaCep(prefixo);
+  focarProximoCampoEndereco(prefixo);
+}
+// Enter dentro do CEP nunca envia o formulário: sem esta trava, a
+// pessoa apertava Enter com o CEP completo e o cadastro/perfil/pedido
+// salvava antes de a ViaCEP devolver rua, bairro e cidade.
+document.addEventListener('keydown', (e) => {
+  const prefixo = e.target && CEP_PREFIXOS[e.target.id];
+  if (!prefixo || e.key !== 'Enter' || e.isComposing) return;
+  e.preventDefault();
+  e.stopPropagation();
+  tratarEnterNoCep(prefixo);
+}, true);
 document.addEventListener('input', (e) => {
   const id = e.target && e.target.id;
   if (!id) return;
@@ -339,7 +483,7 @@ document.addEventListener('input', (e) => {
   const cep = cepDigitosCliente(e.target.value);
   if (cep.length < 8) {
     cepUltimaBusca[prefixo] = '';
-    cepBuscaEmAndamento[prefixo] = (cepBuscaEmAndamento[prefixo] || 0) + 1;
+    cancelarBuscaCep(prefixo);
     mostrarStatusCep(prefixo, '', false);
     return;
   }
@@ -2125,6 +2269,8 @@ function enderecoVazio(e) {
   return !e.endereco && !e.numero && !e.semNumero && !e.bairro && !cepDigitosCliente(e.cep);
 }
 function aplicarEnderecoPerfil(end) {
+  cancelarBuscaCep('ck');
+  cepUltimaBusca.ck = cepDigitosCliente(end.cep);
   document.getElementById('ck-endereco').value = end.endereco;
   document.getElementById('ck-sem-numero').checked = !!end.semNumero;
   document.getElementById('ck-numero').value = end.semNumero ? '' : end.numero;
@@ -2259,6 +2405,7 @@ function alternarEndereco() {
   const frete = taxaEntrega(subtotal, tipo);
   document.getElementById('ck-frete').textContent = frete === 0 ? 'Grátis' : fmt(frete);
   document.getElementById('ck-total').textContent = fmt(subtotal + frete);
+  atualizarBotaoEnvioCep('ck');
 }
 
 // Chave única da tentativa de compra: se a resposta se perder e a
@@ -2280,19 +2427,23 @@ function chaveParaPedido(corpo) {
 
 async function finalizarPedido(event) {
   event.preventDefault();
+  if (enviosEnderecoEmAndamento.ck) return;
+  enviosEnderecoEmAndamento.ck = true;
+  const btn = document.getElementById('btn-confirmar-pedido');
+  const textoBtn = btn.dataset.bloqueadoPorCep
+    ? (btn.dataset.textoAntesCep || 'Confirmar pedido') : btn.textContent;
+  try {
+  // Se a ViaCEP ainda está buscando o endereço de entrega, espera ela
+  // voltar antes de validar/montar o pedido. Na retirada, não espera.
+  await aguardarBuscaCep('ck');
   // Trava o botão enquanto o pedido é enviado: sem isso, um clique
   // duplo (ou a internet lenta) criava dois pedidos iguais e baixava
   // o estoque duas vezes.
-  const btn = document.getElementById('btn-confirmar-pedido');
-  if (btn.disabled) return;
   btn.disabled = true;
-  const textoBtn = btn.textContent;
   btn.textContent = 'Enviando pedido…';
   const tipo = document.querySelector('input[name="tipo_entrega"]:checked').value;
   const semOpcao = itemCarrinhoSemOpcao();
   if (semOpcao) {
-    btn.disabled = false;
-    btn.textContent = textoBtn;
     fecharCheckout();
     abrirCarrinho();
     toast(`Escolha uma opção de "${semOpcao.nome || 'um produto'}" no carrinho para continuar.`);
@@ -2300,15 +2451,11 @@ async function finalizarPedido(event) {
   }
   if (tipo === 'entrega' && !semNumeroMarcado('ck')
     && !document.getElementById('ck-numero').value.trim()) {
-    btn.disabled = false;
-    btn.textContent = textoBtn;
     toast('Informe o número do endereço de entrega ou marque Sem número.');
     document.getElementById('ck-numero').focus();
     return;
   }
   if (tipo === 'entrega' && !cepEhMuriaeCliente(document.getElementById('ck-cep').value)) {
-    btn.disabled = false;
-    btn.textContent = textoBtn;
     toast('O CEP da entrega precisa ser de Muriaé (36880-000 a 36889-999). Informe o endereço de Muriaé onde o pedido vai ser entregue.');
     document.getElementById('ck-cep').focus();
     return;
@@ -2350,9 +2497,12 @@ async function finalizarPedido(event) {
       document.getElementById('checkout-aviso-conta').hidden = false;
     }
     toast(e.message);
+  }
   } finally {
+    enviosEnderecoEmAndamento.ck = false;
     btn.disabled = false;
     btn.textContent = textoBtn;
+    atualizarBotaoEnvioCep('ck');
   }
 }
 
@@ -2595,6 +2745,8 @@ async function atualizarConta() {
   try {
     const c = await api('/api/auth/eu', { token: tokenCliente() });
     document.getElementById('conta-titulo').textContent = `Olá, ${c.nome}!`;
+    cancelarBuscaCep('perfil');
+    cepUltimaBusca.perfil = cepDigitosCliente(c.cep);
     // Perfil pré-preenchido com os dados atuais da conta.
     document.getElementById('perfil-nome').value = c.nome || '';
     preencherTelefone('perfil-telefone', c.telefone || '');
@@ -2704,8 +2856,13 @@ async function loginCliente(event) {
 
 async function registrarCliente(event) {
   event.preventDefault();
-  if (!conferirCadastroCompleto('reg', true)) return;
+  if (enviosEnderecoEmAndamento.reg) return;
+  enviosEnderecoEmAndamento.reg = true;
   try {
+    // Enter/clique durante a busca do CEP espera rua, bairro e cidade
+    // voltarem antes de conferir o que falta e criar a conta.
+    await aguardarBuscaCep('reg');
+    if (!conferirCadastroCompleto('reg', true)) return;
     const r = await api('/api/auth/registro', { metodo: 'POST', corpo: {
       nome: document.getElementById('reg-nome').value,
       email: document.getElementById('reg-email').value,
@@ -2725,6 +2882,10 @@ async function registrarCliente(event) {
     atualizarBotaoConta();
     if (!voltarAoCheckoutAposLogin()) atualizarConta();
   } catch (e) { toast(e.message); }
+  finally {
+    enviosEnderecoEmAndamento.reg = false;
+    atualizarBotaoEnvioCep('reg');
+  }
 }
 
 function sairCliente() {
@@ -2743,8 +2904,13 @@ function sairCliente() {
 // sessão continua valendo depois da troca.
 async function salvarDadosCliente(event) {
   event.preventDefault();
-  if (!conferirCadastroCompleto('perfil', false)) return;
+  if (enviosEnderecoEmAndamento.perfil) return;
+  enviosEnderecoEmAndamento.perfil = true;
   try {
+    // Idem ao cadastro: salvar durante a busca do CEP espera o
+    // endereço voltar antes de conferir e gravar o perfil.
+    await aguardarBuscaCep('perfil');
+    if (!conferirCadastroCompleto('perfil', false)) return;
     const c = await api('/api/auth/perfil', { metodo: 'PUT', corpo: {
       nome: document.getElementById('perfil-nome').value,
       telefone: telefoneDoCampo('perfil-telefone'),
@@ -2758,6 +2924,10 @@ async function salvarDadosCliente(event) {
     document.getElementById('conta-titulo').textContent = `Olá, ${c.nome}!`;
     toast('Dados salvos!', true);
   } catch (e) { toast(e.message); }
+  finally {
+    enviosEnderecoEmAndamento.perfil = false;
+    atualizarBotaoEnvioCep('perfil');
+  }
 }
 
 async function trocarEmailCliente(event) {
