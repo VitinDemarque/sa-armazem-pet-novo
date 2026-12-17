@@ -1079,6 +1079,7 @@ legend { padding: 0 6px; font-family: 'Baloo 2', 'Nunito', system-ui, sans-serif
 .categoria-admin-vazia { margin-bottom: 0; }
 .carrinho-sem-foto {
   width: 56px; height: 56px; flex: 0 0 auto; border-radius: 16px;
+  font-size: 11px; text-align: center; padding: 4px; box-sizing: border-box;
   background: var(--laranja-botao); color: #fff;
   display: flex; align-items: center; justify-content: center;
   font-family: 'Baloo 2', 'Nunito', system-ui, sans-serif; font-weight: 800;

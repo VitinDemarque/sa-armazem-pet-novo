@@ -833,7 +833,9 @@ async function carregarTudo() {
       `Entrega grátis em Muriaé para compras a partir de ${fmt(config.frete_gratis_acima)}`;
     document.getElementById('info-taxa').textContent = fmt(config.taxa_entrega);
     document.getElementById('info-gratis').textContent = fmt(config.frete_gratis_acima);
-    document.getElementById('link-whatsapp').href = `https://wa.me/${config.whatsapp}`;
+    const linkWhats = document.getElementById('link-whatsapp');
+    linkWhats.href = `https://wa.me/${config.whatsapp}`;
+    linkWhats.textContent = `WhatsApp da loja: ${formatarTelefone(config.whatsapp)}`;
     renderBannersHome();
     const sel = document.getElementById('ck-pagamento');
     sel.innerHTML = config.formas_pagamento.map((f) => `<option>${esc(f)}</option>`).join('');
@@ -965,12 +967,27 @@ function fecharSugestoes() {
   campoBusca.removeAttribute('aria-activedescendant');
 }
 
+// Opções que dá para comprar agora. Preço "a partir de" e selo de
+// desconto nunca vêm de opção esgotada: anunciar o preço da que acabou
+// é chamar o cliente para um valor que ele não consegue pagar.
+function opcoesComEstoque(p) {
+  return (p.variantes || []).filter((v) => v.estoque > 0);
+}
+function menorPrecoOpcoes(p) {
+  const disponiveis = opcoesComEstoque(p);
+  if (!disponiveis.length) return null;
+  return {
+    menor: Math.min(...disponiveis.map((v) => precoVarianteVigente(p, v))),
+    menorBase: Math.min(...disponiveis.map((v) => v.preco)),
+  };
+}
+
 function precoSugestao(p) {
   const promocao = emPromocao(p);
   if ((p.variantes || []).length) {
-    const menor = Math.min(...p.variantes.map((v) => precoVarianteVigente(p, v)));
-    const menorBase = Math.min(...p.variantes.map((v) => v.preco));
-    return `${promocao ? `<span class="preco-antigo">${fmt(menorBase)}</span> ` : ''}<span class="preco${promocao ? ' promo' : ''}"><small class="muted">A partir de </small>${fmt(menor)}</span>`;
+    const precos = menorPrecoOpcoes(p);
+    if (!precos) return '<span class="preco">Esgotado</span>';
+    return `${promocao ? `<span class="preco-antigo">${fmt(precos.menorBase)}</span> ` : ''}<span class="preco${promocao ? ' promo' : ''}"><small class="muted">A partir de </small>${fmt(precos.menor)}</span>`;
   }
   const preco = promocao ? p.preco_promocional : p.preco;
   return `${promocao ? `<span class="preco-antigo">${fmt(p.preco)}</span> ` : ''}<span class="preco${promocao ? ' promo' : ''}">${fmt(preco)}</span>`;
@@ -1213,20 +1230,24 @@ function atualizaAcaoCard(id) {
 function cartaoProduto(p) {
   const promocao = emPromocao(p);
   const temVariantes = (p.variantes || []).length > 0;
-  const esgotado = !temVariantes && p.estoque <= 0;
+  const esgotado = temVariantes ? opcoesComEstoque(p).length === 0 : p.estoque <= 0;
   let precoHtml;
   if (temVariantes) {
-    // Como no protótipo: "A partir de" + o menor preço das opções.
-    const menor = Math.min(...p.variantes.map((v) => precoVarianteVigente(p, v)));
-    const menorBase = Math.min(...p.variantes.map((v) => v.preco));
-    precoHtml = `${promocao ? `<span class="preco-antigo">${fmt(menorBase)}</span>` : ''}
-      <span class="preco${promocao ? ' promo' : ''}"><small class="muted">A partir de </small>${fmt(menor)}</span>`;
+    // "A partir de" + o menor preço das opções COM estoque. Todas
+    // esgotadas: o cartão diz Esgotado, sem preço chamando.
+    const precos = menorPrecoOpcoes(p);
+    precoHtml = precos
+      ? `${promocao ? `<span class="preco-antigo">${fmt(precos.menorBase)}</span>` : ''}
+      <span class="preco${promocao ? ' promo' : ''}"><small class="muted">A partir de </small>${fmt(precos.menor)}</span>`
+      : '<span class="preco">Esgotado</span>';
   } else {
     const preco = promocao ? p.preco_promocional : p.preco;
     precoHtml = `${promocao ? `<span class="preco-antigo">${fmt(p.preco)}</span>` : ''}
       <span class="preco${promocao ? ' promo' : ''}">${fmt(preco)}</span>`;
   }
-  const desconto = promocao && p.preco > 0 && p.preco_promocional != null
+  // Selo de desconto só quando dá para comprar: produto/opções
+  // esgotados não anunciam desconto de opção que acabou.
+  const desconto = promocao && !esgotado && p.preco > 0 && p.preco_promocional != null
     ? Math.round((1 - p.preco_promocional / p.preco) * 100) : 0;
   return `
   <article class="produto" data-produto-id="${p.id}" onclick="abrirDetalhe(${p.id}, this)">
@@ -1272,8 +1293,7 @@ function secoesHome() {
     <section class="secao-categoria">
       <h2 class="section-title">Outros produtos</h2>
       <div class="produtos">${dados.sem_categoria.produtos.map(cartaoProduto).join('')}</div>
-      ${dados.sem_categoria.total > dados.sem_categoria.produtos.length
-        ? `<button type="button" class="btn-ver-mais" onclick="verSemCategoria()">Ver mais (${dados.sem_categoria.total} produtos)</button>` : ''}
+      <button type="button" class="btn-ver-mais" onclick="verSemCategoria()">Ver mais (${dados.sem_categoria.total} produtos)</button>
     </section>`);
   }
   return partes.join('');
@@ -1382,7 +1402,8 @@ async function abrirDetalhe(id, elemento) {
     const p = await api(`/api/produtos/${id}`);
     if (seq !== seqDetalhe) return;
     detalheProduto = p;
-    detalheVarianteId = (p.variantes || []).length ? p.variantes[0].id : null;
+    detalheVarianteId = (p.variantes || []).length
+      ? ((p.variantes.find((v) => v.estoque > 0) || p.variantes[0]).id) : null;
     detalheQtd = 1;
     renderDetalhe();
   } catch (e) {
@@ -1452,8 +1473,8 @@ function renderDetalhe() {
   const estoque = v ? v.estoque : p.estoque;
   document.getElementById('detalhe-conteudo').innerHTML = `
     <div class="detalhe">
-      ${p.imagem ? `<img class="detalhe-foto" src="${esc(p.imagem)}" alt="${esc(p.nome)}">`
-                 : `<div class="detalhe-foto sem-foto">S/A Armazém Pet</div>`}
+      ${p.imagem ? `<img class="detalhe-foto" src="${esc(p.imagem)}" alt="${esc(p.nome)}" onerror="this.outerHTML='<div class=&quot;detalhe-foto sem-foto&quot;>Sem foto</div>'">`
+                 : `<div class="detalhe-foto sem-foto">Sem foto</div>`}
       <div class="detalhe-info">
         <p class="detalhe-categoria">${esc(p.categoria_nome || 'Produto da loja')}</p>
         <h2>${esc(p.nome)}</h2>
@@ -1728,7 +1749,7 @@ function atualizarCarrinho() {
         </span>` : '';
       return `
       <div class="carrinho-item">
-        ${p && p.imagem ? `<img src="${esc(p.imagem)}" alt="" loading="lazy" decoding="async">` : '<span class="carrinho-sem-foto" aria-hidden="true">S/A</span>'}
+        ${p && p.imagem ? `<img src="${esc(p.imagem)}" alt="" loading="lazy" decoding="async" onerror="this.outerHTML='<span class=&quot;carrinho-sem-foto&quot;>Sem foto</span>'">` : '<span class="carrinho-sem-foto">Sem foto</span>'}
         <span class="nome">${esc(nome)}${rotulo}<br><small class="muted">${fmt(preco)} cada</small>${seletorOpcao}</span>
         <span class="qtd">
           <button type="button" onclick="alterarQtd(${item.produto_id}, -1, ${idVar})" aria-label="Diminuir">−</button>
@@ -2740,6 +2761,24 @@ function fecharEdicaoMassa() {
   atualizarPreviasDinheiro();
 }
 
+// Valida preço/estoque da edição em massa ANTES de confirmar: preço
+// zero é barrado aqui na tela (não falha produto por produto depois)
+// e estoque fracionado é recusado com aviso, nunca arredondado calado.
+function validarMassaPrecoEstoque(precoTexto, estoqueTexto) {
+  const preco = precoTexto === '' ? null : parseDinheiroCliente(precoTexto);
+  if (precoTexto !== '' && (preco == null || !(preco > 0))) {
+    return { erro: 'O preço em massa precisa ser maior que zero, com vírgula (ex.: 89,90). Para não mudar o preço, deixe o campo vazio.' };
+  }
+  let estoque = null;
+  if (estoqueTexto !== '') {
+    if (!/^\d+$/.test(estoqueTexto)) {
+      return { erro: 'O estoque em massa precisa ser um número inteiro, zero ou maior (sem fração). Nada foi arredondado.' };
+    }
+    estoque = Number(estoqueTexto);
+  }
+  return { preco, estoque };
+}
+
 async function aplicarEdicaoMassa() {
   const ids = produtosSelecionados();
   if (ids.length === 0) return;
@@ -2751,13 +2790,9 @@ async function aplicarEdicaoMassa() {
     toast('Escolha pelo menos um campo para mudar.');
     return;
   }
-  const preco = precoTexto === '' ? null : parseDinheiroCliente(precoTexto);
-  const estoque = estoqueTexto === '' ? null : Math.floor(Number(estoqueTexto));
-  if ((preco != null && (Number.isNaN(preco) || preco < 0)) ||
-      (estoque != null && (Number.isNaN(estoque) || estoque < 0))) {
-    toast('Preço e estoque precisam ser números iguais ou maiores que zero.');
-    return;
-  }
+  const validacao = validarMassaPrecoEstoque(precoTexto, estoqueTexto);
+  if (validacao.erro) { toast(validacao.erro); return; }
+  const { preco, estoque } = validacao;
   const mudancas = [];
   if (categoria !== '') {
     const nomeCat = document.getElementById('massa-categoria').selectedOptions[0]?.textContent || '';
@@ -3252,13 +3287,9 @@ async function aplicarEdicaoMassaCategoriaAdmin() {
     toast('Escolha pelo menos um campo para mudar.');
     return;
   }
-  const preco = precoTexto === '' ? null : parseDinheiroCliente(precoTexto);
-  const estoque = estoqueTexto === '' ? null : Math.floor(Number(estoqueTexto));
-  if ((preco != null && (Number.isNaN(preco) || preco < 0)) ||
-      (estoque != null && (Number.isNaN(estoque) || estoque < 0))) {
-    toast('Preço e estoque precisam ser números iguais ou maiores que zero.');
-    return;
-  }
+  const validacao = validarMassaPrecoEstoque(precoTexto, estoqueTexto);
+  if (validacao.erro) { toast(validacao.erro); return; }
+  const { preco, estoque } = validacao;
   const mudancas = [];
   if (categoria !== '') {
     const nomeCat = categoria === '__sem__'
@@ -3820,4 +3851,5 @@ for (const [nome, ids] of Object.entries(LISTAS_COM_CARREGAMENTO)) {
 
 // ---------------------------------------------------------------------------
 ligarOlhosSenha();
+atualizarBotaoConta(); // já nasce certo, sem piscar o rótulo errado
 carregarTudo();
