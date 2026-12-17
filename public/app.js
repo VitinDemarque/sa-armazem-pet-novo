@@ -3361,7 +3361,7 @@ function marcarAvisosPedidosVistos(estado) {
 // [aviso-pedidos:fim-logica]
 
 const INTERVALO_VERIFICAR_PEDIDOS_MS = 10000;
-const INTERVALO_REPETIR_SOM_MS = 8000;
+const INTERVALO_REPETIR_SOM_MS = 5000;
 const CHAVE_AVISO_PEDIDOS_VISTO_ATE = 'aviso_pedidos_visto_ate';
 function avisoPedidosVistoAteGuardado() {
   return Math.max(0,
