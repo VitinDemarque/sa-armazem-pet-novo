@@ -578,7 +578,9 @@
   </aside>
 
   <!-- ============================ CHECKOUT ============================ -->
-  <div class="modal-backdrop" id="checkout-backdrop" onclick="if(event.target===this) fecharCheckout()" hidden>
+  <!-- Checkout só fecha pelo botão Fechar: clicar fora não fecha,
+       para a pessoa não perder o andamento com um clique sem querer. -->
+  <div class="modal-backdrop" id="checkout-backdrop" hidden>
     <div class="modal modal-checkout" role="dialog" aria-label="Finalizar pedido">
       <div class="drawer-header">
         <h3>Finalizar pedido</h3>

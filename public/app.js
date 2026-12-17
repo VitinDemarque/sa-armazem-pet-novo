@@ -2554,11 +2554,13 @@ function fecharConfirmacao() {
 }
 
 // Tecla Esc fecha o painel que estiver na frente: confirmação,
-// checkout ou carrinho, nessa ordem.
+// carrinho ou menu, nessa ordem. O checkout NÃO fecha no Esc (nem
+// clicando fora): só pelo botão Fechar, para a pessoa não perder o
+// andamento da compra com um toque sem querer.
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
   if (!document.getElementById('confirmacao-backdrop').hidden) fecharConfirmacao();
-  else if (!document.getElementById('checkout-backdrop').hidden) fecharCheckout();
+  else if (!document.getElementById('checkout-backdrop').hidden) return;
   else if (!document.getElementById('carrinho').hidden) fecharCarrinho();
   else if (!document.getElementById('menu').hidden) fecharMenu();
 });
