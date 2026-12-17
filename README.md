@@ -76,13 +76,18 @@ WhatsApp da loja.
   navegador ao enviar e fica guardada no servidor); busca sem depender de
   acento, filtro **"Sem foto"** (inclui fotos com link quebrado), edição e
   exclusão **em massa**, ativar/inativar e sanfona de categorias com troca de
-  categoria direto na lista.
+  categoria direto na lista. Edição em massa e troca de categoria mudam só o
+  campo escolhido, sem restaurar estoque/preço de uma tela aberta há muito
+  tempo; em produto com opções, preço/estoque em massa são pulados com aviso
+  (vale o preço e o estoque de cada opção).
 - **Promoções** — preço promocional com agendamento de início e fim, por
   produto e valendo também para as variações.
 - **Pedidos** — lista com status (pendente → confirmado → preparando → pronto
   → entregue); cancelar pede confirmação, **devolve o estoque** e reabrir
   desconta de novo, sempre conferindo o estoque antes. Pedido já entregue
-  não pode ser cancelado.
+  não pode ser cancelado. Repetir o envio do mesmo pedido (rede caiu depois
+  de gravar) devolve o pedido já criado, sem duplicar nem baixar estoque
+  de novo.
 - **Lembretes de 30 dias** — lista de clientes que compraram há 30 dias ou
   mais e sumiram, com botão que abre o WhatsApp com a mensagem pronta para
   lembrar a pessoa (nada é enviado automaticamente).
@@ -224,7 +229,7 @@ de produtos.
 | `GET /api/pedidos` | Pedidos do cliente logado |
 | `POST /api/admin/solicitar-acesso` | Pedir acesso de lojista (fica pendente até a aprovação) |
 | `POST /api/admin/login` | Login do lojista |
-| `GET/POST/PUT/DELETE /api/admin/produtos` | Produtos com foto, variações e promoção agendada — só lojista |
+| `GET/POST/PUT/DELETE /api/admin/produtos` · `PATCH .../:id/campos` | Produtos com foto, variações e promoção agendada; atualização parcial (massa/categoria) — só lojista |
 | `GET/POST/PUT/DELETE /api/admin/categorias` | Categorias — só lojista |
 | `GET /api/admin/pedidos` · `PATCH /api/admin/pedidos/:id` | Pedidos e mudança de status (cancelar devolve o estoque) — só lojista |
 | `GET/POST /api/admin/lembretes` | Clientes para lembrar após 30 dias — só lojista |
