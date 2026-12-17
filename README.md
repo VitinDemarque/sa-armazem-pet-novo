@@ -74,17 +74,22 @@ WhatsApp da loja.
 - **Tema claro e escuro** — botão sol/lua na página inicial, escolha salva no
   aparelho e contraste revisado tela por tela nos dois temas.
 - **Responsivo de verdade** — notebook, computador, iPad, iPhone e Android,
-  sem quebrar em nenhum aparelho. Listas grandes carregam em lotes com
-  botão "Mostrar mais", para não travar o celular, e endereço errado mostra
-  uma página 404 bonita no visual da loja.
+  sem quebrar em nenhum aparelho. Listas grandes são paginadas no servidor
+  com botão "Mostrar mais" — a página inicial recebe só as seções prontas
+  (4 produtos por categoria com os totais) e cada grade/lista baixa uma
+  página de cada vez, sem baixar o catálogo inteiro e sem esconder produto
+  da busca nem dos banners. Endereço errado mostra uma página 404 bonita no
+  visual da loja.
 
 ## 🧑‍🌾 Para o lojista
 
 Área separada, com login próprio — o cliente nunca vê nada administrativo.
 
 - **Produtos** — cadastrar, editar e excluir com foto (a foto é reduzida no
-  navegador ao enviar e fica guardada no servidor); busca sem depender de
-  acento, filtro **"Sem foto"** (inclui fotos com link quebrado), edição e
+  navegador ao enviar e fica guardada no servidor); lista paginada no
+  servidor, busca sem depender de acento, filtro **"Sem foto"** leve (só as
+  miniaturas na tela são conferidas, com nova tentativa antes de marcar
+  quebrada, e o contador enxerga o catálogo inteiro), edição e
   exclusão **em massa**, ativar/inativar e sanfona de categorias com troca de
   categoria direto na lista. Edição em massa e troca de categoria mudam só o
   campo escolhido, sem restaurar estoque/preço de uma tela aberta há muito
@@ -92,7 +97,10 @@ WhatsApp da loja.
   (vale o preço e o estoque de cada opção).
 - **Promoções** — preço promocional com agendamento de início e fim, por
   produto e valendo também para as variações.
-- **Pedidos** — lista com status (pendente → confirmado → preparando → pronto
+- **Pedidos** — lista paginada com busca (número, cliente, telefone ou
+  produto), filtro por status e "Mostrar mais": pedido antigo nunca some da
+  vista e o contador de pendentes enxerga todos. Status (pendente →
+  confirmado → preparando → pronto
   → entregue); cancelar pede confirmação, **devolve o estoque** e reabrir
   desconta de novo, sempre conferindo o estoque antes. Pedido já entregue
   não pode ser cancelado. Repetir o envio do mesmo pedido (rede caiu depois
@@ -231,17 +239,17 @@ de produtos.
 | Rota | O que faz |
 | --- | --- |
 | `GET /api/config` | Configurações públicas da loja (entrega, frete grátis, pagamentos, WhatsApp) |
-| `GET /api/categorias` · `GET /api/produtos` | Vitrine, com `?busca=` (sem depender de acento) e `?categoria=` |
+| `GET /api/categorias` · `GET /api/produtos` | Vitrine paginada (`?pagina=&por_pagina=`, `?secoes=1` para a home), com `?busca=` (sem depender de acento) e `?categoria=` |
 | `POST /api/auth/registro` · `POST /api/auth/login` | Conta do cliente |
 | `GET /api/auth/eu` · `PUT /api/auth/perfil` | Dados e perfil do cliente logado |
 | `PUT /api/auth/email` · `PUT /api/auth/senha` | Trocar e-mail/senha do cliente (exige a senha atual) |
 | `POST /api/pedidos` | Criar pedido (convidado ou cliente logado) |
-| `GET /api/pedidos` | Pedidos do cliente logado |
+| `GET /api/pedidos` | Pedidos do cliente logado, paginados com `?busca=` e `?status=` |
 | `POST /api/admin/solicitar-acesso` | Pedir acesso de lojista (fica pendente até a aprovação) |
 | `POST /api/admin/login` | Login do lojista |
-| `GET/POST/PUT/DELETE /api/admin/produtos` · `PATCH .../:id/campos` | Produtos com foto, variações e promoção agendada; atualização parcial (massa/categoria) — só lojista |
+| `GET/POST/PUT/DELETE /api/admin/produtos` · `GET .../:id` · `PATCH .../:id/campos` | Produtos paginados com busca/categoria/sem-foto e contadores (`?ids=1` para seleção em massa); atualização parcial (massa/categoria) — só lojista |
 | `GET/POST/PUT/DELETE /api/admin/categorias` | Categorias — só lojista |
-| `GET /api/admin/pedidos` · `PATCH /api/admin/pedidos/:id` | Pedidos e mudança de status (cancelar devolve o estoque) — só lojista |
+| `GET /api/admin/pedidos` · `PATCH /api/admin/pedidos/:id` | Pedidos paginados com busca/status e contador de pendentes; mudança de status (cancelar devolve o estoque) — só lojista |
 | `GET/POST /api/admin/lembretes` | Clientes para lembrar após 30 dias — só lojista |
 | `GET/PUT /api/admin/config` | Taxa de entrega, frete grátis, pagamentos e WhatsApp — só lojista |
 | `PUT /api/admin/perfil` · `/email` · `/senha` | Perfil do lojista (exige a senha atual) |
