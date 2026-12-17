@@ -455,6 +455,7 @@
             <form onsubmit="adicionarLojista(event)">
               <label>Nome <input type="text" id="eq-nome" required></label>
               <label>E-mail <input type="email" id="eq-email" required></label>
+              <label>Celular (WhatsApp, opcional) <span class="campo-telefone"><select class="pais-telefone" data-telefone-para="eq-telefone" aria-label="País do telefone"></select><input type="tel" inputmode="tel" autocomplete="tel-national" id="eq-telefone" placeholder="(32) 98853-2033"></span></label>
               <label>Senha (mín. 6 caracteres) <input type="password" id="eq-senha" minlength="6" required></label>
               <button class="btn-primary btn-block" type="submit">Adicionar lojista</button>
             </form>

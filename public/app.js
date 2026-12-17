@@ -1672,6 +1672,23 @@ function alternarEndereco() {
   document.getElementById('ck-total').textContent = fmt(subtotal + frete);
 }
 
+// Chave única da tentativa de compra: se a resposta se perder e a
+// pessoa tentar de novo com os mesmos dados, o servidor reconhece a
+// chave e devolve o pedido já criado, sem duplicar. Mudou qualquer
+// dado do pedido, nasce uma chave nova (é outra compra).
+let chavePedidoAtual = null;
+let assinaturaPedidoAtual = '';
+function chaveParaPedido(corpo) {
+  const assinatura = JSON.stringify(corpo);
+  if (!chavePedidoAtual || assinatura !== assinaturaPedidoAtual) {
+    chavePedidoAtual = (window.crypto && crypto.randomUUID)
+      ? crypto.randomUUID()
+      : `pedido-${Date.now()}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
+    assinaturaPedidoAtual = assinatura;
+  }
+  return chavePedidoAtual;
+}
+
 async function finalizarPedido(event) {
   event.preventDefault();
   // Trava o botão enquanto o pedido é enviado: sem isso, um clique
@@ -1698,8 +1715,11 @@ async function finalizarPedido(event) {
       quantidade: i.quantidade,
     })),
   };
+  corpo.chave_idempotencia = chaveParaPedido(corpo);
   try {
     const pedido = await api('/api/pedidos', { metodo: 'POST', corpo, token: tokenCliente() });
+    chavePedidoAtual = null;
+    assinaturaPedidoAtual = '';
     carrinho = [];
     salvarCarrinho();
     fecharCheckout();
@@ -2221,32 +2241,28 @@ async function excluirSelecionados() {
 // o mesmo endpoint de update do formulário, um produto por vez, com o
 // mesmo padrão de relatório de falhas da exclusão em massa.
 //
-// Detalhe importante: o endpoint de update grava TODOS os campos do
-// produto (e troca as variações), então o que não vai mudar é enviado
-// com o valor atual do produto — senão a descrição seria apagada, o
-// estoque zerado e as variações perdidas.
+// A atualização é parcial (só os campos escolhidos): o servidor lê o
+// produto atual, então uma tela aberta há muito tempo não restaura
+// estoque/preço antigos. Produto com opções tem preço/estoque pulados
+// com aviso, porque quem vale na venda é cada opção.
 // ---------------------------------------------------------------------------
 // Monta o formulário de atualização de um produto preservando todos os
 // campos atuais e trocando só os informados em `mudancas`. Campo ausente
 // (undefined) fica como está; em `categoriaId`, '' ou null significa
 // "Sem categoria". Sem campo de imagem, o servidor mantém a foto atual.
-function formAtualizacaoProduto(p, mudancas = {}) {
-  const form = new FormData();
-  form.append('nome', p.nome);
-  form.append('descricao', p.descricao || '');
-  form.append('preco', textoDinheiro(mudancas.preco != null ? mudancas.preco : p.preco));
-  form.append('preco_promocional', textoDinheiro(p.preco_promocional));
-  form.append('promo_inicio', p.promo_inicio || '');
-  form.append('promo_fim', p.promo_fim || '');
-  form.append('categoria_id', mudancas.categoriaId !== undefined
-    ? (mudancas.categoriaId ?? '')
-    : (p.categoria_id ?? ''));
-  form.append('estoque', mudancas.estoque != null ? String(mudancas.estoque) : String(p.estoque));
-  form.append('ativo', mudancas.ativo !== undefined
-    ? (mudancas.ativo === true || mudancas.ativo === 1 || mudancas.ativo === '1' ? '1' : '0')
-    : (p.ativo ? '1' : '0'));
-  form.append('variantes', JSON.stringify(p.variantes || []));
-  return form;
+// Atualização parcial: manda só os campos que vão mudar e o servidor
+// lê o produto atual. Assim, edição em massa e mover de categoria
+// nunca reenviam preço/estoque velhos da tela (que restaurariam
+// estoque já baixado por um pedido). Produto com opções: o servidor
+// pula preço/estoque e avisa em `ignorados`.
+async function aplicarCamposProduto(id, campos) {
+  return api(`/api/admin/produtos/${id}/campos`, {
+    metodo: 'PATCH', corpo: campos, token: tokenAdmin(),
+  });
+}
+
+function produtoTemOpcoes(p) {
+  return !!(p && Array.isArray(p.variantes) && p.variantes.length > 0);
 }
 
 function abrirEdicaoMassa() {
@@ -2293,28 +2309,34 @@ async function aplicarEdicaoMassa() {
   if (preco != null) mudancas.push(`Preço: ${fmt(preco)}`);
   if (estoque != null) mudancas.push(`Estoque: ${estoque}`);
   if (ativo !== '') mudancas.push(ativo === '1' ? 'Ativo: sim' : 'Ativo: não');
-  if (!confirm(`Aplicar a ${ids.length} produto(s)?\n${mudancas.join('\n')}\nOs campos em branco ficam como estão.`)) return;
+  const comOpcoes = (preco != null || estoque != null)
+    ? ids.filter((id) => produtoTemOpcoes((window._produtosAdmin || []).find((x) => x.id === id))).length
+    : 0;
+  const avisoOpcoes = comOpcoes > 0
+    ? `\nAtenção: ${comOpcoes} selecionado(s) têm opções — preço e estoque em massa NÃO serão aplicados neles (vale o preço/estoque de cada opção). Categoria e ativo valem normalmente.`
+    : '';
+  if (!confirm(`Aplicar a ${ids.length} produto(s)?\n${mudancas.join('\n')}\nOs campos em branco ficam como estão.${avisoOpcoes}`)) return;
   const botao = document.getElementById('btn-aplicar-massa');
   const restaurarBotao = botaoCarregando(botao, 'Aplicando…');
   if (!restaurarBotao) return;
   const falhas = [];
+  let alterados = 0;
+  let puladosOpcoes = 0;
   for (const id of ids) {
-    const p = (window._produtosAdmin || []).find((x) => x.id === id);
-    if (!p) { falhas.push(id); continue; }
-    const form = formAtualizacaoProduto(p, {
-      categoriaId: categoria !== '' ? categoria : undefined,
-      preco,
-      estoque,
-      ativo: ativo !== '' ? ativo === '1' : undefined,
-    });
+    const campos = {};
+    if (categoria !== '') campos.categoria_id = categoria;
+    if (preco != null) campos.preco = preco;
+    if (estoque != null) campos.estoque = estoque;
+    if (ativo !== '') campos.ativo = ativo === '1';
     try {
-      await api(`/api/admin/produtos/${id}`, { metodo: 'PUT', form, token: tokenAdmin() });
+      const r = await aplicarCamposProduto(id, campos);
+      if (r.alterado) alterados++;
+      if (r.ignorados && r.ignorados.length) puladosOpcoes++;
     } catch (e) { falhas.push(id); }
   }
-  const alterados = ids.length - falhas.length;
-  toast(falhas.length === 0
-    ? `${alterados} produto(s) atualizado(s).`
-    : `${alterados} atualizado(s), ${falhas.length} falharam. Tente de novo os que ficaram.`);
+  toast(`${alterados} produto(s) atualizado(s).`
+    + (puladosOpcoes ? ` ${puladosOpcoes} com opções: preço/estoque em massa pulados (vale cada opção).` : '')
+    + (falhas.length ? ` ${falhas.length} falharam. Tente de novo os que ficaram.` : ''));
   fecharEdicaoMassa();
   selecionadosAdmin.clear();
   restaurarBotao();
@@ -2322,9 +2344,11 @@ async function aplicarEdicaoMassa() {
   await carregarProdutos();
 }
 
+let versaoProdutoEditando = null;
 function limparFormProduto() {
   document.getElementById('form-produto').reset();
   document.getElementById('prod-id').value = '';
+  versaoProdutoEditando = null;
   document.getElementById('prod-ativo').checked = true;
   document.getElementById('form-produto-titulo').textContent = 'Adicionar produto';
   document.getElementById('prod-imagem-atual').textContent = '';
@@ -2376,6 +2400,7 @@ function editarProduto(id) {
   const p = (window._produtosAdmin || []).find((x) => x.id === id);
   if (!p) return;
   document.getElementById('prod-id').value = p.id;
+  versaoProdutoEditando = p.versao ?? null;
   document.getElementById('prod-nome').value = p.nome;
   document.getElementById('prod-descricao').value = p.descricao || '';
   definirCampoDinheiro('prod-preco', p.preco);
@@ -2407,6 +2432,9 @@ async function salvarProduto(event) {
   form.append('estoque', document.getElementById('prod-estoque').value);
   form.append('ativo', document.getElementById('prod-ativo').checked ? '1' : '0');
   form.append('variantes', JSON.stringify(lerVariantesForm()));
+  if (id && versaoProdutoEditando != null) {
+    form.append('versao_esperada', String(versaoProdutoEditando));
+  }
   const arquivo = document.getElementById('prod-imagem').files[0];
   if (arquivo) form.append('imagem', await reduzirFoto(arquivo));
   try {
@@ -2462,7 +2490,7 @@ async function excluirProduto(id, botao) {
 // abre os produtos dela ali mesmo, em ordem alfabética e com o mesmo
 // visual da aba Produtos. Dá para trocar a categoria de um produto no
 // seletor da própria linha e editar vários de uma vez dentro da categoria
-// aberta, reaproveitando o mesmo PUT cuidadoso da edição em massa.
+// aberta, reaproveitando a mesma atualização parcial da edição em massa.
 // Só uma categoria fica aberta por vez, para a página não ficar pesada.
 // ---------------------------------------------------------------------------
 let categoriasAdmin = [];
@@ -2719,28 +2747,34 @@ async function aplicarEdicaoMassaCategoriaAdmin() {
   if (preco != null) mudancas.push(`Preço: ${fmt(preco)}`);
   if (estoque != null) mudancas.push(`Estoque: ${estoque}`);
   if (ativo !== '') mudancas.push(ativo === '1' ? 'Ativo: sim' : 'Ativo: não');
-  if (!confirm(`Aplicar a ${ids.length} produto(s)?\n${mudancas.join('\n')}\nOs campos em branco ficam como estão.`)) return;
+  const comOpcoes = (preco != null || estoque != null)
+    ? ids.filter((id) => produtoTemOpcoes((window._produtosAdmin || []).find((x) => x.id === id))).length
+    : 0;
+  const avisoOpcoes = comOpcoes > 0
+    ? `\nAtenção: ${comOpcoes} selecionado(s) têm opções — preço e estoque em massa NÃO serão aplicados neles (vale o preço/estoque de cada opção). Categoria e ativo valem normalmente.`
+    : '';
+  if (!confirm(`Aplicar a ${ids.length} produto(s)?\n${mudancas.join('\n')}\nOs campos em branco ficam como estão.${avisoOpcoes}`)) return;
   const botao = document.getElementById('btn-aplicar-massa-categoria');
   const restaurarBotao = botaoCarregando(botao, 'Aplicando…');
   if (!restaurarBotao) return;
   const falhas = [];
+  let alterados = 0;
+  let puladosOpcoes = 0;
   for (const id of ids) {
-    const p = (window._produtosAdmin || []).find((x) => x.id === id);
-    if (!p) { falhas.push(id); continue; }
-    const form = formAtualizacaoProduto(p, {
-      categoriaId: categoria === '' ? undefined : (categoria === '__sem__' ? '' : categoria),
-      preco,
-      estoque,
-      ativo: ativo !== '' ? ativo === '1' : undefined,
-    });
+    const campos = {};
+    if (categoria !== '') campos.categoria_id = categoria === '__sem__' ? '' : categoria;
+    if (preco != null) campos.preco = preco;
+    if (estoque != null) campos.estoque = estoque;
+    if (ativo !== '') campos.ativo = ativo === '1';
     try {
-      await api(`/api/admin/produtos/${id}`, { metodo: 'PUT', form, token: tokenAdmin() });
+      const r = await aplicarCamposProduto(id, campos);
+      if (r.alterado) alterados++;
+      if (r.ignorados && r.ignorados.length) puladosOpcoes++;
     } catch (e) { falhas.push(id); }
   }
-  const alterados = ids.length - falhas.length;
-  toast(falhas.length === 0
-    ? `${alterados} produto(s) atualizado(s).`
-    : `${alterados} atualizado(s), ${falhas.length} falharam. Tente de novo os que ficaram.`);
+  toast(`${alterados} produto(s) atualizado(s).`
+    + (puladosOpcoes ? ` ${puladosOpcoes} com opções: preço/estoque em massa pulados (vale cada opção).` : '')
+    + (falhas.length ? ` ${falhas.length} falharam. Tente de novo os que ficaram.` : ''));
   fecharEdicaoMassaCategoriaAdmin();
   selecionadosCategoriaAdmin.clear();
   restaurarBotao();
@@ -2759,11 +2793,7 @@ async function alterarCategoriaProdutoAdmin(id, select) {
     : (categoriasAdmin.find((c) => String(c.id) === novaCategoria)?.nome || 'nova categoria');
   select.disabled = true;
   try {
-    await api(`/api/admin/produtos/${id}`, {
-      metodo: 'PUT',
-      form: formAtualizacaoProduto(p, { categoriaId: novaCategoria }),
-      token: tokenAdmin(),
-    });
+    await aplicarCamposProduto(id, { categoria_id: novaCategoria });
   } catch (e) {
     select.disabled = false;
     select.value = categoriaAtual;
@@ -2985,7 +3015,7 @@ async function carregarEquipe() {
       <div class="item-info">
         <strong>${esc(a.nome)}</strong>
         <span class="etiqueta">${a.papel === 'total' ? 'Administrador total' : 'Lojista'}</span>
-        <br><small class="muted">${esc(a.email)}</small>
+        <br><small class="muted">${esc(a.email)}${a.telefone ? ` · ${esc(formatarTelefone(a.telefone))}` : ''}</small>
       </div>
       <div class="acoes">
         ${ehTotal && a.id !== eu.id
@@ -3048,6 +3078,7 @@ async function adicionarLojista(event) {
     await api('/api/admin/equipe', { metodo: 'POST', corpo: {
       nome: document.getElementById('eq-nome').value,
       email: document.getElementById('eq-email').value,
+      telefone: telefoneDoCampo('eq-telefone'),
       senha: document.getElementById('eq-senha').value,
     }, token: tokenAdmin() });
     toast('Lojista adicionado!');
