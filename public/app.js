@@ -2714,9 +2714,9 @@ function mostrarLoginCliente() {
   document.getElementById('card-criar-conta').hidden = true;
 }
 
-// Abas da Minha conta: "Meus pedidos" logo de cara e "Meus dados"
-// (dados + e-mail e senha) na outra, para o pedido não ficar
-// escondido lá embaixo depois dos formulários.
+// Abas da Minha conta: "Meus pedidos" logo de cara, "Meus dados"
+// só com dados pessoais/endereço e "Troca de senha" com e-mail e
+// senha, para o pedido não ficar escondido lá embaixo.
 function abaConta(aba) {
   document.querySelectorAll('[data-aba-conta]').forEach((b) => {
     const ativa = b.dataset.abaConta === aba;
@@ -2725,6 +2725,7 @@ function abaConta(aba) {
   });
   document.getElementById('aba-conta-pedidos').hidden = aba !== 'pedidos';
   document.getElementById('aba-conta-dados').hidden = aba !== 'dados';
+  document.getElementById('aba-conta-senha').hidden = aba !== 'senha';
 }
 
 async function atualizarConta() {

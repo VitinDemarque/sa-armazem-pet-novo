@@ -1074,13 +1074,17 @@ legend { padding: 0 6px; font-family: 'Baloo 2', 'Nunito', system-ui, sans-serif
 .btn-small.perigo:hover:not(:disabled) { background: #c00; color: #fff; }
 .item-lista .item-info { overflow-wrap: anywhere; line-height: 1.45; }
 .lista-titulo { margin: 24px 0 12px; }
-/* Abas da Minha conta: duas partes do mesmo tamanho, bem visíveis
+/* Abas da Minha conta: três partes do mesmo tamanho, bem visíveis
    no topo (pedidos primeiro). Reaproveita .tab/.tab.active, então
    claro e escuro já vêm certos; aqui só o tamanho uniforme. */
-.tabs-conta { margin-top: 16px; }
+.tabs-conta { margin-top: 16px; overflow-x: visible; }
 .tabs-conta .tab {
-  flex: 1 1 0; justify-content: center; min-height: 44px;
-  font-size: 15px;
+  flex: 1 1 0; min-width: 0; justify-content: center; min-height: 44px;
+  font-size: 15px; padding-left: 8px; padding-right: 8px;
+}
+@media (max-width: 560px) {
+  .tabs-conta { gap: 6px; }
+  .tabs-conta .tab { font-size: 13px; padding-left: 4px; padding-right: 4px; }
 }
 #aba-conta-pedidos .lista-titulo { margin-top: 4px; }
 .pedido-itens {

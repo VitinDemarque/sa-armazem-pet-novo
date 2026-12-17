@@ -85,8 +85,9 @@ WhatsApp da loja.
   checkout nunca é trocado em silêncio — o site oferece usar o do perfil.
 - **Minha conta em abas** — abre já em **Meus pedidos** (busca, filtro por
   status e "mostrar mais", sem ficar escondido lá embaixo); a aba
-  **Meus dados** reúne editar nome, telefone e endereço de onde mora e
-  trocar e-mail e senha (sempre confirmando com a senha atual).
+  **Meus dados** reúne editar nome, telefone e endereço de onde mora, e a
+  aba **Troca de senha** concentra trocar e-mail e senha (sempre
+  confirmando com a senha atual).
 - **Celular com seletor de país** — Brasil (+55) já vem escolhido e a pessoa
   digita só DDD + número, com máscara (32) 98853-2033; quem é de outro país
   escolhe no seletor. Por trás, o número fica guardado sempre na mesma

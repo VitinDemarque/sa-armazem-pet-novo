@@ -205,11 +205,13 @@
         </div>
       </div>
       <div id="conta-logada" hidden>
-        <!-- Abas da conta: pedidos logo de cara, dados na outra aba,
-             para o pedido não ficar escondido lá embaixo. -->
+        <!-- Abas da conta: pedidos logo de cara, dados pessoais e
+             troca de senha nas outras, para o pedido não ficar
+             escondido lá embaixo. -->
         <div class="tabs tabs-conta" role="tablist" aria-label="Partes da minha conta">
           <button type="button" class="tab active" role="tab" aria-selected="true" data-aba-conta="pedidos" onclick="abaConta('pedidos')"><span class="tab-icone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M9 12h6M9 16h6"/></svg></span> Meus pedidos</button>
           <button type="button" class="tab" role="tab" aria-selected="false" data-aba-conta="dados" onclick="abaConta('dados')"><span class="tab-icone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg></span> Meus dados</button>
+          <button type="button" class="tab" role="tab" aria-selected="false" data-aba-conta="senha" onclick="abaConta('senha')"><span class="tab-icone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></span> Troca de senha</button>
         </div>
         <div id="aba-conta-pedidos" role="tabpanel">
           <h3 class="lista-titulo">Meus pedidos</h3>
@@ -249,10 +251,12 @@
               <button class="btn-primary btn-block" type="submit">Salvar dados</button>
             </form>
           </div>
+        </div>
+        <div id="aba-conta-senha" role="tabpanel" hidden>
           <div class="card">
             <div class="card-topo">
               <span class="card-icone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></span>
-              <h3>E-mail e senha</h3>
+              <h3>Troca de senha</h3>
             </div>
             <p class="muted">Seu e-mail atual é <strong id="perfil-email-atual"></strong>. Para trocar o e-mail ou a senha, confirme com a sua senha atual.</p>
             <form onsubmit="trocarEmailCliente(event)">
