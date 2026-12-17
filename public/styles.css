@@ -711,7 +711,16 @@ legend { font-weight: 700; color: var(--azul); }
 @media (max-width: 560px) {
   .header-simples .btn-ghost, .header-simples .btn-sair-conta { padding: 6px 8px; font-size: 13px; }
 }
-.tabs { display: flex; gap: 8px; flex-wrap: nowrap; overflow-x: auto; margin-bottom: 16px; padding-bottom: 4px; scrollbar-width: none; }
+/* Respiro interno para o hover não cortar: a rolagem lateral das
+   abas também corta na vertical, e a aba sobe 1px no hover (mais o
+   anel de foco de 4px), então sem respiro em cima ela cortava igual
+   acontecia na faixa de categorias. O respiro de 6px em cima e nas
+   pontas guarda esse movimento; as margens negativas compensam
+   para as abas paradas ficarem exatamente onde estavam. */
+.tabs {
+  display: flex; gap: 8px; flex-wrap: nowrap; overflow-x: auto;
+  margin: -6px -6px 16px; padding: 6px 6px 4px; scrollbar-width: none;
+}
 .tabs::-webkit-scrollbar { display: none; }
 .tab { flex: 0 0 auto; white-space: nowrap; }
 .tab {
@@ -1150,7 +1159,8 @@ legend { padding: 0 6px; font-family: 'Baloo 2', 'Nunito', system-ui, sans-serif
 /* Abas da Minha conta: três partes do mesmo tamanho, bem visíveis
    no topo (pedidos primeiro). Reaproveita .tab/.tab.active, então
    claro e escuro já vêm certos; aqui só o tamanho uniforme. */
-.tabs-conta { margin-top: 16px; overflow-x: visible; }
+/* margin-top de 10px + respiro de 6px do .tabs = os 16px de antes. */
+.tabs-conta { margin-top: 10px; overflow-x: visible; }
 .tabs-conta .tab {
   flex: 1 1 0; min-width: 0; justify-content: center; min-height: 44px;
   font-size: 15px; padding-left: 8px; padding-right: 8px;
