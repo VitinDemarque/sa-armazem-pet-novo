@@ -65,6 +65,9 @@ WhatsApp da loja.
   (nome, e-mail, celular, endereço, número, bairro, cidade, CEP e senha):
   a tela mostra o que falta preencher, atualizando conforme a pessoa
   digita, e o servidor não cria conta nem salva perfil faltando nada.
+  Casa sem número tem a caixinha **Sem número** (cadastro, perfil e
+  entrega do checkout): marcada, o campo número desabilita, sai da
+  lista do que falta e o endereço fica guardado como S/N.
   Na entrega do pedido o endereço tem que ser de
   Muriaé: o checkout pede o CEP da entrega e confere a faixa de Muriaé
   (36880-000 a 36889-999), com a cidade travada. O endereço salvo só

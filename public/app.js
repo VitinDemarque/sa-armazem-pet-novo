@@ -1988,7 +1988,14 @@ async function abrirCheckout() {
       const avisoEndereco = document.getElementById('ck-aviso-endereco');
       if (perfilEhMuriae) {
         preencherSeVazio('ck-endereco', c.endereco || '');
-        preencherSeVazio('ck-numero', c.numero || '');
+        if (/^s\/?n$/i.test(String(c.numero || '').trim())
+          && !document.getElementById('ck-numero').value.trim()
+          && !semNumeroMarcado('ck')) {
+          document.getElementById('ck-sem-numero').checked = true;
+          alternarSemNumero('ck');
+        } else {
+          preencherSeVazio('ck-numero', c.numero || '');
+        }
         preencherSeVazio('ck-bairro', c.bairro || '');
         preencherSeVazio('ck-cep', c.cep ? formatarCepCliente(c.cep) : '');
         if (avisoEndereco) avisoEndereco.hidden = true;
@@ -2017,6 +2024,7 @@ function alternarEndereco() {
   const campos = document.getElementById('ck-endereco-campos');
   campos.style.display = tipo === 'retirada' ? 'none' : 'block';
   document.getElementById('ck-endereco').required = tipo === 'entrega';
+  document.getElementById('ck-numero').required = tipo === 'entrega' && !semNumeroMarcado('ck');
   document.getElementById('ck-bairro').required = tipo === 'entrega';
   document.getElementById('ck-cep').required = tipo === 'entrega';
   const subtotal = subtotalCarrinho();
@@ -2062,6 +2070,14 @@ async function finalizarPedido(event) {
     toast(`Escolha uma opção de "${semOpcao.nome || 'um produto'}" no carrinho para continuar.`);
     return;
   }
+  if (tipo === 'entrega' && !semNumeroMarcado('ck')
+    && !document.getElementById('ck-numero').value.trim()) {
+    btn.disabled = false;
+    btn.textContent = textoBtn;
+    toast('Informe o número do endereço de entrega ou marque Sem número.');
+    document.getElementById('ck-numero').focus();
+    return;
+  }
   if (tipo === 'entrega' && !cepEhMuriaeCliente(document.getElementById('ck-cep').value)) {
     btn.disabled = false;
     btn.textContent = textoBtn;
@@ -2074,7 +2090,8 @@ async function finalizarPedido(event) {
     telefone: telefoneDoCampo('ck-telefone'),
     tipo_entrega: tipo,
     endereco: tipo === 'entrega' ? document.getElementById('ck-endereco').value.trim() : '',
-    numero: tipo === 'entrega' ? document.getElementById('ck-numero').value.trim() : '',
+    numero: tipo === 'entrega' && !semNumeroMarcado('ck') ? document.getElementById('ck-numero').value.trim() : '',
+    sem_numero: tipo === 'entrega' && semNumeroMarcado('ck'),
     bairro: tipo === 'entrega' ? document.getElementById('ck-bairro').value.trim() : '',
     cidade: 'Muriaé',
     cep: tipo === 'entrega' ? cepDigitosCliente(document.getElementById('ck-cep').value) : '',
@@ -2206,6 +2223,29 @@ function telefoneClienteValido(idCampo) {
   const canonico = codigo + nacional;
   return canonico.length >= 11 && canonico.length <= 15;
 }
+// Casa sem número: a caixinha "Sem número" dispensa o campo número
+// no cadastro, no perfil e na entrega do checkout. Marcada, o campo
+// fica desabilitado e limpo e sai da lista do que falta; o servidor
+// guarda "S/N". Desmarcando, o número volta a ser obrigatório.
+function semNumeroMarcado(prefixo) {
+  return !!document.getElementById(`${prefixo}-sem-numero`)?.checked;
+}
+function alternarSemNumero(prefixo) {
+  const marcado = semNumeroMarcado(prefixo);
+  const campo = document.getElementById(`${prefixo}-numero`);
+  if (campo) {
+    campo.disabled = marcado;
+    if (marcado) {
+      campo.value = '';
+      campo.classList.remove('campo-faltando');
+      campo.removeAttribute('aria-invalid');
+    }
+    campo.required = !marcado && prefixo !== 'ck';
+  }
+  if (prefixo === 'reg') atualizarFaltandoCliente('reg', true);
+  if (prefixo === 'perfil') atualizarFaltandoCliente('perfil', false);
+  if (prefixo === 'ck') alternarEndereco();
+}
 function camposObrigatoriosCliente(prefixo, incluirConta) {
   const valor = (sufixo) => document.getElementById(`${prefixo}-${sufixo}`)?.value || '';
   const campos = [
@@ -2215,7 +2255,7 @@ function camposObrigatoriosCliente(prefixo, incluirConta) {
     ] : []),
     { id: `${prefixo}-telefone`, rotulo: 'celular válido com DDD', valido: () => telefoneClienteValido(`${prefixo}-telefone`) },
     { id: `${prefixo}-endereco`, rotulo: 'endereço', valido: () => textoClientePreenchido(valor('endereco')) },
-    { id: `${prefixo}-numero`, rotulo: 'número', valido: () => textoClientePreenchido(valor('numero')) },
+    { id: `${prefixo}-numero`, rotulo: 'número (ou marque Sem número)', valido: () => semNumeroMarcado(prefixo) || textoClientePreenchido(valor('numero')) },
     { id: `${prefixo}-bairro`, rotulo: 'bairro', valido: () => textoClientePreenchido(valor('bairro')) },
     { id: `${prefixo}-cidade`, rotulo: 'cidade', valido: () => textoClientePreenchido(valor('cidade')) },
     { id: `${prefixo}-cep`, rotulo: 'CEP com 8 dígitos', valido: () => cepDigitosCliente(valor('cep')).length === 8 },
@@ -2323,7 +2363,9 @@ async function atualizarConta() {
     document.getElementById('perfil-nome').value = c.nome || '';
     preencherTelefone('perfil-telefone', c.telefone || '');
     document.getElementById('perfil-endereco').value = c.endereco || '';
-    document.getElementById('perfil-numero').value = c.numero || '';
+    document.getElementById('perfil-sem-numero').checked = /^s\/?n$/i.test(String(c.numero || '').trim());
+    document.getElementById('perfil-numero').value = document.getElementById('perfil-sem-numero').checked ? '' : (c.numero || '');
+    alternarSemNumero('perfil');
     document.getElementById('perfil-bairro').value = c.bairro || '';
     document.getElementById('perfil-cidade').value = c.cidade || '';
     document.getElementById('perfil-cep').value = c.cep ? formatarCepCliente(c.cep) : '';
@@ -2435,7 +2477,8 @@ async function registrarCliente(event) {
       // Endereço de onde a pessoa mora (obrigatório, qualquer cidade;
       // a entrega do pedido é que precisa ser em Muriaé).
       endereco: document.getElementById('reg-endereco').value,
-      numero: document.getElementById('reg-numero').value,
+      numero: semNumeroMarcado('reg') ? '' : document.getElementById('reg-numero').value,
+      sem_numero: semNumeroMarcado('reg'),
       bairro: document.getElementById('reg-bairro').value,
       cidade: document.getElementById('reg-cidade').value,
       cep: cepDigitosCliente(document.getElementById('reg-cep').value),
@@ -2465,7 +2508,8 @@ async function salvarDadosCliente(event) {
       nome: document.getElementById('perfil-nome').value,
       telefone: telefoneDoCampo('perfil-telefone'),
       endereco: document.getElementById('perfil-endereco').value,
-      numero: document.getElementById('perfil-numero').value,
+      numero: semNumeroMarcado('perfil') ? '' : document.getElementById('perfil-numero').value,
+      sem_numero: semNumeroMarcado('perfil'),
       bairro: document.getElementById('perfil-bairro').value,
       cidade: document.getElementById('perfil-cidade').value,
       cep: cepDigitosCliente(document.getElementById('perfil-cep').value),
