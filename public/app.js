@@ -559,8 +559,8 @@ let carrinho = carregarCarrinhoSalvo();
 const tokenCliente = () => localStorage.getItem('token_cliente');
 const tokenAdmin = () => localStorage.getItem('token_admin');
 
-// Nome do cliente guardado só para o menu já nascer saudando a pessoa
-// ("Olá, <nome>") sem esperar uma nova consulta. Ele acompanha a
+// Nome do cliente guardado só para o menu já nascer mostrando o nome
+// da pessoa, sem "Olá", sem esperar uma nova consulta. Ele acompanha a
 // sessão: entra/atualiza com o login e o perfil, e sai junto ao
 // deslogar ou ao trocar para o login de lojista.
 let tokenNomeClienteBuscado = '';
@@ -2667,8 +2667,9 @@ function atualizarBotaoConta() {
   document.getElementById('btn-conta').textContent = logado ? 'Minha conta' : 'Entrar / Criar conta';
 
   // No menu, "Entrar / Criar conta" é só para quem não entrou. Cliente
-  // conectado vê a saudação pelo nome no mesmo lugar, e clicar ali
-  // abre a Minha conta (menuConta -> abrirConta).
+  // conectado vê só o próprio nome no mesmo lugar (nome grande corta
+  // com três pontinhos, sem esticar o menu), e clicar ali abre a
+  // Minha conta (menuConta -> abrirConta).
   const itemMenu = document.getElementById('menu-conta');
   if (!logado) {
     limparNomeCliente();
@@ -2681,9 +2682,9 @@ function atualizarBotaoConta() {
   }
   const nome = nomeClienteSalvo();
   if (itemMenu) {
-    itemMenu.textContent = nome ? `Olá, ${nome}` : 'Olá!';
-    itemMenu.setAttribute('aria-label', nome ? `Olá, ${nome}. Abrir Minha conta` : 'Abrir Minha conta');
-    itemMenu.title = 'Minha conta';
+    itemMenu.textContent = nome || 'Minha conta';
+    itemMenu.setAttribute('aria-label', nome ? `${nome}. Abrir Minha conta` : 'Abrir Minha conta');
+    itemMenu.title = nome || 'Minha conta';
   }
   // Sessão aberta de antes desta saudação pode não ter o nome guardado:
   // busca uma vez e completa o menu sem a pessoa precisar fazer nada.

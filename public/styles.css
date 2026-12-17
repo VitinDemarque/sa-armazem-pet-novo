@@ -232,6 +232,13 @@ a { color: var(--azul); }
   overflow-wrap: anywhere;
 }
 .menu-item:hover { background: #fff3e8; }
+/* Nome do cliente no menu: uma linha só, cortando com três pontinhos
+   quando é grande, para o menu continuar sempre do mesmo tamanho. */
+#menu-conta {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 
 .btn-ghost {
   background: transparent;
