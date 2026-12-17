@@ -230,6 +230,9 @@ function formatarTelefone(valor) {
 let config = { taxa_entrega: 7, frete_gratis_acima: 100, formas_pagamento: ['Pix'], whatsapp: '5532988532033' };
 let categorias = [];
 let produtos = [];
+let secoesHomeDados = null; // seções da home prontas do servidor (etapa 3)
+let totalGrade = 0; // total do filtro atual da grade (contador)
+let paginaGrade = 1;
 let categoriaFiltro = '';
 let somenteOfertas = false; // vitrine filtrada: só os produtos em promoção agora
 // Carrinho salvo no navegador: conteúdo corrompido ou de formato
@@ -851,27 +854,54 @@ let seqCarregar = 0;
 // celular não travar com centenas de cartões de uma vez. A busca
 // continua valendo para o conjunto inteiro — o lote é só desenho.
 const LOTE_GRADE = 48;
-let limiteGrade = LOTE_GRADE;
-function mostrarMaisGrade() {
-  limiteGrade += LOTE_GRADE;
-  renderProdutos();
+let carregandoMaisGrade = false;
+async function mostrarMaisGrade(botao) {
+  if (carregandoMaisGrade || produtos.length >= totalGrade) return;
+  carregandoMaisGrade = true;
+  const restaurar = botao ? botaoCarregando(botao, 'Carregando…') : null;
+  try {
+    const busca = document.getElementById('busca').value.trim();
+    const params = new URLSearchParams({ pagina: String(paginaGrade + 1), por_pagina: String(LOTE_GRADE) });
+    if (busca) params.set('busca', busca);
+    if (categoriaFiltro) params.set('categoria', categoriaFiltro);
+    if (somenteOfertas) params.set('promocao', '1');
+    const r = await api('/api/produtos?' + params.toString());
+    const novos = (r.produtos || []).filter((p) => !produtos.some((x) => x.id === p.id));
+    produtos = produtos.concat(novos);
+    totalGrade = r.total ?? totalGrade;
+    paginaGrade = r.pagina ?? (paginaGrade + 1);
+    renderProdutos();
+  } catch (e) {
+    toast('Não consegui carregar mais produtos agora. Confira sua internet e tente de novo.');
+  } finally {
+    carregandoMaisGrade = false;
+    if (restaurar) restaurar();
+  }
 }
 
 async function carregarProdutos() {
   const busca = document.getElementById('busca').value.trim();
+  const modoSecoes = !categoriaFiltro && !somenteOfertas && !busca;
   const params = new URLSearchParams();
-  if (busca) params.set('busca', busca);
-  if (categoriaFiltro) params.set('categoria', categoriaFiltro);
-  // No modo ofertas, o servidor devolve só quem está em promoção agora.
-  if (somenteOfertas) params.set('promocao', '1');
+  if (modoSecoes) {
+    // Home: seções prontas do servidor (4 por categoria + totais),
+    // sem baixar o catálogo inteiro.
+    params.set('secoes', '1');
+  } else {
+    params.set('pagina', '1');
+    params.set('por_pagina', String(LOTE_GRADE));
+    if (busca) params.set('busca', busca);
+    if (categoriaFiltro) params.set('categoria', categoriaFiltro);
+    // No modo ofertas, o servidor devolve só quem está em promoção agora.
+    if (somenteOfertas) params.set('promocao', '1');
+  }
   const seq = ++seqCarregar;
-  limiteGrade = LOTE_GRADE;
   carregandoProdutos = true;
   erroCarregarProdutos = false;
   renderProdutos();
-  let lista;
+  let resposta;
   try {
-    lista = await api('/api/produtos?' + params.toString());
+    resposta = await api('/api/produtos?' + params.toString());
   } catch (e) {
     if (seq !== seqCarregar) return;
     // Falha de rede/servidor não é "nenhum produto": mostra o erro
@@ -882,11 +912,24 @@ async function carregarProdutos() {
     return;
   }
   if (seq !== seqCarregar) return; // uma busca mais recente já começou
-  produtos = lista;
+  if (modoSecoes) {
+    secoesHomeDados = resposta;
+    produtos = [
+      ...(resposta.promocoes?.produtos || []),
+      ...(resposta.categorias || []).flatMap((c) => c.produtos || []),
+      ...(resposta.sem_categoria?.produtos || []),
+    ];
+    totalGrade = resposta.total ?? produtos.length;
+    paginaGrade = 1;
+  } else {
+    secoesHomeDados = null;
+    produtos = resposta.produtos || [];
+    totalGrade = resposta.total ?? produtos.length;
+    paginaGrade = resposta.pagina ?? 1;
+  }
   carregandoProdutos = false;
   renderProdutos();
 }
-
 function buscar() {
   fecharSugestoes();
   sairModoOfertas();
@@ -1205,37 +1248,47 @@ function cartaoProduto(p) {
 // Página inicial no formato do protótipo: "Melhores Promoções", depois
 // uma seção por categoria com até 4 produtos e "Ver mais (N produtos)".
 function secoesHome() {
+  const dados = secoesHomeDados;
+  if (!dados) return '';
   const partes = [];
-  const promos = produtos.filter(emPromocao);
-  if (promos.length) {
+  if (dados.promocoes && dados.promocoes.total > 0) {
     partes.push(`
     <section class="secao-categoria">
       <h2 class="section-title">Melhores Promoções</h2>
-      <div class="produtos">${promos.slice(0, 4).map(cartaoProduto).join('')}</div>
-      <button type="button" class="btn-ver-mais" onclick="mostrarOfertas()">Ver mais (${promos.length} produtos)</button>
+      <div class="produtos">${dados.promocoes.produtos.map(cartaoProduto).join('')}</div>
+      <button type="button" class="btn-ver-mais" onclick="mostrarOfertas()">Ver mais (${dados.promocoes.total} produtos)</button>
     </section>`);
   }
-  for (const c of categorias) {
-    const itens = produtos.filter((p) => String(p.categoria_id) === String(c.id));
-    if (!itens.length) continue;
+  for (const c of dados.categorias || []) {
     partes.push(`
     <section class="secao-categoria">
       <h2 class="section-title">${esc(c.nome)}</h2>
-      <div class="produtos">${itens.slice(0, 4).map(cartaoProduto).join('')}</div>
-      <button type="button" class="btn-ver-mais" onclick="filtrarCategoria('${c.id}')">Ver mais (${itens.length} produtos)</button>
+      <div class="produtos">${c.produtos.map(cartaoProduto).join('')}</div>
+      <button type="button" class="btn-ver-mais" onclick="filtrarCategoria('${c.id}')">Ver mais (${c.total} produtos)</button>
     </section>`);
   }
-  const semCategoria = produtos.filter((p) => p.categoria_id == null);
-  if (semCategoria.length) {
+  if (dados.sem_categoria && dados.sem_categoria.total > 0) {
     partes.push(`
     <section class="secao-categoria">
       <h2 class="section-title">Outros produtos</h2>
-      <div class="produtos">${semCategoria.slice(0, 4).map(cartaoProduto).join('')}</div>
+      <div class="produtos">${dados.sem_categoria.produtos.map(cartaoProduto).join('')}</div>
+      ${dados.sem_categoria.total > dados.sem_categoria.produtos.length
+        ? `<button type="button" class="btn-ver-mais" onclick="verSemCategoria()">Ver mais (${dados.sem_categoria.total} produtos)</button>` : ''}
     </section>`);
   }
   return partes.join('');
 }
 
+// "Outros produtos" (sem categoria) na grade completa paginada.
+function verSemCategoria() {
+  sairModoOfertas();
+  categoriaFiltro = 'sem';
+  document.getElementById('busca').value = '';
+  document.getElementById('titulo-produtos').textContent = 'Outros produtos';
+  document.getElementById('btn-voltar-ofertas').hidden = false;
+  renderCategorias();
+  carregarProdutos().then(rolarParaProdutos);
+}
 function renderProdutos() {
   const el = document.getElementById('produtos');
   const secoes = document.getElementById('secoes-categorias');
@@ -1270,7 +1323,7 @@ function renderProdutos() {
     return;
   }
 
-  vazio.hidden = produtos.length > 0;
+  vazio.hidden = (modoSecoes ? totalGrade : produtos.length) > 0;
   vazio.textContent = somenteOfertas
     ? 'Nenhum produto em promoção agora. Volte em breve — as ofertas relâmpago mudam sempre!'
     : busca
@@ -1280,21 +1333,20 @@ function renderProdutos() {
   if (modoSecoes) {
     tituloLinha.hidden = true;
     el.hidden = true;
-    secoes.hidden = produtos.length === 0;
+    secoes.hidden = totalGrade === 0;
     secoes.innerHTML = secoesHome();
     if (mais) mais.innerHTML = '';
   } else {
     tituloLinha.hidden = false;
     el.hidden = false;
     secoes.hidden = true;
-    const desenhados = produtos.slice(0, limiteGrade);
-    el.innerHTML = desenhados.map(cartaoProduto).join('');
+    el.innerHTML = produtos.map(cartaoProduto).join('');
     if (mais) {
-      mais.innerHTML = produtos.length > desenhados.length
-        ? `<div class="mostrar-mais"><p class="muted small">Mostrando ${desenhados.length} de ${produtos.length} produtos</p>
-           <button type="button" class="btn-ver-mais" onclick="mostrarMaisGrade()">Mostrar mais produtos</button></div>`
-        : (produtos.length > LOTE_GRADE
-          ? `<div class="mostrar-mais"><p class="muted small">Mostrando todos os ${produtos.length} produtos</p></div>` : '');
+      mais.innerHTML = produtos.length < totalGrade
+        ? `<div class="mostrar-mais"><p class="muted small">Mostrando ${produtos.length} de ${totalGrade} produtos</p>
+           <button type="button" class="btn-ver-mais" onclick="mostrarMaisGrade(this)">Mostrar mais produtos</button></div>`
+        : (totalGrade > LOTE_GRADE
+          ? `<div class="mostrar-mais"><p class="muted small">Mostrando todos os ${totalGrade} produtos</p></div>` : '');
     }
   }
   observarFotos();
@@ -1477,6 +1529,22 @@ let observadorFotos = null;
 // faz o produto sair do filtro sozinho quando a foto é trocada por um
 // link válido (o endereço novo não é o que quebrou).
 const fotosQuebradasAdmin = new Map();
+// Quando cada foto foi marcada quebrada: a marca vale por 10 minutos e
+// depois a foto é conferida de novo ao aparecer — foto lenta ou falha
+// passageira de rede não fica "sem foto" pela sessão inteira. Só as
+// miniaturas desenhadas na tela são conferidas (carregamento preguiçoso
+// por proximidade), nunca o catálogo inteiro de uma vez.
+const fotosQuebradasQuando = new Map();
+const VALIDADE_FOTO_QUEBRADA_MS = 10 * 60 * 1000;
+function fotoQuebradaValida(id, imagem) {
+  if (fotosQuebradasAdmin.get(id) !== imagem) return false;
+  if (Date.now() - (fotosQuebradasQuando.get(id) || 0) > VALIDADE_FOTO_QUEBRADA_MS) {
+    fotosQuebradasAdmin.delete(id);
+    fotosQuebradasQuando.delete(id);
+    return false;
+  }
+  return true;
+}
 
 function observarFotos() {
   if (observadorFotos) observadorFotos.disconnect();
@@ -1494,9 +1562,27 @@ function observarFotos() {
       img.dataset.monitorFoto = '1';
       const id = Number(img.dataset.produtoId);
       img.addEventListener('error', () => {
+        const endereco = String(img.dataset.src || '').trim();
+        // Erro por descarregar a foto ao rolar para longe, ou sem
+        // internet, não é foto quebrada: não marca nada.
+        if (!endereco || img.dataset.descarregando || navigator.onLine === false) return;
+        // Uma nova tentativa antes de marcar: foto lenta/falha
+        // passageira carrega na segunda e nunca entra no "Sem foto".
+        if (!img.dataset.tentouFoto) {
+          img.dataset.tentouFoto = '1';
+          setTimeout(() => {
+            if (img.isConnected && !img.getAttribute('src')) img.src = endereco;
+            else if (img.isConnected) { img.removeAttribute('src'); img.src = endereco; }
+          }, 1200);
+          return;
+        }
         if (id) {
-          fotosQuebradasAdmin.set(id, String(img.dataset.src || '').trim());
-          atualizarBotaoFiltroSemFotoAdmin(window._produtosAdmin || []);
+          const jaContava = fotoQuebradaValida(id, endereco)
+            || /fbcdn|facebook/i.test(endereco);
+          fotosQuebradasAdmin.set(id, endereco);
+          fotosQuebradasQuando.set(id, Date.now());
+          if (!jaContava) semFotoTotalAdmin++;
+          atualizarBotaoFiltroSemFotoAdmin();
         }
         const aviso = document.createElement('div');
         aviso.className = 'mini-foto sem-foto';
@@ -1508,7 +1594,9 @@ function observarFotos() {
         // o produto sai do registro de fotos quebradas.
         if (id && fotosQuebradasAdmin.get(id) === String(img.dataset.src || '').trim()) {
           fotosQuebradasAdmin.delete(id);
-          atualizarBotaoFiltroSemFotoAdmin(window._produtosAdmin || []);
+          fotosQuebradasQuando.delete(id);
+          semFotoTotalAdmin = Math.max(0, semFotoTotalAdmin - 1);
+          atualizarBotaoFiltroSemFotoAdmin();
         }
       });
     }
@@ -1524,7 +1612,10 @@ function observarFotos() {
       if (entrada.isIntersecting) {
         if (!img.getAttribute('src')) img.src = img.dataset.src;
       } else if (img.getAttribute('src')) {
+        img.dataset.descarregando = '1';
         img.removeAttribute('src');
+        delete img.dataset.descarregando;
+        delete img.dataset.tentouFoto;
       }
     }
   }, { rootMargin: '800px 0px 800px 0px' });
@@ -2089,18 +2180,7 @@ async function atualizarConta() {
     document.getElementById('perfil-cidade').value = c.cidade || '';
     document.getElementById('perfil-cep').value = c.cep ? formatarCepCliente(c.cep) : '';
     document.getElementById('perfil-email-atual').textContent = c.email;
-    const pedidos = await api('/api/pedidos', { token: tokenCliente() });
-    document.getElementById('meus-pedidos').innerHTML = pedidos.length === 0
-      ? '<p class="empty empty-compact">Você ainda não fez nenhum pedido.<br><span class="small">Quando comprar na loja, o pedido aparece aqui para você acompanhar.</span></p>'
-      : pedidos.map((p) => `
-        <div class="item-lista">
-          <div class="item-info">
-            <strong>Pedido #${p.id}</strong> — <span class="status ${esc(p.status)}">${esc(p.status)}</span><br>
-            <small class="muted">${esc(p.criado_em)} · ${esc(p.pagamento)} · ${p.tipo_entrega === 'retirada' ? 'Retirada na loja' : 'Entrega'}</small>
-            <ul class="pedido-itens">${p.itens.map((i) => `<li>${i.quantidade}x ${esc(nomeItemPedido(i))}</li>`).join('')}</ul>
-          </div>
-          <strong class="pedido-total">${fmt(p.total)}</strong>
-        </div>`).join('');
+    await carregarMeusPedidos(true);
   } catch (e) {
     if (e && (e.status === 401 || e.status === 403)) {
       // Sessão de verdade inválida/expirada: aí sim volta para o login.
@@ -2114,6 +2194,69 @@ async function atualizarConta() {
       toast('Não consegui atualizar sua conta agora. Confira sua internet e tente de novo.');
     }
   }
+}
+
+// Meus pedidos paginados no servidor (etapa 3): busca, filtro por
+// status e "mostrar mais" — pedido antigo nunca some da vista.
+const LOTE_PEDIDOS_CLIENTE = 20;
+let paginaMeusPedidos = 1;
+let totalMeusPedidos = 0;
+let listaMeusPedidos = [];
+let timerBuscaMeusPedidos = null;
+function filtrarMeusPedidos() {
+  clearTimeout(timerBuscaMeusPedidos);
+  timerBuscaMeusPedidos = setTimeout(() => carregarMeusPedidos(true).catch(() => {}), 300);
+}
+async function carregarMeusPedidos(reiniciar = false, botao = null) {
+  if (reiniciar) { paginaMeusPedidos = 1; listaMeusPedidos = []; }
+  const params = new URLSearchParams({
+    pagina: String(paginaMeusPedidos), por_pagina: String(LOTE_PEDIDOS_CLIENTE),
+  });
+  const busca = document.getElementById('busca-meus-pedidos')?.value.trim();
+  const status = document.getElementById('status-meus-pedidos')?.value;
+  if (busca) params.set('busca', busca);
+  if (status) params.set('status', status);
+  const restaurar = botao ? botaoCarregando(botao, 'Carregando…') : null;
+  try {
+    const r = await api('/api/pedidos?' + params.toString(), { token: tokenCliente() });
+    const novos = (r.pedidos || []).filter((p) => !listaMeusPedidos.some((x) => x.id === p.id));
+    listaMeusPedidos = listaMeusPedidos.concat(novos);
+    totalMeusPedidos = r.total ?? listaMeusPedidos.length;
+    renderMeusPedidos();
+  } finally {
+    if (restaurar) restaurar();
+  }
+}
+async function mostrarMaisMeusPedidos(botao) {
+  paginaMeusPedidos++;
+  try { await carregarMeusPedidos(false, botao); }
+  catch (e) { paginaMeusPedidos--; toast('Não consegui carregar mais pedidos agora. Tente de novo.'); }
+}
+function renderMeusPedidos() {
+  const contador = document.getElementById('contador-meus-pedidos');
+  if (contador) {
+    contador.textContent = totalMeusPedidos
+      ? `${listaMeusPedidos.length} de ${totalMeusPedidos}` : '';
+  }
+  const filtrando = document.getElementById('busca-meus-pedidos')?.value.trim()
+    || document.getElementById('status-meus-pedidos')?.value;
+  document.getElementById('meus-pedidos').innerHTML = listaMeusPedidos.length === 0
+    ? (filtrando
+      ? '<p class="empty empty-compact">Nenhum pedido com essa busca ou status.<br><span class="small">Limpe a busca e o filtro para ver todos os seus pedidos.</span></p>'
+      : '<p class="empty empty-compact">Você ainda não fez nenhum pedido.<br><span class="small">Quando comprar na loja, o pedido aparece aqui para você acompanhar.</span></p>')
+    : listaMeusPedidos.map((p) => `
+        <div class="item-lista">
+          <div class="item-info">
+            <strong>Pedido #${p.id}</strong> — <span class="status ${esc(p.status)}">${esc(p.status)}</span><br>
+            <small class="muted">${esc(p.criado_em)} · ${esc(p.pagamento)} · ${p.tipo_entrega === 'retirada' ? 'Retirada na loja' : 'Entrega'}</small>
+            <ul class="pedido-itens">${p.itens.map((i) => `<li>${i.quantidade}x ${esc(nomeItemPedido(i))}</li>`).join('')}</ul>
+          </div>
+          <strong class="pedido-total">${fmt(p.total)}</strong>
+        </div>`).join('')
+      + (listaMeusPedidos.length < totalMeusPedidos
+        ? `<div class="mostrar-mais"><p class="muted small">Mostrando ${listaMeusPedidos.length} de ${totalMeusPedidos} pedidos</p>
+           <button type="button" class="btn-ver-mais" onclick="mostrarMaisMeusPedidos(this)">Mostrar mais pedidos</button></div>`
+        : '');
 }
 
 async function loginCliente(event) {
@@ -2275,7 +2418,7 @@ async function abaAdmin(aba) {
   }
   if (aba === 'produtos') await carregarAdminProdutos();
   if (aba === 'categorias') await carregarAdminCategorias();
-  if (aba === 'pedidos') await carregarAdminPedidos();
+  if (aba === 'pedidos') await carregarAdminPedidos(true);
   if (aba === 'lembretes') await carregarAdminLembretes();
   if (aba === 'config') await carregarAdminConfig();
   if (aba === 'equipe') await carregarEquipe();
@@ -2294,10 +2437,39 @@ function textoPromoAdmin(p) {
   return '';
 }
 
-async function carregarAdminProdutos() {
-  const [cats, todos] = await Promise.all([
+// Lista do lojista paginada no servidor (etapa 3): busca, filtro
+// "sem foto" e contadores valem para o catálogo inteiro, mas a tela
+// só baixa uma página de cada vez. window._produtosAdmin vira um
+// cache dos produtos já baixados (edição/massa), não o catálogo todo.
+let paginaAdminProdutos = 1;
+let totalAdminProdutos = 0;
+let totalGeralAdmin = 0;
+let semFotoTotalAdmin = 0;
+let contagensCategoriasAdmin = {};
+let semCategoriaTotalAdmin = 0;
+let produtosAdminCarregados = [];
+const produtosAdminCache = new Map();
+function guardarProdutosAdminCache(lista) {
+  for (const p of lista || []) produtosAdminCache.set(p.id, p);
+  window._produtosAdmin = [...produtosAdminCache.values()];
+}
+function paramsAdminProdutos(extra = {}) {
+  const params = new URLSearchParams(extra);
+  if (buscaAdmin.trim()) params.set('busca', buscaAdmin.trim());
+  if (filtroSemFotoAdmin) {
+    params.set('sem_foto', '1');
+    const quebradas = [...fotosQuebradasAdmin.keys()];
+    if (quebradas.length) params.set('quebradas', quebradas.join(','));
+  }
+  return params;
+}
+async function carregarAdminProdutos(reiniciar = true, botao = null) {
+  if (reiniciar) { paginaAdminProdutos = 1; produtosAdminCarregados = []; }
+  const [cats, r] = await Promise.all([
     api('/api/categorias'),
-    api('/api/admin/produtos', { token: tokenAdmin() }),
+    api('/api/admin/produtos?' + paramsAdminProdutos({
+      pagina: String(paginaAdminProdutos), por_pagina: String(LOTE_ADMIN),
+    }).toString(), { token: tokenAdmin() }),
   ]);
   document.getElementById('prod-categoria').innerHTML =
     '<option value="">Sem categoria</option>' +
@@ -2305,11 +2477,16 @@ async function carregarAdminProdutos() {
   document.getElementById('massa-categoria').innerHTML =
     '<option value="">Manter a categoria</option>' +
     cats.map((c) => `<option value="${c.id}">${esc(c.nome)}</option>`).join('');
-  // Descarta seleções de produtos que não existem mais.
-  selecionadosAdmin = new Set([...selecionadosAdmin].filter((id) => todos.some((p) => p.id === id)));
-  window._produtosAdmin = todos;
+  const novos = (r.produtos || []).filter((p) => !produtosAdminCarregados.some((x) => x.id === p.id));
+  produtosAdminCarregados = produtosAdminCarregados.concat(novos);
+  guardarProdutosAdminCache(r.produtos || []);
+  totalAdminProdutos = r.total ?? produtosAdminCarregados.length;
+  totalGeralAdmin = r.total_geral ?? totalAdminProdutos;
+  semFotoTotalAdmin = r.sem_foto_total ?? semFotoTotalAdmin;
+  contagensCategoriasAdmin = r.contagens_categorias || {};
+  semCategoriaTotalAdmin = r.sem_categoria_total ?? 0;
   const contador = document.getElementById('contador-tab-produtos');
-  if (contador) contador.textContent = todos.length ? `(${todos.length})` : '';
+  if (contador) contador.textContent = totalGeralAdmin ? `(${totalGeralAdmin})` : '';
   renderAdminProdutos();
 }
 
@@ -2326,10 +2503,14 @@ let selecionadosAdmin = new Set();
 // filtro e seleção em massa continuam valendo para o conjunto
 // filtrado inteiro — o lote é só o desenho na tela.
 const LOTE_ADMIN = 60;
-let limiteAdminProdutos = LOTE_ADMIN;
-function mostrarMaisAdminProdutos() {
-  limiteAdminProdutos += LOTE_ADMIN;
-  renderAdminProdutos();
+async function mostrarMaisAdminProdutos(botao) {
+  paginaAdminProdutos++;
+  const restaurar = botao ? botaoCarregando(botao, 'Carregando…') : null;
+  try { await carregarAdminProdutos(false); }
+  catch (e) {
+    paginaAdminProdutos--;
+    toast('Não consegui carregar mais produtos agora. Tente de novo.');
+  } finally { if (restaurar) restaurar(); }
 }
 
 function normalizarBusca(s) {
@@ -2340,42 +2521,35 @@ function produtoSemFotoAdmin(p) {
   const imagem = String(p.imagem || '').trim();
   if (!imagem) return true;
   if (/fbcdn|facebook/i.test(imagem)) return true;
-  return fotosQuebradasAdmin.get(p.id) === imagem;
+  return fotoQuebradaValida(p.id, imagem);
 }
 
-function atualizarBotaoFiltroSemFotoAdmin(todos) {
+// Contador do servidor: sem link + link do Facebook expirado + fotos
+// que a tela viu quebradas (mandadas na consulta). Coerente com a
+// lista filtrada, sem baixar o catálogo para contar.
+function atualizarBotaoFiltroSemFotoAdmin() {
   const botao = document.getElementById('btn-filtro-sem-foto');
   if (!botao) return;
-  const quantidade = todos.filter(produtoSemFotoAdmin).length;
-  botao.textContent = quantidade > 0 ? `Sem foto (${quantidade})` : 'Sem foto';
+  botao.textContent = semFotoTotalAdmin > 0 ? `Sem foto (${semFotoTotalAdmin})` : 'Sem foto';
   botao.classList.toggle('ativo', filtroSemFotoAdmin);
   botao.setAttribute('aria-pressed', String(filtroSemFotoAdmin));
 }
 
-function produtosOrdenadosAdmin() {
-  return [...(window._produtosAdmin || [])].sort((a, b) =>
-    String(a.nome).localeCompare(String(b.nome), 'pt-BR', { sensitivity: 'base' }));
-}
-
 function produtosVisiveisAdmin() {
-  const termo = normalizarBusca(buscaAdmin.trim());
-  return produtosOrdenadosAdmin().filter((p) =>
-    (termo === '' || normalizarBusca(p.nome).includes(termo)) &&
-    (!filtroSemFotoAdmin || produtoSemFotoAdmin(p)));
+  return produtosAdminCarregados;
 }
 
 function renderAdminProdutos() {
-  const todos = window._produtosAdmin || [];
-  const visiveis = produtosVisiveisAdmin();
+  const visiveis = produtosAdminCarregados;
   const el = document.getElementById('lista-produtos-admin');
-  atualizarBotaoFiltroSemFotoAdmin(todos);
+  atualizarBotaoFiltroSemFotoAdmin();
   document.getElementById('contador-admin-produtos').textContent =
-    todos.length === 0 ? '' : (visiveis.length === todos.length
-      ? `${todos.length} produto(s)`
-      : `${visiveis.length} de ${todos.length} produtos`);
-  if (todos.length === 0) {
+    totalGeralAdmin === 0 ? '' : (totalAdminProdutos === totalGeralAdmin
+      ? `${totalGeralAdmin} produto(s)`
+      : `${totalAdminProdutos} de ${totalGeralAdmin} produtos`);
+  if (totalGeralAdmin === 0) {
     el.innerHTML = '<p class="empty empty-compact">Nenhum produto cadastrado ainda.<br><span class="small">Use o formulário acima para adicionar o primeiro produto da loja.</span></p>';
-  } else if (visiveis.length === 0) {
+  } else if (totalAdminProdutos === 0) {
     const temBusca = buscaAdmin.trim() !== '';
     if (filtroSemFotoAdmin && temBusca) {
       el.innerHTML = `<p class="empty empty-compact">Nenhum produto sem foto com esse nome.<br><span class="small">Confira a escrita ou limpe a busca e o filtro para ver a lista completa.</span></p>
@@ -2388,8 +2562,7 @@ function renderAdminProdutos() {
         <button class="btn-ghost btn-limpar-busca" type="button" onclick="limparBuscaAdmin()">Limpar busca</button>`;
     }
   } else {
-    const desenhados = visiveis.slice(0, limiteAdminProdutos);
-    el.innerHTML = desenhados.map((p) => `
+    el.innerHTML = visiveis.map((p) => `
       <div class="item-lista">
         <input type="checkbox" class="selecao-produto" value="${p.id}" ${selecionadosAdmin.has(p.id) ? 'checked' : ''} onchange="atualizarBarraExclusao()" aria-label="Selecionar ${esc(p.nome)}">
         ${p.imagem
@@ -2406,39 +2579,38 @@ function renderAdminProdutos() {
           <button class="btn-small perigo" type="button" onclick="excluirProduto(${p.id}, this)">Excluir</button>
         </div>
       </div>`).join('')
-      + (visiveis.length > desenhados.length
-        ? `<div class="mostrar-mais"><p class="muted small">Mostrando ${desenhados.length} de ${visiveis.length} produtos</p>
-           <button type="button" class="btn-ver-mais" onclick="mostrarMaisAdminProdutos()">Mostrar mais produtos</button></div>`
-        : (visiveis.length > LOTE_ADMIN
-          ? `<div class="mostrar-mais"><p class="muted small">Mostrando todos os ${visiveis.length} produtos</p></div>` : ''));
+      + (visiveis.length < totalAdminProdutos
+        ? `<div class="mostrar-mais"><p class="muted small">Mostrando ${visiveis.length} de ${totalAdminProdutos} produtos</p>
+           <button type="button" class="btn-ver-mais" onclick="mostrarMaisAdminProdutos(this)">Mostrar mais produtos</button></div>`
+        : (totalAdminProdutos > LOTE_ADMIN
+          ? `<div class="mostrar-mais"><p class="muted small">Mostrando todos os ${totalAdminProdutos} produtos</p></div>` : ''));
   }
   atualizarBarraExclusao();
-  // As miniaturas usam o mesmo carregamento preguiçoso da vitrine.
+  // As miniaturas usam o mesmo carregamento preguiçoso da vitrine:
+  // só as desenhadas (e perto da tela) são conferidas.
   observarFotos();
 }
 
+let timerBuscaAdmin = null;
 function filtrarAdminProdutos() {
   buscaAdmin = document.getElementById('busca-admin').value;
-  limiteAdminProdutos = LOTE_ADMIN;
-  renderAdminProdutos();
+  clearTimeout(timerBuscaAdmin);
+  timerBuscaAdmin = setTimeout(() => carregarAdminProdutos(true).catch(() => {}), 300);
 }
 function alternarFiltroSemFotoAdmin() {
   filtroSemFotoAdmin = !filtroSemFotoAdmin;
-  limiteAdminProdutos = LOTE_ADMIN;
-  renderAdminProdutos();
+  carregarAdminProdutos(true).catch(() => {});
 }
 function limparBuscaAdmin() {
-  limiteAdminProdutos = LOTE_ADMIN;
   document.getElementById('busca-admin').value = '';
   buscaAdmin = '';
-  renderAdminProdutos();
+  carregarAdminProdutos(true).catch(() => {});
 }
 function limparBuscaEFiltroAdmin() {
-  limiteAdminProdutos = LOTE_ADMIN;
   document.getElementById('busca-admin').value = '';
   buscaAdmin = '';
   filtroSemFotoAdmin = false;
-  renderAdminProdutos();
+  carregarAdminProdutos(true).catch(() => {});
 }
 
 // ---------------------------------------------------------------------------
@@ -2458,12 +2630,11 @@ function atualizarBarraExclusao() {
     if (c.checked) selecionadosAdmin.add(id);
     else selecionadosAdmin.delete(id);
   });
-  const filtrados = produtosVisiveisAdmin();
-  const selecionadosVisiveis = filtrados.filter((p) => selecionadosAdmin.has(p.id)).length;
-  const visiveis = filtrados;
+  const selecionadosVisiveis = produtosAdminCarregados
+    .filter((p) => selecionadosAdmin.has(p.id)).length;
   const totalSelecionados = selecionadosAdmin.size;
   const barra = document.getElementById('barra-exclusao');
-  barra.hidden = (window._produtosAdmin || []).length === 0;
+  barra.hidden = totalGeralAdmin === 0;
   document.getElementById('contador-selecionados').textContent =
     totalSelecionados === 0 ? '' : `${totalSelecionados} selecionado(s)`;
   document.getElementById('btn-excluir-selecionados').disabled = totalSelecionados === 0;
@@ -2473,27 +2644,32 @@ function atualizarBarraExclusao() {
   document.getElementById('btn-editar-selecionados').textContent =
     totalSelecionados === 0 ? 'Editar selecionados' : `Editar selecionados (${totalSelecionados})`;
   const todos = document.getElementById('selecionar-todos');
-  todos.checked = visiveis.length > 0 && selecionadosVisiveis === visiveis.length;
-  todos.indeterminate = selecionadosVisiveis > 0 && selecionadosVisiveis < visiveis.length;
+  todos.checked = totalAdminProdutos > 0 && totalSelecionados >= totalAdminProdutos
+    && selecionadosVisiveis === produtosAdminCarregados.length;
+  todos.indeterminate = !todos.checked && selecionadosVisiveis > 0;
 }
 
-function alternarSelecionarTodos(marcar) {
-  // Vale para o conjunto filtrado inteiro, mesmo o que ainda não foi
-  // desenhado pelo "mostrar mais" — o contador mostra o total.
-  for (const p of produtosVisiveisAdmin()) {
-    if (marcar) selecionadosAdmin.add(p.id);
-    else selecionadosAdmin.delete(p.id);
-  }
-  document.querySelectorAll('.selecao-produto').forEach((c) => { c.checked = marcar; });
-  atualizarBarraExclusao();
+async function alternarSelecionarTodos(marcar) {
+  // Vale para o filtro inteiro no servidor (ids leves), mesmo o que
+  // ainda não foi baixado pelo "mostrar mais".
+  try {
+    const r = await api('/api/admin/produtos?' + paramsAdminProdutos({ ids: '1' }).toString(),
+      { token: tokenAdmin() });
+    for (const id of r.ids || []) {
+      if (marcar) selecionadosAdmin.add(id);
+      else selecionadosAdmin.delete(id);
+    }
+    document.querySelectorAll('.selecao-produto').forEach((c) => { c.checked = marcar; });
+    atualizarBarraExclusao();
+  } catch (e) { toast('Não consegui selecionar todos agora. Tente de novo.'); }
 }
 
 async function excluirSelecionados() {
   const ids = produtosSelecionados();
   if (ids.length === 0) return;
-  const nomes = (window._produtosAdmin || [])
-    .filter((p) => ids.includes(p.id)).map((p) => p.nome);
-  const amostra = nomes.slice(0, 5).join(', ') + (nomes.length > 5 ? ` e mais ${nomes.length - 5}` : '');
+  const nomes = ids.map((id) => produtosAdminCache.get(id)?.nome).filter(Boolean);
+  const amostra = nomes.slice(0, 5).join(', ')
+    + (ids.length > 5 ? ` e mais ${ids.length - Math.min(5, nomes.length)}` : '');
   if (!confirm(`Excluir ${ids.length} produto(s)?\n${amostra}\nEsta ação não pode ser desfeita.`)) return;
   const botao = document.getElementById('btn-excluir-selecionados');
   const restaurarBotao = botaoCarregando(botao, 'Excluindo…');
@@ -2505,6 +2681,7 @@ async function excluirSelecionados() {
     } catch (e) { falhas.push(id); }
   }
   const excluidos = ids.length - falhas.length;
+  for (const id of ids) if (!falhas.includes(id)) selecionadosAdmin.delete(id);
   restaurarBotao();
   toast(falhas.length === 0
     ? `${excluidos} produto(s) excluído(s).`
@@ -2589,9 +2766,17 @@ async function aplicarEdicaoMassa() {
   if (preco != null) mudancas.push(`Preço: ${fmt(preco)}`);
   if (estoque != null) mudancas.push(`Estoque: ${estoque}`);
   if (ativo !== '') mudancas.push(ativo === '1' ? 'Ativo: sim' : 'Ativo: não');
-  const comOpcoes = (preco != null || estoque != null)
-    ? ids.filter((id) => produtoTemOpcoes((window._produtosAdmin || []).find((x) => x.id === id))).length
-    : 0;
+  let comOpcoes = 0;
+  if (preco != null || estoque != null) {
+    try {
+      const r = await api('/api/admin/produtos?' + paramsAdminProdutos({ ids: '1' }).toString(),
+        { token: tokenAdmin() });
+      const comOpcoesIds = new Set(r.ids_com_opcoes || []);
+      comOpcoes = ids.filter((id) => comOpcoesIds.has(id)).length;
+    } catch (e) {
+      comOpcoes = ids.filter((id) => produtoTemOpcoes(produtosAdminCache.get(id))).length;
+    }
+  }
   const avisoOpcoes = comOpcoes > 0
     ? `\nAtenção: ${comOpcoes} selecionado(s) têm opções — preço e estoque em massa NÃO serão aplicados neles (vale o preço/estoque de cada opção). Categoria e ativo valem normalmente.`
     : '';
@@ -2676,9 +2861,16 @@ function lerVariantesForm() {
     .filter((v) => v.rotulo !== '' || v.preco != null);
 }
 
-function editarProduto(id) {
-  const p = (window._produtosAdmin || []).find((x) => x.id === id);
-  if (!p) return;
+async function editarProduto(id) {
+  // Busca a versão atual no servidor: a lista paginada pode não ter
+  // este produto baixado, e a versão precisa ser a de agora.
+  let p = produtosAdminCache.get(id);
+  try {
+    p = await api(`/api/admin/produtos/${id}`, { token: tokenAdmin() });
+    guardarProdutosAdminCache([p]);
+  } catch (e) {
+    if (!p) { toast(e.message); return; }
+  }
   document.getElementById('prod-id').value = p.id;
   versaoProdutoEditando = p.versao ?? null;
   document.getElementById('prod-nome').value = p.nome;
@@ -2775,6 +2967,9 @@ async function excluirProduto(id, botao) {
 // ---------------------------------------------------------------------------
 let categoriasAdmin = [];
 let categoriaAbertaAdmin = null; // id da categoria (texto) ou 'sem'
+let produtosCategoriaAberta = [];
+let totalCategoriaAberta = 0;
+let paginaCategoriaAberta = 1;
 let selecionadosCategoriaAdmin = new Set();
 let edicaoMassaCategoriaAberta = false;
 let camposMassaCategoriaAdmin = { categoria: '', ativo: '', preco: '', estoque: '' };
@@ -2783,16 +2978,6 @@ function chaveCategoriaDoProduto(p) {
   return categoriasAdmin.some((c) => String(c.id) === String(p.categoria_id))
     ? String(p.categoria_id)
     : 'sem';
-}
-
-function produtosPorCategoriaAdmin() {
-  const grupos = new Map();
-  for (const p of produtosOrdenadosAdmin()) {
-    const chave = chaveCategoriaDoProduto(p);
-    if (!grupos.has(chave)) grupos.set(chave, []);
-    grupos.get(chave).push(p);
-  }
-  return grupos;
 }
 
 function opcoesCategoriaDoProduto(p) {
@@ -2860,7 +3045,7 @@ function painelEdicaoMassaCategoriaAdmin() {
 }
 
 function conteudoCategoriaAdmin(produtos) {
-  if (produtos.length === 0) {
+  if (totalCategoriaAberta === 0) {
     return '<p class="empty empty-compact categoria-admin-vazia">Nenhum produto nesta categoria.<br><span class="small">Mova um produto para cá pelo seletor de categoria dele.</span></p>';
   }
   return `
@@ -2870,10 +3055,14 @@ function conteudoCategoriaAdmin(produtos) {
       <button class="btn-small" type="button" id="btn-editar-selecionados-categoria" onclick="abrirEdicaoMassaCategoriaAdmin()" disabled>Editar selecionados</button>
     </div>
     ${painelEdicaoMassaCategoriaAdmin()}
-    ${produtos.map((p) => linhaProdutoCategoriaAdmin(p)).join('')}`;
+    ${produtos.map((p) => linhaProdutoCategoriaAdmin(p)).join('')}
+    ${produtos.length < totalCategoriaAberta
+      ? `<div class="mostrar-mais"><p class="muted small">Mostrando ${produtos.length} de ${totalCategoriaAberta} produtos</p>
+         <button type="button" class="btn-ver-mais" onclick="mostrarMaisCategoriaAdmin(this)">Mostrar mais produtos</button></div>`
+      : ''}`;
 }
 
-function blocoCategoriaAdmin({ chave, categoria, nome, produtos }) {
+function blocoCategoriaAdmin({ chave, categoria, nome, produtos, total }) {
   const aberta = categoriaAbertaAdmin === chave;
   const acoes = categoria
     ? `<button class="btn-small" type="button" onclick="renomearCategoria(${categoria.id}, '${esc(categoria.nome)}')">Renomear</button>
@@ -2884,7 +3073,7 @@ function blocoCategoriaAdmin({ chave, categoria, nome, produtos }) {
       <div class="item-lista categoria-admin-cabecalho">
         <button type="button" class="categoria-admin-toggle" onclick="alternarCategoriaAdmin('${chave}')" aria-expanded="${aberta}" aria-controls="produtos-categoria-admin-${chave}">
           <span class="cat-icone">${iconeCategoria(categoria || { id: null, nome })}</span>
-          <span class="categoria-admin-nome"><strong>${esc(nome)}</strong> <span class="cat-contagem">(${produtos.length})</span></span>
+          <span class="categoria-admin-nome"><strong>${esc(nome)}</strong> <span class="cat-contagem">(${total})</span></span>
           <span class="cat-seta" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></span>
         </button>
         <div class="acoes">${acoes}</div>
@@ -2896,27 +3085,24 @@ function blocoCategoriaAdmin({ chave, categoria, nome, produtos }) {
 }
 
 function renderAdminCategorias() {
-  const grupos = produtosPorCategoriaAdmin();
-  const semCategoria = grupos.get('sem') || [];
-  if (categoriaAbertaAdmin === 'sem' && semCategoria.length === 0) categoriaAbertaAdmin = null;
+  const semCategoriaTotal = semCategoriaTotalAdmin;
+  if (categoriaAbertaAdmin === 'sem' && semCategoriaTotal === 0) categoriaAbertaAdmin = null;
   if (categoriaAbertaAdmin && categoriaAbertaAdmin !== 'sem' &&
       !categoriasAdmin.some((c) => String(c.id) === categoriaAbertaAdmin)) {
     categoriaAbertaAdmin = null;
   }
-  const produtosAbertos = categoriaAbertaAdmin ? (grupos.get(categoriaAbertaAdmin) || []) : [];
-  const idsAbertos = new Set(produtosAbertos.map((p) => p.id));
-  selecionadosCategoriaAdmin = new Set(
-    [...selecionadosCategoriaAdmin].filter((id) => idsAbertos.has(id)));
-
   const blocos = categoriasAdmin.map((c) => blocoCategoriaAdmin({
     chave: String(c.id),
     categoria: c,
     nome: c.nome,
-    produtos: grupos.get(String(c.id)) || [],
+    total: contagensCategoriasAdmin[c.id] || 0,
+    produtos: categoriaAbertaAdmin === String(c.id) ? produtosCategoriaAberta : [],
   }));
-  if (semCategoria.length > 0) {
+  if (semCategoriaTotal > 0) {
     blocos.push(blocoCategoriaAdmin({
-      chave: 'sem', categoria: null, nome: 'Sem categoria', produtos: semCategoria,
+      chave: 'sem', categoria: null, nome: 'Sem categoria',
+      total: semCategoriaTotal,
+      produtos: categoriaAbertaAdmin === 'sem' ? produtosCategoriaAberta : [],
     }));
   }
   document.getElementById('lista-categorias-admin').innerHTML = blocos.length
@@ -2929,20 +3115,65 @@ function renderAdminCategorias() {
   observarFotos();
 }
 
+// Só a categoria aberta baixa produtos (uma página); as contagens de
+// todas vêm no envelope, sem baixar o catálogo inteiro.
+async function carregarProdutosCategoriaAberta(reiniciar = true, botao = null) {
+  if (!categoriaAbertaAdmin) {
+    produtosCategoriaAberta = []; totalCategoriaAberta = 0; return;
+  }
+  if (reiniciar) { paginaCategoriaAberta = 1; produtosCategoriaAberta = []; }
+  const params = new URLSearchParams({
+    categoria: categoriaAbertaAdmin,
+    pagina: String(paginaCategoriaAberta), por_pagina: String(LOTE_ADMIN),
+  });
+  const restaurar = botao ? botaoCarregando(botao, 'Carregando…') : null;
+  try {
+    const r = await api('/api/admin/produtos?' + params.toString(), { token: tokenAdmin() });
+    const novos = (r.produtos || [])
+      .filter((p) => !produtosCategoriaAberta.some((x) => x.id === p.id));
+    produtosCategoriaAberta = produtosCategoriaAberta.concat(novos);
+    guardarProdutosAdminCache(r.produtos || []);
+    totalCategoriaAberta = r.total ?? produtosCategoriaAberta.length;
+    contagensCategoriasAdmin = r.contagens_categorias || contagensCategoriasAdmin;
+    semCategoriaTotalAdmin = r.sem_categoria_total ?? semCategoriaTotalAdmin;
+    totalGeralAdmin = r.total_geral ?? totalGeralAdmin;
+    semFotoTotalAdmin = r.sem_foto_total ?? semFotoTotalAdmin;
+  } finally { if (restaurar) restaurar(); }
+}
+async function mostrarMaisCategoriaAdmin(botao) {
+  paginaCategoriaAberta++;
+  try {
+    await carregarProdutosCategoriaAberta(false, botao);
+    renderAdminCategorias();
+  } catch (e) {
+    paginaCategoriaAberta--;
+    toast('Não consegui carregar mais produtos agora. Tente de novo.');
+  }
+}
+
 async function carregarAdminCategorias() {
-  const [cats, todos] = await Promise.all([
+  const [cats, r] = await Promise.all([
     api('/api/categorias'),
-    api('/api/admin/produtos', { token: tokenAdmin() }),
+    // Uma página mínima só para trazer contagens e totais.
+    api('/api/admin/produtos?pagina=1&por_pagina=1', { token: tokenAdmin() }),
   ]);
   categoriasAdmin = cats;
-  window._produtosAdmin = todos;
+  contagensCategoriasAdmin = r.contagens_categorias || {};
+  semCategoriaTotalAdmin = r.sem_categoria_total ?? 0;
+  totalGeralAdmin = r.total_geral ?? totalGeralAdmin;
+  semFotoTotalAdmin = r.sem_foto_total ?? semFotoTotalAdmin;
+  if (categoriaAbertaAdmin) await carregarProdutosCategoriaAberta(true);
   renderAdminCategorias();
 }
 
-function alternarCategoriaAdmin(chave) {
+async function alternarCategoriaAdmin(chave) {
   categoriaAbertaAdmin = categoriaAbertaAdmin === chave ? null : chave;
   selecionadosCategoriaAdmin.clear();
   fecharEdicaoMassaCategoriaAdmin();
+  if (categoriaAbertaAdmin) {
+    try { await carregarProdutosCategoriaAberta(true); }
+    catch (e) { toast('Não consegui carregar os produtos da categoria. Tente de novo.'); }
+  }
   renderAdminCategorias();
 }
 
@@ -2964,17 +3195,28 @@ function atualizarBarraCategoriaAdmin() {
     ? 'Editar selecionados'
     : `Editar selecionados (${totalSelecionados})`;
   const todos = document.getElementById('selecionar-todos-categoria');
-  todos.checked = visiveis.length > 0 && selecionadosVisiveis === visiveis.length;
-  todos.indeterminate = selecionadosVisiveis > 0 && selecionadosVisiveis < visiveis.length;
+  todos.checked = totalCategoriaAberta > 0 && totalSelecionados >= totalCategoriaAberta
+    && selecionadosVisiveis === visiveis.length;
+  todos.indeterminate = !todos.checked && selecionadosVisiveis > 0;
   const titulo = document.getElementById('edicao-massa-categoria-titulo');
   if (titulo) titulo.textContent = `Editar ${totalSelecionados} produto(s) selecionado(s)`;
   const aplicar = document.getElementById('btn-aplicar-massa-categoria');
   if (aplicar) aplicar.disabled = totalSelecionados === 0;
 }
 
-function alternarSelecionarTodosCategoriaAdmin(marcar) {
-  document.querySelectorAll('.selecao-produto-categoria').forEach((c) => { c.checked = marcar; });
-  atualizarBarraCategoriaAdmin();
+async function alternarSelecionarTodosCategoriaAdmin(marcar) {
+  if (!categoriaAbertaAdmin) return;
+  try {
+    const r = await api('/api/admin/produtos?ids=1&categoria='
+      + encodeURIComponent(categoriaAbertaAdmin), { token: tokenAdmin() });
+    for (const id of r.ids || []) {
+      if (marcar) selecionadosCategoriaAdmin.add(id);
+      else selecionadosCategoriaAdmin.delete(id);
+    }
+    document.querySelectorAll('.selecao-produto-categoria')
+      .forEach((c) => { c.checked = marcar; });
+    atualizarBarraCategoriaAdmin();
+  } catch (e) { toast('Não consegui selecionar todos agora. Tente de novo.'); }
 }
 
 function abrirEdicaoMassaCategoriaAdmin() {
@@ -3027,9 +3269,17 @@ async function aplicarEdicaoMassaCategoriaAdmin() {
   if (preco != null) mudancas.push(`Preço: ${fmt(preco)}`);
   if (estoque != null) mudancas.push(`Estoque: ${estoque}`);
   if (ativo !== '') mudancas.push(ativo === '1' ? 'Ativo: sim' : 'Ativo: não');
-  const comOpcoes = (preco != null || estoque != null)
-    ? ids.filter((id) => produtoTemOpcoes((window._produtosAdmin || []).find((x) => x.id === id))).length
-    : 0;
+  let comOpcoes = 0;
+  if (preco != null || estoque != null) {
+    try {
+      const r = await api('/api/admin/produtos?ids=1&categoria='
+        + encodeURIComponent(categoriaAbertaAdmin || ''), { token: tokenAdmin() });
+      const comOpcoesIds = new Set(r.ids_com_opcoes || []);
+      comOpcoes = ids.filter((id) => comOpcoesIds.has(id)).length;
+    } catch (e) {
+      comOpcoes = ids.filter((id) => produtoTemOpcoes(produtosAdminCache.get(id))).length;
+    }
+  }
   const avisoOpcoes = comOpcoes > 0
     ? `\nAtenção: ${comOpcoes} selecionado(s) têm opções — preço e estoque em massa NÃO serão aplicados neles (vale o preço/estoque de cada opção). Categoria e ativo valem normalmente.`
     : '';
@@ -3063,7 +3313,7 @@ async function aplicarEdicaoMassaCategoriaAdmin() {
 }
 
 async function alterarCategoriaProdutoAdmin(id, select) {
-  const p = (window._produtosAdmin || []).find((x) => x.id === id);
+  const p = produtosAdminCache.get(id);
   if (!p) return;
   const categoriaAtual = chaveCategoriaDoProduto(p) === 'sem' ? '' : String(p.categoria_id);
   const novaCategoria = select.value;
@@ -3143,13 +3393,60 @@ async function excluirCategoria(id, botao) {
   });
 }
 
-async function carregarAdminPedidos() {
-  const pedidos = await api('/api/admin/pedidos', { token: tokenAdmin() });
-  const pendentes = pedidos.filter((p) => p.status === 'pendente').length;
-  const contador = document.getElementById('contador-tab-pedidos');
-  if (contador) contador.textContent = pendentes ? `(${pendentes} pendentes)` : '';
+// Pedidos do lojista paginados no servidor (etapa 3): busca, filtro
+// por status e "mostrar mais". O contador de pendentes vem do
+// servidor enxergando todos os pedidos, não só a página aberta.
+const LOTE_PEDIDOS_ADMIN = 30;
+let paginaPedidosAdmin = 1;
+let totalPedidosAdmin = 0;
+let listaPedidosAdmin = [];
+let timerBuscaPedidosAdmin = null;
+function filtrarAdminPedidos() {
+  clearTimeout(timerBuscaPedidosAdmin);
+  timerBuscaPedidosAdmin = setTimeout(() => carregarAdminPedidos(true).catch(() => {}), 300);
+}
+async function carregarAdminPedidos(reiniciar = false, botao = null) {
+  if (reiniciar) { paginaPedidosAdmin = 1; listaPedidosAdmin = []; }
+  const params = new URLSearchParams({
+    pagina: String(paginaPedidosAdmin), por_pagina: String(LOTE_PEDIDOS_ADMIN),
+  });
+  const busca = document.getElementById('busca-pedidos-admin')?.value.trim();
+  const status = document.getElementById('status-pedidos-admin')?.value;
+  if (busca) params.set('busca', busca);
+  if (status) params.set('status', status);
+  const restaurar = botao ? botaoCarregando(botao, 'Carregando…') : null;
+  try {
+    const r = await api('/api/admin/pedidos?' + params.toString(), { token: tokenAdmin() });
+    const novos = (r.pedidos || []).filter((p) => !listaPedidosAdmin.some((x) => x.id === p.id));
+    listaPedidosAdmin = listaPedidosAdmin.concat(novos);
+    totalPedidosAdmin = r.total ?? listaPedidosAdmin.length;
+    const contador = document.getElementById('contador-tab-pedidos');
+    if (contador) {
+      contador.textContent = r.pendentes_total ? `(${r.pendentes_total} pendentes)` : '';
+    }
+    renderAdminPedidos();
+  } finally {
+    if (restaurar) restaurar();
+  }
+}
+async function mostrarMaisAdminPedidos(botao) {
+  paginaPedidosAdmin++;
+  try { await carregarAdminPedidos(false, botao); }
+  catch (e) { paginaPedidosAdmin--; toast('Não consegui carregar mais pedidos agora. Tente de novo.'); }
+}
+function renderAdminPedidos() {
+  const pedidos = listaPedidosAdmin;
+  const contador = document.getElementById('contador-pedidos-admin');
+  if (contador) {
+    contador.textContent = totalPedidosAdmin
+      ? `${pedidos.length} de ${totalPedidosAdmin}` : '';
+  }
+  const filtrando = document.getElementById('busca-pedidos-admin')?.value.trim()
+    || document.getElementById('status-pedidos-admin')?.value;
   document.getElementById('lista-pedidos-admin').innerHTML = pedidos.length === 0
-    ? '<p class="empty empty-compact">Nenhum pedido ainda.<br><span class="small">Quando um cliente finalizar uma compra, o pedido aparece aqui.</span></p>'
+    ? (filtrando
+      ? '<p class="empty empty-compact">Nenhum pedido com essa busca ou status.<br><span class="small">Limpe a busca e o filtro para ver todos os pedidos.</span></p>'
+      : '<p class="empty empty-compact">Nenhum pedido ainda.<br><span class="small">Quando um cliente finalizar uma compra, o pedido aparece aqui.</span></p>')
     : pedidos.map((p) => `
       <div class="item-lista">
         <div class="item-info">
@@ -3164,11 +3461,26 @@ async function carregarAdminPedidos() {
           <label class="status-pedido">Status
           <select data-status-atual="${esc(p.status)}" onchange="mudarStatusPedido(${p.id}, this)" aria-label="Status do pedido ${p.id}">
             ${['pendente', 'confirmado', 'preparando', 'pronto', 'entregue', 'cancelado']
-              .map((s) => `<option value="${s}" ${s === p.status ? 'selected' : ''}>${s}</option>`).join('')}
+              .map((st) => `<option value="${st}" ${st === p.status ? 'selected' : ''}>${st}</option>`).join('')}
           </select></label>
           <strong class="pedido-total">${fmt(p.total)}</strong>
         </div>
-      </div>`).join('');
+      </div>`).join('')
+      + (pedidos.length < totalPedidosAdmin
+        ? `<div class="mostrar-mais"><p class="muted small">Mostrando ${pedidos.length} de ${totalPedidosAdmin} pedidos</p>
+           <button type="button" class="btn-ver-mais" onclick="mostrarMaisAdminPedidos(this)">Mostrar mais pedidos</button></div>`
+        : '');
+}
+// Depois de mudar um status, recarrega desde a primeira página até
+// onde o lojista já tinha aberto, sem perder o lugar na lista.
+async function recarregarAdminPedidosAbertos() {
+  const paginasAbertas = paginaPedidosAdmin;
+  await carregarAdminPedidos(true);
+  while (paginaPedidosAdmin < paginasAbertas
+      && listaPedidosAdmin.length < totalPedidosAdmin) {
+    paginaPedidosAdmin++;
+    await carregarAdminPedidos(false);
+  }
 }
 
 async function mudarStatusPedido(id, select) {
@@ -3188,11 +3500,11 @@ async function mudarStatusPedido(id, select) {
   try {
     await api(`/api/admin/pedidos/${id}`, { metodo: 'PATCH', corpo: { status }, token: tokenAdmin() });
     toast(status === 'cancelado' ? 'Pedido cancelado e estoque devolvido!' : 'Status atualizado!');
-    await carregarAdminPedidos();
+    await recarregarAdminPedidosAbertos();
   } catch (e) {
     toast(e.message);
     // Recarrega para o seletor voltar ao status que vale de verdade.
-    await carregarAdminPedidos().catch(() => {});
+    await recarregarAdminPedidosAbertos().catch(() => {});
   } finally {
     select.disabled = false;
     select.removeAttribute('aria-busy');

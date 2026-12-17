@@ -250,6 +250,19 @@
           </form>
         </div>
         <h3 class="lista-titulo">Meus pedidos</h3>
+        <div class="busca-admin busca-pedidos">
+          <input type="search" id="busca-meus-pedidos" placeholder="Buscar por número ou produto..." aria-label="Buscar nos meus pedidos" oninput="filtrarMeusPedidos()">
+          <select id="status-meus-pedidos" aria-label="Filtrar meus pedidos por status" onchange="filtrarMeusPedidos()">
+            <option value="">Todos os status</option>
+            <option value="pendente">pendente</option>
+            <option value="confirmado">confirmado</option>
+            <option value="preparando">preparando</option>
+            <option value="pronto">pronto</option>
+            <option value="entregue">entregue</option>
+            <option value="cancelado">cancelado</option>
+          </select>
+          <span id="contador-meus-pedidos" class="muted small"></span>
+        </div>
         <div id="meus-pedidos"></div>
       </div>
     </main>
@@ -419,6 +432,19 @@
           <div class="aba-cabecalho">
             <h3>Pedidos</h3>
             <p class="muted">Pedidos dos clientes, os mais recentes primeiro. Mude o status de cada um conforme for preparando e entregando.</p>
+          </div>
+          <div class="busca-admin busca-pedidos">
+            <input type="search" id="busca-pedidos-admin" placeholder="Buscar por número, cliente, telefone ou produto..." aria-label="Buscar pedidos" oninput="filtrarAdminPedidos()">
+            <select id="status-pedidos-admin" aria-label="Filtrar pedidos por status" onchange="filtrarAdminPedidos()">
+              <option value="">Todos os status</option>
+            <option value="pendente">pendente</option>
+            <option value="confirmado">confirmado</option>
+            <option value="preparando">preparando</option>
+            <option value="pronto">pronto</option>
+            <option value="entregue">entregue</option>
+            <option value="cancelado">cancelado</option>
+            </select>
+            <span id="contador-pedidos-admin" class="muted small"></span>
           </div>
           <div id="lista-pedidos-admin"></div>
         </div>

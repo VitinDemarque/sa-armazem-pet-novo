@@ -750,6 +750,12 @@ legend { font-weight: 700; color: var(--azul); }
   margin-bottom: 10px;
 }
 .busca-admin input { flex: 1 1 0; min-width: 0; width: auto; margin-bottom: 0; }
+.busca-pedidos select { flex: 0 1 auto; width: auto; margin-bottom: 0; border-radius: 999px; }
+.busca-pedidos #contador-pedidos-admin, .busca-pedidos #contador-meus-pedidos { flex: 0 0 auto; white-space: nowrap; }
+@media (max-width: 640px) {
+  .busca-pedidos { flex-wrap: wrap; }
+  .busca-pedidos input { flex: 1 1 100%; }
+}
 .busca-admin #contador-admin-produtos { flex: 0 0 auto; white-space: nowrap; }
 .btn-filtro-sem-foto {
   flex: 0 0 auto; white-space: nowrap;
