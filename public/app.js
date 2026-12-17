@@ -1946,6 +1946,69 @@ function voltarAoCheckoutAposLogin() {
   return true;
 }
 
+// Endereço de entrega x endereço do perfil: guardamos qual endereço
+// do perfil foi aplicado no checkout. Ao voltar ao checkout depois de
+// alterar o endereço em Minha conta, o que veio do perfil (sem edição
+// manual) é atualizado sozinho; o que a pessoa digitou por conta
+// própria nunca é sobrescrito em silêncio — aparece um aviso com
+// botão para usar o endereço atualizado do perfil ou manter o digitado.
+let enderecoPerfilAplicado = null; // último endereço do perfil posto no checkout
+let enderecoPerfilPendente = null; // endereço novo do perfil aguardando escolha
+let enderecoPerfilRecusado = null; // endereço do perfil que a pessoa já recusou
+let nomePerfilAplicado = '';
+let telefonePerfilAplicado = '';
+
+function enderecoDoPerfil(c) {
+  const semNumero = /^s\/?n$/i.test(String(c.numero || '').trim());
+  return {
+    endereco: String(c.endereco || '').trim(),
+    numero: semNumero ? '' : String(c.numero || '').trim(),
+    semNumero,
+    bairro: String(c.bairro || '').trim(),
+    cep: c.cep ? formatarCepCliente(c.cep) : '',
+  };
+}
+function enderecoCheckoutAtual() {
+  return {
+    endereco: document.getElementById('ck-endereco').value.trim(),
+    numero: semNumeroMarcado('ck') ? '' : document.getElementById('ck-numero').value.trim(),
+    semNumero: semNumeroMarcado('ck'),
+    bairro: document.getElementById('ck-bairro').value.trim(),
+    cep: document.getElementById('ck-cep').value.trim(),
+  };
+}
+function enderecosIguais(a, b) {
+  if (!a || !b) return false;
+  return a.endereco === b.endereco && a.numero === b.numero
+    && !!a.semNumero === !!b.semNumero && a.bairro === b.bairro
+    && cepDigitosCliente(a.cep) === cepDigitosCliente(b.cep);
+}
+function enderecoVazio(e) {
+  return !e.endereco && !e.numero && !e.semNumero && !e.bairro && !cepDigitosCliente(e.cep);
+}
+function aplicarEnderecoPerfil(end) {
+  document.getElementById('ck-endereco').value = end.endereco;
+  document.getElementById('ck-sem-numero').checked = !!end.semNumero;
+  document.getElementById('ck-numero').value = end.semNumero ? '' : end.numero;
+  alternarSemNumero('ck');
+  document.getElementById('ck-bairro').value = end.bairro;
+  document.getElementById('ck-cep').value = end.cep;
+  enderecoPerfilAplicado = { ...end };
+  enderecoPerfilPendente = null;
+  const aviso = document.getElementById('ck-aviso-endereco');
+  if (aviso) aviso.hidden = true;
+}
+function usarEnderecoPerfilAtualizado() {
+  if (enderecoPerfilPendente) aplicarEnderecoPerfil(enderecoPerfilPendente);
+  toast('Endereço de entrega atualizado com o do seu perfil.', true);
+}
+function manterEnderecoDigitado() {
+  enderecoPerfilRecusado = enderecoPerfilPendente ? { ...enderecoPerfilPendente } : null;
+  enderecoPerfilPendente = null;
+  const aviso = document.getElementById('ck-aviso-endereco');
+  if (aviso) aviso.hidden = true;
+}
+
 async function abrirCheckout() {
   if (carrinho.length === 0) { toast('Seu carrinho está vazio.'); return; }
   await conferirCarrinho(false);
@@ -1966,18 +2029,24 @@ async function abrirCheckout() {
   document.getElementById('checkout-aviso-conta').hidden = !!tokenCliente();
   alternarEndereco();
   document.getElementById('checkout-backdrop').hidden = false;
-  // Pré-preenche com os dados da conta, quando logado — só os campos
-  // vazios: o que a pessoa já digitou (inclusive antes de entrar na
-  // conta no meio do checkout) nunca é apagado por cima.
+  // Pré-preenche com os dados da conta, quando logado. O que veio do
+  // perfil e não foi editado à mão acompanha o perfil: alterou o
+  // endereço em Minha conta e voltou ao checkout, a entrega atualiza
+  // sozinha, sem perder itens, pagamento nem observações. O que a
+  // pessoa digitou por conta própria nunca é apagado por cima — se o
+  // perfil mudou, aparece um aviso para ela escolher.
   if (tokenCliente()) {
     api('/api/auth/eu', { token: tokenCliente() }).then((c) => {
-      const preencherSeVazio = (id, valor) => {
-        const campo = document.getElementById(id);
-        if (campo && !campo.value.trim() && valor) campo.value = valor;
-      };
-      preencherSeVazio('ck-nome', c.nome || '');
-      if (!document.getElementById('ck-telefone').value.trim() && c.telefone) {
+      const campoNome = document.getElementById('ck-nome');
+      if (c.nome && (!campoNome.value.trim() || campoNome.value.trim() === nomePerfilAplicado)) {
+        campoNome.value = c.nome;
+        nomePerfilAplicado = c.nome;
+      }
+      const campoTelefone = document.getElementById('ck-telefone');
+      const telefoneAtual = telefoneDoCampo('ck-telefone');
+      if (c.telefone && (!campoTelefone.value.trim() || telefoneAtual === telefonePerfilAplicado)) {
         preencherTelefone('ck-telefone', c.telefone);
+        telefonePerfilAplicado = telefoneDoCampo('ck-telefone');
       }
       // Endereço salvo é o de onde a pessoa mora. Só preenche a
       // ENTREGA se for de Muriaé; se for de outra cidade (ex.: mora
@@ -1986,23 +2055,44 @@ async function abrirCheckout() {
       const perfilEhMuriae = (cidadeEhMuriaeCliente(c.cidade) && (!c.cep || cepEhMuriaeCliente(c.cep)))
         || (!String(c.cidade || '').trim() && cepEhMuriaeCliente(c.cep));
       const avisoEndereco = document.getElementById('ck-aviso-endereco');
+      const atual = enderecoCheckoutAtual();
       if (perfilEhMuriae) {
-        preencherSeVazio('ck-endereco', c.endereco || '');
-        if (/^s\/?n$/i.test(String(c.numero || '').trim())
-          && !document.getElementById('ck-numero').value.trim()
-          && !semNumeroMarcado('ck')) {
-          document.getElementById('ck-sem-numero').checked = true;
-          alternarSemNumero('ck');
-        } else {
-          preencherSeVazio('ck-numero', c.numero || '');
+        const novo = enderecoDoPerfil(c);
+        if (enderecoVazio(atual) || enderecosIguais(atual, enderecoPerfilAplicado)
+          || enderecosIguais(atual, novo)) {
+          const mudou = enderecoPerfilAplicado && !enderecosIguais(novo, enderecoPerfilAplicado)
+            && !enderecoVazio(atual);
+          aplicarEnderecoPerfil(novo);
+          if (mudou) toast('Endereço de entrega atualizado com o do seu perfil.', true);
+        } else if ((!enderecoPerfilAplicado || !enderecosIguais(novo, enderecoPerfilAplicado))
+          && !enderecosIguais(novo, enderecoPerfilRecusado)) {
+          // A pessoa digitou outro endereço aqui e o perfil mudou:
+          // não sobrescreve — oferece a troca de forma clara.
+          enderecoPerfilPendente = novo;
+          if (avisoEndereco) {
+            avisoEndereco.innerHTML = 'Você atualizou o endereço no seu perfil. '
+              + '<button type="button" class="btn-secondary" onclick="usarEnderecoPerfilAtualizado()">Usar o endereço do perfil</button> '
+              + '<button type="button" class="btn-secondary" onclick="manterEnderecoDigitado()">Manter o que digitei</button>';
+            avisoEndereco.hidden = false;
+          }
+        } else if (avisoEndereco) {
+          avisoEndereco.hidden = true;
         }
-        preencherSeVazio('ck-bairro', c.bairro || '');
-        preencherSeVazio('ck-cep', c.cep ? formatarCepCliente(c.cep) : '');
-        if (avisoEndereco) avisoEndereco.hidden = true;
-      } else if (c.endereco || c.cidade || c.cep) {
+      } else {
+        enderecoPerfilPendente = null;
+        if (enderecoPerfilAplicado && enderecosIguais(atual, enderecoPerfilAplicado)) {
+          // O perfil saiu de Muriaé: tira da entrega o endereço que
+          // tinha vindo dele, sem tocar no que foi digitado à mão.
+          aplicarEnderecoPerfil({ endereco: '', numero: '', semNumero: false, bairro: '', cep: '' });
+          enderecoPerfilAplicado = null;
+        }
         if (avisoEndereco) {
-          avisoEndereco.textContent = 'Seu endereço salvo é de outra cidade, então não preenchi a entrega com ele. Informe o endereço de Muriaé onde o pedido vai ser entregue.';
-          avisoEndereco.hidden = false;
+          if ((c.endereco || c.cidade || c.cep) && enderecoVazio(enderecoCheckoutAtual())) {
+            avisoEndereco.textContent = 'Seu endereço salvo é de outra cidade, então não preenchi a entrega com ele. Informe o endereço de Muriaé onde o pedido vai ser entregue.';
+            avisoEndereco.hidden = false;
+          } else {
+            avisoEndereco.hidden = true;
+          }
         }
       }
     }).catch((e) => {
@@ -2493,6 +2583,11 @@ async function registrarCliente(event) {
 
 function sairCliente() {
   localStorage.removeItem('token_cliente');
+  enderecoPerfilAplicado = null;
+  enderecoPerfilPendente = null;
+  enderecoPerfilRecusado = null;
+  nomePerfilAplicado = '';
+  telefonePerfilAplicado = '';
   atualizarBotaoConta();
   atualizarConta();
 }
