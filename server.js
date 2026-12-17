@@ -341,7 +341,8 @@ function emPromocao(p, agora) {
 function limparPromocoesVencidas() {
   db.prepare(
     `UPDATE produtos
-     SET preco_promocional = NULL, promo_inicio = NULL, promo_fim = NULL
+     SET preco_promocional = NULL, promo_inicio = NULL, promo_fim = NULL,
+         versao = versao + 1
      WHERE promo_fim IS NOT NULL AND promo_fim < ?`
   ).run(agoraLocal());
 }
@@ -697,8 +698,45 @@ app.put('/api/auth/senha', exigirCliente, (req, res) => {
 // ---------------------------------------------------------------------------
 const STATUS_VALIDOS = ['pendente', 'confirmado', 'preparando', 'pronto', 'entregue', 'cancelado'];
 
+// Idempotência do checkout: a tela gera uma chave única para aquela
+// tentativa de compra e manda junto. Se a resposta se perder (rede
+// caiu depois de o servidor gravar) e a pessoa tentar de novo com a
+// mesma chave, o servidor devolve o pedido já criado — sem criar
+// outro nem baixar o estoque de novo. A chave vale por 30 minutos;
+// depois disso, a mesma chave pode gerar um pedido novo.
+const VALIDADE_CHAVE_PEDIDO_MIN = 30;
+function lerChaveIdempotencia(req) {
+  const bruta = req.headers['idempotency-key'] ?? (req.body && req.body.chave_idempotencia);
+  if (bruta == null || bruta === '') return { chave: null, erro: null };
+  if (!ehTexto(bruta) || !/^[A-Za-z0-9_-]{8,128}$/.test(bruta.trim())) {
+    return { chave: null, erro: 'Chave do pedido inválida. Recarregue a página e tente de novo.' };
+  }
+  return { chave: bruta.trim(), erro: null };
+}
+function expirarChavesPedido() {
+  db.prepare(
+    `UPDATE pedidos SET chave_idempotencia = NULL
+     WHERE chave_idempotencia IS NOT NULL
+       AND criado_em < datetime('now', 'localtime', ?)`
+  ).run(`-${VALIDADE_CHAVE_PEDIDO_MIN} minutes`);
+}
+function pedidoPorChave(chave) {
+  if (!chave) return null;
+  expirarChavesPedido();
+  const pedido = db.prepare('SELECT * FROM pedidos WHERE chave_idempotencia = ?').get(chave);
+  if (!pedido) return null;
+  pedido.itens = JSON.parse(pedido.itens);
+  return pedido;
+}
+
 app.post('/api/pedidos', (req, res) => {
   limparPromocoesVencidas();
+  const { chave: chaveIdempotencia, erro: erroChave } = lerChaveIdempotencia(req);
+  if (erroChave) return erro(res, 400, erroChave);
+  // Repetição do mesmo envio: devolve o pedido que já existe, sem
+  // validar de novo nem baixar estoque outra vez.
+  const pedidoExistente = pedidoPorChave(chaveIdempotencia);
+  if (pedidoExistente) return res.status(201).json({ ...pedidoExistente, duplicado: true });
   if (bloqueadoPorTentativas(req, res, 'criar-pedido', '',
     'Muitos pedidos seguidos deste aparelho.')) return;
   registrarFalhaTentativa(req, 'criar-pedido', '', 30, 60 * 60 * 1000);
@@ -824,19 +862,26 @@ app.post('/api/pedidos', (req, res) => {
         db.prepare('UPDATE produtos SET estoque = estoque - ? WHERE id = ?')
           .run(item.quantidade, item.produto_id);
       }
+      // Estoque mudou: a versão sobe para uma tela de edição aberta
+      // antes do pedido não salvar por cima restaurando o estoque.
+      db.prepare('UPDATE produtos SET versao = versao + 1 WHERE id = ?').run(item.produto_id);
     }
     r = db.prepare(
       `INSERT INTO pedidos
        (cliente_id, cliente_nome, telefone, tipo_entrega, endereco, numero, bairro, cidade,
-        pagamento, subtotal, taxa_entrega, total, itens)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        pagamento, subtotal, taxa_entrega, total, chave_idempotencia, itens)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       clienteId, textoLimpo(cliente_nome), telefoneCanonico(telefone), tipo_entrega, textoLimpo(endereco), textoLimpo(numero), textoLimpo(bairro), tipo_entrega === 'entrega' ? 'Muriaé' : (textoLimpo(cidade) || 'Muriaé'),
-      pagamento, subtotal, taxaEntrega, total, JSON.stringify(itensPedido)
+      pagamento, subtotal, taxaEntrega, total, chaveIdempotencia, JSON.stringify(itensPedido)
     );
     db.exec('COMMIT');
   } catch (err) {
     try { db.exec('ROLLBACK'); } catch { /* já sem transação */ }
+    // Dois envios com a mesma chave ao mesmo tempo: o índice único
+    // barra o segundo e ele recebe o pedido que o primeiro criou.
+    const repetido = pedidoPorChave(chaveIdempotencia);
+    if (repetido) return res.status(201).json({ ...repetido, duplicado: true });
     console.error(err);
     return erro(res, 500, 'Não foi possível registrar o pedido.');
   }
@@ -1115,6 +1160,16 @@ app.put('/api/admin/produtos/:id', exigirAdmin, uploadFotoProduto, (req, res) =>
     apagarUploadNovo(req);
     return erro(res, 404, 'Produto não encontrado.');
   }
+  // Tela aberta há muito tempo não salva por cima: se o produto mudou
+  // depois que o formulário abriu (pedido baixou estoque, outro
+  // lojista editou), a versão não bate e nada é gravado.
+  const versaoEsperada = req.body.versao_esperada;
+  if (versaoEsperada != null && versaoEsperada !== '') {
+    if (!inteiroValido(Number(versaoEsperada), 1) || Number(versaoEsperada) !== atual.versao) {
+      apagarUploadNovo(req);
+      return erro(res, 409, 'Este produto foi alterado depois que você abriu a edição (estoque ou preço podem ter mudado). Recarregue a lista e abra o produto de novo para não desfazer a alteração.');
+    }
+  }
   const dados = lerProdutoDoForm(req);
   const problema = validarProduto(dados);
   if (problema) {
@@ -1127,7 +1182,8 @@ app.put('/api/admin/produtos/:id', exigirAdmin, uploadFotoProduto, (req, res) =>
   try {
     db.prepare(
       `UPDATE produtos SET nome = ?, descricao = ?, preco = ?, preco_promocional = ?,
-       promo_inicio = ?, promo_fim = ?, categoria_id = ?, imagem = ?, estoque = ?, ativo = ? WHERE id = ?`
+       promo_inicio = ?, promo_fim = ?, categoria_id = ?, imagem = ?, estoque = ?, ativo = ?,
+       versao = versao + 1 WHERE id = ?`
     ).run(dados.nome, dados.descricao, dados.preco, dados.preco_promocional, dados.promo_inicio, dados.promo_fim, dados.categoria_id, imagem, dados.estoque, dados.ativo, req.params.id);
     salvarVariantes(req.params.id, dados.variantes);
     db.exec('COMMIT');
@@ -1140,6 +1196,92 @@ app.put('/api/admin/produtos/:id', exigirAdmin, uploadFotoProduto, (req, res) =>
   // Só depois de salvar com sucesso a foto antiga sai do disco.
   if (req.file && atual.imagem && atual.imagem !== imagem) apagarArquivo(atual.imagem);
   res.json(comVariantes(db.prepare('SELECT * FROM produtos WHERE id = ?').get(req.params.id)));
+});
+
+
+// Atualização parcial do produto (edição em massa e seletor de
+// categoria): muda SÓ os campos enviados, lendo o produto atual no
+// servidor. É o caminho seguro contra tela velha — mover de categoria
+// ou editar em massa nunca reenvia nome/preço/estoque antigos, então
+// não restaura estoque já baixado por um pedido nem desfaz a edição
+// de outro lojista. Campos aceitos: categoria_id, ativo, preco,
+// estoque. Produto com opções: preço/estoque em massa são PULADOS
+// (quem vale na venda é o preço/estoque de cada opção) e o retorno
+// avisa em `ignorados`; categoria e ativo valem normalmente.
+app.patch('/api/admin/produtos/:id/campos', exigirAdmin, (req, res) => {
+  const atual = db.prepare('SELECT * FROM produtos WHERE id = ?').get(req.params.id);
+  if (!atual) return erro(res, 404, 'Produto não encontrado.');
+  const corpo = req.body || {};
+  const campos = ['categoria_id', 'ativo', 'preco', 'estoque']
+    .filter((c) => Object.prototype.hasOwnProperty.call(corpo, c));
+  if (campos.length === 0) return erro(res, 400, 'Nenhum campo para alterar.');
+
+  const temOpcoes = !!db.prepare('SELECT 1 FROM variantes WHERE produto_id = ? LIMIT 1').get(atual.id);
+  const ignorados = [];
+  const sets = [];
+  const params = [];
+
+  if (campos.includes('categoria_id')) {
+    const bruto = corpo.categoria_id;
+    const categoriaId = bruto === '' || bruto == null ? null : Number(bruto);
+    if (categoriaId != null && !inteiroValido(categoriaId, 1)) {
+      return erro(res, 400, 'A categoria escolhida é inválida. Recarregue a página e escolha outra.');
+    }
+    if (categoriaId != null
+        && !db.prepare('SELECT 1 FROM categorias WHERE id = ?').get(categoriaId)) {
+      return erro(res, 400, 'A categoria escolhida não existe mais. Recarregue a página e escolha outra.');
+    }
+    sets.push('categoria_id = ?'); params.push(categoriaId);
+  }
+  if (campos.includes('ativo')) {
+    const bruto = corpo.ativo;
+    if (![true, false, 1, 0, '1', '0'].includes(bruto)) {
+      return erro(res, 400, 'Valor de ativo inválido.');
+    }
+    sets.push('ativo = ?');
+    params.push(bruto === true || bruto === 1 || bruto === '1' ? 1 : 0);
+  }
+  if (campos.includes('preco')) {
+    if (temOpcoes) {
+      ignorados.push('preco');
+    } else {
+      const preco = dinheiro(corpo.preco);
+      if (preco == null || !(preco > 0)) {
+        return erro(res, 400, 'Informe um preço maior que zero, com vírgula (ex.: 89,90).');
+      }
+      if (atual.preco_promocional != null && atual.preco_promocional >= preco) {
+        return erro(res, 400, 'O preço novo ficaria menor ou igual ao preço promocional deste produto. Ajuste a promoção no produto antes.');
+      }
+      sets.push('preco = ?'); params.push(preco);
+    }
+  }
+  if (campos.includes('estoque')) {
+    if (temOpcoes) {
+      ignorados.push('estoque');
+    } else {
+      const estoque = Number(corpo.estoque);
+      if (!Number.isInteger(estoque) || estoque < 0) {
+        return erro(res, 400, 'O estoque precisa ser um número inteiro, zero ou maior.');
+      }
+      sets.push('estoque = ?'); params.push(estoque);
+    }
+  }
+
+  if (sets.length > 0) {
+    db.prepare(
+      `UPDATE produtos SET ${sets.join(', ')}, versao = versao + 1 WHERE id = ?`
+    ).run(...params, atual.id);
+  }
+  const produto = comVariantes(db.prepare('SELECT * FROM produtos WHERE id = ?').get(atual.id));
+  res.json({
+    ok: true,
+    alterado: sets.length > 0,
+    ignorados,
+    aviso: ignorados.length
+      ? 'Produto com opções: preço e estoque em massa não foram aplicados, porque quem vale na venda é o preço e o estoque de cada opção.'
+      : null,
+    produto,
+  });
 });
 
 app.delete('/api/admin/produtos/:id', exigirAdmin, (req, res) => {
@@ -1191,13 +1333,14 @@ function ajustarEstoquePedido(itens, sinal) {
       }
       db.prepare('UPDATE variantes SET estoque = estoque + ? WHERE id = ?')
         .run(sinal * item.quantidade, variante.id);
+      db.prepare('UPDATE produtos SET versao = versao + 1 WHERE id = ?').run(item.produto_id);
     } else {
       const produto = db.prepare('SELECT * FROM produtos WHERE id = ?').get(item.produto_id);
       if (!produto) continue; // produto excluído: nada a ajustar
       if (sinal < 0 && item.quantidade > produto.estoque) {
         return `Estoque insuficiente para reativar o pedido: ${item.nome}. Restam ${produto.estoque}.`;
       }
-      db.prepare('UPDATE produtos SET estoque = estoque + ? WHERE id = ?')
+      db.prepare('UPDATE produtos SET estoque = estoque + ?, versao = versao + 1 WHERE id = ?')
         .run(sinal * item.quantidade, item.produto_id);
     }
   }
@@ -1420,11 +1563,11 @@ app.post('/api/admin/solicitacoes/:id/aprovar', exigirAdminTotal, (req, res) => 
   }
   db.exec('BEGIN');
   try {
-    const r = db.prepare('INSERT INTO admins (nome, email, senha_hash, papel) VALUES (?, ?, ?, \'lojista\')')
-      .run(pedido.nome, pedido.email, pedido.senha_hash);
+    const r = db.prepare('INSERT INTO admins (nome, email, senha_hash, telefone, papel) VALUES (?, ?, ?, ?, \'lojista\')')
+      .run(pedido.nome, pedido.email, pedido.senha_hash, pedido.telefone || '');
     db.prepare(`UPDATE solicitacoes_acesso SET status = 'aprovado' WHERE id = ?`).run(pedido.id);
     db.exec('COMMIT');
-    res.status(201).json(db.prepare('SELECT id, nome, email, papel, criado_em FROM admins WHERE id = ?').get(r.lastInsertRowid));
+    res.status(201).json(db.prepare('SELECT id, nome, email, telefone, papel, criado_em FROM admins WHERE id = ?').get(r.lastInsertRowid));
   } catch (err) {
     try { db.exec('ROLLBACK'); } catch { /* já sem transação */ }
     return erro(res, 500, 'Não foi possível aprovar o pedido.');
@@ -1442,12 +1585,12 @@ app.post('/api/admin/solicitacoes/:id/recusar', exigirAdminTotal, (req, res) => 
 // Equipe da loja (admin): listar (todos os lojistas veem) e gerenciar
 // (adicionar e remover: só o administrador total).
 app.get('/api/admin/equipe', exigirAdmin, (_req, res) => {
-  const linhas = db.prepare('SELECT id, nome, email, papel, criado_em FROM admins ORDER BY papel DESC, nome').all();
+  const linhas = db.prepare('SELECT id, nome, email, telefone, papel, criado_em FROM admins ORDER BY papel DESC, nome').all();
   res.json(linhas);
 });
 
 app.post('/api/admin/equipe', exigirAdminTotal, (req, res) => {
-  const { nome, email, senha } = req.body;
+  const { nome, email, senha, telefone = '' } = req.body;
   if (!textoLimpo(nome) || !textoLimpo(email) || !ehTexto(senha) || !senha) {
     return erro(res, 400, 'Informe nome, e-mail e senha.');
   }
@@ -1459,9 +1602,9 @@ app.post('/api/admin/equipe', exigirAdminTotal, (req, res) => {
   if (db.prepare('SELECT 1 FROM admins WHERE email = ?').get(emailNormalizado)) {
     return erro(res, 409, 'Já existe um lojista com este e-mail.');
   }
-  const r = db.prepare('INSERT INTO admins (nome, email, senha_hash, papel) VALUES (?, ?, ?, \'lojista\')')
-    .run(textoLimpo(nome), emailNormalizado, hashSenha(senha));
-  res.status(201).json(db.prepare('SELECT id, nome, email, papel, criado_em FROM admins WHERE id = ?').get(r.lastInsertRowid));
+  const r = db.prepare('INSERT INTO admins (nome, email, senha_hash, telefone, papel) VALUES (?, ?, ?, ?, \'lojista\')')
+    .run(textoLimpo(nome), emailNormalizado, hashSenha(senha), telefoneCanonico(telefone) || '');
+  res.status(201).json(db.prepare('SELECT id, nome, email, telefone, papel, criado_em FROM admins WHERE id = ?').get(r.lastInsertRowid));
 });
 
 app.delete('/api/admin/equipe/:id', exigirAdminTotal, (req, res) => {

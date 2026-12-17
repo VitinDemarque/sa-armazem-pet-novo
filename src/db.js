@@ -31,6 +31,7 @@ db.exec(`
     nome TEXT NOT NULL,
     email TEXT NOT NULL UNIQUE,
     senha_hash TEXT NOT NULL,
+    telefone TEXT DEFAULT '', -- celular canônico (código do país + número)
     papel TEXT NOT NULL DEFAULT 'lojista', -- 'total' (administrador total) ou 'lojista'
     criado_em TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
   );
@@ -69,6 +70,11 @@ db.exec(`
     imagem TEXT DEFAULT '',
     estoque INTEGER NOT NULL DEFAULT 0,
     ativo INTEGER NOT NULL DEFAULT 1,
+    -- Versão do produto: sobe a cada edição e a cada baixa/devolução
+    -- de estoque. O formulário do lojista manda a versão que viu ao
+    -- abrir; se mudou no meio-tempo, o servidor recusa salvar por
+    -- cima com dados velhos (estoque/preço restaurados sem querer).
+    versao INTEGER NOT NULL DEFAULT 1,
     criado_em TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
   );
 
@@ -102,6 +108,10 @@ db.exec(`
     taxa_entrega REAL NOT NULL,
     total REAL NOT NULL,
     status TEXT NOT NULL DEFAULT 'pendente',
+    -- Chave de idempotência do checkout: repetir o mesmo envio (rede
+    -- caiu depois de gravar) devolve este pedido em vez de criar outro
+    -- e baixar o estoque de novo. A chave expira depois de 30 minutos.
+    chave_idempotencia TEXT,
     itens TEXT NOT NULL, -- JSON: [{produto_id, nome, preco, quantidade}]
     criado_em TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
   );
@@ -162,6 +172,25 @@ const colunasSolicitacoes = db.prepare('PRAGMA table_info(solicitacoes_acesso)')
 if (!colunasSolicitacoes.includes('telefone')) {
   db.exec(`ALTER TABLE solicitacoes_acesso ADD COLUMN telefone TEXT DEFAULT ''`);
 }
+
+// ---- Migração: telefone do lojista (bancos antigos) ----
+if (!colunasAdmins.includes('telefone')) {
+  db.exec(`ALTER TABLE admins ADD COLUMN telefone TEXT DEFAULT ''`);
+}
+
+// ---- Migração: versão do produto (bancos antigos) ----
+if (!colunasProdutos.includes('versao')) {
+  db.exec(`ALTER TABLE produtos ADD COLUMN versao INTEGER NOT NULL DEFAULT 1`);
+}
+
+// ---- Migração: chave de idempotência do pedido (bancos antigos) ----
+const colunasPedidos = db.prepare('PRAGMA table_info(pedidos)').all().map((c) => c.name);
+if (!colunasPedidos.includes('chave_idempotencia')) {
+  db.exec(`ALTER TABLE pedidos ADD COLUMN chave_idempotencia TEXT`);
+}
+// Uma chave só pode gerar um pedido, mesmo se dois envios chegarem juntos.
+db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_pedidos_chave_idempotencia
+         ON pedidos (chave_idempotencia) WHERE chave_idempotencia IS NOT NULL`);
 
 // ---- Configurações da loja (chave/valor) ----
 
