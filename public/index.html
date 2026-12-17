@@ -210,61 +210,71 @@
           <p class="muted" id="conta-email"></p>
           <button class="btn-ghost" type="button" onclick="sairCliente()">Sair da conta</button>
         </div>
-        <div class="card">
-          <div class="card-topo">
-            <span class="card-icone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg></span>
-            <h3>Meus dados</h3>
+        <!-- Abas da conta: pedidos logo de cara, dados na outra aba,
+             para o pedido não ficar escondido lá embaixo. -->
+        <div class="tabs tabs-conta" role="tablist" aria-label="Partes da minha conta">
+          <button type="button" class="tab active" role="tab" aria-selected="true" data-aba-conta="pedidos" onclick="abaConta('pedidos')"><span class="tab-icone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M9 12h6M9 16h6"/></svg></span> Meus pedidos</button>
+          <button type="button" class="tab" role="tab" aria-selected="false" data-aba-conta="dados" onclick="abaConta('dados')"><span class="tab-icone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg></span> Meus dados</button>
+        </div>
+        <div id="aba-conta-pedidos" role="tabpanel">
+          <h3 class="lista-titulo">Meus pedidos</h3>
+          <div class="busca-admin busca-pedidos">
+            <input type="search" id="busca-meus-pedidos" placeholder="Buscar por número ou produto..." aria-label="Buscar nos meus pedidos" oninput="filtrarMeusPedidos()">
+            <select id="status-meus-pedidos" aria-label="Filtrar meus pedidos por status" onchange="filtrarMeusPedidos()">
+              <option value="">Todos os status</option>
+              <option value="pendente">pendente</option>
+              <option value="confirmado">confirmado</option>
+              <option value="preparando">preparando</option>
+              <option value="pronto">pronto</option>
+              <option value="entregue">entregue</option>
+              <option value="cancelado">cancelado</option>
+            </select>
+            <span id="contador-meus-pedidos" class="muted small"></span>
           </div>
-          <form id="form-perfil-cliente" novalidate onsubmit="salvarDadosCliente(event)">
-            <div class="aviso faltando-campos" id="perfil-faltando" role="status" aria-live="polite" hidden></div>
-            <label>Nome completo <input type="text" id="perfil-nome" autocomplete="name" required></label>
-            <label>Telefone (WhatsApp) <span class="campo-telefone"><select class="pais-telefone" data-telefone-para="perfil-telefone" aria-label="País do telefone"></select><input type="tel" inputmode="tel" autocomplete="tel-national" id="perfil-telefone" placeholder="(32) 98853-2033" required></span></label>
-            <label>Endereço (rua/av.) <input type="text" id="perfil-endereco" autocomplete="street-address" required></label>
-            <div class="grid-2">
-              <label>Número <input type="text" id="perfil-numero" autocomplete="address-line2" required></label>
-              <label>Bairro <input type="text" id="perfil-bairro" autocomplete="address-level3" required></label>
-            </div>
-            <div class="grid-2">
-              <label>Cidade <input type="text" id="perfil-cidade" autocomplete="address-level2" required></label>
-              <label>CEP <input type="text" class="campo-cep" id="perfil-cep" inputmode="numeric" autocomplete="postal-code" placeholder="00000-000" maxlength="9" required></label>
-            </div>
-            <button class="btn-primary btn-block" type="submit">Salvar dados</button>
-          </form>
+          <div id="meus-pedidos"></div>
         </div>
-        <div class="card">
-          <div class="card-topo">
-            <span class="card-icone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></span>
-            <h3>E-mail e senha</h3>
+        <div id="aba-conta-dados" role="tabpanel" hidden>
+          <div class="card">
+            <div class="card-topo">
+              <span class="card-icone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg></span>
+              <h3>Meus dados</h3>
+            </div>
+            <form id="form-perfil-cliente" novalidate onsubmit="salvarDadosCliente(event)">
+              <div class="aviso faltando-campos" id="perfil-faltando" role="status" aria-live="polite" hidden></div>
+              <label>Nome completo <input type="text" id="perfil-nome" autocomplete="name" required></label>
+              <label>Telefone (WhatsApp) <span class="campo-telefone"><select class="pais-telefone" data-telefone-para="perfil-telefone" aria-label="País do telefone"></select><input type="tel" inputmode="tel" autocomplete="tel-national" id="perfil-telefone" placeholder="(32) 98853-2033" required></span></label>
+              <label>Endereço (rua/av.) <input type="text" id="perfil-endereco" autocomplete="street-address" required></label>
+              <div class="grid-2">
+                <label>Número <input type="text" id="perfil-numero" autocomplete="address-line2" required></label>
+                <label>Bairro <input type="text" id="perfil-bairro" autocomplete="address-level3" required></label>
+              </div>
+              <div class="grid-2">
+                <label>Cidade <input type="text" id="perfil-cidade" autocomplete="address-level2" required></label>
+                <label>CEP <input type="text" class="campo-cep" id="perfil-cep" inputmode="numeric" autocomplete="postal-code" placeholder="00000-000" maxlength="9" required></label>
+              </div>
+              <button class="btn-primary btn-block" type="submit">Salvar dados</button>
+            </form>
           </div>
-          <p class="muted">Seu e-mail atual é <strong id="perfil-email-atual"></strong>. Para trocar o e-mail ou a senha, confirme com a sua senha atual.</p>
-          <form onsubmit="trocarEmailCliente(event)">
-            <label>Novo e-mail <input type="email" id="perfil-novo-email" required></label>
-            <label>Senha atual <input type="password" id="perfil-email-senha" required></label>
-            <button class="btn-primary btn-block" type="submit">Trocar e-mail</button>
-          </form>
-          <p class="auth-divisor"><span>ou</span></p>
-          <form onsubmit="trocarSenhaCliente(event)">
-            <label>Senha atual <input type="password" id="perfil-senha-atual" required></label>
-            <label>Nova senha (mín. 6 caracteres) <input type="password" id="perfil-nova-senha" minlength="6" required></label>
-            <label>Confirmar nova senha <input type="password" id="perfil-confirmar-senha" minlength="6" required></label>
-            <button class="btn-primary btn-block" type="submit">Trocar senha</button>
-          </form>
+          <div class="card">
+            <div class="card-topo">
+              <span class="card-icone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></span>
+              <h3>E-mail e senha</h3>
+            </div>
+            <p class="muted">Seu e-mail atual é <strong id="perfil-email-atual"></strong>. Para trocar o e-mail ou a senha, confirme com a sua senha atual.</p>
+            <form onsubmit="trocarEmailCliente(event)">
+              <label>Novo e-mail <input type="email" id="perfil-novo-email" required></label>
+              <label>Senha atual <input type="password" id="perfil-email-senha" required></label>
+              <button class="btn-primary btn-block" type="submit">Trocar e-mail</button>
+            </form>
+            <p class="auth-divisor"><span>ou</span></p>
+            <form onsubmit="trocarSenhaCliente(event)">
+              <label>Senha atual <input type="password" id="perfil-senha-atual" required></label>
+              <label>Nova senha (mín. 6 caracteres) <input type="password" id="perfil-nova-senha" minlength="6" required></label>
+              <label>Confirmar nova senha <input type="password" id="perfil-confirmar-senha" minlength="6" required></label>
+              <button class="btn-primary btn-block" type="submit">Trocar senha</button>
+            </form>
+          </div>
         </div>
-        <h3 class="lista-titulo">Meus pedidos</h3>
-        <div class="busca-admin busca-pedidos">
-          <input type="search" id="busca-meus-pedidos" placeholder="Buscar por número ou produto..." aria-label="Buscar nos meus pedidos" oninput="filtrarMeusPedidos()">
-          <select id="status-meus-pedidos" aria-label="Filtrar meus pedidos por status" onchange="filtrarMeusPedidos()">
-            <option value="">Todos os status</option>
-            <option value="pendente">pendente</option>
-            <option value="confirmado">confirmado</option>
-            <option value="preparando">preparando</option>
-            <option value="pronto">pronto</option>
-            <option value="entregue">entregue</option>
-            <option value="cancelado">cancelado</option>
-          </select>
-          <span id="contador-meus-pedidos" class="muted small"></span>
-        </div>
-        <div id="meus-pedidos"></div>
       </div>
     </main>
   </div>

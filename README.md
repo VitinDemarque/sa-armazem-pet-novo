@@ -69,7 +69,9 @@ WhatsApp da loja.
   Muriaé: o checkout pede o CEP da entrega e confere a faixa de Muriaé
   (36880-000 a 36889-999), com a cidade travada. O endereço salvo só
   preenche a entrega se for de Muriaé; retirada na loja não pede endereço.
-- **Perfil do cliente** — editar nome, telefone e endereço de onde mora,
+- **Minha conta em abas** — abre já em **Meus pedidos** (busca, filtro por
+  status e "mostrar mais", sem ficar escondido lá embaixo); a aba
+  **Meus dados** reúne editar nome, telefone e endereço de onde mora e
   trocar e-mail e senha (sempre confirmando com a senha atual).
 - **Celular com seletor de país** — Brasil (+55) já vem escolhido e a pessoa
   digita só DDD + número, com máscara (32) 98853-2033; quem é de outro país

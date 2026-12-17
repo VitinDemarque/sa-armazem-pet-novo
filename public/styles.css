@@ -1063,6 +1063,15 @@ legend { padding: 0 6px; font-family: 'Baloo 2', 'Nunito', system-ui, sans-serif
 .lista-titulo { margin: 24px 0 12px; }
 .conta-card h3 { margin-bottom: 2px; }
 .conta-card p { margin: 0 0 12px; }
+/* Abas da Minha conta: duas partes do mesmo tamanho, bem visíveis
+   no topo (pedidos primeiro). Reaproveita .tab/.tab.active, então
+   claro e escuro já vêm certos; aqui só o tamanho uniforme. */
+.tabs-conta { margin-top: 16px; }
+.tabs-conta .tab {
+  flex: 1 1 0; justify-content: center; min-height: 44px;
+  font-size: 15px;
+}
+#aba-conta-pedidos .lista-titulo { margin-top: 4px; }
 .pedido-itens {
   background: var(--foto-fundo); border-radius: 14px;
   padding: 10px 14px 10px 30px; line-height: 1.55;

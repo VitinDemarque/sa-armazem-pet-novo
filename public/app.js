@@ -2296,11 +2296,25 @@ function mostrarLoginCliente() {
   document.getElementById('card-criar-conta').hidden = true;
 }
 
+// Abas da Minha conta: "Meus pedidos" logo de cara e "Meus dados"
+// (dados + e-mail e senha) na outra, para o pedido não ficar
+// escondido lá embaixo depois dos formulários.
+function abaConta(aba) {
+  document.querySelectorAll('[data-aba-conta]').forEach((b) => {
+    const ativa = b.dataset.abaConta === aba;
+    b.classList.toggle('active', ativa);
+    b.setAttribute('aria-selected', ativa ? 'true' : 'false');
+  });
+  document.getElementById('aba-conta-pedidos').hidden = aba !== 'pedidos';
+  document.getElementById('aba-conta-dados').hidden = aba !== 'dados';
+}
+
 async function atualizarConta() {
   const logado = !!tokenCliente();
   document.getElementById('conta-login').hidden = logado;
   document.getElementById('conta-logada').hidden = !logado;
   if (!logado) { mostrarLoginCliente(); return; }
+  abaConta('pedidos');
   try {
     const c = await api('/api/auth/eu', { token: tokenCliente() });
     document.getElementById('conta-nome').textContent = `Olá, ${c.nome}!`;
