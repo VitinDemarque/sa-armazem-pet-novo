@@ -2566,6 +2566,7 @@ async function atualizarConta() {
   const logado = !!tokenCliente();
   document.getElementById('conta-login').hidden = logado;
   document.getElementById('conta-logada').hidden = !logado;
+  document.getElementById('btn-sair-conta').hidden = !logado;
   if (!logado) { mostrarLoginCliente(); return; }
   abaConta('pedidos');
   try {

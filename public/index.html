@@ -156,6 +156,7 @@
           <img src="/logo.svg" alt="S/A Armazém Pet" class="logo">
         </a>
         <button type="button" class="btn-ghost" onclick="mostrarLoja()">← Voltar à loja</button>
+        <button type="button" class="btn-sair-conta" id="btn-sair-conta" onclick="sairCliente()" hidden>Sair da conta</button>
       </div>
     </header>
     <main class="container narrow">
@@ -207,7 +208,6 @@
         <div class="card conta-card">
           <h3 id="conta-nome"></h3>
           <p class="muted" id="conta-email"></p>
-          <button class="btn-ghost" type="button" onclick="sairCliente()">Sair da conta</button>
         </div>
         <!-- Abas da conta: pedidos logo de cara, dados na outra aba,
              para o pedido não ficar escondido lá embaixo. -->
