@@ -5,8 +5,11 @@
 //   node scripts/pedido-teste-som.js
 //   node scripts/pedido-teste-som.js --nome "Junior" --telefone 32991382020
 //
-// Cria um pedido pendente neste instante, com um item simples do
-// catálogo, SEM baixar estoque e sem mexer em nenhum outro pedido.
+// Cria um pedido pendente de ENTREGA neste instante, com um item
+// simples do catálogo e endereço válido de Muriaé, SEM baixar
+// estoque e sem mexer em nenhum outro pedido. Ser entrega também
+// serve para testar os botõezinhos de andamento, incluindo o
+// "A caminho" do motoboy, que pedido de retirada não mostra.
 // Com o painel do lojista aberto, em até 10 segundos ele mostra o
 // pop-up apitando; se o painel estiver fechado, o aviso aparece ao
 // abrir a área do lojista, igual a um pedido que chegou de
@@ -14,7 +17,7 @@
 // navegador só libera áudio depois de um toque. Para apagar o teste
 // depois, exclua o pedido pelo painel ou rode de novo com --apagar
 // (remove só os pedidos de teste do som).
-const { db } = require('../src/db');
+const { db, getAllConfig } = require('../src/db');
 
 const MARCA_TESTE = 'Pedido de teste do som — pode apagar';
 
@@ -61,13 +64,21 @@ if (!produto) {
 const itens = JSON.stringify([
   { produto_id: produto.id, nome: produto.nome, preco: produto.preco, quantidade: 1 },
 ]);
+// Entrega com endereço de Muriaé (CEP na faixa 36880-36889) e a
+// mesma taxa do checkout, para o teste se comportar igual a um
+// pedido comum — inclusive mostrar o botão "A caminho".
+const config = getAllConfig();
+const taxaEntrega = produto.preco >= config.frete_gratis_acima ? 0 : config.taxa_entrega;
+const total = Math.round((produto.preco + taxaEntrega) * 100) / 100;
 const info = db.prepare(`
   INSERT INTO pedidos
-    (cliente_nome, telefone, tipo_entrega, cidade, observacoes, pagamento,
-     subtotal, taxa_entrega, total, status, itens)
-  VALUES (?, ?, 'retirada', 'Muriaé', ?, 'Pix', ?, 0, ?, 'pendente', ?)
-`).run(nome, telefone, MARCA_TESTE, produto.preco, produto.preco, itens);
+    (cliente_nome, telefone, tipo_entrega, endereco, numero, bairro,
+     cidade, cep, observacoes, pagamento, subtotal, taxa_entrega,
+     total, status, itens)
+  VALUES (?, ?, 'entrega', 'Avenida Constantino Pinto', '100', 'Centro',
+          'Muriaé', '36880003', ?, 'Pix', ?, ?, ?, 'pendente', ?)
+`).run(nome, telefone, MARCA_TESTE, produto.preco, taxaEntrega, total, itens);
 
-console.log(`Pedido de teste nº ${info.lastInsertRowid} criado agora: ${nome}, item "${produto.nome}".`);
+console.log(`Pedido de teste nº ${info.lastInsertRowid} criado agora: ${nome}, entrega em Muriaé, item "${produto.nome}".`);
 console.log('Com o painel aberto, o pop-up aparece em até 10 segundos; fechado, ele avisa ao abrir a área do lojista. O som começa no primeiro clique na página.');
 console.log('Para apagar o teste depois: node scripts/pedido-teste-som.js --apagar');
