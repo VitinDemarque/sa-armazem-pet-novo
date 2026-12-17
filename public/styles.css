@@ -333,8 +333,10 @@ a { color: var(--azul); }
 .banner-btn:hover { background: var(--azul-escuro); }
 .banner-tema-azul .banner-btn { background: var(--laranja-botao); }
 .banner-tema-azul .banner-btn:hover { background: var(--laranja-botao-hover); }
-.banner-tema-verde .banner-btn { background: #fff; color: #174d24; }
-.banner-tema-verde .banner-btn:hover { background: #e4f5e8; }
+/* Banner verde: botão azul-marinho com letra branca, igual aos outros
+   banners (pedido do dono para destacar; branco no azul 14,40:1). */
+.banner-tema-verde .banner-btn { background: var(--azul); color: #fff; }
+.banner-tema-verde .banner-btn:hover { background: var(--azul-escuro); color: #fff; }
 .banner-pontinhos { display: flex; justify-content: center; gap: 8px; padding: 10px 0 2px; }
 .banner-pontinho {
   width: 11px; height: 11px; padding: 0;
@@ -1552,16 +1554,16 @@ body { overflow-x: clip; }
    por tema do claro e vinha depois, então pintava TODOS os botões de
    azul-marinho — no banner verde sobrava o texto verde-escuro sobre o
    azul, apagado (1,09:1, foto do dono). Aqui cada tema ganha fundo e
-   texto juntos, com força maior: laranja = branco no azul-marinho
-   (10,78:1; hover 8,25:1), azul = branco no laranja de botão
-   (4,96:1; hover 6,60:1), verde = verde-escuro no branco
-   (9,89:1; hover 8,72:1). */
+   texto juntos, com força maior: laranja e verde = branco no
+   azul-marinho (10,78:1; hover 8,25:1), azul = branco no laranja de
+   botão (4,96:1; hover 6,60:1). Todos os botões de banner com letra
+   branca, como o dono pediu para destacar. */
 [data-tema="escuro"] .banner-tema-laranja .banner-btn { background: #2528a8; color: #fff; }
 [data-tema="escuro"] .banner-tema-laranja .banner-btn:hover { background: #3438c8; color: #fff; }
 [data-tema="escuro"] .banner-tema-azul .banner-btn { background: #c74308; color: #fff; }
 [data-tema="escuro"] .banner-tema-azul .banner-btn:hover { background: #a93403; color: #fff; }
-[data-tema="escuro"] .banner-tema-verde .banner-btn { background: #fff; color: #174d24; }
-[data-tema="escuro"] .banner-tema-verde .banner-btn:hover { background: #e4f5e8; color: #174d24; }
+[data-tema="escuro"] .banner-tema-verde .banner-btn { background: #2528a8; color: #fff; }
+[data-tema="escuro"] .banner-tema-verde .banner-btn:hover { background: #3438c8; color: #fff; }
 [data-tema="escuro"] .banner-pontinho { border-color: #ff8a3d; }
 [data-tema="escuro"] .banner-pontinho.ativo { background: #ff8a3d; }
 [data-tema="escuro"] .footer { background: #8f2f04; }
