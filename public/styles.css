@@ -843,6 +843,17 @@ legend { font-weight: 700; color: var(--azul); }
 .tab.active .tab-contador { background: rgba(255, 255, 255, .25); color: #fff; }
 .tab-contador:empty { display: none; }
 
+/* Abas do lojista um pouco menores: são oito, com contadores
+   (Produtos 3569, Pedidos pendentes), e no notebook a última
+   (Sair) cortava. Fonte e respiro menores fazem todas caberem
+   na largura do painel; em tela menor a fileira continua
+   rolando de lado. O respiro interno de cima do .tabs fica,
+   então o hover continua sem cortar. */
+.tabs-admin { gap: 6px; }
+.tabs-admin .tab { padding: 8px 12px; font-size: 15px; gap: 5px; }
+.tabs-admin .tab-icone svg { width: 15px; height: 15px; }
+.tabs-admin .tab-contador { padding: 1px 6px; font-size: 11px; }
+
 /* Cabeçalho de cada aba do painel. */
 .aba-cabecalho { margin-bottom: 14px; }
 .aba-cabecalho h3 { margin: 0 0 2px; }
