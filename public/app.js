@@ -559,6 +559,98 @@ let carrinho = carregarCarrinhoSalvo();
 const tokenCliente = () => localStorage.getItem('token_cliente');
 const tokenAdmin = () => localStorage.getItem('token_admin');
 
+// Nome do cliente guardado só para o menu já nascer saudando a pessoa
+// ("Olá, <nome>") sem esperar uma nova consulta. Ele acompanha a
+// sessão: entra/atualiza com o login e o perfil, e sai junto ao
+// deslogar ou ao trocar para o login de lojista.
+let tokenNomeClienteBuscado = '';
+function nomeClienteSalvo() {
+  return String(localStorage.getItem('nome_cliente') || '').trim();
+}
+function guardarNomeCliente(nome) {
+  const limpo = String(nome || '').trim();
+  if (limpo) localStorage.setItem('nome_cliente', limpo);
+  else localStorage.removeItem('nome_cliente');
+  atualizarBotaoConta();
+}
+function limparNomeCliente() {
+  localStorage.removeItem('nome_cliente');
+  tokenNomeClienteBuscado = '';
+}
+
+// ---------------------------------------------------------------------------
+// Um login por vez neste navegador: ou cliente ou lojista, nunca os
+// dois juntos (pedido do dono — os dois abertos confundiam). Entrar
+// de um lado encerra a sessão do outro, com aviso do que aconteceu;
+// cadastro de cliente também conta como entrar. Aqui só se mexe na
+// sessão guardada neste navegador e na tela — o servidor continua
+// conferindo cada token do seu lado.
+// ---------------------------------------------------------------------------
+function encerrarSessaoAdmin() {
+  const tinha = !!tokenAdmin();
+  pararAvisoPedidos();
+  localStorage.removeItem('token_admin');
+  window._adminEu = null;
+  document.getElementById('admin-panel').hidden = true;
+  document.getElementById('admin-auth').hidden = false;
+  return tinha;
+}
+function encerrarSessaoCliente() {
+  const tinha = !!tokenCliente();
+  localStorage.removeItem('token_cliente');
+  limparNomeCliente();
+  enderecoPerfilAplicado = null;
+  enderecoPerfilPendente = null;
+  enderecoPerfilRecusado = null;
+  nomePerfilAplicado = '';
+  telefonePerfilAplicado = '';
+  atualizarBotaoConta();
+  return tinha;
+}
+// Entrar como cliente (login ou cadastro): se havia lojista logado
+// neste navegador, a sessão dele termina aqui. Devolve se ele saiu,
+// para a tela avisar.
+function entrarComoCliente(token, nome = '') {
+  const saiuLojista = encerrarSessaoAdmin();
+  localStorage.setItem('token_cliente', token);
+  tokenNomeClienteBuscado = '';
+  const limpo = String(nome || '').trim();
+  if (limpo) localStorage.setItem('nome_cliente', limpo);
+  else localStorage.removeItem('nome_cliente');
+  atualizarBotaoConta();
+  return saiuLojista;
+}
+// Entrar como lojista: idem, encerrando a sessão de cliente.
+function entrarComoLojista(token) {
+  const saiuCliente = encerrarSessaoCliente();
+  localStorage.setItem('token_admin', token);
+  return saiuCliente;
+}
+// Quem já estava com os dois logins abertos de antes desta regra:
+// as duas sessões terminam na abertura e a pessoa entra só em uma,
+// em vez de o site adivinhar qual das duas ela queria manter.
+function resolverLoginDuplicadoAntigo() {
+  if (!tokenCliente() || !tokenAdmin()) return;
+  encerrarSessaoCliente();
+  encerrarSessaoAdmin();
+  toast('Você estava logado(a) como cliente e lojista ao mesmo tempo. Saí das duas contas: agora é um login por vez — entre só em uma.', false, 7000);
+}
+// Trocar de login numa aba vale nas outras abas abertas da loja: o
+// painel/conta abertos nelas não ficam com a sessão antiga na tela.
+window.addEventListener('storage', (e) => {
+  if (e.key === 'token_admin' && !e.newValue) {
+    pararAvisoPedidos();
+    window._adminEu = null;
+    document.getElementById('admin-panel').hidden = true;
+    document.getElementById('admin-auth').hidden = false;
+  }
+  if (e.key === 'token_cliente') {
+    atualizarBotaoConta();
+    if (!document.getElementById('view-conta').hidden) atualizarConta();
+  }
+  if (e.key === 'nome_cliente') atualizarBotaoConta();
+});
+
 // ---------------------------------------------------------------------------
 // Tema claro/escuro: o script no <head> já aplicou o tema certo antes de
 // desenhar a página (escolha salva ou tema do aparelho). Aqui fica só a
@@ -606,13 +698,13 @@ window.addEventListener('storage', (e) => {
 // ---------------------------------------------------------------------------
 // Utilidades
 // ---------------------------------------------------------------------------
-function toast(msg, ok = false) {
+function toast(msg, ok = false, duracao = 3500) {
   const el = document.getElementById('toast');
   el.textContent = msg;
   el.classList.toggle('ok', !!ok);
   el.hidden = false;
   clearTimeout(toast._t);
-  toast._t = setTimeout(() => { el.hidden = true; }, 3500);
+  toast._t = setTimeout(() => { el.hidden = true; }, duracao);
 }
 
 function esc(s) {
@@ -735,6 +827,7 @@ function renderMenuCategorias() {
     <button type="button" class="menu-item" onclick="menuCategoria('${c.id}')">${esc(c.nome)}</button>`).join('');
 }
 function abrirMenu() {
+  atualizarBotaoConta();
   renderMenuCategorias();
   document.getElementById('menu').hidden = false;
   document.getElementById('btn-menu').setAttribute('aria-expanded', 'true');
@@ -2569,8 +2662,50 @@ document.addEventListener('keydown', (e) => {
 // Conta do cliente
 // ---------------------------------------------------------------------------
 function atualizarBotaoConta() {
-  const logado = !!tokenCliente();
+  const token = tokenCliente();
+  const logado = !!token;
   document.getElementById('btn-conta').textContent = logado ? 'Minha conta' : 'Entrar / Criar conta';
+
+  // No menu, "Entrar / Criar conta" é só para quem não entrou. Cliente
+  // conectado vê a saudação pelo nome no mesmo lugar, e clicar ali
+  // abre a Minha conta (menuConta -> abrirConta).
+  const itemMenu = document.getElementById('menu-conta');
+  if (!logado) {
+    limparNomeCliente();
+    if (itemMenu) {
+      itemMenu.textContent = 'Entrar / Criar conta';
+      itemMenu.removeAttribute('aria-label');
+      itemMenu.removeAttribute('title');
+    }
+    return;
+  }
+  const nome = nomeClienteSalvo();
+  if (itemMenu) {
+    itemMenu.textContent = nome ? `Olá, ${nome}` : 'Olá!';
+    itemMenu.setAttribute('aria-label', nome ? `Olá, ${nome}. Abrir Minha conta` : 'Abrir Minha conta');
+    itemMenu.title = 'Minha conta';
+  }
+  // Sessão aberta de antes desta saudação pode não ter o nome guardado:
+  // busca uma vez e completa o menu sem a pessoa precisar fazer nada.
+  if (!nome) carregarNomeClienteMenu(token);
+}
+
+async function carregarNomeClienteMenu(token) {
+  if (!token || tokenNomeClienteBuscado === token) return;
+  tokenNomeClienteBuscado = token;
+  try {
+    const c = await api('/api/auth/eu', { token });
+    if (tokenCliente() !== token) return;
+    guardarNomeCliente(c && c.nome);
+  } catch (e) {
+    if (tokenCliente() !== token) return;
+    if (e && (e.status === 401 || e.status === 403)) {
+      encerrarSessaoCliente();
+    } else if (tokenNomeClienteBuscado === token) {
+      // Falha de rede não desloga: libera tentar de novo ao abrir o menu.
+      tokenNomeClienteBuscado = '';
+    }
+  }
 }
 
 // Cadastro completo, sem exceção: todos os campos são obrigatórios.
@@ -2748,6 +2883,7 @@ async function atualizarConta() {
   try {
     const c = await api('/api/auth/eu', { token: tokenCliente() });
     document.getElementById('conta-titulo').textContent = `Olá, ${c.nome}!`;
+    guardarNomeCliente(c.nome);
     cancelarBuscaCep('perfil');
     cepUltimaBusca.perfil = cepDigitosCliente(c.cep);
     // Perfil pré-preenchido com os dados atuais da conta.
@@ -2850,8 +2986,10 @@ async function loginCliente(event) {
       email: document.getElementById('login-email').value,
       senha: document.getElementById('login-senha').value,
     }});
-    localStorage.setItem('token_cliente', r.token);
-    toast(`Bem-vindo(a), ${r.cliente.nome}!`);
+    const saiuLojista = entrarComoCliente(r.token, r.cliente && r.cliente.nome);
+    toast(saiuLojista
+      ? 'Você saiu da conta de lojista para entrar como cliente.'
+      : `Bem-vindo(a), ${r.cliente.nome}!`, false, saiuLojista ? 6000 : 3500);
     atualizarBotaoConta();
     if (!voltarAoCheckoutAposLogin()) atualizarConta();
   } catch (e) { toast(e.message); }
@@ -2880,8 +3018,10 @@ async function registrarCliente(event) {
       cep: cepDigitosCliente(document.getElementById('reg-cep').value),
       senha: document.getElementById('reg-senha').value,
     }});
-    localStorage.setItem('token_cliente', r.token);
-    toast('Conta criada com sucesso!');
+    const saiuLojista = entrarComoCliente(r.token, r.cliente && r.cliente.nome);
+    toast(saiuLojista
+      ? 'Você saiu da conta de lojista para entrar como cliente. Conta criada com sucesso!'
+      : 'Conta criada com sucesso!', false, saiuLojista ? 6000 : 3500);
     atualizarBotaoConta();
     if (!voltarAoCheckoutAposLogin()) atualizarConta();
   } catch (e) { toast(e.message); }
@@ -2892,13 +3032,7 @@ async function registrarCliente(event) {
 }
 
 function sairCliente() {
-  localStorage.removeItem('token_cliente');
-  enderecoPerfilAplicado = null;
-  enderecoPerfilPendente = null;
-  enderecoPerfilRecusado = null;
-  nomePerfilAplicado = '';
-  telefonePerfilAplicado = '';
-  atualizarBotaoConta();
+  encerrarSessaoCliente();
   atualizarConta();
 }
 
@@ -2925,6 +3059,7 @@ async function salvarDadosCliente(event) {
       cep: cepDigitosCliente(document.getElementById('perfil-cep').value),
     }, token: tokenCliente() });
     document.getElementById('conta-titulo').textContent = `Olá, ${c.nome}!`;
+    guardarNomeCliente(c.nome);
     toast('Dados salvos!', true);
   } catch (e) { toast(e.message); }
   finally {
@@ -2989,15 +3124,14 @@ async function loginAdmin(event) {
       email: document.getElementById('admin-email').value,
       senha: document.getElementById('admin-senha').value,
     }});
-    localStorage.setItem('token_admin', r.token);
+    const saiuCliente = entrarComoLojista(r.token);
+    if (saiuCliente) toast('Você saiu da conta de cliente para entrar como lojista.', false, 6000);
     entrarPainelAdmin();
   } catch (e) { toast(e.message); }
 }
 
 function sairAdmin() {
-  localStorage.removeItem('token_admin');
-  document.getElementById('admin-panel').hidden = true;
-  document.getElementById('admin-auth').hidden = false;
+  encerrarSessaoAdmin();
   mostrarAdmin();
 }
 
@@ -3010,6 +3144,9 @@ async function entrarPainelAdmin() {
     document.getElementById('admin-quem').textContent =
       `Olá, ${eu.nome} · ${eu.papel === 'total' ? 'Administrador total' : 'Lojista'}`;
     await abaAdmin('produtos');
+    // Aviso de pedido novo: a partir daqui, pedido que fechar com o
+    // painel aberto apita e mostra pop-up (pedido antigo, não).
+    iniciarAvisoPedidos();
     // Contador da aba Lembretes já na entrada do painel, para o
     // lojista ver de cara se tem cliente para lembrar.
     carregarAdminLembretes().catch(() => {});
@@ -3029,11 +3166,222 @@ async function abaAdmin(aba) {
   }
   if (aba === 'produtos') await carregarAdminProdutos();
   if (aba === 'categorias') await carregarAdminCategorias();
-  if (aba === 'pedidos') await carregarAdminPedidos(true);
+  // Abrir a aba Pedidos é "ver" o aviso: pop-up e som param.
+  if (aba === 'pedidos') { fecharAvisoPedidoNovo(); await carregarAdminPedidos(true); }
   if (aba === 'lembretes') await carregarAdminLembretes();
   if (aba === 'config') await carregarAdminConfig();
   if (aba === 'equipe') await carregarEquipe();
   if (aba === 'perfil') await carregarPerfilAdmin();
+}
+
+// ---------------------------------------------------------------------------
+// Aviso de pedido novo para o lojista (estilo iFood, com som próprio):
+// com o painel aberto, o navegador confere de 10 em 10 segundos se
+// fechou pedido novo; se fechou, mostra um pop-up clicável e toca um
+// toque gerado no próprio navegador (sem arquivo de som), repetindo
+// até o lojista clicar para ver os pedidos ou fechar o aviso. Pedido
+// que já existia ao abrir o painel não avisa — só o que chegar
+// depois. O botão no topo do painel silencia/ativa o som e a escolha
+// fica guardada neste navegador.
+// ---------------------------------------------------------------------------
+// [aviso-pedidos:inicio-logica] Lógica pura da detecção (testável).
+function novoEstadoAvisoPedidos(somAtivo) {
+  return { ultimoId: null, pendentesAviso: [], somAtivo: !!somAtivo };
+}
+// Primeira resposta só marca o ponto de partida (nada de avisar
+// pedido antigo). Depois, só pedido com id maior que o conhecido —
+// e ainda não avisado — dispara o pop-up; o som só toca se estiver
+// ativado (silenciado mostra o pop-up sem apitar).
+function processarRespostaAvisoPedidos(estado, resposta) {
+  const ultimoServidor = Number(resposta && resposta.ultimo_id) || 0;
+  if (estado.ultimoId === null) {
+    estado.ultimoId = ultimoServidor;
+    return { alertar: [], tocarSom: false };
+  }
+  const alertar = ((resposta && resposta.novos) || []).filter((p) =>
+    p && p.id > estado.ultimoId
+    && !estado.pendentesAviso.some((x) => x.id === p.id));
+  estado.pendentesAviso.push(...alertar);
+  estado.ultimoId = Math.max(estado.ultimoId, ultimoServidor,
+    ...alertar.map((p) => p.id));
+  return { alertar, tocarSom: alertar.length > 0 && estado.somAtivo };
+}
+function deveRepetirSomAviso(estado) {
+  return estado.pendentesAviso.length > 0 && estado.somAtivo;
+}
+function marcarAvisosPedidosVistos(estado) {
+  estado.pendentesAviso = [];
+}
+// [aviso-pedidos:fim-logica]
+
+const INTERVALO_VERIFICAR_PEDIDOS_MS = 10000;
+const INTERVALO_REPETIR_SOM_MS = 8000;
+let estadoAvisoPedidos = novoEstadoAvisoPedidos(
+  localStorage.getItem('aviso_pedidos_som') !== '0');
+let avisoPedidosAtivo = false;
+let verificandoPedidosNovos = false;
+let timerVerificarPedidos = null;
+let timerRepetirSomAviso = null;
+let contextoAudioAviso = null;
+let tocarSomAoLiberarAudio = false;
+let tituloOriginalPagina = null;
+
+function iniciarAvisoPedidos() {
+  atualizarBotaoSomPedidos();
+  if (avisoPedidosAtivo) { verificarPedidosNovos(); return; }
+  avisoPedidosAtivo = true;
+  estadoAvisoPedidos = novoEstadoAvisoPedidos(estadoAvisoPedidos.somAtivo);
+  verificarPedidosNovos(); // primeira vez: só o ponto de partida
+  timerVerificarPedidos = setInterval(verificarPedidosNovos,
+    INTERVALO_VERIFICAR_PEDIDOS_MS);
+}
+function pararAvisoPedidos() {
+  avisoPedidosAtivo = false;
+  clearInterval(timerVerificarPedidos);
+  timerVerificarPedidos = null;
+  fecharAvisoPedidoNovo();
+}
+async function verificarPedidosNovos() {
+  if (!avisoPedidosAtivo || verificandoPedidosNovos || !tokenAdmin()) return;
+  verificandoPedidosNovos = true;
+  try {
+    const desde = estadoAvisoPedidos.ultimoId;
+    const caminho = '/api/admin/pedidos/novos'
+      + (desde === null ? '' : `?desde_id=${desde}`);
+    const r = await api(caminho, { token: tokenAdmin() });
+    const contador = document.getElementById('contador-tab-pedidos');
+    if (contador) {
+      contador.textContent = r.pendentes_total ? `(${r.pendentes_total} pendentes)` : '';
+    }
+    const { alertar, tocarSom } = processarRespostaAvisoPedidos(estadoAvisoPedidos, r);
+    if (alertar.length) {
+      mostrarAvisoPedidoNovo();
+      if (tocarSom) tocarSomPedidoNovo();
+      agendarRepeticaoSomAviso();
+    }
+  } catch (e) {
+    // Sessão vencida: para de conferir em silêncio (o painel avisa
+    // pelo caminho normal). Falha de rede: tenta no próximo ciclo.
+    if (e && e.status === 401) pararAvisoPedidos();
+  } finally {
+    verificandoPedidosNovos = false;
+  }
+}
+function mostrarAvisoPedidoNovo() {
+  const pendentes = estadoAvisoPedidos.pendentesAviso;
+  if (!pendentes.length) return;
+  const ultimo = pendentes[pendentes.length - 1];
+  document.getElementById('aviso-pedido-titulo').textContent =
+    pendentes.length === 1 ? 'Pedido novo!' : `${pendentes.length} pedidos novos!`;
+  document.getElementById('aviso-pedido-detalhe').textContent =
+    `Pedido #${ultimo.id} · ${ultimo.cliente_nome} · ${fmt(ultimo.total)}`
+    + ` · ${ultimo.tipo_entrega === 'retirada' ? 'retirada na loja' : 'entrega'}`;
+  document.querySelector('.aviso-pedido-acao').textContent =
+    estadoAvisoPedidos.somAtivo && !audioAvisoLiberado()
+      ? 'Toque para ver os pedidos e liberar o som do aviso'
+      : 'Toque para ver os pedidos';
+  document.getElementById('aviso-pedido-novo').hidden = false;
+  if (tituloOriginalPagina === null) tituloOriginalPagina = document.title;
+  document.title = '🔔 Pedido novo! — S/A Armazém Pet';
+}
+function fecharAvisoPedidoNovo() {
+  marcarAvisosPedidosVistos(estadoAvisoPedidos);
+  clearInterval(timerRepetirSomAviso);
+  timerRepetirSomAviso = null;
+  const aviso = document.getElementById('aviso-pedido-novo');
+  if (aviso) aviso.hidden = true;
+  if (tituloOriginalPagina !== null) {
+    document.title = tituloOriginalPagina;
+    tituloOriginalPagina = null;
+  }
+}
+async function verPedidosNovos() {
+  fecharAvisoPedidoNovo();
+  if (document.getElementById('admin-panel').hidden) await mostrarAdmin();
+  await abaAdmin('pedidos');
+  document.getElementById('aba-pedidos')
+    .scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+function agendarRepeticaoSomAviso() {
+  clearInterval(timerRepetirSomAviso);
+  timerRepetirSomAviso = setInterval(() => {
+    if (deveRepetirSomAviso(estadoAvisoPedidos)) tocarSomPedidoNovo();
+    else { clearInterval(timerRepetirSomAviso); timerRepetirSomAviso = null; }
+  }, INTERVALO_REPETIR_SOM_MS);
+}
+// O navegador só libera som depois de um toque/clique da pessoa na
+// página. O primeiro toque no painel libera discretamente; se um
+// pedido já estiver esperando aviso, o toque apita na hora.
+function audioAvisoLiberado() {
+  return !!contextoAudioAviso && contextoAudioAviso.state === 'running';
+}
+function liberarAudioAviso() {
+  if (!avisoPedidosAtivo || !tokenAdmin()) return;
+  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+  if (!AudioCtx) return;
+  if (!contextoAudioAviso) contextoAudioAviso = new AudioCtx();
+  if (contextoAudioAviso.state === 'suspended') {
+    contextoAudioAviso.resume().then(() => {
+      if (tocarSomAoLiberarAudio || deveRepetirSomAviso(estadoAvisoPedidos)) {
+        tocarSomAoLiberarAudio = false;
+        tocarSomPedidoNovo();
+      }
+    }).catch(() => {});
+  }
+}
+document.addEventListener('pointerdown', liberarAudioAviso);
+document.addEventListener('keydown', liberarAudioAviso);
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) verificarPedidosNovos();
+});
+// Toque próprio, gerado no navegador: três notas subindo e uma de
+// fechamento, como uma campainha de balcão — audível da outra sala,
+// sem copiar o som de nenhum aplicativo.
+function tocarSomPedidoNovo() {
+  if (!estadoAvisoPedidos.somAtivo) return;
+  liberarAudioAviso();
+  if (!audioAvisoLiberado()) { tocarSomAoLiberarAudio = true; return; }
+  const ctx = contextoAudioAviso;
+  const inicio = ctx.currentTime + 0.02;
+  const notas = [[880, 0], [1174.66, 0.16], [1567.98, 0.32], [1174.66, 0.54]];
+  for (const [frequencia, atraso] of notas) {
+    const oscilador = ctx.createOscillator();
+    const ganho = ctx.createGain();
+    oscilador.type = 'sine';
+    oscilador.frequency.value = frequencia;
+    const t = inicio + atraso;
+    ganho.gain.setValueAtTime(0.0001, t);
+    ganho.gain.exponentialRampToValueAtTime(0.28, t + 0.02);
+    ganho.gain.exponentialRampToValueAtTime(0.0001, t + 0.42);
+    oscilador.connect(ganho).connect(ctx.destination);
+    oscilador.start(t);
+    oscilador.stop(t + 0.45);
+  }
+}
+function atualizarBotaoSomPedidos() {
+  const botao = document.getElementById('btn-som-pedidos');
+  if (!botao) return;
+  const ligado = estadoAvisoPedidos.somAtivo;
+  botao.setAttribute('aria-pressed', String(ligado));
+  botao.classList.toggle('desligado', !ligado);
+  botao.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>'
+    + (ligado ? '' : '<path d="m3 3 18 18"/>') + '</svg>'
+    + `<span>Som de pedido novo: ${ligado ? 'ligado' : 'desligado'}</span>`;
+}
+function alternarSomPedidos() {
+  estadoAvisoPedidos.somAtivo = !estadoAvisoPedidos.somAtivo;
+  localStorage.setItem('aviso_pedidos_som', estadoAvisoPedidos.somAtivo ? '1' : '0');
+  atualizarBotaoSomPedidos();
+  if (estadoAvisoPedidos.somAtivo) {
+    liberarAudioAviso();
+    tocarSomPedidoNovo(); // toque de teste: já confirma que apita
+    agendarRepeticaoSomAviso();
+    toast('Som de pedido novo ligado!', true);
+  } else {
+    clearInterval(timerRepetirSomAviso);
+    timerRepetirSomAviso = null;
+    toast('Som de pedido novo desligado. O pop-up continua aparecendo.');
+  }
 }
 
 // Texto do agendamento na lista do lojista: em promoção agora,
@@ -4441,5 +4789,6 @@ for (const [nome, ids] of Object.entries(LISTAS_COM_CARREGAMENTO)) {
 
 // ---------------------------------------------------------------------------
 ligarOlhosSenha();
+resolverLoginDuplicadoAntigo();
 atualizarBotaoConta(); // já nasce certo, sem piscar o rótulo errado
 carregarTudo();

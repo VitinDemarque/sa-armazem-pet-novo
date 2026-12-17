@@ -87,7 +87,9 @@ WhatsApp da loja.
   status e "mostrar mais", sem ficar escondido lá embaixo); a aba
   **Meus dados** reúne editar nome, telefone e endereço de onde mora, e a
   aba **Troca de senha** concentra trocar e-mail e senha (sempre
-  confirmando com a senha atual).
+  confirmando com a senha atual). No menu, quem não entrou vê
+  **Entrar / Criar conta**; cliente conectado vê **Olá, \<nome\>** no
+  mesmo lugar, e clicar ali abre a Minha conta.
 - **Celular com seletor de país** — Brasil (+55) já vem escolhido e a pessoa
   digita só DDD + número, com máscara (32) 98853-2033; quem é de outro país
   escolhe no seletor. Por trás, o número fica guardado sempre na mesma
@@ -108,6 +110,10 @@ WhatsApp da loja.
 ## 🧑‍🌾 Para o lojista
 
 Área separada, com login próprio — o cliente nunca vê nada administrativo.
+No mesmo navegador é **um login por vez**: entrar como lojista encerra a
+sessão de cliente que estiver aberta, e entrar ou criar conta de cliente
+encerra a de lojista — sempre com aviso na tela do que aconteceu, para
+ninguém ficar logado dos dois lados ao mesmo tempo e se confundir.
 
 - **Produtos** — cadastrar, editar e excluir com foto (a foto é reduzida no
   navegador ao enviar e fica guardada no servidor); lista paginada no
@@ -132,7 +138,14 @@ WhatsApp da loja.
   desconta de novo, sempre conferindo o estoque antes. Pedido já entregue
   não pode ser cancelado. Repetir o envio do mesmo pedido (rede caiu depois
   de gravar) devolve o pedido já criado, sem duplicar nem baixar estoque
-  de novo.
+  de novo. Com o painel aberto, **pedido novo avisa na hora**: pop-up
+  clicável (leva à aba Pedidos) e um toque sonoro gerado no navegador,
+  repetindo até o lojista ver — estilo aplicativo de delivery, sem
+  arquivo de som e sem custo. Pedido que já existia ao abrir o painel
+  não avisa; o botão **"Som de pedido novo"** no topo do painel
+  silencia ou reativa o toque (o pop-up continua) e a escolha fica
+  guardada naquele navegador. Como o navegador só libera som depois de
+  um toque na página, o primeiro clique no painel já libera o aviso.
 - **Lembretes de 30 dias** — lista de clientes que compraram há 30 dias ou
   mais e sumiram, com botão que abre o WhatsApp com a mensagem pronta para
   lembrar a pessoa (nada é enviado automaticamente).
@@ -281,6 +294,7 @@ de produtos.
 | `GET/POST/PUT/DELETE /api/admin/produtos` · `GET .../:id` · `PATCH .../:id/campos` | Produtos paginados com busca/categoria/sem-foto e contadores (`?ids=1` para seleção em massa); atualização parcial (massa/categoria) — só lojista |
 | `GET/POST/PUT/DELETE /api/admin/categorias` | Categorias — só lojista |
 | `GET /api/admin/pedidos` · `PATCH /api/admin/pedidos/:id` | Pedidos paginados com busca/status e contador de pendentes; mudança de status (cancelar devolve o estoque) — só lojista |
+| `GET /api/admin/pedidos/novos?desde_id=` | Consulta leve do aviso de pedido novo: pedidos que chegaram depois do id informado e contador de pendentes — só lojista |
 | `GET/POST /api/admin/lembretes` | Clientes para lembrar após 30 dias — só lojista |
 | `GET/PUT /api/admin/config` | Taxa de entrega, frete grátis, pagamentos e WhatsApp — só lojista |
 | `PUT /api/admin/perfil` · `/email` · `/senha` | Perfil do lojista (exige a senha atual) |

@@ -60,7 +60,7 @@
           <button type="button" class="btn-ghost menu-fechar" aria-label="Fechar menu" onclick="fecharMenu()">✕</button>
         </div>
         <p class="menu-titulo">Conta</p>
-        <button type="button" class="menu-item" onclick="menuConta()">Entrar / Criar conta</button>
+        <button type="button" class="menu-item" id="menu-conta" onclick="menuConta()">Entrar / Criar conta</button>
         <button type="button" class="menu-item" onclick="menuAdmin()">Área do lojista</button>
         <p class="menu-titulo">Catálogo</p>
         <div id="menu-categorias"></div>
@@ -340,6 +340,7 @@
             <h2 class="section-title">Painel do lojista</h2>
             <p class="muted" id="admin-quem"></p>
             <p class="muted small">Aqui você cuida da loja: cadastre produtos, acompanhe os pedidos, organize as categorias, ajuste a entrega e gerencie a equipe.</p>
+            <button type="button" class="btn-som-pedidos" id="btn-som-pedidos" onclick="alternarSomPedidos()" aria-pressed="true"></button>
           </div>
         </div>
         <div class="tabs">
@@ -632,6 +633,20 @@
       <a id="btn-whatsapp" class="btn-whatsapp" href="#" target="_blank" rel="noopener">Enviar pedido no WhatsApp da loja</a>
       <button class="btn-ghost btn-block" type="button" onclick="fecharConfirmacao()">Voltar à loja</button>
     </div>
+  </div>
+
+  <!-- Aviso de pedido novo para o lojista: pop-up que fica na tela e
+       toca um som até ele clicar para ver os pedidos (ou fechar). -->
+  <div class="aviso-pedido" id="aviso-pedido-novo" role="alert" hidden>
+    <button type="button" class="aviso-pedido-corpo" onclick="verPedidosNovos()">
+      <span class="aviso-pedido-icone" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg></span>
+      <span class="aviso-pedido-texto">
+        <strong id="aviso-pedido-titulo">Pedido novo!</strong>
+        <small id="aviso-pedido-detalhe"></small>
+        <small class="aviso-pedido-acao">Toque para ver os pedidos</small>
+      </span>
+    </button>
+    <button type="button" class="aviso-pedido-fechar" onclick="fecharAvisoPedidoNovo()" aria-label="Fechar aviso de pedido novo">✕</button>
   </div>
 
   <div class="toast" id="toast" hidden></div>

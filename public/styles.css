@@ -229,6 +229,7 @@ a { color: var(--azul); }
   color: var(--azul-escuro);
   border-radius: 8px;
   cursor: pointer;
+  overflow-wrap: anywhere;
 }
 .menu-item:hover { background: #fff3e8; }
 
@@ -1011,6 +1012,71 @@ legend { font-weight: 700; color: var(--azul); }
 }
 /* Confirmação de ação (ex.: produto adicionado): verde, como no protótipo. */
 .toast.ok { background: var(--verde); }
+
+/* Aviso de pedido novo do lojista: pop-up fixo no canto, acima de
+   tudo, com sino balançando até o lojista clicar. Azul-marinho com
+   letra branca nos dois temas (mesmo fundo do toast no escuro). */
+.aviso-pedido {
+  position: fixed; right: 16px; bottom: max(16px, env(safe-area-inset-bottom));
+  z-index: 120; display: flex; align-items: stretch; gap: 4px;
+  max-width: min(380px, calc(100vw - 32px));
+  background: #2528a8; color: #fff; border-radius: 18px;
+  box-shadow: 0 14px 36px rgba(7, 7, 102, .45);
+  animation: aviso-pedido-entra .3s ease;
+}
+.aviso-pedido[hidden] { display: none; }
+@keyframes aviso-pedido-entra {
+  from { opacity: 0; transform: translateY(14px); }
+  to { opacity: 1; transform: none; }
+}
+.aviso-pedido-corpo {
+  display: flex; align-items: center; gap: 12px; text-align: left;
+  background: none; border: none; color: #fff;
+  padding: 14px 6px 14px 16px; min-width: 0;
+}
+.aviso-pedido-icone {
+  width: 46px; height: 46px; border-radius: 50%; flex: 0 0 auto;
+  background: var(--laranja-botao); color: #fff;
+  display: flex; align-items: center; justify-content: center;
+  animation: aviso-pedido-sino 1s ease-in-out infinite;
+  transform-origin: 50% 0;
+}
+.aviso-pedido-icone svg { width: 24px; height: 24px; }
+@keyframes aviso-pedido-sino {
+  0%, 100% { transform: rotate(0); }
+  20% { transform: rotate(14deg); }
+  40% { transform: rotate(-12deg); }
+  60% { transform: rotate(8deg); }
+  80% { transform: rotate(-5deg); }
+}
+.aviso-pedido-texto { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.aviso-pedido-texto strong { font-size: 19px; line-height: 1.15; }
+.aviso-pedido-texto small { font-size: 13px; opacity: .92; overflow-wrap: anywhere; }
+.aviso-pedido-acao { font-weight: 800; text-decoration: underline; }
+.aviso-pedido-fechar {
+  flex: 0 0 auto; align-self: flex-start;
+  background: none; border: none; color: #fff;
+  font-size: 16px; font-weight: 800; padding: 10px 12px;
+  opacity: .85;
+}
+.aviso-pedido-fechar:hover { opacity: 1; }
+@media (prefers-reduced-motion: reduce) {
+  .aviso-pedido, .aviso-pedido-icone { animation: none; }
+}
+
+/* Botão de silenciar/ativar o som de pedido novo, no topo do painel. */
+.btn-som-pedidos {
+  display: inline-flex; align-items: center; gap: 7px;
+  margin-top: 10px; padding: 7px 14px; border-radius: 999px;
+  background: #fff; border: 2px solid var(--azul); color: var(--azul);
+  font-weight: 800; font-size: 14px;
+  transition: background .15s, color .15s, transform .15s;
+}
+.btn-som-pedidos svg { width: 17px; height: 17px; }
+.btn-som-pedidos:hover { background: rgba(11, 11, 143, .08); transform: translateY(-1px); }
+.btn-som-pedidos.desligado { border-color: var(--muted); color: var(--muted); }
+[data-tema="escuro"] .btn-som-pedidos { background: var(--card); }
+[data-tema="escuro"] .btn-som-pedidos:hover { background: #2c2a55; }
 
 @media (max-width: 640px) {
   .produtos { grid-template-columns: repeat(2, 1fr); }
