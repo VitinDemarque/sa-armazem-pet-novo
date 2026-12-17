@@ -218,6 +218,7 @@ de produtos.
 | `scripts/trocar-senha-admin.js` | Trocar a senha de um lojista pelo terminal |
 | `scripts/importar-produtos.js` | Importar/reimportar o catálogo do seed, sincronizando preço, estoque, categoria, descrição e foto sem duplicar |
 | `scripts/atualizar-fotos.js` | Atualizar só as fotos no banco local a partir do seed, sem tocar em preço, estoque nem nas edições do lojista |
+| `scripts/pedido-teste-lembrete.js` | Criar um pedido de teste antigo para exercitar a aba Lembretes (`--apagar` remove o teste) |
 | `scripts/deploy.sh` | Atualizar o site na VPS sem apagar dados e fotos |
 | `scripts/backup.sh` | Backup de `data/` e `uploads/` com a data no nome |
 
