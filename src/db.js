@@ -135,6 +135,14 @@ db.exec(`
     nome TEXT DEFAULT '',
     criado_em TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
   );
+
+  -- Índices das listas paginadas (etapa 3): pedidos por status/cliente
+  -- e produtos por categoria/ativo sem varrer a tabela inteira.
+  CREATE INDEX IF NOT EXISTS idx_pedidos_status ON pedidos(status, criado_em DESC, id DESC);
+  CREATE INDEX IF NOT EXISTS idx_pedidos_cliente ON pedidos(cliente_id, criado_em DESC, id DESC);
+  CREATE INDEX IF NOT EXISTS idx_produtos_categoria ON produtos(categoria_id, ativo);
+  CREATE INDEX IF NOT EXISTS idx_produtos_ativo ON produtos(ativo, criado_em DESC, id DESC);
+  CREATE INDEX IF NOT EXISTS idx_variantes_produto ON variantes(produto_id, ordem, id);
 `);
 
 // ---- Migração: papel do administrador (bancos criados antes dessa regra) ----

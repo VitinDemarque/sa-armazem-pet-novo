@@ -486,6 +486,33 @@ function adminPublico(linha) {
 }
 
 // ---------------------------------------------------------------------------
+// Paginação das listas grandes (etapa 3): a tela pede uma página por vez
+// (?pagina=1&por_pagina=48) e recebe { itens, total, pagina, por_pagina,
+// total_paginas } — o contador mostra o total do filtro inteiro, então
+// nenhum produto/pedido some da vista. Sem ?pagina, a resposta continua
+// sendo a lista simples de antes (compatibilidade).
+function lerPaginacao(req, padrao = 48) {
+  if (req.query.pagina == null && req.query.por_pagina == null) return null;
+  const pagina = Math.max(1, Math.floor(Number(req.query.pagina)) || 1);
+  const porPagina = Math.min(100, Math.max(1, Math.floor(Number(req.query.por_pagina)) || padrao));
+  return { pagina, porPagina };
+}
+function envelopePagina(chave, itens, total, pag, extras = {}) {
+  return {
+    [chave]: itens,
+    total,
+    pagina: pag.pagina,
+    por_pagina: pag.porPagina,
+    total_paginas: Math.max(1, Math.ceil(total / pag.porPagina)),
+    ...extras,
+  };
+}
+function fatiarPagina(lista, pag) {
+  const inicio = (pag.pagina - 1) * pag.porPagina;
+  return lista.slice(inicio, inicio + pag.porPagina);
+}
+
+// ---------------------------------------------------------------------------
 // Rotas públicas: configurações, categorias e produtos
 // ---------------------------------------------------------------------------
 // Configuração pública + se há promoção valendo agora (o banner de
@@ -518,10 +545,12 @@ function normalizarBusca(s) {
 
 app.get('/api/produtos', (req, res) => {
   limparPromocoesVencidas();
-  const { busca = '', categoria = '', promocao = '', limite = '' } = req.query;
+  const { busca = '', categoria = '', promocao = '', limite = '', secoes = '' } = req.query;
   const condicoes = ['p.ativo = 1'];
   const params = [];
-  if (categoria) {
+  if (categoria === 'sem') {
+    condicoes.push('p.categoria_id IS NULL');
+  } else if (categoria) {
     // Uma categoria ("3") ou várias juntas ("1,2,4", o banner de rações
     // mostra cães, gatos e outros animais de uma vez).
     const ids = String(categoria).split(',').map(Number).filter((n) => Number.isInteger(n) && n > 0);
@@ -531,12 +560,14 @@ app.get('/api/produtos', (req, res) => {
     }
   }
   const agora = agoraLocal();
+  // Sem comVariantes aqui: as opções só são buscadas para os produtos
+  // que vão na resposta (página/seções), não para o catálogo inteiro.
   let linhas = db.prepare(
     `SELECT p.*, c.nome AS categoria_nome
      FROM produtos p LEFT JOIN categorias c ON c.id = p.categoria_id
      WHERE ${condicoes.join(' AND ')}
      ORDER BY p.criado_em DESC, p.id DESC`
-  ).all(...params).map((p) => comVariantes(p, agora));
+  ).all(...params).map((p) => comFlagPromocao(p, agora));
   const palavras = normalizarBusca(busca).split(/\s+/).filter(Boolean);
   if (palavras.length) {
     linhas = linhas.filter((p) => {
@@ -547,11 +578,35 @@ app.get('/api/produtos', (req, res) => {
   // promocao=1: só os produtos em promoção neste momento (a janela
   // agendada é respeitada aqui, no servidor).
   if (promocao === '1') linhas = linhas.filter((p) => p.em_promocao);
+  const comOpcoes = (lista) => lista.map((p) => ({ ...p, variantes: variantesDe(p.id) }));
+  // secoes=1: página inicial pronta do servidor — promoções e uma seção
+  // por categoria com os 4 primeiros e o total de cada uma. A home não
+  // baixa mais o catálogo inteiro só para desenhar as seções.
+  if (secoes === '1') {
+    const promos = linhas.filter((p) => p.em_promocao);
+    const cats = db.prepare('SELECT id, nome FROM categorias ORDER BY nome').all();
+    const semCategoria = linhas.filter((p) => p.categoria_id == null);
+    return res.json({
+      total: linhas.length,
+      promocoes: { total: promos.length, produtos: comOpcoes(promos.slice(0, 4)) },
+      categorias: cats.map((c) => {
+        const itens = linhas.filter((p) => String(p.categoria_id) === String(c.id));
+        return { id: c.id, nome: c.nome, total: itens.length, produtos: comOpcoes(itens.slice(0, 4)) };
+      }).filter((c) => c.total > 0),
+      sem_categoria: { total: semCategoria.length, produtos: comOpcoes(semCategoria.slice(0, 4)) },
+    });
+  }
   // limite=N: devolve só os primeiros N (as sugestões da busca ao vivo
   // pedem 8, para não baixar centenas de produtos a cada tecla).
   const teto = Number(limite);
-  if (Number.isFinite(teto) && teto > 0) linhas = linhas.slice(0, Math.min(teto, 50));
-  res.json(linhas);
+  if (Number.isFinite(teto) && teto > 0) {
+    return res.json(comOpcoes(linhas.slice(0, Math.min(teto, 50))));
+  }
+  const pag = lerPaginacao(req, 48);
+  if (pag) {
+    return res.json(envelopePagina('produtos', comOpcoes(fatiarPagina(linhas, pag)), linhas.length, pag));
+  }
+  res.json(comOpcoes(linhas));
 });
 
 app.get('/api/produtos/:id', (req, res) => {
@@ -933,12 +988,34 @@ app.post('/api/pedidos', (req, res) => {
   res.status(201).json(pedido);
 });
 
-// Meus pedidos (só os do cliente logado)
+// Busca em pedidos: número, nome, telefone (só dígitos) e itens.
+// Sem acento nem ordem de palavras, igual à busca de produtos.
+function pedidoCasaBusca(p, palavras) {
+  if (!palavras.length) return true;
+  const itens = JSON.parse(p.itens || '[]');
+  const texto = normalizarBusca(
+    `#${p.id} ${p.id} ${p.cliente_nome} ${p.telefone} ${String(p.telefone).replace(/\D/g, '')} `
+    + itens.map((i) => i.nome).join(' '));
+  return palavras.every((palavra) => texto.includes(palavra));
+}
+function listarPedidos(req, condicoes, params) {
+  const { status = '', busca = '' } = req.query;
+  if (status) { condicoes.push('status = ?'); params.push(status); }
+  let linhas = db.prepare(
+    `SELECT * FROM pedidos WHERE ${condicoes.join(' AND ')} ORDER BY criado_em DESC, id DESC`
+  ).all(...params);
+  const palavras = normalizarBusca(busca).split(/\s+/).filter(Boolean);
+  if (palavras.length) linhas = linhas.filter((p) => pedidoCasaBusca(p, palavras));
+  return linhas.map((p) => ({ ...p, itens: JSON.parse(p.itens) }));
+}
+
+// Meus pedidos (só os do cliente logado), paginados com busca e filtro
+// por status: pedido antigo continua achável pelo "mostrar mais".
 app.get('/api/pedidos', exigirCliente, (req, res) => {
-  const linhas = db.prepare(
-    'SELECT * FROM pedidos WHERE cliente_id = ? ORDER BY criado_em DESC, id DESC'
-  ).all(req.cliente.id);
-  res.json(linhas.map((p) => ({ ...p, itens: JSON.parse(p.itens) })));
+  const pedidos = listarPedidos(req, ['cliente_id = ?'], [req.cliente.id]);
+  const pag = lerPaginacao(req, 20);
+  if (pag) return res.json(envelopePagina('pedidos', fatiarPagina(pedidos, pag), pedidos.length, pag));
+  res.json(pedidos);
 });
 
 // ---------------------------------------------------------------------------
@@ -1071,17 +1148,81 @@ app.delete('/api/admin/categorias/:id', exigirAdmin, (req, res) => {
   res.json({ ok: true });
 });
 
-// Produtos (admin)
-// Produtos (admin) — lista TODOS, inclusive inativos
-app.get('/api/admin/produtos', exigirAdmin, (_req, res) => {
+// Produtos (admin) — lista TODOS, inclusive inativos, paginados no
+// servidor com busca por nome, filtro de categoria e "sem foto".
+// ?ids=1 devolve só os ids do filtro inteiro (seleção em massa leve);
+// o envelope traz total do filtro, total geral, total sem foto e a
+// contagem por categoria, para os contadores enxergarem tudo.
+app.get('/api/admin/produtos', exigirAdmin, (req, res) => {
   limparPromocoesVencidas();
   const agora = agoraLocal();
-  const linhas = db.prepare(
+  const { busca = '', categoria = '', sem_foto = '', quebradas = '', ids = '' } = req.query;
+  // Fotos que a tela viu quebradas ao carregar (link com cara de válido):
+  // entram no "sem foto" junto com quem não tem link ou tem link do
+  // Facebook já expirado.
+  const idsQuebradas = new Set(String(quebradas).split(',').map(Number)
+    .filter((n) => Number.isInteger(n) && n > 0).slice(0, 500));
+  const ehSemFoto = (p) => {
+    const imagem = String(p.imagem || '').trim();
+    return !imagem || /fbcdn|facebook/i.test(imagem) || idsQuebradas.has(p.id);
+  };
+  const todos = db.prepare(
     `SELECT p.*, c.nome AS categoria_nome
      FROM produtos p LEFT JOIN categorias c ON c.id = p.categoria_id
-     ORDER BY p.criado_em DESC, p.id DESC`
-  ).all().map((p) => comVariantes(p, agora));
-  res.json(linhas);
+     ORDER BY p.nome COLLATE NOCASE, p.id`
+  ).all().map((p) => comFlagPromocao(p, agora));
+  const contagens = {};
+  let semCategoriaTotal = 0;
+  for (const p of todos) {
+    if (p.categoria_id == null) semCategoriaTotal++;
+    else contagens[p.categoria_id] = (contagens[p.categoria_id] || 0) + 1;
+  }
+  const extras = {
+    total_geral: todos.length,
+    sem_foto_total: todos.filter(ehSemFoto).length,
+    contagens_categorias: contagens,
+    sem_categoria_total: semCategoriaTotal,
+  };
+  let linhas = todos;
+  const palavras = normalizarBusca(busca).split(/\s+/).filter(Boolean);
+  if (palavras.length) {
+    linhas = linhas.filter((p) => {
+      const texto = normalizarBusca(p.nome);
+      return palavras.every((palavra) => texto.includes(palavra));
+    });
+  }
+  if (categoria === 'sem') linhas = linhas.filter((p) => p.categoria_id == null);
+  else if (categoria) linhas = linhas.filter((p) => String(p.categoria_id) === String(categoria));
+  if (sem_foto === '1') linhas = linhas.filter(ehSemFoto);
+  if (ids === '1') {
+    const comOpcoes = new Set(db.prepare('SELECT DISTINCT produto_id FROM variantes')
+      .all().map((v) => v.produto_id));
+    return res.json({
+      ids: linhas.map((p) => p.id),
+      ids_com_opcoes: linhas.filter((p) => comOpcoes.has(p.id)).map((p) => p.id),
+      total: linhas.length, ...extras,
+    });
+  }
+  const pag = lerPaginacao(req, 60);
+  if (pag) {
+    const pagina = fatiarPagina(linhas, pag)
+      .map((p) => ({ ...p, variantes: variantesDe(p.id) }));
+    return res.json(envelopePagina('produtos', pagina, linhas.length, pag, extras));
+  }
+  res.json(linhas.map((p) => ({ ...p, variantes: variantesDe(p.id) })));
+});
+
+// Um produto do lojista pelo id (formulário de edição sem baixar a
+// lista inteira para achar o produto).
+app.get('/api/admin/produtos/:id', exigirAdmin, (req, res) => {
+  limparPromocoesVencidas();
+  const linha = db.prepare(
+    `SELECT p.*, c.nome AS categoria_nome
+     FROM produtos p LEFT JOIN categorias c ON c.id = p.categoria_id
+     WHERE p.id = ?`
+  ).get(req.params.id);
+  if (!linha) return erro(res, 404, 'Produto não encontrado.');
+  res.json(comVariantes(linha));
 });
 
 // Valida uma data de agendamento ("AAAA-MM-DDTHH:MM", hora local).
@@ -1336,11 +1477,16 @@ app.delete('/api/admin/produtos/:id', exigirAdmin, (req, res) => {
 
 // Pedidos (admin): listar todos e mudar o status
 app.get('/api/admin/pedidos', exigirAdmin, (req, res) => {
-  const { status = '' } = req.query;
-  const linhas = status
-    ? db.prepare('SELECT * FROM pedidos WHERE status = ? ORDER BY criado_em DESC, id DESC').all(status)
-    : db.prepare('SELECT * FROM pedidos ORDER BY criado_em DESC, id DESC').all();
-  res.json(linhas.map((p) => ({ ...p, itens: JSON.parse(p.itens) })));
+  const pedidos = listarPedidos(req, ['1 = 1'], []);
+  // Contador de pendentes enxerga TODOS os pedidos, não só a página.
+  const pendentes = db.prepare(
+    "SELECT COUNT(*) AS n FROM pedidos WHERE status = 'pendente'").get().n;
+  const pag = lerPaginacao(req, 30);
+  if (pag) {
+    return res.json(envelopePagina('pedidos', fatiarPagina(pedidos, pag), pedidos.length, pag,
+      { pendentes_total: pendentes }));
+  }
+  res.json(pedidos);
 });
 
 // Ajusta o estoque dos itens de um pedido: sinal +1 devolve (pedido
