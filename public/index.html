@@ -162,8 +162,8 @@
     <main class="container narrow">
       <div class="auth-hero">
         <span class="auth-icone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg></span>
-        <h2 class="section-title">Minha conta</h2>
-        <p class="muted">Entre para acompanhar seus pedidos ou crie sua conta — é rapidinho.</p>
+        <h2 class="section-title" id="conta-titulo">Minha conta</h2>
+        <p class="muted" id="conta-subtitulo">Entre para acompanhar seus pedidos ou crie sua conta — é rapidinho.</p>
       </div>
       <div id="conta-login">
         <div class="card" id="card-entrar">
@@ -205,10 +205,6 @@
         </div>
       </div>
       <div id="conta-logada" hidden>
-        <div class="card conta-card">
-          <h3 id="conta-nome"></h3>
-          <p class="muted" id="conta-email"></p>
-        </div>
         <!-- Abas da conta: pedidos logo de cara, dados na outra aba,
              para o pedido não ficar escondido lá embaixo. -->
         <div class="tabs tabs-conta" role="tablist" aria-label="Partes da minha conta">

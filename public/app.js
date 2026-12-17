@@ -2567,12 +2567,19 @@ async function atualizarConta() {
   document.getElementById('conta-login').hidden = logado;
   document.getElementById('conta-logada').hidden = !logado;
   document.getElementById('btn-sair-conta').hidden = !logado;
-  if (!logado) { mostrarLoginCliente(); return; }
+  // Logado, o título vira a saudação com o nome (preenchida abaixo,
+  // ao buscar os dados) e some a mensagem de "entre ou crie sua
+  // conta", que só faz sentido para quem ainda não entrou.
+  document.getElementById('conta-subtitulo').hidden = logado;
+  if (!logado) {
+    document.getElementById('conta-titulo').textContent = 'Minha conta';
+    mostrarLoginCliente();
+    return;
+  }
   abaConta('pedidos');
   try {
     const c = await api('/api/auth/eu', { token: tokenCliente() });
-    document.getElementById('conta-nome').textContent = `Olá, ${c.nome}!`;
-    document.getElementById('conta-email').textContent = c.email;
+    document.getElementById('conta-titulo').textContent = `Olá, ${c.nome}!`;
     // Perfil pré-preenchido com os dados atuais da conta.
     document.getElementById('perfil-nome').value = c.nome || '';
     preencherTelefone('perfil-telefone', c.telefone || '');
@@ -2733,7 +2740,7 @@ async function salvarDadosCliente(event) {
       cidade: document.getElementById('perfil-cidade').value,
       cep: cepDigitosCliente(document.getElementById('perfil-cep').value),
     }, token: tokenCliente() });
-    document.getElementById('conta-nome').textContent = `Olá, ${c.nome}!`;
+    document.getElementById('conta-titulo').textContent = `Olá, ${c.nome}!`;
     toast('Dados salvos!', true);
   } catch (e) { toast(e.message); }
 }
@@ -2745,7 +2752,6 @@ async function trocarEmailCliente(event) {
       novo_email: document.getElementById('perfil-novo-email').value,
       senha_atual: document.getElementById('perfil-email-senha').value,
     }, token: tokenCliente() });
-    document.getElementById('conta-email').textContent = c.email;
     document.getElementById('perfil-email-atual').textContent = c.email;
     event.target.reset();
     toast('E-mail trocado! Da próxima vez que entrar, use o e-mail novo.', true);

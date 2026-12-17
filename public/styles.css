@@ -1074,8 +1074,6 @@ legend { padding: 0 6px; font-family: 'Baloo 2', 'Nunito', system-ui, sans-serif
 .btn-small.perigo:hover:not(:disabled) { background: #c00; color: #fff; }
 .item-lista .item-info { overflow-wrap: anywhere; line-height: 1.45; }
 .lista-titulo { margin: 24px 0 12px; }
-.conta-card h3 { margin-bottom: 2px; }
-.conta-card p { margin: 0; }
 /* Abas da Minha conta: duas partes do mesmo tamanho, bem visíveis
    no topo (pedidos primeiro). Reaproveita .tab/.tab.active, então
    claro e escuro já vêm certos; aqui só o tamanho uniforme. */
@@ -1241,7 +1239,7 @@ body { overflow-x: clip; }
 /* Palavras muito longas (nome de produto, e-mail) quebram dentro do
    próprio bloco em vez de empurrar o cartão para fora da tela. */
 .produto-body h3, .produto-body .desc, .section-title,
-.banner-slide h1, .banner-slide p, .footer, #conta-email, #admin-quem {
+.banner-slide h1, .banner-slide p, .footer, #admin-quem {
   overflow-wrap: anywhere;
 }
 /* O rádio escondido do checkout fica preso ao próprio cartão de opção. */
