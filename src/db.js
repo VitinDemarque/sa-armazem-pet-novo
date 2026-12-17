@@ -23,6 +23,7 @@ db.exec(`
     numero TEXT DEFAULT '',
     bairro TEXT DEFAULT '',
     cidade TEXT DEFAULT 'Muriaé',
+    cep TEXT DEFAULT '', -- CEP de onde a pessoa mora (pode ser outra cidade)
     criado_em TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
   );
 
@@ -103,6 +104,8 @@ db.exec(`
     numero TEXT DEFAULT '',
     bairro TEXT DEFAULT '',
     cidade TEXT DEFAULT 'Muriaé',
+    cep TEXT DEFAULT '', -- CEP do endereço de entrega (Muriaé); vazio na retirada
+    observacoes TEXT DEFAULT '',
     pagamento TEXT NOT NULL,
     subtotal REAL NOT NULL,
     taxa_entrega REAL NOT NULL,
@@ -183,10 +186,24 @@ if (!colunasProdutos.includes('versao')) {
   db.exec(`ALTER TABLE produtos ADD COLUMN versao INTEGER NOT NULL DEFAULT 1`);
 }
 
+// ---- Migração: CEP do cliente/pedido e observações (bancos antigos) ----
+// O CEP do perfil é o de onde a pessoa mora (qualquer cidade); o CEP do
+// pedido é o do endereço de entrega, conferido como sendo de Muriaé.
+const colunasClientes = db.prepare('PRAGMA table_info(clientes)').all().map((c) => c.name);
+if (!colunasClientes.includes('cep')) {
+  db.exec(`ALTER TABLE clientes ADD COLUMN cep TEXT DEFAULT ''`);
+}
+
 // ---- Migração: chave de idempotência do pedido (bancos antigos) ----
 const colunasPedidos = db.prepare('PRAGMA table_info(pedidos)').all().map((c) => c.name);
 if (!colunasPedidos.includes('chave_idempotencia')) {
   db.exec(`ALTER TABLE pedidos ADD COLUMN chave_idempotencia TEXT`);
+}
+if (!colunasPedidos.includes('cep')) {
+  db.exec(`ALTER TABLE pedidos ADD COLUMN cep TEXT DEFAULT ''`);
+}
+if (!colunasPedidos.includes('observacoes')) {
+  db.exec(`ALTER TABLE pedidos ADD COLUMN observacoes TEXT DEFAULT ''`);
 }
 // Uma chave só pode gerar um pedido, mesmo se dois envios chegarem juntos.
 db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_pedidos_chave_idempotencia

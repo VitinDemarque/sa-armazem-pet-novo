@@ -262,6 +262,28 @@ function cidadeEhMuriae(valor) {
     && valor.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase() === 'muriae';
 }
 
+// CEP: no cadastro/perfil vale o CEP de onde a pessoa mora, de qualquer
+// cidade (ex.: Belo Horizonte). Na ENTREGA do pedido o endereço tem que
+// ser de Muriaé, cuja faixa de CEP vai de 36880-000 a 36889-999 — quem
+// está de passagem cadastra o CEP de casa, mas recebe num endereço daqui.
+function cepDigitos(valor) {
+  if (!ehTexto(valor) && typeof valor !== 'number') return '';
+  return String(valor).replace(/\D/g, '');
+}
+function cepValido(valor) { return cepDigitos(valor).length === 8; }
+function cepEhMuriae(valor) {
+  const d = cepDigitos(valor);
+  if (d.length !== 8) return false;
+  const prefixo = Number(d.slice(0, 5));
+  return prefixo >= 36880 && prefixo <= 36889;
+}
+function cepFormatado(valor) {
+  const d = cepDigitos(valor);
+  return d.length === 8 ? `${d.slice(0, 5)}-${d.slice(5)}` : textoLimpo(valor);
+}
+const MENSAGEM_CEP = 'Informe um CEP válido, com 8 dígitos (ex.: 36880-000).';
+const MENSAGEM_CEP_ENTREGA = 'O CEP da entrega precisa ser de Muriaé (36880-000 a 36889-999). O endereço de entrega tem que ser aqui em Muriaé; para outro endereço, escolha a retirada na loja.';
+
 // ---------------------------------------------------------------------------
 // Limite de tentativas (força bruta): contador simples em memória, por
 // IP + e-mail (ou só IP). Depois de muitas falhas seguidas, a rota
@@ -546,7 +568,7 @@ app.get('/api/produtos/:id', (req, res) => {
 // Conta do cliente: cadastro, login e "eu"
 // ---------------------------------------------------------------------------
 app.post('/api/auth/registro', (req, res) => {
-  const { nome, email, senha, telefone = '', endereco = '', numero = '', bairro = '' } = req.body;
+  const { nome, email, senha, telefone = '', endereco = '', numero = '', bairro = '', cidade = '', cep = '' } = req.body;
   if (bloqueadoPorTentativas(req, res, 'registro-cliente', email,
     'Muitas tentativas de cadastro seguidas.')) return;
   registrarFalhaTentativa(req, 'registro-cliente', email, 5, 15 * 60 * 1000);
@@ -555,20 +577,22 @@ app.post('/api/auth/registro', (req, res) => {
     return erro(res, 400, 'Informe nome, e-mail e senha.');
   }
   if (!emailValidoEntrada(email)) return erro(res, 400, 'Informe um e-mail válido.');
-  if (![telefone, endereco, numero, bairro].every(textoOpcionalValido)) {
+  if (![telefone, endereco, numero, bairro, cidade, cep].every(textoOpcionalValido)) {
     return erro(res, 400, 'Confira os dados informados e tente de novo.');
   }
   if (textoLimpo(telefone) && !telefoneCanonico(telefone)) {
     return erro(res, 400, MENSAGEM_TELEFONE);
   }
+  // CEP do cadastro é o de onde a pessoa mora: qualquer cidade vale.
+  if (textoLimpo(cep) && !cepValido(cep)) return erro(res, 400, MENSAGEM_CEP);
   if (senha.length < 6) return erro(res, 400, 'A senha precisa ter pelo menos 6 caracteres.');
   const emailNormalizado = String(email).trim().toLowerCase();
   if (db.prepare('SELECT 1 FROM clientes WHERE email = ?').get(emailNormalizado)) {
     return erro(res, 409, 'Já existe uma conta com este e-mail.');
   }
   const r = db.prepare(
-    'INSERT INTO clientes (nome, email, senha_hash, telefone, endereco, numero, bairro) VALUES (?, ?, ?, ?, ?, ?, ?)'
-  ).run(textoLimpo(nome), emailNormalizado, hashSenha(senha), telefoneCanonico(telefone) || '', textoLimpo(endereco), textoLimpo(numero), textoLimpo(bairro));
+    'INSERT INTO clientes (nome, email, senha_hash, telefone, endereco, numero, bairro, cidade, cep) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+  ).run(textoLimpo(nome), emailNormalizado, hashSenha(senha), telefoneCanonico(telefone) || '', textoLimpo(endereco), textoLimpo(numero), textoLimpo(bairro), textoLimpo(cidade), cepDigitos(cep));
   limparTentativas(req, 'registro-cliente', email);
   const cliente = db.prepare('SELECT * FROM clientes WHERE id = ?').get(r.lastInsertRowid);
   res.status(201).json({
@@ -660,19 +684,21 @@ function trocarSenha(tabela, id, corpo) {
 // Como o checkout pré-preenche a partir desta mesma conta, salvar aqui
 // já atualiza o pré-preenchimento da próxima compra.
 app.put('/api/auth/perfil', exigirCliente, (req, res) => {
-  const { nome, telefone = '', endereco = '', numero = '', bairro = '', cidade = '' } = req.body;
+  const { nome, telefone = '', endereco = '', numero = '', bairro = '', cidade = '', cep = '' } = req.body;
   if (!textoLimpo(nome)) return erro(res, 400, 'Informe o seu nome.');
-  if (![telefone, endereco, numero, bairro, cidade].every(textoOpcionalValido)) {
+  if (![telefone, endereco, numero, bairro, cidade, cep].every(textoOpcionalValido)) {
     return erro(res, 400, 'Confira os dados informados e tente de novo.');
   }
   if (textoLimpo(telefone) && !telefoneCanonico(telefone)) {
     return erro(res, 400, MENSAGEM_TELEFONE);
   }
+  // Endereço do perfil é onde a pessoa mora: CEP/cidade de fora valem.
+  if (textoLimpo(cep) && !cepValido(cep)) return erro(res, 400, MENSAGEM_CEP);
   const r = db.prepare(
-    'UPDATE clientes SET nome = ?, telefone = ?, endereco = ?, numero = ?, bairro = ?, cidade = ? WHERE id = ?'
+    'UPDATE clientes SET nome = ?, telefone = ?, endereco = ?, numero = ?, bairro = ?, cidade = ?, cep = ? WHERE id = ?'
   ).run(
-    String(nome).trim(), telefoneCanonico(telefone) || '', String(endereco).trim(),
-    String(numero).trim(), String(bairro).trim(), String(cidade).trim(),
+    textoLimpo(nome), telefoneCanonico(telefone) || '', textoLimpo(endereco),
+    textoLimpo(numero), textoLimpo(bairro), textoLimpo(cidade), cepDigitos(cep),
     req.cliente.id
   );
   if (r.changes === 0) return erro(res, 401, 'Conta não encontrada.');
@@ -743,8 +769,8 @@ app.post('/api/pedidos', (req, res) => {
   const config = getAllConfig();
   const {
     cliente_nome, telefone, tipo_entrega = 'entrega',
-    endereco = '', numero = '', bairro = '', cidade = 'Muriaé',
-    pagamento, itens = [],
+    endereco = '', numero = '', bairro = '', cidade = 'Muriaé', cep = '',
+    observacoes = '', pagamento, itens = [],
   } = req.body;
 
   if (!textoLimpo(cliente_nome) || !textoLimpo(telefone)) {
@@ -754,7 +780,7 @@ app.post('/api/pedidos', (req, res) => {
     return erro(res, 400, MENSAGEM_TELEFONE);
   }
   if (!['entrega', 'retirada'].includes(tipo_entrega)) return erro(res, 400, 'Tipo de entrega inválido.');
-  if (![endereco, numero, bairro, cidade].every(textoOpcionalValido)) {
+  if (![endereco, numero, bairro, cidade, cep, observacoes].every(textoOpcionalValido)) {
     return erro(res, 400, 'Confira o endereço informado e tente de novo.');
   }
   if (tipo_entrega === 'entrega') {
@@ -762,10 +788,13 @@ app.post('/api/pedidos', (req, res) => {
       return erro(res, 400, 'Informe o endereço completo para entrega em Muriaé.');
     }
     // A entrega é só em Muriaé: outra cidade não fecha pedido de entrega
-    // (retirada na loja continua liberada para qualquer pessoa).
+    // (retirada na loja continua liberada para qualquer pessoa). O CEP
+    // conferido é o do endereço de ENTREGA — o CEP de onde a pessoa
+    // mora, guardado no cadastro, pode ser de outra cidade.
     if (!cidadeEhMuriae(cidade || 'Muriaé')) {
       return erro(res, 400, 'A entrega é só em Muriaé. Para outra cidade, escolha a retirada na loja.');
     }
+    if (!cepEhMuriae(cep)) return erro(res, 400, MENSAGEM_CEP_ENTREGA);
   }
   if (!ehTexto(pagamento) || !config.formas_pagamento.includes(pagamento)) {
     return erro(res, 400, 'Forma de pagamento inválida.');
@@ -839,14 +868,20 @@ app.post('/api/pedidos', (req, res) => {
   const total = Math.round((subtotal + taxaEntrega) * 100) / 100;
 
   // Se veio com token de cliente, vincula o pedido à conta dele.
+  // Token presente mas expirado/inválido NÃO vira pedido de convidado
+  // em silêncio: a pessoa acha que comprou logada e o pedido some da
+  // conta dela. Avisa para entrar de novo (o checkout mantém o digitado).
   let clienteId = null;
   const header = req.headers.authorization || '';
-  if (header.startsWith('Bearer ')) {
+  if (header.startsWith('Bearer ') && header.slice(7).trim()) {
     try {
       const { verificarToken } = require('./src/auth');
       const dados = verificarToken(header.slice(7));
-      if (dados.tipo === 'cliente') clienteId = dados.id;
-    } catch { /* token inválido: segue como convidado */ }
+      if (dados.tipo !== 'cliente') throw new Error('tipo');
+      clienteId = dados.id;
+    } catch {
+      return erro(res, 401, 'Sua sessão expirou. Entre de novo para o pedido ficar salvo na sua conta — o que você digitou continua aqui.');
+    }
   }
 
   // Baixa o estoque (da variação escolhida, ou do produto) e grava o
@@ -869,10 +904,17 @@ app.post('/api/pedidos', (req, res) => {
     r = db.prepare(
       `INSERT INTO pedidos
        (cliente_id, cliente_nome, telefone, tipo_entrega, endereco, numero, bairro, cidade,
-        pagamento, subtotal, taxa_entrega, total, chave_idempotencia, itens)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        cep, observacoes, pagamento, subtotal, taxa_entrega, total, chave_idempotencia, itens)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
-      clienteId, textoLimpo(cliente_nome), telefoneCanonico(telefone), tipo_entrega, textoLimpo(endereco), textoLimpo(numero), textoLimpo(bairro), tipo_entrega === 'entrega' ? 'Muriaé' : (textoLimpo(cidade) || 'Muriaé'),
+      clienteId, textoLimpo(cliente_nome), telefoneCanonico(telefone), tipo_entrega,
+      // Retirada não pede endereço de entrega: não guarda endereço à toa.
+      tipo_entrega === 'entrega' ? textoLimpo(endereco) : '',
+      tipo_entrega === 'entrega' ? textoLimpo(numero) : '',
+      tipo_entrega === 'entrega' ? textoLimpo(bairro) : '',
+      tipo_entrega === 'entrega' ? 'Muriaé' : (textoLimpo(cidade) || 'Muriaé'),
+      tipo_entrega === 'entrega' ? cepDigitos(cep) : '',
+      textoLimpo(observacoes),
       pagamento, subtotal, taxaEntrega, total, chaveIdempotencia, JSON.stringify(itensPedido)
     );
     db.exec('COMMIT');
