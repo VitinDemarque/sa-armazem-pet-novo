@@ -657,25 +657,57 @@ app.get('/api/produtos/:id', (req, res) => {
 // ---------------------------------------------------------------------------
 // Conta do cliente: cadastro, login e "eu"
 // ---------------------------------------------------------------------------
+// Cadastro completo, sem exceção: nome, e-mail, celular, endereço,
+// número, bairro, cidade, CEP e senha são todos obrigatórios (decisão
+// do dono). O endereço/CEP é o de onde a pessoa mora — qualquer cidade
+// vale; a entrega do pedido continua exigindo Muriaé no checkout. A
+// mesma conferência vale ao salvar o perfil: conta antiga criada
+// incompleta continua entrando e vendo tudo, mas só salva o perfil
+// quando completar o que falta. Devolve a lista do que falta, com os
+// nomes que a pessoa vê na tela, para a mensagem dizer exatamente o
+// que preencher.
+function camposClienteFaltando(corpo, { incluirConta = false } = {}) {
+  const dados = corpo && typeof corpo === 'object' ? corpo : {};
+  const campos = [
+    ['nome completo', () => !!textoPerfil(dados.nome)],
+    ...(incluirConta ? [
+      ['e-mail válido', () => emailValidoEntrada(dados.email)],
+    ] : []),
+    ['celular válido com DDD', () => !!telefoneCanonico(textoPerfil(dados.telefone))],
+    ['endereço', () => !!textoPerfil(dados.endereco)],
+    ['número', () => !!textoPerfil(dados.numero)],
+    ['bairro', () => !!textoPerfil(dados.bairro)],
+    ['cidade', () => !!textoPerfil(dados.cidade)],
+    ['CEP com 8 dígitos', () => cepValido(textoPerfil(dados.cep))],
+    ...(incluirConta ? [
+      ['senha com pelo menos 6 caracteres', () => ehTexto(dados.senha) && dados.senha.length >= 6],
+    ] : []),
+  ];
+  return campos.filter(([, valido]) => !valido()).map(([rotulo]) => rotulo);
+}
+function mensagemCamposFaltando(inicio, faltando) {
+  const lista = faltando.length === 1
+    ? faltando[0]
+    : `${faltando.slice(0, -1).join(', ')} e ${faltando[faltando.length - 1]}`;
+  return `${inicio} falta preencher: ${lista}.`;
+}
+
 app.post('/api/auth/registro', (req, res) => {
   const { nome, email, senha, telefone = '', endereco = '', numero = '', bairro = '', cidade = '', cep = '' } = req.body;
   if (bloqueadoPorTentativas(req, res, 'registro-cliente', email,
     'Muitas tentativas de cadastro seguidas.')) return;
-  registrarFalhaTentativa(req, 'registro-cliente', email, 5, 15 * 60 * 1000);
-  registrarFalhaTentativa(req, 'registro-cliente-ip', '', 20, 15 * 60 * 1000);
-  if (!textoLimpo(nome) || !textoLimpo(email) || !ehTexto(senha) || !senha) {
-    return erro(res, 400, 'Informe nome, e-mail e senha.');
-  }
-  if (!emailValidoEntrada(email)) return erro(res, 400, 'Informe um e-mail válido.');
-  if (![telefone, endereco, numero, bairro, cidade, cep].every(textoOpcionalValido)) {
+  if (![nome, email, telefone, endereco, numero, bairro, cidade, cep].every(textoOpcionalValido)
+    || (senha != null && !ehTexto(senha))) {
     return erro(res, 400, 'Confira os dados informados e tente de novo.');
   }
-  if (textoLimpo(telefone) && !telefoneCanonico(telefone)) {
-    return erro(res, 400, MENSAGEM_TELEFONE);
+  const faltando = camposClienteFaltando(req.body, { incluirConta: true });
+  if (faltando.length) {
+    return erro(res, 400, mensagemCamposFaltando('Para criar sua conta,', faltando));
   }
-  // CEP do cadastro é o de onde a pessoa mora: qualquer cidade vale.
-  if (textoLimpo(cep) && !cepValido(cep)) return erro(res, 400, MENSAGEM_CEP);
-  if (senha.length < 6) return erro(res, 400, 'A senha precisa ter pelo menos 6 caracteres.');
+  // Só tentativa com o cadastro completo conta para o limite: errar o
+  // formulário e corrigir campo a campo não pode travar a pessoa.
+  registrarFalhaTentativa(req, 'registro-cliente', email, 5, 15 * 60 * 1000);
+  registrarFalhaTentativa(req, 'registro-cliente-ip', '', 20, 15 * 60 * 1000);
   const emailNormalizado = String(email).trim().toLowerCase();
   if (db.prepare('SELECT 1 FROM clientes WHERE email = ?').get(emailNormalizado)) {
     return erro(res, 409, 'Já existe uma conta com este e-mail.');
@@ -791,15 +823,17 @@ function trocarSenha(req, tabela, id, corpo) {
 // já atualiza o pré-preenchimento da próxima compra.
 app.put('/api/auth/perfil', exigirCliente, (req, res) => {
   const { nome, telefone = '', endereco = '', numero = '', bairro = '', cidade = '', cep = '' } = req.body;
-  if (!textoPerfil(nome)) return erro(res, 400, 'Informe o seu nome.');
-  if (![telefone, endereco, numero, bairro, cidade, cep].every(textoOpcionalValido)) {
+  if (![nome, telefone, endereco, numero, bairro, cidade, cep].every(textoOpcionalValido)) {
     return erro(res, 400, 'Confira os dados informados e tente de novo.');
   }
-  if (textoPerfil(telefone) && !telefoneCanonico(telefone)) {
-    return erro(res, 400, MENSAGEM_TELEFONE);
+  // Salvar o perfil exige o cadastro completo, igual à criação da
+  // conta. Quem já tinha conta incompleta não perde nada — continua
+  // entrando normalmente —, mas ao salvar precisa completar o que
+  // falta (a mensagem diz exatamente quais campos).
+  const faltando = camposClienteFaltando(req.body);
+  if (faltando.length) {
+    return erro(res, 400, mensagemCamposFaltando('Para salvar seus dados,', faltando));
   }
-  // Endereço do perfil é onde a pessoa mora: CEP/cidade de fora valem.
-  if (textoPerfil(cep) && !cepValido(cep)) return erro(res, 400, MENSAGEM_CEP);
   const r = db.prepare(
     'UPDATE clientes SET nome = ?, telefone = ?, endereco = ?, numero = ?, bairro = ?, cidade = ?, cep = ? WHERE id = ?'
   ).run(

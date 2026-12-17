@@ -2176,12 +2176,119 @@ function atualizarBotaoConta() {
   document.getElementById('btn-conta').textContent = logado ? 'Minha conta' : 'Entrar / Criar conta';
 }
 
+// Cadastro completo, sem exceção: todos os campos são obrigatórios.
+// A tela mostra ao vivo o que falta preencher (a lista encolhe conforme
+// a pessoa digita) e destaca os campos que faltam depois que ela
+// começa a preencher ou tenta enviar. O servidor confere de novo com
+// a mesma lista — aqui é só o aviso rápido, sem deixar enviar faltando.
+function textoClientePreenchido(valor) {
+  const t = String(valor || '').trim();
+  return !!t && !/^(null|undefined)$/i.test(t);
+}
+function telefoneClienteValido(idCampo) {
+  const campo = document.getElementById(idCampo);
+  const seletor = seletorPaisDoCampo(idCampo);
+  const codigo = seletor ? seletor.value : '55';
+  const nacional = campo ? campo.value.replace(/\D/g, '') : '';
+  if (codigo === '55') {
+    // DDD válido + 8 ou 9 dígitos; celular de 9 dígitos começa com 9.
+    if (!/^\d{10,11}$/.test(nacional)) return false;
+    const ddds = [11,12,13,14,15,16,17,18,19,21,22,24,27,28,31,32,33,34,35,37,38,
+      41,42,43,44,45,46,47,48,49,51,53,54,55,61,62,63,64,65,66,67,68,
+      69,71,73,74,75,77,79,81,82,83,84,85,86,87,88,89,91,92,93,94,95,
+      96,97,98,99];
+    if (!ddds.includes(Number(nacional.slice(0, 2)))) return false;
+    const numero = nacional.slice(2);
+    return numero.length === 9 ? numero.startsWith('9') : /^[2-9]/.test(numero);
+  }
+  // Outro país: a tela manda código + número (só dígitos) e o servidor
+  // aceita de 11 a 15 dígitos no total nesse formato.
+  const canonico = codigo + nacional;
+  return canonico.length >= 11 && canonico.length <= 15;
+}
+function camposObrigatoriosCliente(prefixo, incluirConta) {
+  const valor = (sufixo) => document.getElementById(`${prefixo}-${sufixo}`)?.value || '';
+  const campos = [
+    { id: `${prefixo}-nome`, rotulo: 'nome completo', valido: () => textoClientePreenchido(valor('nome')) },
+    ...(incluirConta ? [
+      { id: `${prefixo}-email`, rotulo: 'e-mail válido', valido: () => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(valor('email').trim()) },
+    ] : []),
+    { id: `${prefixo}-telefone`, rotulo: 'celular válido com DDD', valido: () => telefoneClienteValido(`${prefixo}-telefone`) },
+    { id: `${prefixo}-endereco`, rotulo: 'endereço', valido: () => textoClientePreenchido(valor('endereco')) },
+    { id: `${prefixo}-numero`, rotulo: 'número', valido: () => textoClientePreenchido(valor('numero')) },
+    { id: `${prefixo}-bairro`, rotulo: 'bairro', valido: () => textoClientePreenchido(valor('bairro')) },
+    { id: `${prefixo}-cidade`, rotulo: 'cidade', valido: () => textoClientePreenchido(valor('cidade')) },
+    { id: `${prefixo}-cep`, rotulo: 'CEP com 8 dígitos', valido: () => cepDigitosCliente(valor('cep')).length === 8 },
+    ...(incluirConta ? [
+      { id: `${prefixo}-senha`, rotulo: 'senha com pelo menos 6 caracteres', valido: () => valor('senha').length >= 6 },
+    ] : []),
+  ];
+  return campos;
+}
+function atualizarFaltandoCliente(prefixo, incluirConta) {
+  const form = document.getElementById(prefixo === 'reg' ? 'form-criar-conta' : 'form-perfil-cliente');
+  const aviso = document.getElementById(`${prefixo}-faltando`);
+  const campos = camposObrigatoriosCliente(prefixo, incluirConta);
+  const faltando = campos.filter((c) => !c.valido());
+  const destacar = !!(form && form.dataset.interagiu);
+  for (const campo of campos) {
+    const el = document.getElementById(campo.id);
+    if (!el) continue;
+    const falta = faltando.includes(campo);
+    el.classList.toggle('campo-faltando', destacar && falta);
+    if (destacar && falta) el.setAttribute('aria-invalid', 'true');
+    else el.removeAttribute('aria-invalid');
+  }
+  if (aviso) {
+    if (faltando.length) {
+      const rotulos = faltando.map((c) => c.rotulo);
+      const lista = rotulos.length === 1
+        ? rotulos[0]
+        : `${rotulos.slice(0, -1).join(', ')} e ${rotulos[rotulos.length - 1]}`;
+      aviso.textContent = `Falta preencher: ${lista}.`;
+      aviso.hidden = false;
+    } else {
+      aviso.textContent = '';
+      aviso.hidden = true;
+    }
+  }
+  return faltando;
+}
+// Antes de enviar: se falta algo, não chama o servidor, destaca os
+// campos, mostra a lista e leva a pessoa ao primeiro que falta.
+function conferirCadastroCompleto(prefixo, incluirConta) {
+  const form = document.getElementById(prefixo === 'reg' ? 'form-criar-conta' : 'form-perfil-cliente');
+  if (form) form.dataset.interagiu = '1';
+  const faltando = atualizarFaltandoCliente(prefixo, incluirConta);
+  if (!faltando.length) return true;
+  const primeiro = document.getElementById(faltando[0].id);
+  if (primeiro) {
+    primeiro.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    primeiro.focus({ preventScroll: true });
+  }
+  toast(document.getElementById(`${prefixo}-faltando`)?.textContent || 'Falta preencher alguns campos.');
+  return false;
+}
+// A lista do que falta acompanha a digitação nos dois formulários.
+for (const [formId, prefixo, incluirConta] of [
+  ['form-criar-conta', 'reg', true],
+  ['form-perfil-cliente', 'perfil', false],
+]) {
+  const form = document.getElementById(formId);
+  if (!form) continue;
+  const aoMexer = () => { form.dataset.interagiu = '1'; atualizarFaltandoCliente(prefixo, incluirConta); };
+  form.addEventListener('input', aoMexer);
+  form.addEventListener('change', aoMexer);
+  atualizarFaltandoCliente(prefixo, incluirConta);
+}
+
 // Uma opção por vez: a página abre no login; quem não tem conta
 // clica na mensagem embaixo e vai para o criar conta (e volta pelo
 // mesmo caminho).
 function mostrarCadastroCliente() {
   document.getElementById('card-entrar').hidden = true;
   document.getElementById('card-criar-conta').hidden = false;
+  atualizarFaltandoCliente('reg', true);
 }
 
 function mostrarLoginCliente() {
@@ -2207,6 +2314,9 @@ async function atualizarConta() {
     document.getElementById('perfil-cidade').value = c.cidade || '';
     document.getElementById('perfil-cep').value = c.cep ? formatarCepCliente(c.cep) : '';
     document.getElementById('perfil-email-atual').textContent = c.email;
+    // Conta antiga incompleta: a lista já mostra o que falta completar
+    // para conseguir salvar o perfil (entrar e ver pedidos segue normal).
+    atualizarFaltandoCliente('perfil', false);
     await carregarMeusPedidos(true);
   } catch (e) {
     if (e && (e.status === 401 || e.status === 403)) {
@@ -2302,12 +2412,14 @@ async function loginCliente(event) {
 
 async function registrarCliente(event) {
   event.preventDefault();
+  if (!conferirCadastroCompleto('reg', true)) return;
   try {
     const r = await api('/api/auth/registro', { metodo: 'POST', corpo: {
       nome: document.getElementById('reg-nome').value,
       email: document.getElementById('reg-email').value,
       telefone: telefoneDoCampo('reg-telefone'),
-      // Endereço de onde a pessoa mora (opcional, qualquer cidade).
+      // Endereço de onde a pessoa mora (obrigatório, qualquer cidade;
+      // a entrega do pedido é que precisa ser em Muriaé).
       endereco: document.getElementById('reg-endereco').value,
       numero: document.getElementById('reg-numero').value,
       bairro: document.getElementById('reg-bairro').value,
@@ -2333,6 +2445,7 @@ function sairCliente() {
 // sessão continua valendo depois da troca.
 async function salvarDadosCliente(event) {
   event.preventDefault();
+  if (!conferirCadastroCompleto('perfil', false)) return;
   try {
     const c = await api('/api/auth/perfil', { metodo: 'PUT', corpo: {
       nome: document.getElementById('perfil-nome').value,

@@ -61,7 +61,11 @@ WhatsApp da loja.
   digitado, e sessão expirada avisa em vez de virar pedido de convidado.
 - **Endereço de casa x endereço de entrega** — no cadastro e no perfil a
   pessoa informa onde mora, com CEP e cidade dela (pode ser outra cidade,
-  ex.: Belo Horizonte). Na entrega do pedido o endereço tem que ser de
+  ex.: Belo Horizonte). Todos os campos do cadastro são obrigatórios
+  (nome, e-mail, celular, endereço, número, bairro, cidade, CEP e senha):
+  a tela mostra o que falta preencher, atualizando conforme a pessoa
+  digita, e o servidor não cria conta nem salva perfil faltando nada.
+  Na entrega do pedido o endereço tem que ser de
   Muriaé: o checkout pede o CEP da entrega e confere a faixa de Muriaé
   (36880-000 a 36889-999), com a cidade travada. O endereço salvo só
   preenche a entrega se for de Muriaé; retirada na loja não pede endereço.

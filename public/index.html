@@ -183,20 +183,22 @@
             <span class="card-icone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><line x1="20" y1="8" x2="20" y2="14"/><line x1="23" y1="11" x2="17" y2="11"/></svg></span>
             <h3>Criar conta</h3>
           </div>
-          <form onsubmit="registrarCliente(event)">
-            <label>Nome completo <input type="text" id="reg-nome" required></label>
-            <label>E-mail <input type="email" id="reg-email" required></label>
-            <label>Telefone (WhatsApp) <span class="campo-telefone"><select class="pais-telefone" data-telefone-para="reg-telefone" aria-label="País do telefone"></select><input type="tel" inputmode="tel" autocomplete="tel-national" id="reg-telefone" placeholder="(32) 98853-2033"></span></label>
-            <label>Endereço (rua/av.) <input type="text" id="reg-endereco" autocomplete="street-address"></label>
+          <form id="form-criar-conta" novalidate onsubmit="registrarCliente(event)">
+            <p class="muted">Preencha todos os campos para criar sua conta.</p>
+            <div class="aviso faltando-campos" id="reg-faltando" role="status" aria-live="polite" hidden></div>
+            <label>Nome completo <input type="text" id="reg-nome" autocomplete="name" required></label>
+            <label>E-mail <input type="email" id="reg-email" autocomplete="email" required></label>
+            <label>Telefone (WhatsApp) <span class="campo-telefone"><select class="pais-telefone" data-telefone-para="reg-telefone" aria-label="País do telefone"></select><input type="tel" inputmode="tel" autocomplete="tel-national" id="reg-telefone" placeholder="(32) 98853-2033" required></span></label>
+            <label>Endereço (rua/av.) <input type="text" id="reg-endereco" autocomplete="street-address" required></label>
             <div class="grid-2">
-              <label>Número <input type="text" id="reg-numero"></label>
-              <label>Bairro <input type="text" id="reg-bairro"></label>
+              <label>Número <input type="text" id="reg-numero" autocomplete="address-line2" required></label>
+              <label>Bairro <input type="text" id="reg-bairro" autocomplete="address-level3" required></label>
             </div>
             <div class="grid-2">
-              <label>Cidade <input type="text" id="reg-cidade" autocomplete="address-level2"></label>
-              <label>CEP <input type="text" class="campo-cep" id="reg-cep" inputmode="numeric" autocomplete="postal-code" placeholder="00000-000" maxlength="9"></label>
+              <label>Cidade <input type="text" id="reg-cidade" autocomplete="address-level2" required></label>
+              <label>CEP <input type="text" class="campo-cep" id="reg-cep" inputmode="numeric" autocomplete="postal-code" placeholder="00000-000" maxlength="9" required></label>
             </div>
-            <label>Senha (mín. 6 caracteres) <input type="password" id="reg-senha" minlength="6" required></label>
+            <label>Senha (mín. 6 caracteres) <input type="password" id="reg-senha" autocomplete="new-password" minlength="6" required></label>
             <button class="btn-primary btn-block" type="submit">Criar minha conta</button>
           </form>
           <p class="auth-troca">Já tenho conta. <button type="button" class="link-troca" onclick="mostrarLoginCliente()">Entrar</button></p>
@@ -213,17 +215,18 @@
             <span class="card-icone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg></span>
             <h3>Meus dados</h3>
           </div>
-          <form onsubmit="salvarDadosCliente(event)">
-            <label>Nome completo <input type="text" id="perfil-nome" required></label>
-            <label>Telefone (WhatsApp) <span class="campo-telefone"><select class="pais-telefone" data-telefone-para="perfil-telefone" aria-label="País do telefone"></select><input type="tel" inputmode="tel" autocomplete="tel-national" id="perfil-telefone" placeholder="(32) 98853-2033"></span></label>
-            <label>Endereço (rua/av.) <input type="text" id="perfil-endereco"></label>
+          <form id="form-perfil-cliente" novalidate onsubmit="salvarDadosCliente(event)">
+            <div class="aviso faltando-campos" id="perfil-faltando" role="status" aria-live="polite" hidden></div>
+            <label>Nome completo <input type="text" id="perfil-nome" autocomplete="name" required></label>
+            <label>Telefone (WhatsApp) <span class="campo-telefone"><select class="pais-telefone" data-telefone-para="perfil-telefone" aria-label="País do telefone"></select><input type="tel" inputmode="tel" autocomplete="tel-national" id="perfil-telefone" placeholder="(32) 98853-2033" required></span></label>
+            <label>Endereço (rua/av.) <input type="text" id="perfil-endereco" autocomplete="street-address" required></label>
             <div class="grid-2">
-              <label>Número <input type="text" id="perfil-numero"></label>
-              <label>Bairro <input type="text" id="perfil-bairro"></label>
+              <label>Número <input type="text" id="perfil-numero" autocomplete="address-line2" required></label>
+              <label>Bairro <input type="text" id="perfil-bairro" autocomplete="address-level3" required></label>
             </div>
             <div class="grid-2">
-              <label>Cidade <input type="text" id="perfil-cidade" autocomplete="address-level2"></label>
-              <label>CEP <input type="text" class="campo-cep" id="perfil-cep" inputmode="numeric" autocomplete="postal-code" placeholder="00000-000" maxlength="9"></label>
+              <label>Cidade <input type="text" id="perfil-cidade" autocomplete="address-level2" required></label>
+              <label>CEP <input type="text" class="campo-cep" id="perfil-cep" inputmode="numeric" autocomplete="postal-code" placeholder="00000-000" maxlength="9" required></label>
             </div>
             <button class="btn-primary btn-block" type="submit">Salvar dados</button>
           </form>

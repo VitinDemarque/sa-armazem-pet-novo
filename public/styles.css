@@ -1728,6 +1728,20 @@ button:disabled.btn-carregando, select.carregando-select { cursor: wait; }
   .banner-logo { height: 42px; }
 }
 
+/* Cadastro/perfil do cliente: lista do que falta preencher e destaque
+   nos campos que faltam, atualizando conforme a pessoa digita. */
+.faltando-campos { margin: 12px 0; font-weight: 600; }
+input.campo-faltando, select.campo-faltando, textarea.campo-faltando {
+  border-color: #c0392b;
+  box-shadow: 0 0 0 3px rgba(192, 57, 43, .16);
+}
+[data-tema="escuro"] input.campo-faltando,
+[data-tema="escuro"] select.campo-faltando,
+[data-tema="escuro"] textarea.campo-faltando {
+  border-color: #ff9a9a;
+  box-shadow: 0 0 0 3px rgba(255, 154, 154, .25);
+}
+
 /* "Mostrar mais" das listas pesadas (grade da loja e produtos do
    lojista): contador do total + botão para desenhar o próximo lote. */
 .mostrar-mais {
