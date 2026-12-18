@@ -161,7 +161,11 @@ ninguém ficar logado dos dois lados ao mesmo tempo e se confundir.
   madrugada) já apita na abertura. Ver os pedidos ou fechar o pop-up
   guarda naquele navegador até qual pedido já foi visto, então o
   mesmo pedido não apita de novo a cada abertura; sair da conta sem
-  ver não marca como visto. O botão **"Som de pedido novo"** no topo
+  ver não marca como visto. Se o pedido for atendido em outro
+  aparelho (notebook apitando, desktop confirma), a conferência tira
+  ele do aviso e o apito para sozinho no aparelho que estava
+  apitando — se houver outro pendente, continua apitando só por ele.
+  O botão **"Som de pedido novo"** no topo
   do painel silencia ou reativa o toque (o pop-up continua) e a
   escolha fica guardada naquele navegador. Como o navegador só libera
   som depois de um toque na página, o pop-up aparece já na abertura e
@@ -316,7 +320,7 @@ de produtos.
 | `GET/POST/PUT/DELETE /api/admin/produtos` · `GET .../:id` · `PATCH .../:id/campos` | Produtos paginados com busca/categoria/sem-foto e contadores (`?ids=1` para seleção em massa); atualização parcial (massa/categoria) — só lojista |
 | `GET/POST/PUT/DELETE /api/admin/categorias` | Categorias — só lojista |
 | `GET /api/admin/pedidos` · `PATCH /api/admin/pedidos/:id` | Pedidos paginados com busca/status e contador de pendentes; mudança de status (cancelar devolve o estoque) — só lojista |
-| `GET /api/admin/pedidos/novos?desde_id=` | Consulta leve do aviso de pedido novo: pedidos pendentes depois do último id visto/conferido naquele navegador e contador de pendentes — só lojista |
+| `GET /api/admin/pedidos/novos?desde_id=&avisando=` | Consulta leve do aviso de pedido novo: pedidos pendentes depois do último id visto/conferido naquele navegador, quais dos ids apitando (`avisando`) continuam pendentes e contador de pendentes — só lojista |
 | `GET/POST /api/admin/lembretes` | Clientes para lembrar após 30 dias — só lojista |
 | `GET/PUT /api/admin/config` | Taxa de entrega, frete grátis, pagamentos e WhatsApp — só lojista |
 | `PUT /api/admin/perfil` · `/email` · `/senha` | Perfil do lojista (exige a senha atual) |

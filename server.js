@@ -1634,7 +1634,11 @@ app.get('/api/admin/pedidos', exigirAdmin, (req, res) => {
 // fechada, para apitar já na abertura — com o mínimo para o pop-up
 // (número, cliente, total), o total dessa fila (para o navegador
 // saber se a resposta veio cortada no limite) e o contador de
-// pendentes da aba. Sem "desde_id" válido, considera desde o zero.
+// pendentes da aba. "avisando" traz os ids que estão apitando
+// naquele aparelho: a resposta devolve quais deles continuam
+// pendentes, para o aviso parar sozinho aqui quando o pedido já
+// foi atendido em outro aparelho. Sem "desde_id" válido, considera
+// desde o zero.
 app.get('/api/admin/pedidos/novos', exigirAdmin, (req, res) => {
   const ultimo = db.prepare('SELECT MAX(id) AS id FROM pedidos').get().id || 0;
   const pendentes = db.prepare(
@@ -1648,11 +1652,23 @@ app.get('/api/admin/pedidos/novos', exigirAdmin, (req, res) => {
     `SELECT id, cliente_nome, total, tipo_entrega, criado_em
        FROM pedidos WHERE status = 'pendente' AND id > ?
        ORDER BY id ASC LIMIT 100`).all(desde);
+  const avisandoIds = [...new Set(String(req.query.avisando || '')
+    .split(',')
+    .map((parte) => Math.floor(Number(parte)))
+    .filter((id) => Number.isInteger(id) && id > 0))]
+    .slice(0, 100);
+  const avisandoPendentes = avisandoIds.length
+    ? db.prepare(
+      `SELECT id FROM pedidos
+        WHERE status = 'pendente' AND id IN (${avisandoIds.map(() => '?').join(',')})
+        ORDER BY id ASC`).all(...avisandoIds).map((linha) => linha.id)
+    : [];
   res.json({
     ultimo_id: ultimo,
     pendentes_total: pendentes,
     novos_total: novosTotal,
     novos,
+    avisando_pendentes: avisandoPendentes,
   });
 });
 

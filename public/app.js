@@ -3300,7 +3300,9 @@ async function abaAdmin(aba) {
 // loja fechada); com o painel aberto, o navegador também confere de
 // 10 em 10 segundos se fechou pedido novo. O toque é gerado no
 // próprio navegador (sem arquivo de som) e repete até o lojista ver
-// os pedidos ou fechar o aviso. Ver/fechar guarda neste navegador
+// os pedidos ou fechar o aviso. Se o pedido for atendido em outro
+// aparelho (sair de pendente), a conferência tira ele do aviso e o
+// apito para sozinho aqui. Ver/fechar guarda neste navegador
 // até qual pedido já foi visto, então o mesmo pedido não apita de
 // novo a cada abertura. O botão no topo do painel silencia/ativa o
 // som e a escolha também fica guardada neste navegador.
@@ -3319,7 +3321,11 @@ function novoEstadoAvisoPedidos(somAtivo, vistoAte = 0) {
 }
 // A consulta pede só pedidos pendentes com id maior que o último
 // conhecido (na abertura, maior que o último visto guardado no
-// navegador). Se a resposta vier cortada no limite, o último
+// navegador) e manda os ids que estão apitando neste aparelho
+// ("avisando"): a resposta diz quais deles continuam pendentes, e
+// os que já saíram de pendente (atendidos em outro aparelho) saem
+// do aviso — sem nenhum sobrando, o pop-up fecha e o apito para
+// sozinho aqui. Se a resposta vier cortada no limite, o último
 // conhecido avança só até o último pedido devolvido: o restante
 // entra na conferência seguinte, sem pular nenhum. O som só toca se
 // estiver ativado (silenciado mostra o pop-up sem apitar).
@@ -3327,6 +3333,20 @@ function processarRespostaAvisoPedidos(estado, resposta) {
   const ultimoServidor = Number(resposta && resposta.ultimo_id) || 0;
   const novos = ((resposta && resposta.novos) || []).filter((p) =>
     p && Number.isFinite(Number(p.id)));
+  // Pedidos do aviso que já não estão pendentes no servidor foram
+  // atendidos (confirmados/cancelados) em outro aparelho: saem do
+  // aviso para o apito não continuar por pedido já resolvido. Sem
+  // a lista na resposta (servidor antigo), mantém o aviso como está.
+  let removidos = [];
+  if (resposta && Array.isArray(resposta.avisando_pendentes)) {
+    const aindaPendentes = new Set(
+      resposta.avisando_pendentes.map((id) => Number(id)));
+    removidos = estado.pendentesAviso.filter((p) => !aindaPendentes.has(Number(p.id)));
+    if (removidos.length) {
+      estado.pendentesAviso = estado.pendentesAviso.filter(
+        (p) => aindaPendentes.has(Number(p.id)));
+    }
+  }
   const alertar = novos.filter((p) =>
     p.id > estado.ultimoId
     && !estado.pendentesAviso.some((x) => x.id === p.id));
@@ -3342,6 +3362,8 @@ function processarRespostaAvisoPedidos(estado, resposta) {
   estado.primeiraVerificacao = false;
   return {
     alertar,
+    removidos,
+    restantes: estado.pendentesAviso.length,
     tocarSom: alertar.length > 0 && estado.somAtivo,
     primeiraVerificacao,
   };
@@ -3406,9 +3428,16 @@ async function verificarPedidosNovos() {
   if (!avisoPedidosAtivo || verificandoPedidosNovos || !tokenAdmin()) return;
   verificandoPedidosNovos = true;
   try {
-    let r = await api(
-      `/api/admin/pedidos/novos?desde_id=${estadoAvisoPedidos.ultimoId}`,
+    // Manda também os ids que estão apitando aqui, para o servidor
+    // dizer quais continuam pendentes (atendido em outro aparelho
+    // sai do aviso e o apito para sozinho neste).
+    const avisando = estadoAvisoPedidos.pendentesAviso
+      .map((p) => Number(p.id)).filter((id) => id > 0).join(',');
+    const consultaNovos = (desdeId) => api(
+      `/api/admin/pedidos/novos?desde_id=${desdeId}`
+      + (avisando ? `&avisando=${avisando}` : ''),
       { token: tokenAdmin() });
+    let r = await consultaNovos(estadoAvisoPedidos.ultimoId);
     // Marco guardado maior que qualquer pedido do servidor só pode
     // ser de outro banco (ex.: banco local refeito): recomeça do
     // zero para pendente de verdade não ficar sem aviso.
@@ -3416,17 +3445,29 @@ async function verificarPedidosNovos() {
       && (Number(r.ultimo_id) || 0) < estadoAvisoPedidos.ultimoId) {
       estadoAvisoPedidos.ultimoId = 0;
       estadoAvisoPedidos.vistoAte = 0;
-      r = await api('/api/admin/pedidos/novos?desde_id=0',
-        { token: tokenAdmin() });
+      r = await consultaNovos(0);
     }
     if (!avisoPedidosAtivo) return; // saiu da conta durante a consulta
     const contador = document.getElementById('contador-tab-pedidos');
     if (contador) {
       contador.textContent = r.pendentes_total ? `(${r.pendentes_total} pendentes)` : '';
     }
-    const { alertar, tocarSom, primeiraVerificacao } =
+    const { alertar, removidos, restantes, tocarSom, primeiraVerificacao } =
       processarRespostaAvisoPedidos(estadoAvisoPedidos, r);
-    if (!alertar.length) return;
+    if (!alertar.length) {
+      if (removidos.length && !restantes) {
+        // Todos os pedidos do aviso já foram atendidos (em outro
+        // aparelho): fecha o pop-up, para o apito e marca como
+        // visto para não reapitar por eles ao reabrir.
+        fecharAvisoPedidoNovo();
+      } else if (removidos.length) {
+        // Um saiu, outro continua pendente: atualiza o pop-up e
+        // segue apitando só pelo que restou.
+        mostrarAvisoPedidoNovo();
+        agendarRepeticaoSomAviso();
+      }
+      return;
+    }
     const abaPedidos = document.getElementById('aba-pedidos');
     if (primeiraVerificacao
       && (estadoAvisoPedidos.suprimirPrimeiroAviso
