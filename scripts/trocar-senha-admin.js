@@ -33,7 +33,7 @@ if (!admin) {
   process.exit(1);
 }
 
-db.prepare('UPDATE admins SET senha_hash = ? WHERE id = ?').run(hashSenha(novaSenha), admin.id);
+db.prepare('UPDATE admins SET senha_hash = ?, token_versao = token_versao + 1 WHERE id = ?').run(hashSenha(novaSenha), admin.id);
 
 console.log(`Senha trocada para ${admin.nome} <${emailNormalizado}> (${admin.papel === 'total' ? 'administrador total' : 'lojista'}).`);
-console.log('A senha antiga não funciona mais. Entre com a senha nova.');
+console.log('A senha antiga não funciona mais e as sessões abertas foram encerradas. Entre com a senha nova.');

@@ -1191,7 +1191,16 @@ legend { padding: 0 6px; font-family: 'Baloo 2', 'Nunito', system-ui, sans-serif
 }
 @media (max-width: 560px) {
   .tabs-conta { gap: 6px; }
-  .tabs-conta .tab { font-size: 13px; padding-left: 4px; padding-right: 4px; }
+  /* Tela estreita (320-390px): cada aba tem ~92-115px e o rótulo com
+     ícone não cabe numa linha ("Troca de senha" pediria ~129px) — o
+     texto cortava. Ícone em cima, rótulo embaixo podendo quebrar em
+     duas linhas; as três abas esticam para a mesma altura. */
+  .tabs-conta .tab {
+    flex-direction: column; gap: 2px; white-space: normal;
+    text-align: center; line-height: 1.15; min-height: 54px;
+    font-size: 12.5px; padding: 6px 4px;
+  }
+  .tabs-conta .tab-icone svg { width: 15px; height: 15px; }
 }
 #aba-conta-pedidos .lista-titulo { margin-top: 4px; }
 .pedido-itens {

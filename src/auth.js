@@ -67,9 +67,12 @@ function exigirCliente(req, res, next) {
     // lançamento): sessão expirada, igual a token vencido — nunca
     // seguir com um cliente que não existe mais no banco.
     const { db } = require('./db');
-    if (!db.prepare('SELECT 1 FROM clientes WHERE id = ?').get(dados.id)) {
-      throw new Error('cliente inexistente');
-    }
+    const cliente = db.prepare('SELECT token_versao FROM clientes WHERE id = ?').get(dados.id);
+    if (!cliente) throw new Error('cliente inexistente');
+    // Senha trocada depois que este token nasceu: sessão encerrada.
+    // Token antigo sem versão conta como 0 (ninguém cai na atualização).
+    if ((dados.tv || 0) !== (cliente.token_versao || 0)) throw new Error('sessão encerrada');
+
     req.cliente = dados;
     next();
   } catch {
@@ -87,8 +90,9 @@ function exigirAdmin(req, res, next) {
     const dados = verificarToken(token);
     if (dados.tipo !== 'admin') throw new Error('tipo errado');
     const { db } = require('./db');
-    const admin = db.prepare('SELECT id, nome, email, papel FROM admins WHERE id = ?').get(dados.id);
+    const admin = db.prepare('SELECT id, nome, email, papel, token_versao FROM admins WHERE id = ?').get(dados.id);
     if (!admin) throw new Error('admin inexistente');
+    if ((dados.tv || 0) !== (admin.token_versao || 0)) throw new Error('sessão encerrada');
     req.admin = { id: admin.id, nome: admin.nome, email: admin.email, papel: admin.papel || 'lojista' };
     next();
   } catch {

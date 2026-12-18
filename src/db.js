@@ -24,6 +24,7 @@ db.exec(`
     bairro TEXT DEFAULT '',
     cidade TEXT DEFAULT 'Muriaé',
     cep TEXT DEFAULT '', -- CEP de onde a pessoa mora (pode ser outra cidade)
+    token_versao INTEGER NOT NULL DEFAULT 0, -- sobe ao trocar a senha: sessões antigas caem
     criado_em TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
   );
 
@@ -34,6 +35,7 @@ db.exec(`
     senha_hash TEXT NOT NULL,
     telefone TEXT DEFAULT '', -- celular canônico (código do país + número)
     papel TEXT NOT NULL DEFAULT 'lojista', -- 'total' (administrador total) ou 'lojista'
+    token_versao INTEGER NOT NULL DEFAULT 0, -- sobe ao trocar a senha: sessões antigas caem
     criado_em TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
   );
 
@@ -115,6 +117,7 @@ db.exec(`
     -- caiu depois de gravar) devolve este pedido em vez de criar outro
     -- e baixar o estoque de novo. A chave expira depois de 30 minutos.
     chave_idempotencia TEXT,
+    chave_resumo TEXT, -- resumo do pedido que gerou a chave: chave reusada com outro corpo não devolve este pedido
     itens TEXT NOT NULL, -- JSON: [{produto_id, nome, preco, quantidade}]
     criado_em TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
   );
@@ -202,10 +205,24 @@ if (!colunasClientes.includes('cep')) {
   db.exec(`ALTER TABLE clientes ADD COLUMN cep TEXT DEFAULT ''`);
 }
 
+// ---- Migração: versão do token (bancos antigos) ----
+// Trocar a senha sobe a versão e derruba as sessões dos outros
+// aparelhos; token antigo sem versão conta como versão 0, então
+// ninguém é deslogado só por atualizar o site.
+if (!colunasClientes.includes('token_versao')) {
+  db.exec(`ALTER TABLE clientes ADD COLUMN token_versao INTEGER NOT NULL DEFAULT 0`);
+}
+if (!colunasAdmins.includes('token_versao')) {
+  db.exec(`ALTER TABLE admins ADD COLUMN token_versao INTEGER NOT NULL DEFAULT 0`);
+}
+
 // ---- Migração: chave de idempotência do pedido (bancos antigos) ----
 const colunasPedidos = db.prepare('PRAGMA table_info(pedidos)').all().map((c) => c.name);
 if (!colunasPedidos.includes('chave_idempotencia')) {
   db.exec(`ALTER TABLE pedidos ADD COLUMN chave_idempotencia TEXT`);
+}
+if (!colunasPedidos.includes('chave_resumo')) {
+  db.exec(`ALTER TABLE pedidos ADD COLUMN chave_resumo TEXT`);
 }
 if (!colunasPedidos.includes('cep')) {
   db.exec(`ALTER TABLE pedidos ADD COLUMN cep TEXT DEFAULT ''`);

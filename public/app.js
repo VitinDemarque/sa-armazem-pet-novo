@@ -259,22 +259,17 @@ document.addEventListener('input', (e) => {
 // preenchem sozinhos e ela só completa o número (ou marca Sem número).
 // Vale no cadastro, no perfil e na entrega do checkout. CEP não
 // encontrado ou falha de rede não trava nada nem apaga o digitado:
-// avisa e a digitação manual continua liberada. Campo que a pessoa
-// digitou à mão nesta visita nunca é sobrescrito pela busca.
+// avisa e a digitação manual continua liberada. Buscar o CEP de novo
+// reaplica rua/bairro/cidade da busca por cima do que estiver lá —
+// apagou um pedaço da rua sem querer, redigita o CEP e corrige.
 // ---------------------------------------------------------------------------
 const CEP_PREFIXOS = { 'reg-cep': 'reg', 'perfil-cep': 'perfil', 'ck-cep': 'ck' };
 const cepUltimaBusca = {}; // prefixo -> CEP (8 dígitos) já buscado
 const cepBuscaEmAndamento = {}; // prefixo -> token da busca atual
 const cepBuscasPendentes = {}; // prefixo -> { cep, token, controle, promessa }
 const cepCacheViaCep = new Map(); // CEP -> resposta interpretada
-// Campo corrigido à mão: id -> { valor, cep } do CEP ao qual a
-// correção pertence. A proteção vale para aquele CEP (e para a
-// primeira busca, se a pessoa digitou a rua antes do CEP); trocou
-// para outro CEP, a proteção expira e o endereço novo preenche —
-// senão a rua velha ficava para sempre misturada com o CEP novo.
-const cepCamposManuais = new Map();
 // O que a última busca preencheu, por formulário: trocar de CEP limpa
-// só esses valores (se ainda estiverem lá), nunca o digitado à mão.
+// só esses valores (se ainda estiverem lá).
 const cepEnderecoAplicado = {}; // prefixo -> { endereco, bairro, cidade }
 const enviosEnderecoEmAndamento = {}; // prefixo -> cadastro/perfil/pedido enviando
 
@@ -368,23 +363,26 @@ function mostrarStatusCep(prefixo, texto, buscando) {
 }
 // Tira do formulário o endereço que a busca anterior preencheu (só
 // os campos que continuam com aquele valor): trocar de CEP não deixa
-// rua/bairro da cidade anterior misturados com o CEP novo. O que a
-// pessoa digitou/corrigiu à mão nunca é apagado aqui.
+// rua/bairro da cidade anterior misturados com o CEP novo. A cidade
+// da entrega volta para Muriaé, que é onde a loja entrega.
 function limparEnderecoAplicadoViaCep(prefixo) {
   const aplicado = cepEnderecoAplicado[prefixo];
   if (!aplicado) return;
   for (const sufixo of ['endereco', 'bairro', 'cidade']) {
     const campo = document.getElementById(`${prefixo}-${sufixo}`);
-    if (campo && !campo.readOnly && aplicado[sufixo]
+    if (campo && aplicado[sufixo]
       && campo.value.trim() === aplicado[sufixo]) {
-      campo.value = '';
+      campo.value = prefixo === 'ck' && sufixo === 'cidade' ? 'Muriaé' : '';
     }
   }
   delete cepEnderecoAplicado[prefixo];
 }
-// Preenche rua/bairro/cidade com a resposta, sem sobrescrever o que a
-// pessoa corrigiu à mão para este CEP e sem deixar resto da busca
-// anterior quando a ViaCEP não traz a rua (CEP genérico da cidade).
+// Preenche rua/bairro/cidade com a resposta, por cima do que estiver
+// nos campos (redigitar o CEP corrige o que foi apagado/editado à
+// mão) e sem deixar resto da busca anterior quando a ViaCEP não traz
+// a rua (CEP genérico da cidade). A cidade da entrega é travada para
+// digitar, mas a busca escreve nela para a pessoa ver de onde é o
+// CEP; trocou para um CEP de Muriaé, volta Muriaé.
 // Devolve quantos campos preencheu de verdade.
 function aplicarEnderecoViaCep(prefixo, resultado, cep) {
   let preenchidos = 0;
@@ -397,17 +395,7 @@ function aplicarEnderecoViaCep(prefixo, resultado, cep) {
   ];
   for (const [sufixo, valor] of campos) {
     const campo = document.getElementById(`${prefixo}-${sufixo}`);
-    if (!campo || campo.readOnly) continue; // cidade da entrega é travada
-    const manual = cepCamposManuais.get(campo.id);
-    const protegido = manual && campo.value.trim() === manual.valor
-      && (!manual.cep || manual.cep === cep);
-    if (protegido) {
-      if (!manual.cep) manual.cep = cep; // correção passa a valer p/ este CEP
-      continue;
-    }
-    if (manual && manual.cep && manual.cep !== cep) {
-      cepCamposManuais.delete(campo.id); // proteção expirou com o CEP novo
-    }
+    if (!campo) continue;
     if (!valor) {
       // Busca nova sem rua/bairro: limpa o que a busca anterior pôs,
       // para não misturar endereço velho com o CEP genérico novo.
@@ -475,17 +463,18 @@ function buscarEnderecoPorCep(prefixo, cep) {
           : 'CEP não encontrado. Confira os números ou preencha o endereço na mão.', false);
         return resultado;
       }
-      if (prefixo === 'ck' && resultado.cidade && !cidadeEhMuriaeCliente(resultado.cidade)) {
-        // Entrega é só Muriaé: rua/bairro da outra cidade NÃO entram
-        // no checkout (nem antes do aviso), e o endereço que uma
-        // busca anterior preencheu sai para não misturar.
-        limparEnderecoAplicadoViaCep(prefixo);
-        mostrarStatusCep(prefixo,
-          `Esse CEP é de ${resultado.cidade} e a entrega é só em Muriaé. Informe o CEP do endereço de Muriaé onde o pedido vai ser entregue.`, false);
-        return resultado;
-      }
       const preenchidos = aplicarEnderecoViaCep(prefixo, resultado, cep);
-      if (!resultado.endereco && !resultado.bairro) {
+      if (prefixo === 'ck' && resultado.cidade && !cidadeEhMuriaeCliente(resultado.cidade)) {
+        // CEP de outra cidade na entrega: preenche o endereço
+        // normalmente para a pessoa ver de onde é, mas avisa com
+        // clareza que a loja entrega somente em Muriaé. O pedido
+        // continua bloqueado (tela e servidor) até um CEP de Muriaé,
+        // e trocar para ele reaplica o endereço novo por cima.
+        mostrarStatusCep(prefixo,
+          `Esse CEP é de ${resultado.cidade}. Preenchemos o endereço, mas nossa loja entrega somente em Muriaé — informe um CEP de Muriaé para concluir o pedido.`, false);
+        // Pop-up na tela, para a pessoa não passar batido pelo aviso.
+        toast('Com esse endereço não entregamos: nossa loja entrega somente em Muriaé. Informe um CEP de Muriaé para concluir o pedido.', false, 6000);
+      } else if (!resultado.endereco && !resultado.bairro) {
         // CEP genérico da cidade (ex.: 36880-000, de Muriaé): a ViaCEP
         // devolve só a cidade, sem rua/bairro. A cidade já foi preenchida
         // acima; avisa para completar rua e bairro na mão, sem tratar
@@ -495,8 +484,8 @@ function buscarEnderecoPorCep(prefixo, cep) {
             ? `CEP de ${resultado.cidade} encontrado. Complete a rua e o bairro na mão.`
             : 'CEP encontrado. Complete a rua e o bairro na mão.', false);
       } else if (preenchidos) {
-        // Só anuncia preenchido quando preencheu mesmo: campo
-        // corrigido à mão ou já igual não conta como preenchimento.
+        // Só anuncia preenchido quando preencheu mesmo: campo já
+        // igual ao da busca não conta como preenchimento.
         mostrarStatusCep(prefixo,
           'Endereço preenchido pelo CEP. Confira e complete o número (ou marque Sem número).', false);
       } else {
@@ -512,7 +501,8 @@ function buscarEnderecoPorCep(prefixo, cep) {
         // CEP genérico: a rua ainda falta, o foco vai para ela.
         rua.focus();
       } else if (preenchidos && numero && !numero.value.trim() && !semNumeroMarcado(prefixo)
-        && document.activeElement === campoCep) {
+        && document.activeElement === campoCep
+        && !(prefixo === 'ck' && resultado.cidade && !cidadeEhMuriaeCliente(resultado.cidade))) {
         numero.focus();
       }
       return resultado;
@@ -579,17 +569,6 @@ document.addEventListener('keydown', (e) => {
 document.addEventListener('input', (e) => {
   const id = e.target && e.target.id;
   if (!id) return;
-  const manualMatch = /^(reg|perfil|ck)-(endereco|bairro|cidade)$/.exec(id);
-  if (manualMatch) {
-    const valor = e.target.value.trim();
-    if (!valor) cepCamposManuais.delete(id); // apagou: proteção expira
-    else {
-      cepCamposManuais.set(id, {
-        valor,
-        cep: cepUltimaBusca[manualMatch[1]] || '',
-      });
-    }
-  }
   const prefixo = CEP_PREFIXOS[id];
   if (!prefixo) return;
   const cep = cepDigitosCliente(e.target.value);
@@ -599,7 +578,9 @@ document.addEventListener('input', (e) => {
     mostrarStatusCep(prefixo, '', false);
     return;
   }
-  if (cep !== cepUltimaBusca[prefixo]) buscarEnderecoPorCep(prefixo, cep);
+  // Mesmo CEP redigitado busca de novo e reaplica o endereço por
+  // cima do que foi apagado/editado à mão.
+  buscarEnderecoPorCep(prefixo, cep);
 });
 // Fim da busca de endereço por CEP (ViaCEP).
 
@@ -755,7 +736,8 @@ function limparDadosClienteDOM() {
     const faltando = document.getElementById(`${prefixo}-faltando`);
     if (faltando) { faltando.textContent = ''; faltando.hidden = true; }
   }
-  for (const id of [...cepCamposManuais.keys()]) cepCamposManuais.delete(id);
+  const ckCidade = document.getElementById('ck-cidade');
+  if (ckCidade) ckCidade.value = 'Muriaé';
   document.getElementById('perfil-email-atual').textContent = '';
   document.getElementById('conta-titulo').textContent = 'Minha conta';
   const avisoEndereco = document.getElementById('ck-aviso-endereco');
@@ -3424,8 +3406,9 @@ function sairCliente() {
 }
 
 // Perfil do cliente: salvar dados, trocar e-mail e trocar senha.
-// Trocar e-mail/senha exige a senha atual (o servidor confere); a
-// sessão continua valendo depois da troca.
+// Trocar e-mail/senha exige a senha atual (o servidor confere); trocar
+// a senha encerra as sessões dos outros aparelhos e esta continua com
+// o token novo reemitido pelo servidor.
 async function salvarDadosCliente(event) {
   event.preventDefault();
   if (enviosEnderecoEmAndamento.perfil) return;
@@ -3480,6 +3463,9 @@ async function trocarSenhaCliente(event) {
       senha_atual: document.getElementById('perfil-senha-atual').value,
       nova_senha: nova,
     }, token: tokenCliente() });
+    // A troca encerra as sessões dos outros aparelhos; esta continua
+    // com o token novo que o servidor reemitiu.
+    if (r.token) localStorage.setItem('token_cliente', r.token);
     event.target.reset();
     toast(r.mensagem || 'Senha trocada!', true);
   } catch (e) { toast(e.message); }
@@ -5321,8 +5307,9 @@ async function adicionarLojista(event) {
 
 // Perfil do lojista (aba Meu perfil): nome, e-mail e senha da própria
 // conta. O papel é só mostrado — nunca muda pelo perfil. Trocar
-// e-mail/senha exige a senha atual (o servidor confere) e a sessão
-// continua valendo depois da troca.
+// e-mail/senha exige a senha atual (o servidor confere); trocar a senha
+// encerra as sessões dos outros aparelhos e esta continua com o token
+// novo reemitido pelo servidor.
 async function carregarPerfilAdmin() {
   const eu = await api('/api/admin/eu', { token: tokenAdmin() });
   window._adminEu = eu;
@@ -5371,6 +5358,7 @@ async function trocarSenhaAdmin(event) {
       senha_atual: document.getElementById('perfil-admin-senha-atual').value,
       nova_senha: nova,
     }, token: tokenAdmin() });
+    if (r.token) localStorage.setItem('token_admin', r.token);
     event.target.reset();
     toast(r.mensagem || 'Senha trocada!', true);
   } catch (e) { toast(e.message); }

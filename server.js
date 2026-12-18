@@ -523,13 +523,13 @@ function salvarVariantes(produtoId, lista) {
 
 function clientePublico(linha) {
   if (!linha) return null;
-  const { senha_hash, ...resto } = linha;
+  const { senha_hash, token_versao, ...resto } = linha;
   return resto;
 }
 
 function adminPublico(linha) {
   if (!linha) return null;
-  const { senha_hash, ...resto } = linha;
+  const { senha_hash, token_versao, ...resto } = linha;
   return resto;
 }
 
@@ -760,7 +760,7 @@ app.post('/api/auth/registro', (req, res) => {
   limparTentativas(req, 'registro-cliente', email);
   const cliente = db.prepare('SELECT * FROM clientes WHERE id = ?').get(r.lastInsertRowid);
   res.status(201).json({
-    token: gerarToken({ tipo: 'cliente', id: cliente.id, nome: cliente.nome, email: cliente.email }),
+    token: gerarToken({ tipo: 'cliente', id: cliente.id, nome: cliente.nome, email: cliente.email, tv: cliente.token_versao || 0 }),
     cliente: clientePublico(cliente),
   });
 });
@@ -777,7 +777,7 @@ app.post('/api/auth/login', (req, res) => {
   }
   limparTentativas(req, 'login-cliente', email);
   res.json({
-    token: gerarToken({ tipo: 'cliente', id: cliente.id, nome: cliente.nome, email: cliente.email }),
+    token: gerarToken({ tipo: 'cliente', id: cliente.id, nome: cliente.nome, email: cliente.email, tv: cliente.token_versao || 0 }),
     cliente: clientePublico(cliente),
   });
 });
@@ -793,8 +793,9 @@ app.get('/api/auth/eu', exigirCliente, (req, res) => {
 // ---------------------------------------------------------------------------
 // Só a conta do próprio token é alterada — ninguém troca dados de outra
 // pessoa. Trocar e-mail ou senha exige a senha atual correta; senha
-// errada não muda nada. A sessão atual continua valendo depois da troca
-// (o token não muda); a próxima entrada já usa o e-mail/senha novos.
+// errada não muda nada. Trocar a SENHA encerra as sessões dos outros
+// aparelhos (a versão do token sobe) e esta sessão recebe um token
+// novo para continuar; a próxima entrada já usa o e-mail/senha novos.
 // O papel do lojista nunca é alterado pelo perfil.
 function emailValido(email) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
@@ -835,7 +836,9 @@ function trocarEmail(req, tabela, id, corpo, mensagemJaExiste) {
 }
 
 // Troca de senha igual para cliente e lojista, cada um na sua tabela.
-// Devolve { status, mensagem } se não trocou; null se trocou.
+// Devolve { status, mensagem } se não trocou; se trocou, devolve
+// { tokenVersao } com a versão nova para reemitir o token desta sessão
+// (os tokens dos outros aparelhos param de valer na hora).
 function trocarSenha(req, tabela, id, corpo) {
   const { senha_atual, nova_senha } = corpo;
   if (!ehTexto(senha_atual) || !senha_atual || !ehTexto(nova_senha) || !nova_senha) {
@@ -856,8 +859,10 @@ function trocarSenha(req, tabela, id, corpo) {
     return { status: 400, mensagem: 'Senha atual incorreta. A senha não foi trocada.' };
   }
   limparTentativas(req, escopo, conta.email);
-  db.prepare(`UPDATE ${tabela} SET senha_hash = ? WHERE id = ?`).run(hashSenha(nova_senha), id);
-  return null;
+  db.prepare(`UPDATE ${tabela} SET senha_hash = ?, token_versao = token_versao + 1 WHERE id = ?`)
+    .run(hashSenha(nova_senha), id);
+  const atualizada = db.prepare(`SELECT token_versao FROM ${tabela} WHERE id = ?`).get(id);
+  return { tokenVersao: atualizada.token_versao };
 }
 
 // Atualizar os dados do perfil do cliente (nome, telefone e endereço).
@@ -897,9 +902,14 @@ app.put('/api/auth/email', exigirCliente, (req, res) => {
 });
 
 app.put('/api/auth/senha', exigirCliente, (req, res) => {
-  const e = trocarSenha(req, 'clientes', req.cliente.id, req.body);
-  if (e) return erro(res, e.status, e.mensagem);
-  res.json({ ok: true, mensagem: 'Senha trocada! Da próxima vez que entrar, use a senha nova.' });
+  const r = trocarSenha(req, 'clientes', req.cliente.id, req.body);
+  if (r.status) return erro(res, r.status, r.mensagem);
+  const cliente = db.prepare('SELECT * FROM clientes WHERE id = ?').get(req.cliente.id);
+  res.json({
+    ok: true,
+    mensagem: 'Senha trocada! As sessões dos outros aparelhos foram encerradas.',
+    token: gerarToken({ tipo: 'cliente', id: cliente.id, nome: cliente.nome, email: cliente.email, tv: r.tokenVersao }),
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -924,7 +934,7 @@ function lerChaveIdempotencia(req) {
 }
 function expirarChavesPedido() {
   db.prepare(
-    `UPDATE pedidos SET chave_idempotencia = NULL
+    `UPDATE pedidos SET chave_idempotencia = NULL, chave_resumo = NULL
      WHERE chave_idempotencia IS NOT NULL
        AND criado_em < datetime('now', 'localtime', ?)`
   ).run(`-${VALIDADE_CHAVE_PEDIDO_MIN} minutes`);
@@ -938,6 +948,99 @@ function pedidoPorChave(chave) {
   return pedido;
 }
 
+// A chave sozinha não devolve o pedido: quem repetir o envio precisa
+// mandar o MESMO pedido (mesmo cliente, mesmos dados e itens). Sem
+// isso, uma chave vazada/adivinhada entregaria nome, telefone e
+// endereço do pedido para qualquer pessoa, e reusar a chave com outro
+// carrinho devolveria a compra errada. Guardamos um resumo (hash) do
+// corpo normalizado junto do pedido e comparamos na repetição.
+function itensParaResumo(itens) {
+  if (!Array.isArray(itens)) return null;
+  const lista = [];
+  for (const item of itens) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
+    lista.push([
+      item.produto_id ?? null,
+      item.variante_id === '' || item.variante_id == null ? null : item.variante_id,
+      item.quantidade ?? null,
+    ]);
+  }
+  return lista.sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+}
+function resumoPedido(dados) {
+  return crypto.createHash('sha256').update(JSON.stringify(dados)).digest('hex');
+}
+function resumoCorpoPedido(corpo, clienteId) {
+  const dados = corpo && typeof corpo === 'object' ? corpo : {};
+  const tipo = dados.tipo_entrega || 'entrega';
+  const entrega = tipo === 'entrega';
+  return resumoPedido([
+    clienteId ?? null,
+    textoUmaLinha(dados.cliente_nome),
+    telefoneCanonico(dados.telefone) || textoLimpo(dados.telefone),
+    tipo,
+    entrega ? textoUmaLinha(dados.endereco) : '',
+    entrega ? textoUmaLinha(numeroEnderecoParaGuardar(dados)) : '',
+    entrega ? textoUmaLinha(dados.bairro) : '',
+    entrega ? 'Muriaé' : (textoUmaLinha(dados.cidade) || 'Muriaé'),
+    entrega ? cepDigitos(dados.cep) : '',
+    textoUmaLinha(dados.observacoes),
+    ehTexto(dados.pagamento) ? dados.pagamento : '',
+    itensParaResumo(dados.itens),
+  ]);
+}
+function resumoPedidoGravado(pedido) {
+  // Pedido antigo, de antes do resumo guardado: reconstrói dos campos
+  // gravados (já normalizados) para a comparação continuar valendo.
+  return resumoPedido([
+    pedido.cliente_id ?? null,
+    pedido.cliente_nome,
+    pedido.telefone,
+    pedido.tipo_entrega,
+    pedido.endereco || '',
+    pedido.numero || '',
+    pedido.bairro || '',
+    pedido.cidade || 'Muriaé',
+    pedido.cep || '',
+    pedido.observacoes || '',
+    pedido.pagamento,
+    itensParaResumo(pedido.itens),
+  ]);
+}
+// Cliente do token do checkout (se houver): token presente mas
+// expirado/inválido/conta apagada/sessão encerrada NÃO vira convidado
+// em silêncio. Devolve { clienteId } ou { sessaoExpirada: true }.
+function clienteDoCheckout(req) {
+  const header = req.headers.authorization || '';
+  if (!header.startsWith('Bearer ') || !header.slice(7).trim()) return { clienteId: null };
+  try {
+    const { verificarToken } = require('./src/auth');
+    const dados = verificarToken(header.slice(7));
+    if (dados.tipo !== 'cliente') throw new Error('tipo');
+    const conta = db.prepare('SELECT token_versao FROM clientes WHERE id = ?').get(dados.id);
+    if (!conta || (dados.tv || 0) !== (conta.token_versao || 0)) {
+      throw new Error('cliente inexistente ou sessão encerrada');
+    }
+    return { clienteId: dados.id };
+  } catch {
+    return { sessaoExpirada: true };
+  }
+}
+const MENSAGEM_SESSAO_CHECKOUT = 'Sua sessão expirou. Entre de novo para o pedido ficar salvo na sua conta — o que você digitou continua aqui.';
+// Repetição com a mesma chave: só devolve o pedido se o corpo e o
+// cliente forem os mesmos que criaram a chave; senão recusa sem
+// mostrar dado nenhum do pedido original.
+function responderPedidoRepetido(req, res, pedidoExistente) {
+  const { clienteId, sessaoExpirada } = clienteDoCheckout(req);
+  if (sessaoExpirada) return erro(res, 401, MENSAGEM_SESSAO_CHECKOUT);
+  const esperado = pedidoExistente.chave_resumo || resumoPedidoGravado(pedidoExistente);
+  if (resumoCorpoPedido(req.body, clienteId) !== esperado) {
+    return erro(res, 409, 'Este envio já foi usado para outro pedido. Recarregue a página e tente de novo.');
+  }
+  const { chave_resumo, ...pedido } = pedidoExistente;
+  return res.status(201).json({ ...pedido, duplicado: true });
+}
+
 app.post('/api/pedidos', (req, res) => {
   limparPromocoesVencidas();
   const { chave: chaveIdempotencia, erro: erroChave } = lerChaveIdempotencia(req);
@@ -945,7 +1048,7 @@ app.post('/api/pedidos', (req, res) => {
   // Repetição do mesmo envio: devolve o pedido que já existe, sem
   // validar de novo nem baixar estoque outra vez.
   const pedidoExistente = pedidoPorChave(chaveIdempotencia);
-  if (pedidoExistente) return res.status(201).json({ ...pedidoExistente, duplicado: true });
+  if (pedidoExistente) return responderPedidoRepetido(req, res, pedidoExistente);
   if (bloqueadoPorTentativas(req, res, 'criar-pedido', '',
     'Muitos pedidos seguidos deste aparelho.')) return;
   registrarFalhaTentativa(req, 'criar-pedido', '', 30, 60 * 60 * 1000);
@@ -1062,24 +1165,9 @@ app.post('/api/pedidos', (req, res) => {
   // Token presente mas expirado/inválido NÃO vira pedido de convidado
   // em silêncio: a pessoa acha que comprou logada e o pedido some da
   // conta dela. Avisa para entrar de novo (o checkout mantém o digitado).
-  let clienteId = null;
-  const header = req.headers.authorization || '';
-  if (header.startsWith('Bearer ') && header.slice(7).trim()) {
-    try {
-      const { verificarToken } = require('./src/auth');
-      const dados = verificarToken(header.slice(7));
-      if (dados.tipo !== 'cliente') throw new Error('tipo');
-      clienteId = dados.id;
-      // Conta apagada (ex.: limpeza de lançamento) com token ainda no
-      // aparelho: sessão expirada tratável pelo checkout, nunca erro
-      // 500 ao gravar pedido apontando para cliente que não existe.
-      if (!db.prepare('SELECT 1 FROM clientes WHERE id = ?').get(clienteId)) {
-        throw new Error('cliente inexistente');
-      }
-    } catch {
-      return erro(res, 401, 'Sua sessão expirou. Entre de novo para o pedido ficar salvo na sua conta — o que você digitou continua aqui.');
-    }
-  }
+  const clienteCheckout = clienteDoCheckout(req);
+  if (clienteCheckout.sessaoExpirada) return erro(res, 401, MENSAGEM_SESSAO_CHECKOUT);
+  const clienteId = clienteCheckout.clienteId;
 
   // Baixa o estoque (da variação escolhida, ou do produto) e grava o
   // pedido na mesma transação, para não vender o que não tem.
@@ -1101,8 +1189,8 @@ app.post('/api/pedidos', (req, res) => {
     r = db.prepare(
       `INSERT INTO pedidos
        (cliente_id, cliente_nome, telefone, tipo_entrega, endereco, numero, bairro, cidade,
-        cep, observacoes, pagamento, subtotal, taxa_entrega, total, chave_idempotencia, itens)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        cep, observacoes, pagamento, subtotal, taxa_entrega, total, chave_idempotencia, chave_resumo, itens)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       clienteId, textoUmaLinha(cliente_nome), telefoneCanonico(telefone), tipo_entrega,
       // Retirada não pede endereço de entrega: não guarda endereço à toa.
@@ -1112,7 +1200,8 @@ app.post('/api/pedidos', (req, res) => {
       tipo_entrega === 'entrega' ? 'Muriaé' : (textoUmaLinha(cidade) || 'Muriaé'),
       tipo_entrega === 'entrega' ? cepDigitos(cep) : '',
       textoUmaLinha(observacoes),
-      pagamento, subtotal, taxaEntrega, total, chaveIdempotencia, JSON.stringify(itensPedido)
+      pagamento, subtotal, taxaEntrega, total, chaveIdempotencia,
+      chaveIdempotencia ? resumoCorpoPedido(req.body, clienteId) : null, JSON.stringify(itensPedido)
     );
     db.exec('COMMIT');
   } catch (err) {
@@ -1120,13 +1209,14 @@ app.post('/api/pedidos', (req, res) => {
     // Dois envios com a mesma chave ao mesmo tempo: o índice único
     // barra o segundo e ele recebe o pedido que o primeiro criou.
     const repetido = pedidoPorChave(chaveIdempotencia);
-    if (repetido) return res.status(201).json({ ...repetido, duplicado: true });
+    if (repetido) return responderPedidoRepetido(req, res, repetido);
     console.error(err);
     return erro(res, 500, 'Não foi possível registrar o pedido.');
   }
 
   const pedido = db.prepare('SELECT * FROM pedidos WHERE id = ?').get(r.lastInsertRowid);
   pedido.itens = JSON.parse(pedido.itens);
+  delete pedido.chave_resumo;
   res.status(201).json(pedido);
 });
 
@@ -1148,7 +1238,7 @@ function listarPedidos(req, condicoes, params) {
   ).all(...params);
   const palavras = normalizarBusca(busca).split(/\s+/).filter(Boolean);
   if (palavras.length) linhas = linhas.filter((p) => pedidoCasaBusca(p, palavras));
-  return linhas.map((p) => ({ ...p, itens: JSON.parse(p.itens) }));
+  return linhas.map((p) => { const { chave_resumo, ...resto } = p; return { ...resto, itens: JSON.parse(p.itens) }; });
 }
 
 // Meus pedidos (só os do cliente logado), paginados com busca e filtro
@@ -1236,7 +1326,7 @@ app.post('/api/admin/login', (req, res) => {
   }
   limparTentativas(req, 'login-lojista', email);
   res.json({
-    token: gerarToken({ tipo: 'admin', id: admin.id, nome: admin.nome, email: admin.email, papel: admin.papel || 'lojista' }),
+    token: gerarToken({ tipo: 'admin', id: admin.id, nome: admin.nome, email: admin.email, papel: admin.papel || 'lojista', tv: admin.token_versao || 0 }),
     admin: adminPublico(admin),
   });
 });
@@ -1266,9 +1356,14 @@ app.put('/api/admin/email', exigirAdmin, (req, res) => {
 });
 
 app.put('/api/admin/senha', exigirAdmin, (req, res) => {
-  const e = trocarSenha(req, 'admins', req.admin.id, req.body);
-  if (e) return erro(res, e.status, e.mensagem);
-  res.json({ ok: true, mensagem: 'Senha trocada! Da próxima vez que entrar, use a senha nova.' });
+  const r = trocarSenha(req, 'admins', req.admin.id, req.body);
+  if (r.status) return erro(res, r.status, r.mensagem);
+  const admin = db.prepare('SELECT * FROM admins WHERE id = ?').get(req.admin.id);
+  res.json({
+    ok: true,
+    mensagem: 'Senha trocada! As sessões dos outros aparelhos foram encerradas.',
+    token: gerarToken({ tipo: 'admin', id: admin.id, nome: admin.nome, email: admin.email, papel: admin.papel || 'lojista', tv: r.tokenVersao }),
+  });
 });
 
 // Categorias (admin)

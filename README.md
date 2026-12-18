@@ -75,11 +75,13 @@ WhatsApp da loja.
   o perfil ou confirmar o pedido durante a busca espera o endereço
   voltar antes de validar. CEP não encontrado ou falha de rede não
   trava nada — avisa e a digitação manual continua liberada, sem
-  apagar o que já foi digitado. CEP de outra cidade na entrega não
-  preenche rua/bairro no checkout (só avisa que a entrega é em
-  Muriaé), trocar de CEP não deixa endereço da busca anterior
-  misturado, e campo corrigido à mão nunca é sobrescrito pela busca
-  daquele CEP.
+  apagar o que já foi digitado. CEP de outra cidade na entrega
+  preenche rua, bairro e cidade no checkout e mostra um pop-up
+  avisando que com esse endereço não entregamos, que a loja entrega
+  somente em Muriaé, com o pedido bloqueado até um
+  CEP de Muriaé; trocar de CEP reaplica o endereço novo por cima,
+  sem misturar com o anterior, e redigitar o mesmo CEP corrige o
+  que foi apagado ou editado à mão.
   Na entrega do pedido o endereço tem que ser de
   Muriaé: o checkout pede o CEP da entrega e confere a faixa de Muriaé
   (36880-000 a 36889-999), com a cidade travada. O endereço salvo só
@@ -202,7 +204,8 @@ no mesmo aparelho, nem o banner de WhatsApp de andamento.
   pela página e o **administrador total** aprova ou recusa. Só ele adiciona,
   aprova e remove lojistas. Quem foi removido pode pedir acesso de novo com
   o mesmo e-mail, voltando para a aprovação.
-- **Meu perfil** — trocar nome, e-mail e senha com confirmação da senha atual.
+- **Meu perfil** — trocar nome, e-mail e senha com confirmação da senha
+  atual; trocar a senha encerra as sessões dos outros aparelhos.
 - **Configurações** — taxa de entrega, valor do frete grátis, formas de
   pagamento e WhatsApp da loja, sem mexer no código. Tudo é conferido antes
   de salvar: se um campo estiver errado, nada é gravado pela metade.
@@ -210,7 +213,12 @@ no mesmo aparelho, nem o banner de WhatsApp de andamento.
   (vira vírgula na hora) e o valor formatado aparece para conferir antes de
   salvar, para nenhum preço sair 100 vezes maior por engano.
 - **Segurança reforçada** — limite de tentativas de senha (inclusive ao
-  trocar e-mail/senha confirmando a atual), foto de produto conferida pelo
+  trocar e-mail/senha confirmando a atual), trocar a senha encerra as
+  sessões dos outros aparelhos (cliente e lojista; só a sessão atual
+  continua, com token novo), a chave que evita pedido duplicado no
+  checkout só devolve o pedido para o mesmo envio — chave reusada com
+  outro carrinho ou outra conta é recusada sem mostrar dado nenhum —,
+  foto de produto conferida pelo
   conteúdo real do arquivo (arquivo disfarçado é recusado), cabeçalhos de
   proteção do navegador e senhas guardadas com hash — senha longa conta
   inteira, sem corte silencioso. Parâmetro inválido na vitrine responde erro
