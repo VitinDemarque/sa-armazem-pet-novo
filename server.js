@@ -266,11 +266,20 @@ function telefoneCanonico(valor) {
   // Letras ou símbolos estranhos não são telefone.
   if (!/^[+()\-\s.\d]+$/.test(texto)) return null;
   let digitos = texto.replace(/\D/g, '');
+  // Com "+" (ou 00) já é internacional: nunca ganha 55 na frente, mesmo
+  // quando o número estrangeiro parece brasileiro antigo (ex.: Peru
+  // 51 + celular de 9 dígitos, igual a um DDD 51 sem o código do país).
+  const internacional = texto.startsWith('+') || texto.startsWith('00');
   if (digitos.startsWith('00')) digitos = digitos.slice(2); // 0055... = +55...
   if (!digitos || digitos.startsWith('0') || digitos.length > 15) return null;
   // Brasil com código do país: 55 + DDD + 8/9 dígitos.
   if (digitos.startsWith('55') && (digitos.length === 12 || digitos.length === 13)) {
     return telefoneBrasileiroValido(digitos.slice(2)) ? digitos : null;
+  }
+  if (internacional) {
+    // Guardado com o "+" para a tela distinguir do antigo brasileiro
+    // sem código ao exibir, preencher e montar o link de WhatsApp.
+    return digitos.length >= 8 ? `+${digitos}` : null;
   }
   // Brasileiro antigo sem o 55: DDD + número ganha o código do país.
   if ((digitos.length === 10 || digitos.length === 11) && telefoneBrasileiroValido(digitos)) {

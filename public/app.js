@@ -104,6 +104,40 @@ const PAISES_TELEFONE = [
   ['81', 'Japão'], ['86', 'China'], ['91', 'Índia'], ['61', 'Austrália'],
 ];
 
+const DDDS_BRASIL_CLIENTE = new Set([
+  11,12,13,14,15,16,17,18,19,21,22,24,27,28,31,32,33,34,35,37,38,
+  41,42,43,44,45,46,47,48,49,51,53,54,55,61,62,63,64,65,66,67,68,
+  69,71,73,74,75,77,79,81,82,83,84,85,86,87,88,89,91,92,93,94,95,
+  96,97,98,99,
+]);
+// Brasileiro nacional válido: DDD de verdade + 8/9 dígitos (celular de
+// 9 começa com 9). É o que separa um número antigo sem o 55 de um
+// estrangeiro canônico de 11 dígitos (ex.: Chile 56 + 9 dígitos), que
+// nunca pode ganhar um 55 na frente.
+function telefoneBrasileiroValidoCliente(nacional) {
+  if (!/^\d{10,11}$/.test(nacional)) return false;
+  if (!DDDS_BRASIL_CLIENTE.has(Number(nacional.slice(0, 2)))) return false;
+  const numero = nacional.slice(2);
+  return numero.length === 9 ? numero.startsWith('9') : /^[2-9]/.test(numero);
+}
+// Telefone guardado -> dígitos do wa.me, sem corromper estrangeiro:
+// com "+" (ou 00) já é internacional; antigo brasileiro válido sem o
+// 55 ganha o código; o resto já está canônico e vai como está.
+function telefoneCanonicoCliente(valor) {
+  const texto = String(valor || '').trim();
+  const internacional = texto.startsWith('+') || texto.startsWith('00');
+  let digitos = texto.replace(/\D/g, '');
+  if (digitos.startsWith('00')) digitos = digitos.slice(2);
+  if (!digitos || digitos.length < 8 || digitos.length > 15) return '';
+  if (!internacional && (digitos.length === 10 || digitos.length === 11)
+    && telefoneBrasileiroValidoCliente(digitos)) {
+    return `55${digitos}`;
+  }
+  if (digitos.startsWith('55') && (digitos.length === 12 || digitos.length === 13)) {
+    return telefoneBrasileiroValidoCliente(digitos.slice(2)) ? digitos : '';
+  }
+  return digitos;
+}
 function seletorPaisDoCampo(idCampo) {
   return document.querySelector(`.pais-telefone[data-telefone-para="${idCampo}"]`);
 }
@@ -154,7 +188,10 @@ function telefoneDoCampo(idCampo) {
   if (!digitos) return '';
   const seletor = seletorPaisDoCampo(idCampo);
   const codigo = seletor ? seletor.value : '55';
-  return codigo + digitos;
+  // Estrangeiro vai com "+": sem ele, um número como Peru 51 + celular
+  // de 9 dígitos parece brasileiro antigo (DDD 51) e o servidor
+  // gravaria com 55 na frente, corrompendo o telefone ao salvar.
+  return codigo === '55' ? codigo + digitos : `+${codigo}${digitos}`;
 }
 
 // Preenche o campo a partir do telefone guardado (canônico, ou antigo
@@ -165,9 +202,16 @@ function preencherTelefone(idCampo, valor) {
   const campo = document.getElementById(idCampo);
   const seletor = seletorPaisDoCampo(idCampo);
   if (!campo) return;
-  let digitos = String(valor || '').replace(/\D/g, '');
+  const texto = String(valor || '').trim();
+  let digitos = texto.replace(/\D/g, '');
+  if (digitos.startsWith('00')) digitos = digitos.slice(2);
   if (!digitos) { campo.value = ''; if (seletor) seletor.value = '55'; return; }
-  if ((digitos.length === 10 || digitos.length === 11) && !digitos.startsWith('55')) {
+  // Só o antigo brasileiro válido ganha o 55; estrangeiro canônico de
+  // 10/11 dígitos (Chile, Espanha, EUA...) fica como está, senão o
+  // seletor cai no Brasil e salvar regrava o número corrompido.
+  const internacional = texto.startsWith('+') || texto.startsWith('00');
+  if (!internacional && (digitos.length === 10 || digitos.length === 11)
+    && telefoneBrasileiroValidoCliente(digitos)) {
     digitos = `55${digitos}`; // antigo sem código do país = Brasil
   }
   // País pelo código mais longo que casar (591 Bolívia antes de 51 Peru).
@@ -223,7 +267,15 @@ const cepUltimaBusca = {}; // prefixo -> CEP (8 dígitos) já buscado
 const cepBuscaEmAndamento = {}; // prefixo -> token da busca atual
 const cepBuscasPendentes = {}; // prefixo -> { cep, token, controle, promessa }
 const cepCacheViaCep = new Map(); // CEP -> resposta interpretada
-const cepCamposManuais = new Set(); // ids digitados à mão nesta visita
+// Campo corrigido à mão: id -> { valor, cep } do CEP ao qual a
+// correção pertence. A proteção vale para aquele CEP (e para a
+// primeira busca, se a pessoa digitou a rua antes do CEP); trocou
+// para outro CEP, a proteção expira e o endereço novo preenche —
+// senão a rua velha ficava para sempre misturada com o CEP novo.
+const cepCamposManuais = new Map();
+// O que a última busca preencheu, por formulário: trocar de CEP limpa
+// só esses valores (se ainda estiverem lá), nunca o digitado à mão.
+const cepEnderecoAplicado = {}; // prefixo -> { endereco, bairro, cidade }
 const enviosEnderecoEmAndamento = {}; // prefixo -> cadastro/perfil/pedido enviando
 
 function botaoEnvioEndereco(prefixo) {
@@ -314,24 +366,60 @@ function mostrarStatusCep(prefixo, texto, buscando) {
   const campo = document.getElementById(`${prefixo}-cep`);
   if (campo) campo.setAttribute('aria-busy', buscando ? 'true' : 'false');
 }
+// Tira do formulário o endereço que a busca anterior preencheu (só
+// os campos que continuam com aquele valor): trocar de CEP não deixa
+// rua/bairro da cidade anterior misturados com o CEP novo. O que a
+// pessoa digitou/corrigiu à mão nunca é apagado aqui.
+function limparEnderecoAplicadoViaCep(prefixo) {
+  const aplicado = cepEnderecoAplicado[prefixo];
+  if (!aplicado) return;
+  for (const sufixo of ['endereco', 'bairro', 'cidade']) {
+    const campo = document.getElementById(`${prefixo}-${sufixo}`);
+    if (campo && !campo.readOnly && aplicado[sufixo]
+      && campo.value.trim() === aplicado[sufixo]) {
+      campo.value = '';
+    }
+  }
+  delete cepEnderecoAplicado[prefixo];
+}
 // Preenche rua/bairro/cidade com a resposta, sem sobrescrever o que a
-// pessoa digitou à mão e sem apagar nada quando a ViaCEP não traz a
-// rua (CEP genérico da cidade). Devolve quantos campos preencheu.
-function aplicarEnderecoViaCep(prefixo, resultado) {
+// pessoa corrigiu à mão para este CEP e sem deixar resto da busca
+// anterior quando a ViaCEP não traz a rua (CEP genérico da cidade).
+// Devolve quantos campos preencheu de verdade.
+function aplicarEnderecoViaCep(prefixo, resultado, cep) {
   let preenchidos = 0;
+  const aplicadoAnterior = cepEnderecoAplicado[prefixo] || {};
+  const aplicadoNovo = {};
   const campos = [
     ['endereco', resultado.endereco],
     ['bairro', resultado.bairro],
     ['cidade', resultado.cidade],
   ];
   for (const [sufixo, valor] of campos) {
-    if (!valor) continue;
     const campo = document.getElementById(`${prefixo}-${sufixo}`);
     if (!campo || campo.readOnly) continue; // cidade da entrega é travada
-    if (cepCamposManuais.has(campo.id) && campo.value.trim()
-      && campo.value.trim() !== valor) continue;
+    const manual = cepCamposManuais.get(campo.id);
+    const protegido = manual && campo.value.trim() === manual.valor
+      && (!manual.cep || manual.cep === cep);
+    if (protegido) {
+      if (!manual.cep) manual.cep = cep; // correção passa a valer p/ este CEP
+      continue;
+    }
+    if (manual && manual.cep && manual.cep !== cep) {
+      cepCamposManuais.delete(campo.id); // proteção expirou com o CEP novo
+    }
+    if (!valor) {
+      // Busca nova sem rua/bairro: limpa o que a busca anterior pôs,
+      // para não misturar endereço velho com o CEP genérico novo.
+      if (aplicadoAnterior[sufixo] && campo.value.trim() === aplicadoAnterior[sufixo]) {
+        campo.value = '';
+      }
+      continue;
+    }
     if (campo.value !== valor) { campo.value = valor; preenchidos += 1; }
+    aplicadoNovo[sufixo] = valor;
   }
+  cepEnderecoAplicado[prefixo] = aplicadoNovo;
   return preenchidos;
 }
 function buscarEnderecoPorCep(prefixo, cep) {
@@ -376,6 +464,9 @@ function buscarEnderecoPorCep(prefixo, cep) {
       const campoCep = document.getElementById(`${prefixo}-cep`);
       if (!campoCep || cepDigitosCliente(campoCep.value) !== cep) return { cancelada: true };
       if (!resultado.encontrado) {
+        // CEP trocado para um não encontrado/genérico: o endereço da
+        // busca anterior sai, para não ficar misturado com este CEP.
+        limparEnderecoAplicadoViaCep(prefixo);
         // CEP genérico da cidade (ex.: 36880-000) não está na base da
         // ViaCEP: não é erro de digitação, é só preencher na mão.
         const faixaMuriae = cep >= '36880000' && cep <= '36889999';
@@ -384,11 +475,17 @@ function buscarEnderecoPorCep(prefixo, cep) {
           : 'CEP não encontrado. Confira os números ou preencha o endereço na mão.', false);
         return resultado;
       }
-      const preenchidos = aplicarEnderecoViaCep(prefixo, resultado);
       if (prefixo === 'ck' && resultado.cidade && !cidadeEhMuriaeCliente(resultado.cidade)) {
+        // Entrega é só Muriaé: rua/bairro da outra cidade NÃO entram
+        // no checkout (nem antes do aviso), e o endereço que uma
+        // busca anterior preencheu sai para não misturar.
+        limparEnderecoAplicadoViaCep(prefixo);
         mostrarStatusCep(prefixo,
           `Esse CEP é de ${resultado.cidade} e a entrega é só em Muriaé. Informe o CEP do endereço de Muriaé onde o pedido vai ser entregue.`, false);
-      } else if (!resultado.endereco && !resultado.bairro) {
+        return resultado;
+      }
+      const preenchidos = aplicarEnderecoViaCep(prefixo, resultado, cep);
+      if (!resultado.endereco && !resultado.bairro) {
         // CEP genérico da cidade (ex.: 36880-000, de Muriaé): a ViaCEP
         // devolve só a cidade, sem rua/bairro. A cidade já foi preenchida
         // acima; avisa para completar rua e bairro na mão, sem tratar
@@ -397,9 +494,14 @@ function buscarEnderecoPorCep(prefixo, cep) {
           resultado.cidade
             ? `CEP de ${resultado.cidade} encontrado. Complete a rua e o bairro na mão.`
             : 'CEP encontrado. Complete a rua e o bairro na mão.', false);
-      } else if (preenchidos || resultado.endereco || resultado.bairro) {
+      } else if (preenchidos) {
+        // Só anuncia preenchido quando preencheu mesmo: campo
+        // corrigido à mão ou já igual não conta como preenchimento.
         mostrarStatusCep(prefixo,
           'Endereço preenchido pelo CEP. Confira e complete o número (ou marque Sem número).', false);
+      } else {
+        mostrarStatusCep(prefixo,
+          'CEP encontrado. Confira o endereço e complete o número (ou marque Sem número).', false);
       }
       if (prefixo === 'reg') atualizarFaltandoCliente('reg', true);
       if (prefixo === 'perfil') atualizarFaltandoCliente('perfil', false);
@@ -477,7 +579,17 @@ document.addEventListener('keydown', (e) => {
 document.addEventListener('input', (e) => {
   const id = e.target && e.target.id;
   if (!id) return;
-  if (/^(reg|perfil|ck)-(endereco|bairro|cidade)$/.test(id)) cepCamposManuais.add(id);
+  const manualMatch = /^(reg|perfil|ck)-(endereco|bairro|cidade)$/.exec(id);
+  if (manualMatch) {
+    const valor = e.target.value.trim();
+    if (!valor) cepCamposManuais.delete(id); // apagou: proteção expira
+    else {
+      cepCamposManuais.set(id, {
+        valor,
+        cep: cepUltimaBusca[manualMatch[1]] || '',
+      });
+    }
+  }
   const prefixo = CEP_PREFIXOS[id];
   if (!prefixo) return;
   const cep = cepDigitosCliente(e.target.value);
@@ -495,9 +607,15 @@ document.addEventListener('input', (e) => {
 // mensagem do WhatsApp): brasileiro vira (32) 98853-2033; outro país
 // vira +código número.
 function formatarTelefone(valor) {
-  let digitos = String(valor || '').replace(/\D/g, '');
+  const texto = String(valor || '').trim();
+  let digitos = texto.replace(/\D/g, '');
+  if (digitos.startsWith('00')) digitos = digitos.slice(2);
   if (!digitos) return String(valor || '');
-  if ((digitos.length === 10 || digitos.length === 11) && !digitos.startsWith('55')) {
+  // Idem ao preencher: 55 só no antigo brasileiro válido; estrangeiro
+  // de 11 dígitos não vira brasileiro na tela.
+  const internacional = texto.startsWith('+') || texto.startsWith('00');
+  if (!internacional && (digitos.length === 10 || digitos.length === 11)
+    && telefoneBrasileiroValidoCliente(digitos)) {
     digitos = `55${digitos}`;
   }
   if (digitos.startsWith('55') && (digitos.length === 12 || digitos.length === 13)) {
@@ -586,11 +704,113 @@ function limparNomeCliente() {
 // sessão guardada neste navegador e na tela — o servidor continua
 // conferindo cada token do seu lado.
 // ---------------------------------------------------------------------------
+function limparCamposPorId(ids) {
+  for (const id of ids) {
+    const campo = document.getElementById(id);
+    if (!campo) continue;
+    if (campo.type === 'checkbox') campo.checked = false;
+    else campo.value = '';
+    campo.classList.remove('campo-faltando');
+    campo.removeAttribute('aria-invalid');
+  }
+}
+function limparConteudoPorId(ids) {
+  for (const id of ids) {
+    const el = document.getElementById(id);
+    if (el) { el.innerHTML = ''; el.textContent = ''; }
+  }
+}
+// Dados da conta anterior não sobrevivem à troca de login neste
+// aparelho: pedidos, perfil e checkout saem do DOM ao encerrar a
+// sessão, para o próximo cliente não ver (nem reaproveitar) nada do
+// anterior. O carrinho fica — é da loja, não da conta.
+function limparDadosClienteDOM() {
+  listaMeusPedidos = [];
+  totalMeusPedidos = 0;
+  paginaMeusPedidos = 1;
+  limparConteudoPorId(['meus-pedidos', 'contador-meus-pedidos']);
+  limparCamposPorId([
+    'login-email', 'login-senha',
+    'reg-nome', 'reg-email', 'reg-telefone', 'reg-cep', 'reg-endereco',
+    'reg-numero', 'reg-sem-numero', 'reg-bairro', 'reg-cidade', 'reg-senha',
+    'busca-meus-pedidos', 'status-meus-pedidos',
+    'perfil-nome', 'perfil-telefone', 'perfil-cep', 'perfil-endereco',
+    'perfil-numero', 'perfil-sem-numero', 'perfil-bairro', 'perfil-cidade',
+    'perfil-novo-email', 'perfil-email-senha', 'perfil-senha-atual',
+    'perfil-nova-senha', 'perfil-confirmar-senha',
+    'ck-nome', 'ck-telefone', 'ck-cep', 'ck-endereco', 'ck-numero',
+    'ck-sem-numero', 'ck-bairro', 'ck-observacoes',
+  ]);
+  for (const id of ['reg-telefone', 'perfil-telefone', 'ck-telefone']) {
+    const seletor = seletorPaisDoCampo(id);
+    if (seletor) seletor.value = '55';
+  }
+  for (const prefixo of ['reg', 'perfil', 'ck']) {
+    cancelarBuscaCep(prefixo);
+    cepUltimaBusca[prefixo] = '';
+    delete cepEnderecoAplicado[prefixo];
+    mostrarStatusCep(prefixo, '', false);
+    const numero = document.getElementById(`${prefixo}-numero`);
+    if (numero) numero.disabled = false;
+    const faltando = document.getElementById(`${prefixo}-faltando`);
+    if (faltando) { faltando.textContent = ''; faltando.hidden = true; }
+  }
+  for (const id of [...cepCamposManuais.keys()]) cepCamposManuais.delete(id);
+  document.getElementById('perfil-email-atual').textContent = '';
+  document.getElementById('conta-titulo').textContent = 'Minha conta';
+  const avisoEndereco = document.getElementById('ck-aviso-endereco');
+  if (avisoEndereco) { avisoEndereco.innerHTML = ''; avisoEndereco.hidden = true; }
+  checkoutAguardandoLogin = false;
+  chavePedidoAtual = null;
+  assinaturaPedidoAtual = '';
+  limparConteudoPorId(['conf-numero', 'conf-resumo']);
+  const btnWhats = document.getElementById('btn-whatsapp');
+  if (btnWhats) btnWhats.removeAttribute('href');
+  document.getElementById('confirmacao-backdrop').hidden = true;
+  document.getElementById('checkout-backdrop').hidden = true;
+}
+// Idem no lojista: listas com dados de cliente, perfil, configurações
+// e o banner de WhatsApp de andamento saem do DOM ao sair — o banner
+// com telefone do cliente não fica esperando o próximo login.
+function limparDadosAdminDOM() {
+  listaPedidosAdmin = [];
+  totalPedidosAdmin = 0;
+  paginaPedidosAdmin = 1;
+  categoriasAdmin = [];
+  produtosAdminCache.clear();
+  window._produtosAdmin = [];
+  window._lembretesAdmin = [];
+  limparConteudoPorId([
+    'lista-produtos-admin', 'lista-categorias-admin', 'lista-pedidos-admin',
+    'lista-lembretes-admin', 'lista-solicitacoes', 'lista-equipe',
+    'contador-tab-produtos', 'contador-tab-categorias',
+    'contador-tab-pedidos', 'contador-tab-lembretes',
+    'contador-admin-produtos', 'contador-pedidos-admin',
+    'admin-quem', 'perfil-admin-email-atual', 'perfil-admin-papel',
+    'aviso-whats-status-detalhe',
+  ]);
+  limparCamposPorId([
+    'admin-email', 'admin-senha',
+    'sol-nome', 'sol-email', 'sol-telefone', 'sol-senha',
+    'busca-admin', 'busca-pedidos-admin', 'status-pedidos-admin',
+    'nova-categoria', 'cfg-taxa', 'cfg-gratis', 'cfg-pagamentos',
+    'cfg-whatsapp', 'eq-nome', 'eq-email', 'eq-telefone', 'eq-senha',
+    'perfil-admin-nome', 'perfil-admin-novo-email',
+    'perfil-admin-email-senha', 'perfil-admin-senha-atual',
+    'perfil-admin-nova-senha', 'perfil-admin-confirmar-senha',
+  ]);
+  const seletorSol = seletorPaisDoCampo('sol-telefone');
+  if (seletorSol) seletorSol.value = '55';
+  const linkWhats = document.getElementById('aviso-whats-status-link');
+  if (linkWhats) linkWhats.removeAttribute('href');
+  fecharAvisoWhatsStatus();
+}
 function encerrarSessaoAdmin() {
   const tinha = !!tokenAdmin();
   pararAvisoPedidos();
   localStorage.removeItem('token_admin');
   window._adminEu = null;
+  limparDadosAdminDOM();
   document.getElementById('admin-panel').hidden = true;
   document.getElementById('admin-auth').hidden = false;
   return tinha;
@@ -605,6 +825,7 @@ function encerrarSessaoCliente() {
   enderecoPerfilRecusado = null;
   nomePerfilAplicado = '';
   telefonePerfilAplicado = '';
+  limparDadosClienteDOM();
   atualizarBotaoConta();
   return tinha;
 }
@@ -640,9 +861,12 @@ function resolverLoginDuplicadoAntigo() {
 // Trocar de login numa aba vale nas outras abas abertas da loja: o
 // painel/conta abertos nelas não ficam com a sessão antiga na tela.
 window.addEventListener('storage', (e) => {
-  if (e.key === 'token_admin' && !e.newValue) {
+  if (e.key === 'token_admin' && e.oldValue && e.newValue !== e.oldValue) {
+    // Saiu ou trocou de lojista em outra aba: nada do anterior fica
+    // na tela desta aba (listas, perfil, banner de WhatsApp).
     pararAvisoPedidos();
     window._adminEu = null;
+    limparDadosAdminDOM();
     document.getElementById('admin-panel').hidden = true;
     document.getElementById('admin-auth').hidden = false;
   }
@@ -661,6 +885,19 @@ window.addEventListener('storage', (e) => {
     }
   }
   if (e.key === 'token_cliente') {
+    if (e.oldValue && e.newValue !== e.oldValue) {
+      // Trocou de cliente (ou saiu) em outra aba: pedidos/perfil/
+      // checkout da conta anterior saem do DOM e o aviso de andamento
+      // recomeça limpo para a conta nova, sem aviso falso.
+      pararAvisoAndamentoCliente();
+      limparNomeCliente();
+      enderecoPerfilAplicado = null;
+      enderecoPerfilPendente = null;
+      enderecoPerfilRecusado = null;
+      nomePerfilAplicado = '';
+      telefonePerfilAplicado = '';
+      limparDadosClienteDOM();
+    }
     if (e.newValue) iniciarAvisoAndamentoCliente();
     else pararAvisoAndamentoCliente();
     atualizarBotaoConta();
@@ -2773,14 +3010,7 @@ function telefoneClienteValido(idCampo) {
   const nacional = campo ? campo.value.replace(/\D/g, '') : '';
   if (codigo === '55') {
     // DDD válido + 8 ou 9 dígitos; celular de 9 dígitos começa com 9.
-    if (!/^\d{10,11}$/.test(nacional)) return false;
-    const ddds = [11,12,13,14,15,16,17,18,19,21,22,24,27,28,31,32,33,34,35,37,38,
-      41,42,43,44,45,46,47,48,49,51,53,54,55,61,62,63,64,65,66,67,68,
-      69,71,73,74,75,77,79,81,82,83,84,85,86,87,88,89,91,92,93,94,95,
-      96,97,98,99];
-    if (!ddds.includes(Number(nacional.slice(0, 2)))) return false;
-    const numero = nacional.slice(2);
-    return numero.length === 9 ? numero.startsWith('9') : /^[2-9]/.test(numero);
+    return telefoneBrasileiroValidoCliente(nacional);
   }
   // Outro país: a tela manda código + número (só dígitos) e o servidor
   // aceita de 11 a 15 dígitos no total nesse formato.
@@ -2952,9 +3182,9 @@ async function atualizarConta() {
     await carregarMeusPedidos(true);
   } catch (e) {
     if (e && (e.status === 401 || e.status === 403)) {
-      // Sessão de verdade inválida/expirada: aí sim volta para o login.
-      localStorage.removeItem('token_cliente');
-      atualizarBotaoConta();
+      // Sessão de verdade inválida/expirada: aí sim volta para o
+      // login, limpando pedidos/perfil/checkout da conta anterior.
+      encerrarSessaoCliente();
       atualizarConta();
       toast('Sua sessão expirou. Entre de novo para ver sua conta.');
     } else {
@@ -3079,8 +3309,16 @@ const INTERVALO_ANDAMENTO_CLIENTE_MS = 15000;
 let estadoAndamentoCliente = novoEstadoAndamentoCliente();
 let timerAndamentoCliente = null;
 let verificandoAndamentoCliente = false;
+let tokenAvisoAndamentoCliente = '';
 function iniciarAvisoAndamentoCliente() {
-  if (timerAndamentoCliente || !tokenCliente()) return;
+  const token = tokenCliente();
+  if (!token) return;
+  if (timerAndamentoCliente && tokenAvisoAndamentoCliente === token) return;
+  // Trocou de conta (nesta aba ou em outra): o mapa de andamentos da
+  // conta anterior não pode gerar aviso falso para a nova — recomeça
+  // do ponto de partida, sem avisar andamento antigo ao abrir.
+  clearInterval(timerAndamentoCliente);
+  tokenAvisoAndamentoCliente = token;
   estadoAndamentoCliente = novoEstadoAndamentoCliente();
   verificarAndamentoCliente();
   timerAndamentoCliente = setInterval(verificarAndamentoCliente,
@@ -3089,6 +3327,7 @@ function iniciarAvisoAndamentoCliente() {
 function pararAvisoAndamentoCliente() {
   clearInterval(timerAndamentoCliente);
   timerAndamentoCliente = null;
+  tokenAvisoAndamentoCliente = '';
   estadoAndamentoCliente = novoEstadoAndamentoCliente();
 }
 async function verificarAndamentoCliente() {
@@ -3300,8 +3539,7 @@ async function entrarPainelAdmin() {
     // lojista ver de cara se tem cliente para lembrar.
     carregarAdminLembretes().catch(() => {});
   } catch (e) {
-    localStorage.removeItem('token_admin');
-    window._adminEu = null;
+    encerrarSessaoAdmin();
     toast(e.message);
     mostrarAdmin();
   }
@@ -4802,10 +5040,9 @@ function mensagemWhatsAppStatus(pedido, status) {
 }
 function linkWhatsAppStatus(pedido, status) {
   const mensagem = mensagemWhatsAppStatus(pedido, status);
-  let digitos = String((pedido && pedido.telefone) || '').replace(/\D/g, '');
-  // Telefone antigo brasileiro sem o 55 ganha o código do país.
-  if (digitos.length === 10 || digitos.length === 11) digitos = `55${digitos}`;
-  if (!mensagem || digitos.length < 12) return '';
+  // Canônico sem corromper estrangeiro (55 só no antigo brasileiro).
+  const digitos = telefoneCanonicoCliente(pedido && pedido.telefone);
+  if (!mensagem || digitos.length < 8) return ''; // estrangeiro pode ter 11 dígitos no total
   return `https://wa.me/${digitos}?text=${encodeURIComponent(mensagem)}`;
 }
 function oferecerWhatsAppStatus(pedido, status) {
@@ -4904,10 +5141,9 @@ async function lembrarCliente(indice, botao) {
   if (!c) return;
   const primeiroNome = String(c.nome || '').trim().split(/\s+/)[0] || '';
   const mensagem = `Olá, ${primeiroNome}! Aqui é da S/A Armazém Pet 🐾 Faz um mês da sua última compra com a gente. Está precisando de ração ou de alguma coisa para o seu pet? É só chamar por aqui que a gente entrega aí!`;
-  // telefone_digitos já vem canônico do servidor (código do país +
-  // número); telefone antigo brasileiro sem o 55 ganha o código aqui.
-  let digitos = String(c.telefone_digitos || c.telefone || '').replace(/\D/g, '');
-  if (!c.telefone_digitos && (digitos.length === 10 || digitos.length === 11)) digitos = `55${digitos}`;
+  // telefone_digitos já vem canônico do servidor; o helper só põe o
+  // 55 no antigo brasileiro válido, nunca num estrangeiro.
+  const digitos = telefoneCanonicoCliente(c.telefone_digitos || c.telefone);
   // Abre o WhatsApp primeiro (ainda no clique, para o navegador não
   // bloquear a aba nova) e só depois registra o lembrete.
   window.open(`https://wa.me/${digitos}?text=${encodeURIComponent(mensagem)}`, '_blank', 'noopener');

@@ -75,7 +75,11 @@ WhatsApp da loja.
   o perfil ou confirmar o pedido durante a busca espera o endereço
   voltar antes de validar. CEP não encontrado ou falha de rede não
   trava nada — avisa e a digitação manual continua liberada, sem
-  apagar o que já foi digitado.
+  apagar o que já foi digitado. CEP de outra cidade na entrega não
+  preenche rua/bairro no checkout (só avisa que a entrega é em
+  Muriaé), trocar de CEP não deixa endereço da busca anterior
+  misturado, e campo corrigido à mão nunca é sobrescrito pela busca
+  daquele CEP.
   Na entrega do pedido o endereço tem que ser de
   Muriaé: o checkout pede o CEP da entrega e confere a faixa de Muriaé
   (36880-000 a 36889-999), com a cidade travada. O endereço salvo só
@@ -94,7 +98,10 @@ WhatsApp da loja.
 - **Celular com seletor de país** — Brasil (+55) já vem escolhido e a pessoa
   digita só DDD + número, com máscara (32) 98853-2033; quem é de outro país
   escolhe no seletor. Por trás, o número fica guardado sempre na mesma
-  forma (código do país + número), então ninguém aparece duplicado.
+  forma (código do país + número, estrangeiro com o sinal de + para
+  nunca ser confundido com brasileiro antigo), então ninguém aparece
+  duplicado e número de outro país não é corrompido ao exibir,
+  preencher, salvar ou abrir o WhatsApp.
 - **Pedido no WhatsApp** — ao confirmar, o pedido fica registrado no site e
   abre o WhatsApp da loja (**+55 32 98853-2033**) com a mensagem pronta:
   nome, telefone, endereço ou retirada, pagamento, itens, entrega e total.
@@ -118,7 +125,10 @@ WhatsApp da loja.
 No mesmo navegador é **um login por vez**: entrar como lojista encerra a
 sessão de cliente que estiver aberta, e entrar ou criar conta de cliente
 encerra a de lojista — sempre com aviso na tela do que aconteceu, para
-ninguém ficar logado dos dois lados ao mesmo tempo e se confundir.
+ninguém ficar logado dos dois lados ao mesmo tempo e se confundir. Ao
+sair ou trocar de conta, pedidos, perfil, checkout e listas do painel
+da conta anterior saem da tela — nada fica esperando o próximo login
+no mesmo aparelho, nem o banner de WhatsApp de andamento.
 
 - **Produtos** — cadastrar, editar e excluir com foto (a foto é reduzida no
   navegador ao enviar e fica guardada no servidor); lista paginada no
@@ -152,7 +162,8 @@ ninguém ficar logado dos dois lados ao mesmo tempo e se confundir.
   nem precisa de API paga. E o **cliente logado com o site aberto
   recebe aviso na tela** da mudança de andamento do pedido dele
   (conferência leve de tempos em tempos, sem avisar andamento antigo
-  ao abrir nem repetir o mesmo andamento), além de ver em Meus
+  ao abrir, sem repetir o mesmo andamento e sem aviso falso ao trocar
+  de conta em outra aba), além de ver em Meus
   pedidos. Cancelar pede confirmação, **devolve o estoque** e reabrir
   desconta de novo, sempre conferindo o estoque antes; tela aberta há
   muito tempo não ressuscita pedido já atualizado em outro aparelho
