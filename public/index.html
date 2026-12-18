@@ -598,21 +598,21 @@
           <label class="check"><input type="radio" name="tipo_entrega" value="entrega" checked onchange="alternarEndereco()"> Entrega</label>
           <label class="check"><input type="radio" name="tipo_entrega" value="retirada" onchange="alternarEndereco()"> Retirada na loja (grátis)</label>
         </fieldset>
-        <label>Nome completo <input type="text" id="ck-nome" required></label>
+        <label>Nome completo <input type="text" id="ck-nome" maxlength="120" required></label>
         <label>Telefone (WhatsApp) <span class="campo-telefone"><select class="pais-telefone" data-telefone-para="ck-telefone" aria-label="País do telefone"></select><input type="tel" inputmode="tel" autocomplete="tel-national" id="ck-telefone" placeholder="(32) 98853-2033" required></span></label>
         <div id="ck-endereco-campos">
           <div id="ck-aviso-endereco" class="aviso" hidden></div>
           <p class="muted small">Endereço de entrega em Muriaé — mesmo que você more em outra cidade, o pedido é entregue num endereço daqui. Comece pelo CEP que a rua e o bairro preenchem sozinhos.</p>
           <label>CEP da entrega <input type="text" class="campo-cep" id="ck-cep" inputmode="numeric" autocomplete="postal-code" placeholder="36880-000" maxlength="9"></label>
           <p class="cep-status muted small" id="ck-cep-status" role="status" aria-live="polite" hidden></p>
-          <label>Endereço (rua/av.) <input type="text" id="ck-endereco" autocomplete="street-address"></label>
+          <label>Endereço (rua/av.) <input type="text" id="ck-endereco" maxlength="200" autocomplete="street-address"></label>
           <div class="grid-2">
-            <div class="campo-numero"><label>Número <input type="text" id="ck-numero"></label><label class="check sem-numero"><input type="checkbox" id="ck-sem-numero" onchange="alternarSemNumero('ck')"> Sem número</label></div>
-            <label>Bairro <input type="text" id="ck-bairro"></label>
+            <div class="campo-numero"><label>Número <input type="text" id="ck-numero" maxlength="20"></label><label class="check sem-numero"><input type="checkbox" id="ck-sem-numero" onchange="alternarSemNumero('ck')"> Sem número</label></div>
+            <label>Bairro <input type="text" id="ck-bairro" maxlength="100"></label>
           </div>
           <label>Cidade <input type="text" id="ck-cidade" value="Muriaé" readonly aria-readonly="true" title="A entrega é só em Muriaé"></label>
         </div>
-        <label>Observações (opcional) <textarea id="ck-observacoes" rows="2" placeholder="Ex.: entregar depois das 18h, casa com portão verde…"></textarea></label>
+        <label>Observações (opcional) <textarea id="ck-observacoes" rows="2" maxlength="500" placeholder="Ex.: entregar depois das 18h, casa com portão verde…"></textarea></label>
         <label>Forma de pagamento <select id="ck-pagamento" required></select></label>
         <div class="totais-card">
           <div class="linha"><span>Subtotal</span><strong id="ck-subtotal"></strong></div>

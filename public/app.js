@@ -927,7 +927,8 @@ function precoVarianteVigente(p, v) {
   if (!v) return precoVigente(p);
   const emPromo = p.em_promocao ?? (p.preco_promocional != null);
   if (emPromo && p.preco > 0) {
-    return Math.round(v.preco * (p.preco_promocional / p.preco) * 100) / 100;
+    // Mesmo mínimo do servidor: promoção extrema não vira R$ 0,00.
+    return Math.max(0.01, Math.round(v.preco * (p.preco_promocional / p.preco) * 100) / 100);
   }
   return v.preco;
 }
@@ -1219,20 +1220,32 @@ async function mostrarAdmin() {
 // ---------------------------------------------------------------------------
 // Carga inicial: configurações, categorias e produtos
 // ---------------------------------------------------------------------------
+// Aplica a configuração da loja na tela (taxa, frete grátis,
+// pagamentos, WhatsApp). Usada na carga inicial e ao abrir o
+// checkout: taxa/pagamento mudando com a página aberta não pode fazer
+// o cliente confirmar vendo um total e o pedido sair com outro.
+function aplicarConfig(cfg) {
+  config = cfg;
+  document.getElementById('topbar').textContent =
+    `Entrega grátis em Muriaé para compras a partir de ${fmt(config.frete_gratis_acima)}`;
+  document.getElementById('info-taxa').textContent = fmt(config.taxa_entrega);
+  document.getElementById('info-gratis').textContent = fmt(config.frete_gratis_acima);
+  const linkWhats = document.getElementById('link-whatsapp');
+  linkWhats.href = `https://wa.me/${config.whatsapp}`;
+  linkWhats.textContent = `WhatsApp da loja: ${formatarTelefone(config.whatsapp)}`;
+  renderBannersHome();
+  const sel = document.getElementById('ck-pagamento');
+  const escolhido = sel.value;
+  sel.innerHTML = config.formas_pagamento.map((f) => `<option>${esc(f)}</option>`).join('');
+  if (config.formas_pagamento.includes(escolhido)) sel.value = escolhido;
+}
+async function recarregarConfig() {
+  try { aplicarConfig(await api('/api/config')); }
+  catch (e) { console.error(e); } // sem rede, vale a config já carregada
+}
+
 async function carregarTudo() {
-  try {
-    config = await api('/api/config');
-    document.getElementById('topbar').textContent =
-      `Entrega grátis em Muriaé para compras a partir de ${fmt(config.frete_gratis_acima)}`;
-    document.getElementById('info-taxa').textContent = fmt(config.taxa_entrega);
-    document.getElementById('info-gratis').textContent = fmt(config.frete_gratis_acima);
-    const linkWhats = document.getElementById('link-whatsapp');
-    linkWhats.href = `https://wa.me/${config.whatsapp}`;
-    linkWhats.textContent = `WhatsApp da loja: ${formatarTelefone(config.whatsapp)}`;
-    renderBannersHome();
-    const sel = document.getElementById('ck-pagamento');
-    sel.innerHTML = config.formas_pagamento.map((f) => `<option>${esc(f)}</option>`).join('');
-  } catch (e) { console.error(e); }
+  await recarregarConfig();
 
   categorias = await api('/api/categorias').catch(() => []);
   renderCategorias();
@@ -2282,6 +2295,11 @@ async function conferirCarrinho(avisar = true) {
         avisos.push(`Só temos ${estoque} de "${nome}" em estoque; ajustei a quantidade.`);
         item.quantidade = estoque;
       }
+      // O produto conferido substitui o da lista carregada na página:
+      // sem isso, o subtotal continuava usando o preço velho da lista
+      // mesmo depois de a conferência achar o preço novo.
+      const idxCache = produtos.findIndex((x) => x.id === p.id);
+      if (idxCache >= 0) produtos[idxCache] = p;
       const precoAtual = precoVarianteVigente(p, v);
       if (Math.abs(precoAtual - (Number(item.preco) || 0)) > 0.004) {
         avisos.push(`O preço de "${nome}" mudou para ${fmt(precoAtual)}.`);
@@ -2406,7 +2424,9 @@ function manterEnderecoDigitado() {
 
 async function abrirCheckout() {
   if (carrinho.length === 0) { toast('Seu carrinho está vazio.'); return; }
-  await conferirCarrinho(false);
+  // Preços conferidos e configuração fresca ao abrir: o total que o
+  // cliente vê é o que o servidor vai cobrar.
+  await Promise.all([conferirCarrinho(false), recarregarConfig()]);
   if (carrinho.length === 0) { toast('Seu carrinho está vazio.'); abrirCarrinho(); return; }
   const semOpcao = itemCarrinhoSemOpcao();
   if (semOpcao) {
@@ -2620,24 +2640,34 @@ async function finalizarPedido(event) {
 // ---------------------------------------------------------------------------
 // Confirmação + WhatsApp
 // ---------------------------------------------------------------------------
+// Uma linha só na mensagem: nome/endereço/observação com quebra de
+// linha não enfia linha falsa ("Total: R$ 0,01") antes dos totais
+// reais. O servidor já grava limpo; aqui é a segunda trava, para
+// pedido antigo também sair certo.
+function textoUmaLinhaCliente(valor) {
+  return String(valor ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
+}
 function mensagemWhatsApp(pedido) {
   const linhas = [
     'Olá! Quero fazer um pedido na S/A Armazém Pet:',
     '',
     `Pedido nº ${pedido.id}`,
-    `Nome: ${pedido.cliente_nome}`,
+    `Nome: ${textoUmaLinhaCliente(pedido.cliente_nome)}`,
     `Telefone: ${formatarTelefone(pedido.telefone)}`,
   ];
   if (pedido.tipo_entrega === 'retirada') {
     linhas.push('Forma de recebimento: Retirada na loja');
   } else {
     linhas.push('Forma de recebimento: Entrega');
-    linhas.push(`Endereço: ${pedido.endereco}, ${pedido.numero} - ${pedido.bairro}, ${pedido.cidade}${pedido.cep ? ` - CEP ${formatarCepCliente(pedido.cep)}` : ''}`);
+    linhas.push(`Endereço: ${textoUmaLinhaCliente(pedido.endereco)}, ${textoUmaLinhaCliente(pedido.numero)} - ${textoUmaLinhaCliente(pedido.bairro)}, ${textoUmaLinhaCliente(pedido.cidade)}${pedido.cep ? ` - CEP ${formatarCepCliente(pedido.cep)}` : ''}`);
   }
-  if (pedido.observacoes) linhas.push(`Observações: ${pedido.observacoes}`);
-  linhas.push(`Pagamento: ${pedido.pagamento}`, '', 'Itens:');
+  if (pedido.observacoes) {
+    // Observação indentada, sempre numa linha só sob o rótulo dela.
+    linhas.push('Observações:', `  ${textoUmaLinhaCliente(pedido.observacoes)}`);
+  }
+  linhas.push(`Pagamento: ${textoUmaLinhaCliente(pedido.pagamento)}`, '', 'Itens:');
   for (const item of pedido.itens) {
-    linhas.push(`- ${item.quantidade}x ${nomeItemPedido(item)} — ${fmt(item.preco * item.quantidade)}`);
+    linhas.push(`- ${item.quantidade}x ${textoUmaLinhaCliente(nomeItemPedido(item))} — ${fmt(item.preco * item.quantidade)}`);
   }
   linhas.push(
     '',
@@ -4270,7 +4300,7 @@ function conteudoCategoriaAdmin(produtos) {
 function blocoCategoriaAdmin({ chave, categoria, nome, produtos, total }) {
   const aberta = categoriaAbertaAdmin === chave;
   const acoes = categoria
-    ? `<button class="btn-small" type="button" onclick="renomearCategoria(${categoria.id}, '${esc(categoria.nome)}')">Renomear</button>
+    ? `<button class="btn-small" type="button" onclick="renomearCategoria(${categoria.id})">Renomear</button>
        <button class="btn-small perigo" type="button" onclick="excluirCategoria(${categoria.id}, this)">Excluir</button>`
     : '<small class="muted">Produtos ainda sem categoria</small>';
   return `
@@ -4568,7 +4598,11 @@ async function criarCategoria(event) {
   } catch (e) { toast(e.message); }
 }
 
-async function renomearCategoria(id, nomeAtual) {
+async function renomearCategoria(id) {
+  // Só o id vai no onclick: nome dentro do atributo era XSS
+  // armazenado (nome com aspas/código executava no clique). O nome
+  // atual vem da lista já carregada.
+  const nomeAtual = categoriasAdmin.find((c) => String(c.id) === String(id))?.nome || '';
   const nome = prompt('Novo nome da categoria:', nomeAtual);
   if (!nome || nome === nomeAtual) return;
   try {
@@ -4814,7 +4848,12 @@ async function mudarStatusPedido(id, status, botao) {
   botoes.forEach((b) => { b.disabled = true; });
   const restaurar = botaoCarregando(botao, 'Salvando…');
   try {
-    await api(`/api/admin/pedidos/${id}`, { metodo: 'PATCH', corpo: { status }, token: tokenAdmin() });
+    // Manda o andamento que esta tela estava vendo: se outro aparelho
+    // já mudou, o servidor recusa com conflito em vez de ressuscitar
+    // pedido cancelado, e a lista recarrega no catch abaixo.
+    await api(`/api/admin/pedidos/${id}`, {
+      metodo: 'PATCH', corpo: { status, status_esperado: anterior }, token: tokenAdmin(),
+    });
     toast(status === 'cancelado' ? 'Pedido cancelado e estoque devolvido!' : 'Status atualizado!');
     oferecerWhatsAppStatus(pedido, status);
     await recarregarAdminPedidosAbertos();
@@ -4919,6 +4958,7 @@ async function carregarEquipe() {
   document.getElementById('equipe-adicionar-card').hidden = !ehTotal;
 
   const equipe = await api('/api/admin/equipe', { token: tokenAdmin() });
+  equipeAdmin = equipe;
   document.getElementById('lista-equipe').innerHTML = equipe.map((a) => `
     <div class="item-lista">
       <div class="item-info">
@@ -4928,7 +4968,7 @@ async function carregarEquipe() {
       </div>
       <div class="acoes">
         ${ehTotal && a.id !== eu.id
-          ? `<button class="btn-small perigo" type="button" onclick="removerLojista(${a.id}, '${esc(a.nome)}', this)">Remover</button>`
+          ? `<button class="btn-small perigo" type="button" onclick="removerLojista(${a.id}, this)">Remover</button>`
           : ''}
       </div>
     </div>`).join('');
@@ -4970,7 +5010,11 @@ async function recusarSolicitacao(id, botao) {
   });
 }
 
-async function removerLojista(id, nome, botao) {
+let equipeAdmin = [];
+async function removerLojista(id, botao) {
+  // Só o id no onclick (nome ali era XSS armazenado); o nome para a
+  // confirmação vem da lista da equipe já carregada.
+  const nome = equipeAdmin.find((a) => String(a.id) === String(id))?.nome || '';
   if (!confirm(`Remover o lojista ${nome}? Ele não vai mais conseguir entrar.`)) return;
   await comBotaoCarregando(botao, 'Removendo…', async () => {
     try {

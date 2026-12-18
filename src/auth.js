@@ -63,6 +63,13 @@ function exigirCliente(req, res, next) {
   try {
     const dados = verificarToken(token);
     if (dados.tipo !== 'cliente') throw new Error('tipo errado');
+    // Conta apagada com token ainda no aparelho (ex.: limpeza de
+    // lançamento): sessão expirada, igual a token vencido — nunca
+    // seguir com um cliente que não existe mais no banco.
+    const { db } = require('./db');
+    if (!db.prepare('SELECT 1 FROM clientes WHERE id = ?').get(dados.id)) {
+      throw new Error('cliente inexistente');
+    }
     req.cliente = dados;
     next();
   } catch {

@@ -210,6 +210,22 @@ function dinheiro(valor) {
 function ehTexto(valor) { return typeof valor === 'string'; }
 function textoLimpo(valor) { return ehTexto(valor) ? valor.trim() : ''; }
 function textoOpcionalValido(valor) { return valor == null || ehTexto(valor); }
+// Texto de uma linha só, para nome/endereço/observações do pedido:
+// quebra de linha digitada pelo cliente não pode enfiar linhas falsas
+// ("Total: R$ 0,01") na mensagem de WhatsApp nem quebrar a leitura no
+// painel. Caracteres de controle também saem e espaços repetidos viram um.
+function textoUmaLinha(valor) {
+  return textoLimpo(valor)
+    .replace(/[\u0000-\u001f\u007f]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+// Limites dos campos do pedido, iguais aos maxlength da tela: nome ou
+// observação gigante não entra (a URL do WhatsApp nem abriria).
+const LIMITES_PEDIDO = {
+  cliente_nome: 120, endereco: 200, numero: 20, bairro: 100,
+  cidade: 80, observacoes: 500,
+};
 // Campo de perfil nunca grava o texto "null"/"undefined": cliente de
 // API que manda a palavra em vez de valor vazio vira campo vazio, não
 // uma cidade chamada "null" no cadastro da pessoa.
@@ -417,7 +433,9 @@ function comVariantes(p, agora) {
 function precoVarianteVigente(p, v, agora) {
   if (!v) return precoVigente(p, agora);
   if (emPromocao(p, agora) && p.preco > 0) {
-    return Math.round(v.preco * (p.preco_promocional / p.preco) * 100) / 100;
+    // Promoção extrema não arredonda a variação para R$ 0,00: o preço
+    // vigente mínimo é um centavo, nunca item grátis sem querer.
+    return Math.max(0.01, Math.round(v.preco * (p.preco_promocional / p.preco) * 100) / 100);
   }
   return v.preco;
 }
@@ -929,8 +947,14 @@ app.post('/api/pedidos', (req, res) => {
     observacoes = '', pagamento, itens = [],
   } = req.body;
 
-  if (!textoLimpo(cliente_nome) || !textoLimpo(telefone)) {
+  if (!textoUmaLinha(cliente_nome) || !textoLimpo(telefone)) {
     return erro(res, 400, 'Informe nome e telefone.');
+  }
+  const camposPedido = { cliente_nome, endereco, numero, bairro, cidade, observacoes };
+  for (const [campo, limite] of Object.entries(LIMITES_PEDIDO)) {
+    if (ehTexto(camposPedido[campo]) && camposPedido[campo].length > limite) {
+      return erro(res, 400, `Um campo do pedido passou do tamanho permitido (${limite} caracteres). Encurte e tente de novo.`);
+    }
   }
   if (!telefoneCanonico(telefone)) {
     return erro(res, 400, MENSAGEM_TELEFONE);
@@ -1037,6 +1061,12 @@ app.post('/api/pedidos', (req, res) => {
       const dados = verificarToken(header.slice(7));
       if (dados.tipo !== 'cliente') throw new Error('tipo');
       clienteId = dados.id;
+      // Conta apagada (ex.: limpeza de lançamento) com token ainda no
+      // aparelho: sessão expirada tratável pelo checkout, nunca erro
+      // 500 ao gravar pedido apontando para cliente que não existe.
+      if (!db.prepare('SELECT 1 FROM clientes WHERE id = ?').get(clienteId)) {
+        throw new Error('cliente inexistente');
+      }
     } catch {
       return erro(res, 401, 'Sua sessão expirou. Entre de novo para o pedido ficar salvo na sua conta — o que você digitou continua aqui.');
     }
@@ -1065,14 +1095,14 @@ app.post('/api/pedidos', (req, res) => {
         cep, observacoes, pagamento, subtotal, taxa_entrega, total, chave_idempotencia, itens)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
-      clienteId, textoLimpo(cliente_nome), telefoneCanonico(telefone), tipo_entrega,
+      clienteId, textoUmaLinha(cliente_nome), telefoneCanonico(telefone), tipo_entrega,
       // Retirada não pede endereço de entrega: não guarda endereço à toa.
-      tipo_entrega === 'entrega' ? textoLimpo(endereco) : '',
-      tipo_entrega === 'entrega' ? numeroEnderecoParaGuardar(req.body) : '',
-      tipo_entrega === 'entrega' ? textoLimpo(bairro) : '',
-      tipo_entrega === 'entrega' ? 'Muriaé' : (textoLimpo(cidade) || 'Muriaé'),
+      tipo_entrega === 'entrega' ? textoUmaLinha(endereco) : '',
+      tipo_entrega === 'entrega' ? textoUmaLinha(numeroEnderecoParaGuardar(req.body)) : '',
+      tipo_entrega === 'entrega' ? textoUmaLinha(bairro) : '',
+      tipo_entrega === 'entrega' ? 'Muriaé' : (textoUmaLinha(cidade) || 'Muriaé'),
       tipo_entrega === 'entrega' ? cepDigitos(cep) : '',
-      textoLimpo(observacoes),
+      textoUmaLinha(observacoes),
       pagamento, subtotal, taxaEntrega, total, chaveIdempotencia, JSON.stringify(itensPedido)
     );
     db.exec('COMMIT');
@@ -1698,7 +1728,16 @@ function ajustarEstoquePedido(itens, sinal) {
         || (item.variante_rotulo
           ? db.prepare('SELECT * FROM variantes WHERE produto_id = ? AND rotulo = ?').get(item.produto_id, item.variante_rotulo)
           : null);
-      if (!variante) continue; // opção não existe mais: nada a ajustar
+      if (!variante) {
+        // Na devolução (cancelar) não há o que ajustar; na baixa
+        // (reabrir cancelado), item que não existe mais barra a
+        // reabertura — senão o pedido volta e chega a entregue sem
+        // baixar estoque nenhum.
+        if (sinal < 0) {
+          return `Não dá para reativar o pedido: a opção ${item.variante_rotulo || ''} de ${item.nome} não existe mais na loja.`;
+        }
+        continue;
+      }
       if (sinal < 0 && item.quantidade > variante.estoque) {
         return `Estoque insuficiente para reativar o pedido: ${item.nome} (${item.variante_rotulo}). Restam ${variante.estoque}.`;
       }
@@ -1707,7 +1746,12 @@ function ajustarEstoquePedido(itens, sinal) {
       db.prepare('UPDATE produtos SET versao = versao + 1 WHERE id = ?').run(item.produto_id);
     } else {
       const produto = db.prepare('SELECT * FROM produtos WHERE id = ?').get(item.produto_id);
-      if (!produto) continue; // produto excluído: nada a ajustar
+      if (!produto) {
+        if (sinal < 0) {
+          return `Não dá para reativar o pedido: ${item.nome} não existe mais na loja.`;
+        }
+        continue; // produto excluído: na devolução, nada a ajustar
+      }
       if (sinal < 0 && item.quantidade > produto.estoque) {
         return `Estoque insuficiente para reativar o pedido: ${item.nome}. Restam ${produto.estoque}.`;
       }
@@ -1752,10 +1796,20 @@ function transicoesPedido(status, tipoEntrega) {
 }
 
 app.patch('/api/admin/pedidos/:id', exigirAdmin, (req, res) => {
-  const { status } = req.body;
+  const { status, status_esperado } = req.body;
   if (!STATUS_VALIDOS.includes(status)) return erro(res, 400, 'Status inválido.');
   const atual = db.prepare('SELECT * FROM pedidos WHERE id = ?').get(req.params.id);
   if (!atual) return erro(res, 404, 'Pedido não encontrado.');
+  // Trava de concorrência: a tela manda o andamento que ela estava
+  // vendo. Se outro aparelho já mudou (ex.: cancelou), esta tela velha
+  // não ressuscita o pedido nem baixa o estoque de novo — recebe
+  // conflito e recarrega a lista com o andamento que vale.
+  if (status_esperado != null && status_esperado !== atual.status) {
+    return res.status(409).json({
+      erro: `Este pedido já foi atualizado em outro aparelho e agora está ${atual.status.replace('_', ' ')}. A lista foi recarregada.`,
+      status_atual: atual.status,
+    });
+  }
   if (!transicoesPedido(atual.status, atual.tipo_entrega).includes(status)) {
     return erro(res, 400, atual.status === 'entregue'
       ? 'Este pedido já foi entregue e não pode ser cancelado nem voltar de etapa.'
@@ -1777,7 +1831,14 @@ app.patch('/api/admin/pedidos/:id', exigirAdmin, (req, res) => {
         return erro(res, 400, problema);
       }
     }
-    db.prepare('UPDATE pedidos SET status = ? WHERE id = ?').run(status, req.params.id);
+    const upd = db.prepare('UPDATE pedidos SET status = ? WHERE id = ? AND status = ?')
+      .run(status, req.params.id, atual.status);
+    if (upd.changes === 0) {
+      db.exec('ROLLBACK');
+      return res.status(409).json({
+        erro: 'Este pedido já foi atualizado em outro aparelho. A lista foi recarregada.',
+      });
+    }
     db.exec('COMMIT');
   } catch (err) {
     try { db.exec('ROLLBACK'); } catch { /* já sem transação */ }

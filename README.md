@@ -98,6 +98,10 @@ WhatsApp da loja.
 - **Pedido no WhatsApp** — ao confirmar, o pedido fica registrado no site e
   abre o WhatsApp da loja (**+55 32 98853-2033**) com a mensagem pronta:
   nome, telefone, endereço ou retirada, pagamento, itens, entrega e total.
+  Nome, endereço e observações são gravados numa linha só e com tamanho
+  limitado, para ninguém enfiar linha falsa de total/pagamento na mensagem.
+  Ao abrir o checkout, preços e configuração da loja são conferidos de
+  novo: o total que o cliente vê é o que o servidor cobra.
 - **Tema claro e escuro** — botão sol/lua na página inicial, escolha salva no
   aparelho e contraste revisado tela por tela nos dois temas.
 - **Responsivo de verdade** — notebook, computador, iPad, iPhone e Android,
@@ -150,7 +154,11 @@ ninguém ficar logado dos dois lados ao mesmo tempo e se confundir.
   (conferência leve de tempos em tempos, sem avisar andamento antigo
   ao abrir nem repetir o mesmo andamento), além de ver em Meus
   pedidos. Cancelar pede confirmação, **devolve o estoque** e reabrir
-  desconta de novo, sempre conferindo o estoque antes. Pedido já entregue
+  desconta de novo, sempre conferindo o estoque antes; tela aberta há
+  muito tempo não ressuscita pedido já atualizado em outro aparelho
+  (o servidor recusa o andamento velho e a lista recarrega), e pedido
+  cancelado de produto excluído não reabre. Promoção extrema nunca
+  deixa variação por R$ 0,00 — o preço vigente mínimo é R$ 0,01. Pedido já entregue
   não pode ser cancelado. Repetir o envio do mesmo pedido (rede caiu depois
   de gravar) devolve o pedido já criado, sem duplicar nem baixar estoque
   de novo. **Pedido novo avisa com som**: pop-up clicável (leva à aba
