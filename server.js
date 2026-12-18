@@ -1690,12 +1690,12 @@ app.get('/api/admin/pedidos/novos', exigirAdmin, (req, res) => {
   const novos = db.prepare(
     `SELECT id, cliente_nome, total, tipo_entrega, criado_em
        FROM pedidos WHERE status = 'pendente' AND id > ?
-       ORDER BY id ASC LIMIT 100`).all(desde);
+       ORDER BY id ASC LIMIT 500`).all(desde);
   const avisandoIds = [...new Set(String(req.query.avisando || '')
     .split(',')
     .map((parte) => Math.floor(Number(parte)))
     .filter((id) => Number.isInteger(id) && id > 0))]
-    .slice(0, 100);
+    .slice(0, 500);
   const avisandoPendentes = avisandoIds.length
     ? db.prepare(
       `SELECT id FROM pedidos

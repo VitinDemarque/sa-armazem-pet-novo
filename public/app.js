@@ -3523,26 +3523,39 @@ function sairAdmin() {
 }
 
 async function entrarPainelAdmin() {
+  let eu = null;
   try {
-    const eu = await api('/api/admin/eu', { token: tokenAdmin() });
+    eu = await api('/api/admin/eu', { token: tokenAdmin() });
+  } catch (e) {
+    // Só sessão vencida/recusada (401) desloga. Falha de rede ou
+    // erro passageiro do servidor não pode derrubar o lojista nem
+    // impedir o aviso de pedido novo de ligar: o painel abre, o
+    // aviso liga e a conferência tenta de novo no próximo ciclo.
+    if (e && e.status === 401) {
+      encerrarSessaoAdmin();
+      toast(e.message);
+      mostrarAdmin();
+      return;
+    }
+    toast('Sem conexão agora: o painel abriu, mas pode não carregar. '
+      + 'O aviso de pedido novo continua tentando.');
+  }
+  if (eu) {
     window._adminEu = eu;
-    document.getElementById('admin-auth').hidden = true;
-    document.getElementById('admin-panel').hidden = false;
     document.getElementById('admin-quem').textContent =
       `Olá, ${eu.nome} · ${eu.papel === 'total' ? 'Administrador total' : 'Lojista'}`;
-    await abaAdmin('produtos');
-    // Aviso de pedido novo: pendente ainda não visto neste navegador
-    // apita já ao abrir o painel (ex.: pedido da madrugada) e pedido
-    // que fechar com o painel aberto também avisa na hora.
-    iniciarAvisoPedidos();
-    // Contador da aba Lembretes já na entrada do painel, para o
-    // lojista ver de cara se tem cliente para lembrar.
-    carregarAdminLembretes().catch(() => {});
-  } catch (e) {
-    encerrarSessaoAdmin();
-    toast(e.message);
-    mostrarAdmin();
   }
+  document.getElementById('admin-auth').hidden = true;
+  document.getElementById('admin-panel').hidden = false;
+  // Aviso de pedido novo liga antes (e independente) da lista:
+  // pendente ainda não visto neste navegador apita já ao abrir o
+  // painel (ex.: pedido da madrugada) e pedido que fechar com o
+  // painel aberto também avisa na hora, mesmo se a lista falhar.
+  iniciarAvisoPedidos();
+  try { await abaAdmin('produtos'); } catch (e) { /* lista tenta de novo ao trocar de aba */ }
+  // Contador da aba Lembretes já na entrada do painel, para o
+  // lojista ver de cara se tem cliente para lembrar.
+  carregarAdminLembretes().catch(() => {});
 }
 
 async function abaAdmin(aba) {
@@ -3553,8 +3566,18 @@ async function abaAdmin(aba) {
   }
   if (aba === 'produtos') await carregarAdminProdutos();
   if (aba === 'categorias') await carregarAdminCategorias();
-  // Abrir a aba Pedidos é "ver" o aviso: pop-up e som param.
-  if (aba === 'pedidos') { fecharAvisoPedidoNovo(); await carregarAdminPedidos(true); }
+  // Abrir a aba Pedidos é "ver" o aviso — mas só marca como visto
+  // DEPOIS que a lista carrega: se a rede falhar, o pop-up e o
+  // apito continuam, em vez de parar por pedido que ninguém viu.
+  if (aba === 'pedidos') {
+    try {
+      await carregarAdminPedidos(true);
+      fecharAvisoPedidoNovo();
+    } catch (e) {
+      toast('Não consegui carregar os pedidos agora. O aviso continua até a lista abrir.');
+      throw e;
+    }
+  }
   if (aba === 'lembretes') await carregarAdminLembretes();
   if (aba === 'config') await carregarAdminConfig();
   if (aba === 'equipe') await carregarEquipe();
@@ -3597,7 +3620,7 @@ function novoEstadoAvisoPedidos(somAtivo, vistoAte = 0) {
 // conhecido avança só até o último pedido devolvido: o restante
 // entra na conferência seguinte, sem pular nenhum. O som só toca se
 // estiver ativado (silenciado mostra o pop-up sem apitar).
-function processarRespostaAvisoPedidos(estado, resposta) {
+function processarRespostaAvisoPedidos(estado, resposta, avisandoEnviados = null) {
   const ultimoServidor = Number(resposta && resposta.ultimo_id) || 0;
   const novos = ((resposta && resposta.novos) || []).filter((p) =>
     p && Number.isFinite(Number(p.id)));
@@ -3609,10 +3632,19 @@ function processarRespostaAvisoPedidos(estado, resposta) {
   if (resposta && Array.isArray(resposta.avisando_pendentes)) {
     const aindaPendentes = new Set(
       resposta.avisando_pendentes.map((id) => Number(id)));
-    removidos = estado.pendentesAviso.filter((p) => !aindaPendentes.has(Number(p.id)));
+    // Só julga quem foi mandado na consulta: com mais pedidos
+    // apitando que o teto da consulta, o excedente não pode ser
+    // interpretado como "atendido em outro aparelho" e parar de
+    // apitar sozinho — ele entra numa conferência seguinte.
+    const julgados = avisandoEnviados
+      ? new Set([...avisandoEnviados].map((id) => Number(id))) : null;
+    removidos = estado.pendentesAviso.filter((p) =>
+      !aindaPendentes.has(Number(p.id))
+      && (!julgados || julgados.has(Number(p.id))));
     if (removidos.length) {
+      const removidosIds = new Set(removidos.map((p) => Number(p.id)));
       estado.pendentesAviso = estado.pendentesAviso.filter(
-        (p) => aindaPendentes.has(Number(p.id)));
+        (p) => !removidosIds.has(Number(p.id)));
     }
   }
   const alertar = novos.filter((p) =>
@@ -3699,8 +3731,9 @@ async function verificarPedidosNovos() {
     // Manda também os ids que estão apitando aqui, para o servidor
     // dizer quais continuam pendentes (atendido em outro aparelho
     // sai do aviso e o apito para sozinho neste).
-    const avisando = estadoAvisoPedidos.pendentesAviso
-      .map((p) => Number(p.id)).filter((id) => id > 0).join(',');
+    const avisandoIds = estadoAvisoPedidos.pendentesAviso
+      .map((p) => Number(p.id)).filter((id) => id > 0).slice(0, 500);
+    const avisando = avisandoIds.join(',');
     const consultaNovos = (desdeId) => api(
       `/api/admin/pedidos/novos?desde_id=${desdeId}`
       + (avisando ? `&avisando=${avisando}` : ''),
@@ -3721,7 +3754,7 @@ async function verificarPedidosNovos() {
       contador.textContent = r.pendentes_total ? `(${r.pendentes_total} pendentes)` : '';
     }
     const { alertar, removidos, restantes, tocarSom, primeiraVerificacao } =
-      processarRespostaAvisoPedidos(estadoAvisoPedidos, r);
+      processarRespostaAvisoPedidos(estadoAvisoPedidos, r, avisandoIds);
     if (!alertar.length) {
       if (removidos.length && !restantes) {
         // Todos os pedidos do aviso já foram atendidos (em outro
@@ -3737,10 +3770,19 @@ async function verificarPedidosNovos() {
       return;
     }
     const abaPedidos = document.getElementById('aba-pedidos');
-    if (primeiraVerificacao
-      && (estadoAvisoPedidos.suprimirPrimeiroAviso
-        || (abaPedidos && !abaPedidos.hidden))) {
-      // O lojista já está vendo a lista de pedidos: conta como visto.
+    if (abaPedidos && !abaPedidos.hidden
+      && (primeiraVerificacao
+        ? estadoAvisoPedidos.suprimirPrimeiroAviso : true)) {
+      // Lojista já na aba Pedidos: a lista aberta se atualiza com o
+      // pedido novo e, carregando, conta como visto (sem pop-up).
+      // Se a recarga falhar, cai para o pop-up apitando normal.
+      try {
+        await carregarAdminPedidos(true);
+        fecharAvisoPedidoNovo();
+        return;
+      } catch (e) { /* segue para o aviso abaixo */ }
+    }
+    if (primeiraVerificacao && estadoAvisoPedidos.suprimirPrimeiroAviso) {
       fecharAvisoPedidoNovo();
       return;
     }
@@ -3793,9 +3835,10 @@ function fecharAvisoPedidoNovo(marcarVisto = true) {
   }
 }
 async function verPedidosNovos() {
-  fecharAvisoPedidoNovo();
+  // Não marca como visto aqui: quem marca é a aba Pedidos, depois
+  // que a lista carrega (se falhar, o aviso continua apitando).
   if (document.getElementById('admin-panel').hidden) await mostrarAdmin();
-  await abaAdmin('pedidos');
+  try { await abaAdmin('pedidos'); } catch (e) { return; }
   document.getElementById('aba-pedidos')
     .scrollIntoView({ behavior: 'smooth', block: 'start' });
 }

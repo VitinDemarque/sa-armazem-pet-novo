@@ -1046,9 +1046,17 @@ legend { font-weight: 700; color: var(--azul); }
 /* Aviso de pedido novo do lojista: pop-up fixo no canto, acima de
    tudo, com sino balançando até o lojista clicar. Azul-marinho com
    letra branca nos dois temas (mesmo fundo do toast no escuro). */
-.aviso-pedido {
+/* Os dois avisos do lojista (pedido novo e WhatsApp de andamento)
+   empilham um sobre o outro no canto, sem se cobrirem: os dois
+   podem estar na tela ao mesmo tempo. */
+.avisos-lojista {
   position: fixed; right: 16px; bottom: max(16px, env(safe-area-inset-bottom));
-  z-index: 120; display: flex; align-items: stretch; gap: 4px;
+  z-index: 120; display: flex; flex-direction: column-reverse;
+  align-items: flex-end; gap: 10px;
+  max-width: calc(100vw - 32px);
+}
+.aviso-pedido {
+  display: flex; align-items: stretch; gap: 4px;
   max-width: min(380px, calc(100vw - 32px));
   background: #2528a8; color: #fff; border-radius: 18px;
   box-shadow: 0 14px 36px rgba(7, 7, 102, .45);

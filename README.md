@@ -184,6 +184,12 @@ no mesmo aparelho, nem o banner de WhatsApp de andamento.
   aparelho (notebook apitando, desktop confirma), a conferência tira
   ele do aviso e o apito para sozinho no aparelho que estava
   apitando — se houver outro pendente, continua apitando só por ele.
+  Falha de rede ao abrir o painel não desloga o lojista (só sessão
+  vencida desloga) e o aviso liga mesmo se a lista falhar; abrir a
+  aba Pedidos só marca como visto depois que a lista carrega, e com
+  ela aberta a lista se atualiza sozinha ao chegar pedido novo. O
+  pop-up de pedido novo e o cartão de WhatsApp empilham sem se
+  cobrirem, e fila grande de pendentes não para de apitar sozinha.
   O botão **"Som de pedido novo"** no topo
   do painel silencia ou reativa o toque (o pop-up continua) e a
   escolha fica guardada naquele navegador. Como o navegador só libera
