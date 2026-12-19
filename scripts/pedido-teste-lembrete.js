@@ -11,7 +11,8 @@
 // o cliente aparece na lista para clicar em "Lembrar no WhatsApp".
 // Para apagar o teste depois, exclua o pedido pelo painel ou rode de
 // novo com --apagar (remove só os pedidos de teste deste telefone).
-const { db } = require('../src/db');
+const { db, DB_PATH } = require('../src/db');
+console.log(`Banco: ${DB_PATH}`);
 
 function arg(nome) {
   const i = process.argv.indexOf(`--${nome}`);

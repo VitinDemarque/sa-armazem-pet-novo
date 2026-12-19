@@ -2,6 +2,7 @@
 // Cliente e lojista (admin) são contas separadas, em tabelas separadas:
 // um cliente nunca consegue usar o token dele na área do lojista e
 // vice-versa. As senhas são guardadas com hash bcrypt — nunca em texto.
+require('./env'); // JWT_SECRET do .env vale também nos scripts
 const bcrypt = require('bcryptjs');
 const crypto = require('node:crypto');
 const jwt = require('jsonwebtoken');

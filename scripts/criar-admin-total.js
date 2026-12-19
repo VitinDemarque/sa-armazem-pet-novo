@@ -8,7 +8,8 @@
 // lojista pede acesso na página (Área do lojista > Solicitar acesso)
 // e só entra depois que o administrador total aprovar.
 // O script recusa se já existir um administrador total.
-const { db } = require('../src/db');
+const { db, DB_PATH } = require('../src/db');
+console.log(`Banco: ${DB_PATH}`);
 const { hashSenha } = require('../src/auth');
 
 function arg(nome) {

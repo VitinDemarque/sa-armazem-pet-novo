@@ -55,7 +55,9 @@ WhatsApp da loja.
   nunca fica sem banner. O botão de cada banner leva ao seu tema: "Ver
   ofertas" mostra as promoções, "Ver rações" as rações de cães, gatos e
   outros animais, "Ver remédios" a saúde e veterinária e "Ver produtos"
-  todos os produtos — e nenhum clique herda o filtro do anterior.
+  todos os produtos — e nenhum clique herda o filtro do anterior. O
+  destino é pela identidade da categoria: excluir e recriar a categoria
+  ou renomear não quebra o banner.
 - **Variações do produto** — o mesmo produto em tamanhos, pesos, numerações
   ou cores, cada variação com seu preço e seu estoque (ex.: ração de 1 kg e 15 kg).
 - **Carrinho que mostra a entrega e não some** — subtotal, entrega
@@ -120,8 +122,13 @@ WhatsApp da loja.
   nome, telefone, endereço ou retirada, pagamento, itens, entrega e total.
   Nome, endereço e observações são gravados numa linha só e com tamanho
   limitado, para ninguém enfiar linha falsa de total/pagamento na mensagem.
-  Ao abrir o checkout, preços e configuração da loja são conferidos de
-  novo: o total que o cliente vê é o que o servidor cobra.
+  Ao abrir o checkout e de novo ao confirmar, preços e configuração da
+  loja são conferidos: se algo mudou com o checkout aberto, a tela
+  mostra o novo total e pede para confirmar de novo — nunca cobra
+  diferente do exibido em silêncio. O limite de pedidos seguidos só
+  conta pedido válido (erro de formulário não bloqueia ninguém) e é
+  por telefone, com teto alto por rede para Wi-Fi compartilhado não
+  punir clientes diferentes.
 - **Tema claro e escuro** — botão sol/lua na página inicial, escolha salva no
   aparelho e contraste revisado tela por tela nos dois temas.
 - **Responsivo de verdade** — notebook, computador, iPad, iPhone e Android,
@@ -213,12 +220,14 @@ no mesmo aparelho, nem o banner de WhatsApp de andamento.
   lembrar a pessoa (nada é enviado automaticamente).
 - **Equipe da loja** — ninguém vira lojista sozinho: quem quer acesso pede
   pela página e o **administrador total** aprova ou recusa. Só ele adiciona,
-  aprova e remove lojistas. Quem foi removido pode pedir acesso de novo com
-  o mesmo e-mail, voltando para a aprovação.
+  aprova e remove lojistas, e só ele vê e-mail e telefone da equipe
+  (lojista comum vê nome e papel de quem tem acesso). Quem foi removido
+  pode pedir acesso de novo com o mesmo e-mail, voltando para a aprovação.
 - **Meu perfil** — trocar nome, e-mail e senha com confirmação da senha
   atual; trocar a senha encerra as sessões dos outros aparelhos.
 - **Configurações** — taxa de entrega, valor do frete grátis, formas de
-  pagamento e WhatsApp da loja, sem mexer no código. Tudo é conferido antes
+  pagamento e WhatsApp da loja, sem mexer no código. Só o **administrador
+  total** altera (lojista comum só vê os valores). Tudo é conferido antes
   de salvar: se um campo estiver errado, nada é gravado pela metade.
 - **Preço sempre com vírgula** — nos campos de dinheiro o ponto não entra
   (vira vírgula na hora) e o valor formatado aparece para conferir antes de
@@ -318,12 +327,17 @@ de produtos.
 | --- | --- |
 | `scripts/criar-admin-total.js` | Criar o administrador total (terminal do servidor) |
 | `scripts/trocar-senha-admin.js` | Trocar a senha de um lojista pelo terminal |
-| `scripts/importar-produtos.js` | Importar/reimportar o catálogo do seed, sincronizando preço, estoque, categoria, descrição e foto sem duplicar |
+| `scripts/importar-produtos.js` | Prévia da importação/reimportação do catálogo do seed (sem `--confirmar` não grava nada); com `--confirmar` faz backup do banco antes e sincroniza preço, categoria, descrição e foto sem duplicar, preservando o estoque atual (`--sincronizar-estoque` sobrescreve) e encerrando promoção que ficaria acima do preço novo |
 | `scripts/atualizar-fotos.js` | Atualizar só as fotos no banco local a partir do seed, sem tocar em preço, estoque nem nas edições do lojista |
 | `scripts/pedido-teste-lembrete.js` | Criar um pedido de teste antigo para exercitar a aba Lembretes (`--apagar` remove o teste) |
 | `scripts/pedido-teste-som.js` | Criar um pedido de teste de entrega agora para ouvir o aviso sonoro de pedido novo e testar os andamentos, incluindo o A caminho, com o painel do lojista aberto ou ao abrir o painel depois (`--apagar` remove o teste) |
 | `scripts/deploy.sh` | Atualizar o site na VPS sem apagar dados e fotos |
 | `scripts/backup.sh` | Backup de `data/` e `uploads/` com a data no nome |
+
+Todos os scripts leem o `.env` da raiz do projeto igual ao servidor
+(`DB_PATH`, `JWT_SECRET` etc.) e mostram no terminal em qual banco vão
+operar — script e site sempre no mesmo banco, mesmo rodando o comando
+de outra pasta.
 
 ## 🗂️ Estrutura do projeto
 
@@ -366,9 +380,9 @@ de produtos.
 | `GET /api/admin/pedidos` · `PATCH /api/admin/pedidos/:id` | Pedidos paginados com busca/status e contador de pendentes; mudança de status (cancelar devolve o estoque) — só lojista |
 | `GET /api/admin/pedidos/novos?desde_id=&avisando=` | Consulta leve do aviso de pedido novo: pedidos pendentes depois do último id visto/conferido naquele navegador, quais dos ids apitando (`avisando`) continuam pendentes e contador de pendentes — só lojista |
 | `GET/POST /api/admin/lembretes` | Clientes para lembrar após 30 dias — só lojista |
-| `GET/PUT /api/admin/config` | Taxa de entrega, frete grátis, pagamentos e WhatsApp — só lojista |
+| `GET/PUT /api/admin/config` | Taxa de entrega, frete grátis, pagamentos e WhatsApp — ver: lojista; alterar: só o administrador total |
 | `PUT /api/admin/perfil` · `/email` · `/senha` | Perfil do lojista (exige a senha atual) |
-| `GET/POST/DELETE /api/admin/equipe` | Equipe da loja — adicionar/remover só o administrador total |
+| `GET/POST/DELETE /api/admin/equipe` | Equipe da loja — e-mail/telefone e adicionar/remover só o administrador total |
 | `GET /api/admin/solicitacoes` · `POST .../aprovar` · `POST .../recusar` | Pedidos de acesso — só o administrador total |
 
 Os valores de cada pedido (subtotal, entrega e total) são calculados **no

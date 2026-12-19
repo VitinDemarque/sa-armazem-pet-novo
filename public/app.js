@@ -961,6 +961,7 @@ async function api(caminho, { metodo = 'GET', corpo = null, token = null, form =
   if (!res.ok) {
     const e = new Error(dados.erro || 'Erro ao falar com o servidor.');
     e.status = res.status;
+    e.dados = dados;
     throw e;
   }
   return dados;
@@ -1339,7 +1340,7 @@ const BANNERS_HOME = [
     selo: 'Qualidade que seu pet merece',
     botao: 'Ver rações',
     acao: 'categorias',
-    categorias: [1, 2, 4], // rações de cães, gatos e outros animais
+    categoriasSlug: ['racoes-para-caes', 'racoes-para-gatos', 'racoes-para-outros-animais'],
     tituloProdutos: 'Rações',
   },
   {
@@ -1361,7 +1362,7 @@ const BANNERS_HOME = [
     selo: 'Cuidado de verdade',
     botao: 'Ver remédios',
     acao: 'categorias',
-    categorias: [5], // saúde e veterinária
+    categoriasSlug: ['saude-e-veterinaria'],
     tituloProdutos: 'Saúde e Veterinária',
   },
   {
@@ -1405,13 +1406,19 @@ function bannerAcao(acao, bannerId) {
   // cair de novo nos produtos em promoção.
   sairModoOfertas();
   document.getElementById('busca').value = '';
-  if (acao === 'categorias' && banner && banner.categorias) {
-    categoriaFiltro = banner.categorias.join(',');
+  if (acao === 'categorias' && banner && banner.categoriasSlug) {
+    // Resolve o slug para o id atual: excluir e recriar a categoria
+    // (id novo) ou renomear não quebra o destino do banner.
+    const ids = banner.categoriasSlug
+      .map((slug) => categorias.find((c) => c.slug === slug)?.id)
+      .filter(Boolean);
+    if (!ids.length) { toast('Essa categoria não está disponível agora.'); return; }
+    categoriaFiltro = ids.join(',');
     document.getElementById('titulo-produtos').textContent = banner.tituloProdutos || 'Produtos';
     document.getElementById('btn-voltar-ofertas').hidden = false;
-    registrarRota(banner.categorias.length > 1
-      ? `#/categorias/${banner.categorias.join(',')}`
-      : `#/categoria/${banner.categorias[0]}`);
+    registrarRota(ids.length > 1
+      ? `#/categorias/${ids.join(',')}`
+      : `#/categoria/${ids[0]}`);
   } else {
     categoriaFiltro = '';
     document.getElementById('titulo-produtos').textContent = 'Nossos produtos';
@@ -2972,7 +2979,35 @@ async function finalizarPedido(event) {
     document.getElementById('ck-cep').focus();
     return;
   }
+  // Reconferência na confirmação (não só ao abrir): preço ou taxa
+  // que mudou com o checkout aberto atualiza a tela e PARA aqui,
+  // para a pessoa confirmar de novo vendo o total certo — nunca
+  // cobra diferente do exibido em silêncio.
+  const subtotalExibido = subtotalCarrinho();
+  const totalExibido = subtotalExibido + taxaEntrega(subtotalExibido, tipo);
+  const pagamentoExibido = document.getElementById('ck-pagamento').value;
+  btn.textContent = 'Conferindo preços…';
+  await Promise.all([conferirCarrinho(false), recarregarConfig()]);
+  btn.textContent = 'Enviando pedido…';
+  if (carrinho.length === 0 || itemCarrinhoSemOpcao()) {
+    fecharCheckout();
+    abrirCarrinho();
+    toast('Seu carrinho mudou na conferência. Confira e tente de novo.');
+    return;
+  }
+  const subtotalNovo = subtotalCarrinho();
+  const freteNovo = taxaEntrega(subtotalNovo, tipo);
+  const totalNovo = subtotalNovo + freteNovo;
+  document.getElementById('ck-subtotal').textContent = fmt(subtotalNovo);
+  document.getElementById('ck-frete').textContent = freteNovo === 0 ? 'Grátis' : fmt(freteNovo);
+  document.getElementById('ck-total').textContent = fmt(totalNovo);
+  if (Math.abs(totalNovo - totalExibido) > 0.004
+      || document.getElementById('ck-pagamento').value !== pagamentoExibido) {
+    toast(`O preço ou a taxa mudou: o novo total é ${fmt(totalNovo)}. Confira e confirme de novo.`);
+    return;
+  }
   const corpo = {
+    total_esperado: Math.round(totalNovo * 100) / 100,
     cliente_nome: document.getElementById('ck-nome').value.trim(),
     telefone: telefoneDoCampo('ck-telefone'),
     tipo_entrega: tipo,
@@ -3000,15 +3035,25 @@ async function finalizarPedido(event) {
     fecharCheckout();
     mostrarConfirmacao(pedido);
   } catch (e) {
-    if (e && e.status === 401 && tokenCliente()) {
+    if (e && e.status === 409 && e.dados && e.dados.preco_mudou) {
+      // Mudou entre a conferência e o envio: mostra o total novo e
+      // espera a pessoa confirmar de novo. Nada foi cobrado/gravado.
+      document.getElementById('ck-subtotal').textContent = fmt(e.dados.subtotal);
+      document.getElementById('ck-frete').textContent = e.dados.taxa_entrega === 0 ? 'Grátis' : fmt(e.dados.taxa_entrega);
+      document.getElementById('ck-total').textContent = fmt(e.dados.total);
+      await Promise.all([conferirCarrinho(false), recarregarConfig()]);
+      toast(`${e.message} Novo total: ${fmt(e.dados.total)}.`);
+    } else if (e && e.status === 401 && tokenCliente()) {
       // Sessão expirada não vira pedido de convidado em silêncio:
       // avisa, mantém o checkout aberto com tudo digitado e oferece
       // entrar de novo pelo aviso no topo do checkout.
       localStorage.removeItem('token_cliente');
       atualizarBotaoConta();
       document.getElementById('checkout-aviso-conta').hidden = false;
+      toast(e.message);
+    } else if (!(e && e.status === 409 && e.dados && e.dados.preco_mudou)) {
+      toast(e.message);
     }
-    toast(e.message);
   }
   } finally {
     enviosEnderecoEmAndamento.ck = false;
@@ -5357,6 +5402,13 @@ async function lembrarCliente(indice, botao) {
 
 async function carregarAdminConfig() {
   const cfg = await api('/api/admin/config', { token: tokenAdmin() });
+  const ehTotal = (window._adminEu || {}).papel === 'total';
+  document.getElementById('cfg-somente-total').hidden = ehTotal;
+  for (const id of ['cfg-taxa', 'cfg-gratis', 'cfg-pagamentos', 'cfg-whatsapp', 'btn-salvar-config']) {
+    document.getElementById(id).disabled = !ehTotal;
+  }
+  document.querySelectorAll('.pais-telefone[data-telefone-para="cfg-whatsapp"]')
+    .forEach((s) => { s.disabled = !ehTotal; });
   definirCampoDinheiro('cfg-taxa', cfg.taxa_entrega);
   definirCampoDinheiro('cfg-gratis', cfg.frete_gratis_acima);
   document.getElementById('cfg-pagamentos').value = cfg.formas_pagamento.join(', ');
@@ -5391,7 +5443,7 @@ async function carregarEquipe() {
       <div class="item-info">
         <strong>${esc(a.nome)}</strong>
         <span class="etiqueta">${a.papel === 'total' ? 'Administrador total' : 'Lojista'}</span>
-        <br><small class="muted">${esc(a.email)}${a.telefone ? ` · ${esc(formatarTelefone(a.telefone))}` : ''}</small>
+        ${a.email ? `<br><small class="muted">${esc(a.email)}${a.telefone ? ` · ${esc(formatarTelefone(a.telefone))}` : ''}</small>` : ''}
       </div>
       <div class="acoes">
         ${ehTotal && a.id !== eu.id

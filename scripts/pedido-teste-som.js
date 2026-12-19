@@ -17,7 +17,8 @@
 // navegador só libera áudio depois de um toque. Para apagar o teste
 // depois, exclua o pedido pelo painel ou rode de novo com --apagar
 // (remove só os pedidos de teste do som).
-const { db, getAllConfig } = require('../src/db');
+const { db, getAllConfig, DB_PATH } = require('../src/db');
+console.log(`Banco: ${DB_PATH}`);
 
 const MARCA_TESTE = 'Pedido de teste do som — pode apagar';
 

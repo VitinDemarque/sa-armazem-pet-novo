@@ -5,8 +5,11 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
+// .env carregado aqui dentro: servidor e scripts de terminal abrem
+// o MESMO banco (DB_PATH do .env vale para os dois).
+const { caminhoDoProjeto } = require('./env');
 
-const DB_PATH = process.env.DB_PATH || path.join(__dirname, '..', 'data', 'loja.db');
+const DB_PATH = caminhoDoProjeto(process.env.DB_PATH, path.join(__dirname, '..', 'data', 'loja.db'));
 fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
 
 const db = new DatabaseSync(DB_PATH);
@@ -148,6 +151,32 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_variantes_produto ON variantes(produto_id, ordem, id);
 `);
 
+// ---- Migração: identidade estável da categoria (slug) ----
+// Banner da home ("Ver rações", "Ver remédios") aponta para a
+// categoria pelo slug, não pelo id: excluir e recriar a categoria
+// (id novo) ou renomear não quebra o banner em silêncio.
+const colunasCategorias = db.prepare('PRAGMA table_info(categorias)').all().map((c) => c.name);
+if (!colunasCategorias.includes('slug')) {
+  db.exec(`ALTER TABLE categorias ADD COLUMN slug TEXT`);
+}
+function slugCategoria(nome) {
+  const base = String(nome || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  return base || 'categoria';
+}
+{
+  const semSlug = db.prepare('SELECT id, nome FROM categorias WHERE slug IS NULL OR slug = ?').all('');
+  const usados = new Set(db.prepare('SELECT slug FROM categorias WHERE slug IS NOT NULL').all().map((c) => c.slug));
+  const gravarSlug = db.prepare('UPDATE categorias SET slug = ? WHERE id = ?');
+  for (const c of semSlug) {
+    let slug = slugCategoria(c.nome);
+    if (usados.has(slug)) slug = `${slug}-${c.id}`;
+    usados.add(slug);
+    gravarSlug.run(slug, c.id);
+  }
+}
+db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_categorias_slug ON categorias (slug)');
+
 // ---- Migração: papel do administrador (bancos criados antes dessa regra) ----
 // Bancos antigos têm a tabela `admins` sem a coluna `papel`. Nesse caso,
 // cria a coluna e promove o administrador mais antigo (a conta do dono
@@ -286,9 +315,9 @@ const CATEGORIAS_INICIAIS = [
 ];
 
 const inserirCategoria = db.prepare(
-  'INSERT OR IGNORE INTO categorias (nome) VALUES (?)'
+  'INSERT OR IGNORE INTO categorias (nome, slug) VALUES (?, ?)'
 );
-for (const nome of CATEGORIAS_INICIAIS) inserirCategoria.run(nome);
+for (const nome of CATEGORIAS_INICIAIS) inserirCategoria.run(nome, slugCategoria(nome));
 
 // Resolve o nome da categoria para o id, criando-a se não existir
 // (por exemplo, uma categoria nova vinda do seed).
@@ -297,7 +326,7 @@ function categoriaId(nome) {
   const limpo = nome.trim();
   const row = db.prepare('SELECT id FROM categorias WHERE nome = ?').get(limpo);
   if (row) return row.id;
-  return inserirCategoria.run(limpo).lastInsertRowid;
+  return inserirCategoria.run(limpo, slugCategoria(limpo)).lastInsertRowid;
 }
 
 for (const [chave, valor] of Object.entries(PADROES)) {
@@ -377,4 +406,4 @@ importarSeedProdutos();
 // O catálogo começa vazio de propósito quando não há seed: os produtos
 // são os da loja e devem ser cadastrados na área do lojista.
 
-module.exports = { db, getConfig, getAllConfig, setConfig, categoriaId };
+module.exports = { db, DB_PATH, getConfig, getAllConfig, setConfig, categoriaId, slugCategoria };

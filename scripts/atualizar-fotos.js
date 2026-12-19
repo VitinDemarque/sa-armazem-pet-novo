@@ -35,7 +35,8 @@ if (!Array.isArray(produtosSeed)) {
   process.exit(1);
 }
 
-const { db } = require('../src/db');
+const { db, DB_PATH } = require('../src/db');
+console.log(`Banco: ${DB_PATH}`);
 
 const ehFacebook = (url) => /fbcdn|facebook/i.test(url || '');
 const fotoValida = (url) =>

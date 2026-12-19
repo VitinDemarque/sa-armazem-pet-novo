@@ -6,7 +6,8 @@
 // Só quem tem acesso ao servidor consegue rodar este script — não há
 // troca de senha de lojista na página do site. A senha antiga deixa de
 // funcionar na hora; entre com a senha nova depois de rodar o script.
-const { db } = require('../src/db');
+const { db, DB_PATH } = require('../src/db');
+console.log(`Banco: ${DB_PATH}`);
 const { hashSenha } = require('../src/auth');
 
 function arg(nome) {

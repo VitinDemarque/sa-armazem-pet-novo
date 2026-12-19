@@ -10,16 +10,11 @@ const crypto = require('node:crypto');
 // autenticação, para JWT_SECRET, PORT, DB_PATH e UPLOADS_DIR dele
 // valerem de verdade. Variável já definida no ambiente tem prioridade
 // sobre a do .env. Sem .env, segue só com o ambiente, como antes.
-try {
-  const caminhoEnv = path.join(__dirname, '.env');
-  if (fs.existsSync(caminhoEnv)) process.loadEnvFile(caminhoEnv);
-} catch (err) {
-  console.warn(`[aviso] Não consegui ler o arquivo .env: ${err.message}`);
-}
+const { caminhoDoProjeto } = require('./src/env');
 
 const express = require('express');
 const multer = require('multer');
-const { db, getAllConfig, setConfig } = require('./src/db');
+const { db, DB_PATH, getAllConfig, setConfig, slugCategoria } = require('./src/db');
 const { hashSenha, confereSenha, gerarToken, exigirCliente, exigirAdmin, exigirAdminTotal } = require('./src/auth');
 
 const app = express();
@@ -68,9 +63,7 @@ app.use((req, res, next) => {
 // Pasta das fotos dos produtos: configurável por UPLOADS_DIR (padrão ./uploads),
 // igual ao DB_PATH do banco. Assim as fotos podem ficar num volume persistente
 // em hospedagem gerenciada, e nunca somem quando o código é atualizado.
-const PASTA_UPLOADS = process.env.UPLOADS_DIR
-  ? path.resolve(process.env.UPLOADS_DIR)
-  : path.join(__dirname, 'uploads');
+const PASTA_UPLOADS = caminhoDoProjeto(process.env.UPLOADS_DIR, path.join(__dirname, 'uploads'));
 fs.mkdirSync(PASTA_UPLOADS, { recursive: true });
 
 app.use(express.json({ limit: '100kb' }));
@@ -582,24 +575,26 @@ app.get('/api/config', (_req, res) => {
 // Ordem definida das categorias da vitrine, igual à do protótipo:
 // rações de cães e gatos primeiro, não ordem alfabética. Categoria
 // nova ou renomeada entra depois das dez, em ordem alfabética.
+// Ordem e identidade pelo slug (estável ao renomear/excluir e
+// recriar), não pelo nome nem pelo id.
 const ORDEM_CATEGORIAS_VITRINE = [
-  'Rações para Cães',
-  'Rações para Gatos',
-  'Brinquedos',
-  'Rações para Outros Animais',
-  'Saúde e Veterinária',
-  'Agropecuária e Jardim',
-  'Petiscos e Ossos',
-  'Higiene e Beleza',
-  'Acessórios',
-  'Outros',
+  'racoes-para-caes',
+  'racoes-para-gatos',
+  'brinquedos',
+  'racoes-para-outros-animais',
+  'saude-e-veterinaria',
+  'agropecuaria-e-jardim',
+  'petiscos-e-ossos',
+  'higiene-e-beleza',
+  'acessorios',
+  'outros',
 ];
 function categoriasNaOrdemDaVitrine() {
-  const posicao = new Map(ORDEM_CATEGORIAS_VITRINE.map((nome, i) => [nome, i]));
-  return db.prepare('SELECT id, nome FROM categorias').all()
+  const posicao = new Map(ORDEM_CATEGORIAS_VITRINE.map((slug, i) => [slug, i]));
+  return db.prepare('SELECT id, nome, slug FROM categorias').all()
     .sort((a, b) => {
-      const pa = posicao.has(a.nome) ? posicao.get(a.nome) : ORDEM_CATEGORIAS_VITRINE.length;
-      const pb = posicao.has(b.nome) ? posicao.get(b.nome) : ORDEM_CATEGORIAS_VITRINE.length;
+      const pa = posicao.has(a.slug) ? posicao.get(a.slug) : ORDEM_CATEGORIAS_VITRINE.length;
+      const pb = posicao.has(b.slug) ? posicao.get(b.slug) : ORDEM_CATEGORIAS_VITRINE.length;
       return pa - pb
         || String(a.nome).localeCompare(String(b.nome), 'pt-BR', { sensitivity: 'base' })
         || a.id - b.id;
@@ -1118,9 +1113,6 @@ app.post('/api/pedidos', (req, res) => {
   // validar de novo nem baixar estoque outra vez.
   const pedidoExistente = pedidoPorChave(chaveIdempotencia);
   if (pedidoExistente) return responderPedidoRepetido(req, res, pedidoExistente);
-  if (bloqueadoPorTentativas(req, res, 'criar-pedido', '',
-    'Muitos pedidos seguidos deste aparelho.')) return;
-  registrarFalhaTentativa(req, 'criar-pedido', '', 30, 60 * 60 * 1000);
   const config = getAllConfig();
   const {
     cliente_nome, telefone, tipo_entrega = 'entrega',
@@ -1237,6 +1229,30 @@ app.post('/api/pedidos', (req, res) => {
   const clienteCheckout = clienteDoCheckout(req);
   if (clienteCheckout.sessaoExpirada) return erro(res, 401, MENSAGEM_SESSAO_CHECKOUT);
   const clienteId = clienteCheckout.clienteId;
+
+  // Total que a tela mostrou ao cliente: se preço ou taxa mudou com
+  // o checkout aberto, o pedido NÃO fecha cobrando outro valor em
+  // silêncio — devolve o total novo para a tela atualizar e a pessoa
+  // confirmar de novo vendo o valor certo.
+  const totalEsperado = Number(req.body.total_esperado);
+  if (Number.isFinite(totalEsperado) && Math.abs(totalEsperado - total) > 0.004) {
+    return res.status(409).json({
+      erro: 'O preço ou a taxa de entrega mudou enquanto você finalizava. Confira o novo total e confirme de novo.',
+      preco_mudou: true, subtotal, taxa_entrega: taxaEntrega, total,
+    });
+  }
+
+  // Limite justo de pedidos: só pedido válido e pronto para gravar
+  // conta (erro de formulário não pune ninguém). O teto principal é
+  // por telefone; o por rede é alto, para Wi-Fi/rede móvel
+  // compartilhada não bloquear clientes diferentes uns pelos outros.
+  const fonePedido = telefoneCanonico(telefone);
+  if (bloqueadoPorTentativas(req, res, 'criar-pedido-fone', fonePedido,
+    'Muitos pedidos seguidos para este telefone.')) return;
+  if (bloqueadoPorTentativas(req, res, 'criar-pedido-rede', '',
+    'Muitos pedidos seguidos desta rede.')) return;
+  registrarFalhaTentativa(req, 'criar-pedido-fone', fonePedido, 10, 15 * 60 * 1000);
+  registrarFalhaTentativa(req, 'criar-pedido-rede', '', 60, 15 * 60 * 1000);
 
   // Baixa o estoque (da variação escolhida, ou do produto) e grava o
   // pedido na mesma transação, para não vender o que não tem.
@@ -1445,7 +1461,7 @@ app.post('/api/admin/categorias', exigirAdmin, (req, res) => {
     .find((c) => chaveNome(c.nome) === chaveNome(nome));
   if (existente) return erro(res, 409, `Já existe a categoria "${existente.nome}".`);
   try {
-    const r = db.prepare('INSERT INTO categorias (nome) VALUES (?)').run(textoLimpo(nome));
+    const r = db.prepare('INSERT INTO categorias (nome, slug) VALUES (?, ?)').run(textoLimpo(nome), slugCategoria(nome));
     res.status(201).json(db.prepare('SELECT * FROM categorias WHERE id = ?').get(r.lastInsertRowid));
   } catch {
     return erro(res, 409, 'Já existe uma categoria com este nome.');
@@ -2113,12 +2129,14 @@ app.post('/api/admin/lembretes', exigirAdmin, (req, res) => {
   res.status(201).json({ ok: true, id: r.lastInsertRowid });
 });
 
-// Configurações da loja (admin)
+// Configurações da loja: lojista comum pode VER (é o que aparece
+// para o cliente), mas mudar taxa, frete grátis, pagamentos ou o
+// WhatsApp que recebe os pedidos é só do administrador total.
 app.get('/api/admin/config', exigirAdmin, (_req, res) => {
   res.json(configPublica());
 });
 
-app.put('/api/admin/config', exigirAdmin, (req, res) => {
+app.put('/api/admin/config', exigirAdminTotal, (req, res) => {
   const { taxa_entrega, frete_gratis_acima, formas_pagamento, whatsapp } = req.body;
   // Valida TUDO antes de gravar qualquer campo: configuração pela
   // metade (taxa nova salva e WhatsApp recusado) não acontece mais.
@@ -2208,10 +2226,14 @@ app.post('/api/admin/solicitacoes/:id/recusar', exigirAdminTotal, (req, res) => 
   res.json({ ok: true });
 });
 
-// Equipe da loja (admin): listar (todos os lojistas veem) e gerenciar
-// (adicionar e remover: só o administrador total).
-app.get('/api/admin/equipe', exigirAdmin, (_req, res) => {
+// Equipe da loja (admin): listar quem tem acesso todos os lojistas
+// veem (nome e papel, como aprovado); e-mail e telefone da equipe
+// só o administrador total vê. Adicionar e remover: só o total.
+app.get('/api/admin/equipe', exigirAdmin, (req, res) => {
   const linhas = db.prepare('SELECT id, nome, email, telefone, papel, criado_em FROM admins ORDER BY papel DESC, nome').all();
+  if (req.admin.papel !== 'total') {
+    return res.json(linhas.map(({ email, telefone, ...resto }) => resto));
+  }
   res.json(linhas);
 });
 
@@ -2301,6 +2323,6 @@ app.use((err, _req, res, _next) => {
 limparPromocoesVencidas();
 app.listen(PORT, () => {
   console.log(`S/A Armazém Pet rodando em http://localhost:${PORT}`);
-  console.log(`Banco SQLite: ${process.env.DB_PATH || './data/loja.db'}`);
+  console.log(`Banco SQLite: ${DB_PATH}`);
   console.log(`Fotos dos produtos: ${PASTA_UPLOADS}`);
 });
