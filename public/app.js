@@ -608,7 +608,7 @@ function formatarTelefone(valor) {
   return `+${digitos}`;
 }
 
-let config = { taxa_entrega: 7, frete_gratis_acima: 100, formas_pagamento: ['Pix'], whatsapp: '5532988532033' };
+let config = { taxa_entrega: 7, frete_gratis_acima: 100, formas_pagamento: ['Pix', 'Dinheiro', 'Cartão'], whatsapp: '5532988532033' };
 let categorias = [];
 let produtos = [];
 let secoesHomeDados = null; // seções da home prontas do servidor (etapa 3)
@@ -720,15 +720,18 @@ function limparDadosClienteDOM() {
   limparCamposPorId([
     'login-email', 'login-senha',
     'reg-nome', 'reg-email', 'reg-telefone', 'reg-cep', 'reg-endereco',
-    'reg-numero', 'reg-sem-numero', 'reg-bairro', 'reg-cidade', 'reg-senha',
+    'reg-numero', 'reg-sem-numero', 'reg-bairro', 'reg-cidade',
+    'reg-complemento', 'reg-referencia', 'reg-senha',
     'reg-confirmar-senha',
     'busca-meus-pedidos', 'status-meus-pedidos',
     'perfil-nome', 'perfil-telefone', 'perfil-cep', 'perfil-endereco',
     'perfil-numero', 'perfil-sem-numero', 'perfil-bairro', 'perfil-cidade',
+    'perfil-complemento', 'perfil-referencia',
     'perfil-novo-email', 'perfil-email-senha', 'perfil-senha-atual',
     'perfil-nova-senha', 'perfil-confirmar-senha',
     'ck-nome', 'ck-telefone', 'ck-cep', 'ck-endereco', 'ck-numero',
-    'ck-sem-numero', 'ck-bairro', 'ck-observacoes', 'ck-troco',
+    'ck-sem-numero', 'ck-bairro', 'ck-complemento', 'ck-referencia',
+    'ck-observacoes', 'ck-troco',
   ]);
   const campoTroco = document.getElementById('ck-troco-campo');
   if (campoTroco) campoTroco.hidden = true;
@@ -812,7 +815,8 @@ function limparDadosAdminDOM() {
     'admin-email', 'admin-senha',
     'sol-nome', 'sol-email', 'sol-telefone', 'sol-senha',
     'busca-admin', 'busca-pedidos-admin', 'status-pedidos-admin',
-    'nova-categoria', 'cfg-taxa', 'cfg-gratis', 'cfg-pagamentos',
+    'nova-categoria', 'nova-categoria-ordem', 'cfg-taxa', 'cfg-gratis',
+    'cfg-pag-pix', 'cfg-pag-dinheiro', 'cfg-pag-cartao',
     'cfg-whatsapp', 'eq-nome', 'eq-email', 'eq-telefone', 'eq-senha',
     'perfil-admin-nome', 'perfil-admin-novo-email',
     'perfil-admin-email-senha', 'perfil-admin-senha-atual',
@@ -1157,10 +1161,27 @@ function mostrar(idLoja, idConta, idAdmin) {
 // ---------------------------------------------------------------------------
 // Menu hambúrguer no topo: atalhos de conta e catálogo por categoria.
 // ---------------------------------------------------------------------------
+// Ordem manual da categoria (campo `ordem` da API): menor primeiro;
+// sem ordem (ou empate), vale a ordem que a API mandou. A vitrine,
+// o menu e o painel do lojista usam a mesma ordenação.
+function ordenarCategorias(lista) {
+  return [...(lista || [])]
+    .map((c, i) => ({ c, i }))
+    .sort((a, b) => {
+      const oa = Number(a.c.ordem); const ob = Number(b.c.ordem);
+      const va = Number.isFinite(oa) ? oa : null;
+      const vb = Number.isFinite(ob) ? ob : null;
+      if (va != null && vb != null && va !== vb) return va - vb;
+      if (va != null && vb == null) return -1;
+      if (va == null && vb != null) return 1;
+      return a.i - b.i;
+    })
+    .map((x) => x.c);
+}
 function renderMenuCategorias() {
   const el = document.getElementById('menu-categorias');
   if (!el) return;
-  const todas = [{ id: '', nome: 'Todas' }, ...categorias];
+  const todas = [{ id: '', nome: 'Todas' }, ...ordenarCategorias(categorias)];
   el.innerHTML = todas.map((c) => `
     <button type="button" class="menu-item" onclick="menuCategoria('${c.id}')">${esc(c.nome)}</button>`).join('');
 }
@@ -1351,25 +1372,140 @@ async function aplicarRotaAtual(opcoes = {}) {
 }
 window.addEventListener('hashchange', () => { aplicarRotaAtual(); });
 
-// Preço que vale agora para o produto: o promocional, quando a promoção
-// está vigente (o servidor manda o selo `em_promocao`, que já respeita
-// o agendamento); fora da janela, o preço normal.
+// Promoção própria: produto sem opções usa a promoção do produto;
+// produto com opções usa a promoção DE CADA opção (preço promocional
+// e janela próprios — só o saco de 15kg em oferta, sem baixar o de
+// 1kg junto). O servidor pode mandar `em_promocao` já calculado; sem
+// ele, a janela (promo_inicio/promo_fim) é conferida aqui. Preço
+// promocional maior ou igual ao normal nunca vira "promoção".
+function dataPromoCliente(valor) {
+  if (!valor) return null;
+  const texto = String(valor).trim().replace(' ', 'T');
+  const d = new Date(texto.length === 16 ? `${texto}:00` : texto);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+function janelaPromoAtivaCliente(inicio, fim, agora = new Date()) {
+  const ini = dataPromoCliente(inicio);
+  const f = dataPromoCliente(fim);
+  if (ini && agora < ini) return false;
+  if (f && agora > f) return false;
+  return true;
+}
+function promoDoItemCliente(item) {
+  // item = produto ou opção, cada um com os próprios campos de promoção.
+  if (!item || item.preco_promocional == null) return null;
+  const base = Number(item.preco);
+  const promo = Number(item.preco_promocional);
+  if (!Number.isFinite(base) || !Number.isFinite(promo) || promo <= 0 || promo >= base) return null;
+  const ativa = item.em_promocao != null
+    ? !!item.em_promocao
+    : janelaPromoAtivaCliente(item.promo_inicio, item.promo_fim);
+  return {
+    ativa, base, preco: promo,
+    desconto: Math.round((1 - promo / base) * 100),
+    inicio: item.promo_inicio || null, fim: item.promo_fim || null,
+  };
+}
+function opcaoEmPromocao(v) {
+  const promo = promoDoItemCliente(v);
+  return !!(promo && promo.ativa);
+}
+function produtoEmPromocao(p) {
+  if (!p) return false;
+  if ((p.variantes || []).length) return p.variantes.some(opcaoEmPromocao);
+  const promo = promoDoItemCliente(p);
+  return !!(promo && promo.ativa);
+}
+// Nome antigo mantido para os pontos que só perguntam "tem promoção?".
+function emPromocao(p) { return produtoEmPromocao(p); }
+
+// Preço que vale agora para o produto (sem opção escolhida): sem
+// opções, o promocional vigente ou o normal; com opções, o menor
+// preço vigente entre as opções com estoque (o "a partir de").
 function precoVigente(p) {
-  const emPromo = p.em_promocao ?? (p.preco_promocional != null);
-  return emPromo ? p.preco_promocional : p.preco;
+  if (!p) return 0;
+  const variantes = p.variantes || [];
+  if (variantes.length) {
+    const comEstoque = variantes.filter((v) => v.estoque > 0);
+    const lista = comEstoque.length ? comEstoque : variantes;
+    return Math.min(...lista.map((v) => precoVarianteVigente(p, v)));
+  }
+  const promo = promoDoItemCliente(p);
+  return promo && promo.ativa ? promo.preco : p.preco;
 }
 
-// Preço vigente de uma variação: o preço da variação, com o mesmo
-// desconto da promoção do produto quando ela está valendo (a ração de
-// 15kg em promoção sai com o mesmo % de desconto da de 1kg).
+// Preço vigente de uma opção: o preço dela, ou o promocional DELA
+// quando a promoção daquela opção está valendo. A promoção do
+// produto não se espalha mais pelas opções.
 function precoVarianteVigente(p, v) {
   if (!v) return precoVigente(p);
-  const emPromo = p.em_promocao ?? (p.preco_promocional != null);
-  if (emPromo && p.preco > 0) {
-    // Mesmo mínimo do servidor: promoção extrema não vira R$ 0,00.
-    return Math.max(0.01, Math.round(v.preco * (p.preco_promocional / p.preco) * 100) / 100);
+  const promo = promoDoItemCliente(v);
+  return promo && promo.ativa ? promo.preco : v.preco;
+}
+
+function produtoEsgotado(p) {
+  if (!p) return true;
+  const variantes = p.variantes || [];
+  return variantes.length ? !variantes.some((v) => v.estoque > 0) : !(p.estoque > 0);
+}
+// Seções da home: quem dá para comprar vem primeiro, esgotado vai
+// para o fim da seção (ordem estável dentro de cada grupo).
+function ordenarSemEsgotadosPrimeiro(lista) {
+  return [...(lista || [])].sort((a, b) =>
+    Number(produtoEsgotado(a)) - Number(produtoEsgotado(b)));
+}
+
+// Resumo de preço para cartão/sugestão: o "a partir de" é o menor
+// preço vigente entre as opções COM estoque, e riscado/selo/"Só até"
+// são dessa mesma opção. Se a mais barata não está em promoção mas
+// outra opção está, `outraPromo` conta isso sem fingir que o preço
+// exibido é o promocional.
+function resumoPrecoProduto(p) {
+  const variantes = p.variantes || [];
+  if (!variantes.length) {
+    const promo = promoDoItemCliente(p);
+    const ativa = !!(promo && promo.ativa) && !produtoEsgotado(p);
+    return {
+      temVariantes: false, esgotado: produtoEsgotado(p),
+      preco: ativa ? promo.preco : p.preco,
+      base: ativa ? promo.base : null,
+      promocao: ativa,
+      desconto: ativa ? promo.desconto : 0,
+      fim: ativa ? promo.fim : null,
+      outraPromo: null,
+    };
   }
-  return v.preco;
+  const comEstoque = variantes.filter((v) => v.estoque > 0);
+  if (!comEstoque.length) {
+    return { temVariantes: true, esgotado: true, preco: null, base: null,
+      promocao: false, desconto: 0, fim: null, outraPromo: null };
+  }
+  const ordenadas = [...comEstoque].sort((a, b) =>
+    precoVarianteVigente(p, a) - precoVarianteVigente(p, b)
+    || Number(opcaoEmPromocao(b)) - Number(opcaoEmPromocao(a)));
+  const escolhida = ordenadas[0];
+  const promo = promoDoItemCliente(escolhida);
+  const ativa = !!(promo && promo.ativa);
+  let outraPromo = null;
+  if (!ativa) {
+    const promos = comEstoque
+      .map((v) => ({ v, promo: promoDoItemCliente(v) }))
+      .filter((x) => x.promo && x.promo.ativa)
+      .sort((a, b) => b.promo.desconto - a.promo.desconto);
+    if (promos.length) {
+      outraPromo = { rotulo: promos[0].v.rotulo, desconto: promos[0].promo.desconto,
+        fim: promos[0].promo.fim, preco: promos[0].promo.preco };
+    }
+  }
+  return {
+    temVariantes: true, esgotado: false,
+    preco: precoVarianteVigente(p, escolhida),
+    base: ativa ? promo.base : null,
+    promocao: ativa,
+    desconto: ativa ? promo.desconto : 0,
+    fim: ativa ? promo.fim : null,
+    outraPromo,
+  };
 }
 
 // Nome de um item de pedido com a variação escolhida, quando houver
@@ -1420,8 +1556,8 @@ const BANNERS_HOME = [
     tema: 'azul',
     icone: 'entrega',
     titulo: 'Entrega em <span>Muriaé</span>',
-    texto: 'Peça pelo site e receba em casa: frete grátis a partir de {freteGratis}.',
-    selo: 'Frete grátis a partir de {freteGratis}',
+    texto: 'Peça pelo site e receba em casa: {fraseFrete}.',
+    selo: '{seloFrete}',
     botao: 'Ver produtos',
     acao: 'produtos',
   },
@@ -1474,8 +1610,8 @@ const BANNERS_HOME = [
     tema: 'laranja',
     icone: 'pagamento',
     titulo: 'Pague <span>na entrega</span>',
-    texto: 'Pix, cartão ou dinheiro: você só paga quando o pedido chegar.',
-    selo: 'Pix, cartão ou dinheiro',
+    texto: '{pagamentos}: você só paga quando o pedido chegar ou na retirada.',
+    selo: '{pagamentos}',
     botao: 'Ver produtos',
     acao: 'produtos',
   },
@@ -1495,10 +1631,52 @@ let timerBanner = null;
 const pausasBanner = new Set();
 let bannerArrastou = false;
 
+// Pagamentos fixos da loja (decisão de paridade): três interruptores
+// Pix/Dinheiro/Cartão nas configurações; a config continua sendo a
+// lista dos nomes habilitados. Nome antigo livre (ex.: "Cartão de
+// crédito") é reconhecido e mostrado no nome fixo.
+const PAGAMENTOS_FIXOS = [
+  { chave: 'pix', nome: 'Pix', campo: 'cfg-pag-pix' },
+  { chave: 'dinheiro', nome: 'Dinheiro', campo: 'cfg-pag-dinheiro' },
+  { chave: 'cartao', nome: 'Cartão', campo: 'cfg-pag-cartao' },
+];
+function chavePagamento(nome) {
+  const n = normalizarBusca(nome);
+  if (n.includes('pix')) return 'pix';
+  if (n.includes('dinheiro')) return 'dinheiro';
+  if (n.includes('cartao')) return 'cartao';
+  return '';
+}
+function pagamentosHabilitados() {
+  const lista = Array.isArray(config.formas_pagamento) ? config.formas_pagamento : [];
+  const chaves = new Set(lista.map(chavePagamento).filter(Boolean));
+  const nomes = PAGAMENTOS_FIXOS.filter((f) => chaves.has(f.chave)).map((f) => f.nome);
+  // Config antiga com nome fora dos três: mostra como está, sem inventar.
+  return nomes.length ? nomes : lista.map((f) => String(f).trim()).filter(Boolean);
+}
+function textoPagamentos() {
+  const nomes = pagamentosHabilitados()
+    .map((n) => (n === 'Pix' ? 'Pix' : n.toLowerCase()));
+  if (!nomes.length) return 'Pagamento na entrega ou na retirada';
+  if (nomes.length === 1) return nomes[0];
+  return `${nomes.slice(0, -1).join(', ')} ou ${nomes[nomes.length - 1]}`;
+}
+function limiteFreteGratis() {
+  const limite = Number(config.frete_gratis_acima);
+  return Number.isFinite(limite) && limite > 0 ? limite : 0;
+}
+function fraseFreteGratis() {
+  const limite = limiteFreteGratis();
+  return limite > 0 ? `frete grátis a partir de ${fmt(limite)}` : 'frete grátis';
+}
 function textoBanner(texto) {
+  const frase = fraseFreteGratis();
   return String(texto || '')
-    .replaceAll('{freteGratis}', fmt(config.frete_gratis_acima))
-    .replaceAll('{taxaEntrega}', fmt(config.taxa_entrega));
+    .replaceAll('{freteGratis}', fmt(limiteFreteGratis()))
+    .replaceAll('{taxaEntrega}', fmt(config.taxa_entrega))
+    .replaceAll('{fraseFrete}', frase)
+    .replaceAll('{seloFrete}', frase.charAt(0).toUpperCase() + frase.slice(1))
+    .replaceAll('{pagamentos}', textoPagamentos());
 }
 function bannerAcao(acao, bannerId) {
   if (bannerArrastou) return; // foi arraste para trocar de banner, não clique
@@ -1598,7 +1776,7 @@ function renderBannersHome() {
       </div>
     </article>`).join('');
   pontinhos.innerHTML = bannersVisiveis.map((b, i) => `
-    <button type="button" class="banner-pontinho" aria-label="Ver banner ${i + 1}: ${esc(b.id)}"
+    <button type="button" class="banner-pontinho" aria-label="Ver banner ${i + 1} de ${bannersVisiveis.length}"
             onclick="mostrarBanner(${i}); reiniciarTimerBanner()"></button>`).join('');
   mostrarBanner(bannerAtual);
   reiniciarTimerBanner();
@@ -1680,11 +1858,46 @@ async function mostrarAdmin() {
 // checkout: taxa/pagamento mudando com a página aberta não pode fazer
 // o cliente confirmar vendo um total e o pedido sair com outro.
 function aplicarConfig(cfg) {
-  config = cfg;
-  document.getElementById('topbar').textContent =
-    `Entrega grátis em Muriaé para compras a partir de ${fmt(config.frete_gratis_acima)}`;
-  document.getElementById('info-taxa').textContent = fmt(config.taxa_entrega);
-  document.getElementById('info-gratis').textContent = fmt(config.frete_gratis_acima);
+  config = cfg || config;
+  // Número torto da config nunca vira NaN na tela: taxa/limite são
+  // números finitos (limite 0 = frete grátis sempre, sem barra quebrada).
+  const taxa = Number(config.taxa_entrega);
+  config.taxa_entrega = Number.isFinite(taxa) && taxa >= 0 ? taxa : 0;
+  const limite = Number(config.frete_gratis_acima);
+  config.frete_gratis_acima = Number.isFinite(limite) && limite >= 0 ? limite : 0;
+  if (!Array.isArray(config.formas_pagamento)) {
+    config.formas_pagamento = String(config.formas_pagamento || '')
+      .split(',').map((f) => f.trim()).filter(Boolean);
+  }
+  document.getElementById('topbar').textContent = limiteFreteGratis() > 0
+    ? `Entrega grátis em Muriaé para compras a partir de ${fmt(limiteFreteGratis())}`
+    : 'Entrega grátis em Muriaé';
+  const infoEntrega = document.getElementById('info-entrega');
+  if (infoEntrega) {
+    infoEntrega.innerHTML = config.taxa_entrega > 0 && limiteFreteGratis() > 0
+      ? `Taxa de <strong>${fmt(config.taxa_entrega)}</strong> — <strong>grátis a partir de ${fmt(limiteFreteGratis())}</strong> em Muriaé/MG.`
+      : 'Entrega <strong>grátis</strong> em Muriaé/MG.';
+  }
+  const infoPagamentos = document.getElementById('info-pagamentos');
+  if (infoPagamentos) {
+    infoPagamentos.innerHTML =
+      `Você paga na entrega ou na retirada: <strong>${esc(textoPagamentos())}</strong>.`;
+  }
+  // Endereço/horário só aparecem se a configuração da loja tiver —
+  // sem inventar endereço nem horário: o texto genérico de Muriaé/MG
+  // é o que vale enquanto a config não trouxer esses campos.
+  const enderecoLoja = String(config.endereco_loja || config.endereco || '').trim();
+  const horarioLoja = String(config.horario_loja || config.horario_funcionamento
+    || config.horario || '').trim();
+  const textoLocal = enderecoLoja
+    ? `Retirada na loja: ${enderecoLoja}${horarioLoja ? ` · ${horarioLoja}` : ''}`
+    : 'Retirada na loja em Muriaé/MG';
+  const footerLocal = document.getElementById('footer-local');
+  if (footerLocal) footerLocal.textContent = textoLocal;
+  const infoRetirada = document.getElementById('info-retirada');
+  if (infoRetirada) {
+    infoRetirada.innerHTML = `${esc(textoLocal)}: escolha <strong>retirada na loja</strong> no checkout, sem taxa de entrega.`;
+  }
   const linkWhats = document.getElementById('link-whatsapp');
   // wa.me só aceita dígitos: estrangeiro guardado com "+" não pode
   // virar wa.me/+... (link quebrado).
@@ -1694,9 +1907,13 @@ function aplicarConfig(cfg) {
   renderBannersHome();
   const sel = document.getElementById('ck-pagamento');
   const escolhido = sel.value;
-  sel.innerHTML = config.formas_pagamento.map((f) => `<option>${esc(f)}</option>`).join('');
-  if (config.formas_pagamento.includes(escolhido)) sel.value = escolhido;
+  const habilitados = pagamentosHabilitados();
+  sel.innerHTML = habilitados.length
+    ? habilitados.map((f) => `<option>${esc(f)}</option>`).join('')
+    : '<option value="">Nenhuma forma de pagamento disponível</option>';
+  if (habilitados.includes(escolhido)) sel.value = escolhido;
   atualizarCampoTroco();
+  atualizarCarrinho();
 }
 async function recarregarConfig() {
   try { aplicarConfig(await api('/api/config')); }
@@ -1858,21 +2075,23 @@ function opcoesComEstoque(p) {
 function menorPrecoOpcoes(p) {
   const disponiveis = opcoesComEstoque(p);
   if (!disponiveis.length) return null;
+  const ordenadas = [...disponiveis].sort((a, b) =>
+    precoVarianteVigente(p, a) - precoVarianteVigente(p, b));
   return {
-    menor: Math.min(...disponiveis.map((v) => precoVarianteVigente(p, v))),
-    menorBase: Math.min(...disponiveis.map((v) => v.preco)),
+    menor: precoVarianteVigente(p, ordenadas[0]),
+    menorBase: ordenadas[0].preco,
   };
 }
 
 function precoSugestao(p) {
-  const promocao = emPromocao(p);
-  if ((p.variantes || []).length) {
-    const precos = menorPrecoOpcoes(p);
-    if (!precos) return '<span class="preco">Esgotado</span>';
-    return `${promocao ? `<span class="preco-antigo">${fmt(precos.menorBase)}</span> ` : ''}<span class="preco${promocao ? ' promo' : ''}"><small class="muted">A partir de </small>${fmt(precos.menor)}</span>`;
-  }
-  const preco = promocao ? p.preco_promocional : p.preco;
-  return `${promocao ? `<span class="preco-antigo">${fmt(p.preco)}</span> ` : ''}<span class="preco${promocao ? ' promo' : ''}">${fmt(preco)}</span>`;
+  const resumo = resumoPrecoProduto(p);
+  if (resumo.esgotado) return '<span class="preco">Esgotado</span>';
+  const prefixo = resumo.temVariantes ? '<small class="muted">A partir de </small>' : '';
+  const outra = resumo.outraPromo
+    ? `<small class="promo-ate">Opção ${esc(resumo.outraPromo.rotulo)} em promoção (-${resumo.outraPromo.desconto}%)${resumo.outraPromo.fim ? ` · só até ${fmtDataHora(resumo.outraPromo.fim)}` : ''}</small>`
+    : (resumo.promocao && resumo.fim
+      ? `<small class="promo-ate">Só até ${fmtDataHora(resumo.fim)}</small>` : '');
+  return `${resumo.base != null ? `<span class="preco-antigo">${fmt(resumo.base)}</span> ` : ''}<span class="preco${resumo.promocao ? ' promo' : ''}">${prefixo}${fmt(resumo.preco)}</span>${outra ? `<br>${outra}` : ''}`;
 }
 
 function renderSugestoes(termo) {
@@ -1968,7 +2187,7 @@ document.addEventListener('click', (e) => {
 
 function renderCategorias() {
   const el = document.getElementById('categorias');
-  const todas = [{ id: '', nome: 'Todas' }, ...categorias];
+  const todas = [{ id: '', nome: 'Todas' }, ...ordenarCategorias(categorias)];
   // Só na faixa da home o nome longo encurta para caber em 2 linhas,
   // igual às outras categorias; no banco e no resto do site o nome
   // continua "Rações para Outros Animais".
@@ -1976,7 +2195,7 @@ function renderCategorias() {
     nome === 'Rações para Outros Animais' ? 'Rações Outros Animais' : nome;
   el.innerHTML = todas.map((c) => `
     <button type="button" class="categoria ${String(categoriaFiltro) === String(c.id) ? 'selecionada' : ''}"
-            aria-label="${esc(c.nome)}"
+            aria-label="${esc(c.nome)}" aria-pressed="${String(categoriaFiltro) === String(c.id)}"
             onclick="filtrarCategoria('${c.id}')">
       <span class="circulo">${iconeCategoria(c)}</span>
       <span>${esc(nomeNaFaixa(c.nome))}</span>
@@ -2000,11 +2219,24 @@ const ICONES_CATEGORIA = {
   tag: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><g transform="translate(2.34 2.34) scale(0.829)"><path d="M12.6 2.6A2 2 0 0 0 11.2 2H4a2 2 0 0 0-2 2v7.2a2 2 0 0 0 .6 1.4l8.7 8.7a2.4 2.4 0 0 0 3.4 0l6.6-6.6a2.4 2.4 0 0 0 0-3.4Z"/><circle cx="7.5" cy="7.5" r="1.3"/></g></svg>',
   box: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><g transform="translate(2.27 2.16) scale(0.811)"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></g></svg>',
 };
-function iconeCategoria(c) {
+const ROTULOS_ICONE_CATEGORIA = {
+  paw: 'Pata (geral)', dog: 'Cachorro', cat: 'Gato', toy: 'Brinquedo',
+  bird: 'Ave e outros animais', pill: 'Saúde e remédios',
+  leaf: 'Agropecuária e jardim', bone: 'Petiscos', bath: 'Higiene e banho',
+  tag: 'Acessórios', box: 'Caixa (outros)',
+};
+function opcoesIconeCategoria(selecionado) {
+  return Object.entries(ROTULOS_ICONE_CATEGORIA).map(([chave, rotulo]) =>
+    `<option value="${chave}" ${chave === selecionado ? 'selected' : ''}>${rotulo}</option>`).join('');
+}
+function chaveIconeCategoria(c) {
+  // Ícone salvo na categoria manda; sem ele, o desenho atual por
+  // id/nome continua valendo (fallback), e a pata é o último recurso.
+  if (c && c.icone && ICONES_CATEGORIA[c.icone]) return c.icone;
   const porId = { 1: 'dog', 2: 'cat', 3: 'toy', 4: 'bird', 5: 'pill', 6: 'leaf', 7: 'bone', 8: 'bath', 9: 'tag', 10: 'box' };
-  let chave = porId[c.id];
+  let chave = c ? porId[c.id] : null;
   if (!chave) {
-    const nome = String(c.nome || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    const nome = String((c && c.nome) || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
     if (nome.includes('cao') || nome.includes('cachorro')) chave = 'dog';
     else if (nome.includes('gato')) chave = 'cat';
     else if (nome.includes('brinquedo')) chave = 'toy';
@@ -2016,7 +2248,10 @@ function iconeCategoria(c) {
     else if (nome.includes('acessorio')) chave = 'tag';
     else chave = 'paw';
   }
-  return ICONES_CATEGORIA[chave] || ICONES_CATEGORIA.paw;
+  return chave || 'paw';
+}
+function iconeCategoria(c) {
+  return ICONES_CATEGORIA[chaveIconeCategoria(c)] || ICONES_CATEGORIA.paw;
 }
 
 function filtrarCategoria(id) {
@@ -2083,10 +2318,6 @@ function filtrarCategoria(id) {
   atualizarSetas();
 })();
 
-// O selo e o preço riscado só aparecem para quem está em promoção
-// agora; fora da janela agendada, vale o preço normal.
-function emPromocao(p) { return p.em_promocao ?? (p.preco_promocional != null); }
-
 // Área de ação do cartão: "Ver opções" (com variações), controle
 // − quantidade + (já no carrinho, sem variação) ou "Adicionar".
 function acaoCard(p) {
@@ -2098,9 +2329,9 @@ function acaoCard(p) {
   if (item) {
     const noLimite = item.quantidade >= p.estoque;
     return `<span class="qtd" onclick="event.stopPropagation()">
-      <button type="button" onclick="event.stopPropagation(); alterarQtdCard(${p.id}, -1)" aria-label="Diminuir">−</button>
-      <span>${item.quantidade}</span>
-      <button type="button" onclick="event.stopPropagation(); alterarQtdCard(${p.id}, 1)" aria-label="Aumentar" ${noLimite ? 'disabled' : ''}>+</button>
+      <button type="button" onclick="event.stopPropagation(); alterarQtdCard(${p.id}, -1)" aria-label="Diminuir a quantidade de ${esc(p.nome)}">−</button>
+      <span aria-live="polite" aria-label="Quantidade de ${esc(p.nome)} no carrinho">${item.quantidade}</span>
+      <button type="button" onclick="event.stopPropagation(); alterarQtdCard(${p.id}, 1)" aria-label="Aumentar a quantidade de ${esc(p.nome)}" ${noLimite ? 'disabled' : ''}>+</button>
     </span>`;
   }
   const esgotado = p.estoque <= 0;
@@ -2134,27 +2365,26 @@ function teclaCartaoProduto(event, id, cartao) {
 }
 
 function cartaoProduto(p) {
-  const promocao = emPromocao(p);
   const temVariantes = (p.variantes || []).length > 0;
-  const esgotado = temVariantes ? opcoesComEstoque(p).length === 0 : p.estoque <= 0;
+  const resumo = resumoPrecoProduto(p);
+  const esgotado = resumo.esgotado;
   let precoHtml;
-  if (temVariantes) {
-    // "A partir de" + o menor preço das opções COM estoque. Todas
-    // esgotadas: o cartão diz Esgotado, sem preço chamando.
-    const precos = menorPrecoOpcoes(p);
-    precoHtml = precos
-      ? `${promocao ? `<span class="preco-antigo">${fmt(precos.menorBase)}</span>` : ''}
-      <span class="preco${promocao ? ' promo' : ''}"><small class="muted">A partir de </small>${fmt(precos.menor)}</span>`
-      : '<span class="preco">Esgotado</span>';
+  if (esgotado) {
+    precoHtml = '<span class="preco">Esgotado</span>';
   } else {
-    const preco = promocao ? p.preco_promocional : p.preco;
-    precoHtml = `${promocao ? `<span class="preco-antigo">${fmt(p.preco)}</span>` : ''}
-      <span class="preco${promocao ? ' promo' : ''}">${fmt(preco)}</span>`;
+    precoHtml = `${resumo.base != null ? `<span class="preco-antigo">${fmt(resumo.base)}</span>` : ''}
+      <span class="preco${resumo.promocao ? ' promo' : ''}">${temVariantes ? '<small class="muted">A partir de </small>' : ''}${fmt(resumo.preco)}</span>`;
   }
-  // Selo de desconto só quando dá para comprar: produto/opções
-  // esgotados não anunciam desconto de opção que acabou.
-  const desconto = promocao && !esgotado && p.preco > 0 && p.preco_promocional != null
-    ? Math.round((1 - p.preco_promocional / p.preco) * 100) : 0;
+  // Selo/riscado/"Só até" são da opção do preço exibido; promoção de
+  // outra opção aparece escrita, sem selo fingindo desconto no
+  // preço "a partir de". Esgotado não anuncia desconto nenhum.
+  const desconto = !esgotado && resumo.promocao ? resumo.desconto : 0;
+  const linhaPromo = esgotado ? ''
+    : resumo.promocao && resumo.fim
+      ? `<small class="promo-ate">Só até ${fmtDataHora(resumo.fim)}</small>`
+      : resumo.outraPromo
+        ? `<small class="promo-ate">Opção ${esc(resumo.outraPromo.rotulo)} em promoção (-${resumo.outraPromo.desconto}%)${resumo.outraPromo.fim ? ` · só até ${fmtDataHora(resumo.outraPromo.fim)}` : ''}</small>`
+        : '';
   return `
   <article class="produto" data-produto-id="${p.id}" tabindex="0"
            aria-label="Ver detalhes de ${esc(p.nome)}"
@@ -2168,7 +2398,7 @@ function cartaoProduto(p) {
       <h3>${esc(p.nome)}</h3>
       ${p.descricao ? `<p class="desc">${esc(p.descricao)}</p>` : ''}
       ${precoHtml}
-      ${promocao && p.promo_fim ? `<small class="promo-ate">Só até ${fmtDataHora(p.promo_fim)}</small>` : ''}
+      ${linhaPromo}
       ${temVariantes ? `<small class="muted">${p.variantes.length} opções: ${esc(p.variantes.map((v) => v.rotulo).join(', '))}</small>` : ''}
       <div class="produto-acao">${acaoCard(p)}</div>
     </div>
@@ -2176,24 +2406,32 @@ function cartaoProduto(p) {
 }
 
 // Página inicial no formato do protótipo: "Melhores Promoções", depois
-// uma seção por categoria com até 4 produtos e "Ver mais (N produtos)".
+// uma seção por categoria com até 4 produtos (promoções: prévia de 8)
+// e "Ver mais (N produtos)", sempre com os disponíveis primeiro.
 function secoesHome() {
   const dados = secoesHomeDados;
   if (!dados) return '';
   const partes = [];
   if (dados.promocoes && dados.promocoes.total > 0) {
+    // Prévia de promoções da home: 8 produtos (decisão de paridade),
+    // com quem dá para comprar primeiro.
+    const previa = ordenarSemEsgotadosPrimeiro(dados.promocoes.produtos).slice(0, 8);
     partes.push(`
     <section class="secao-categoria">
       <h2 class="section-title">Melhores Promoções</h2>
-      <div class="produtos">${dados.promocoes.produtos.map(cartaoProduto).join('')}</div>
+      <div class="produtos">${previa.map(cartaoProduto).join('')}</div>
       <button type="button" class="btn-ver-mais" onclick="mostrarOfertas()">Ver mais (${dados.promocoes.total} produtos)</button>
     </section>`);
   }
-  for (const c of dados.categorias || []) {
+  const ordemPorId = new Map(categorias.map((c) => [String(c.id), c.ordem]));
+  const secoesCategorias = ordenarCategorias((dados.categorias || []).map((c) => ({
+    ...c, ordem: c.ordem ?? ordemPorId.get(String(c.id)),
+  })));
+  for (const c of secoesCategorias) {
     partes.push(`
     <section class="secao-categoria">
       <h2 class="section-title">${esc(c.nome)}</h2>
-      <div class="produtos">${c.produtos.map(cartaoProduto).join('')}</div>
+      <div class="produtos">${ordenarSemEsgotadosPrimeiro(c.produtos).map(cartaoProduto).join('')}</div>
       <button type="button" class="btn-ver-mais" onclick="filtrarCategoria('${c.id}')">Ver mais (${c.total} produtos)</button>
     </section>`);
   }
@@ -2201,7 +2439,7 @@ function secoesHome() {
     partes.push(`
     <section class="secao-categoria">
       <h2 class="section-title">Outros produtos</h2>
-      <div class="produtos">${dados.sem_categoria.produtos.map(cartaoProduto).join('')}</div>
+      <div class="produtos">${ordenarSemEsgotadosPrimeiro(dados.sem_categoria.produtos).map(cartaoProduto).join('')}</div>
       <button type="button" class="btn-ver-mais" onclick="verSemCategoria()">Ver mais (${dados.sem_categoria.total} produtos)</button>
     </section>`);
   }
@@ -2254,11 +2492,18 @@ function renderProdutos() {
   }
 
   vazio.hidden = (modoSecoes ? totalGrade : produtos.length) > 0;
-  vazio.textContent = somenteOfertas
-    ? 'Nenhum produto em promoção agora. Volte em breve — as ofertas relâmpago mudam sempre!'
-    : busca
-      ? 'Nenhum produto encontrado para a sua busca. Tente outra palavra.'
-      : 'Nenhum produto por aqui ainda. Volte em breve — o lojista está cadastrando o catálogo da loja.';
+  if (somenteOfertas) {
+    vazio.textContent = 'Nenhum produto em promoção agora. Volte em breve — as ofertas relâmpago mudam sempre!';
+  } else if (busca) {
+    vazio.textContent = 'Nenhum produto encontrado para a sua busca. Tente outra palavra.';
+  } else if (tokenAdmin()) {
+    // Catálogo vazio: o convite para cadastrar é só do lojista logado;
+    // visitante nunca vê botão de área administrativa na vitrine.
+    vazio.innerHTML = 'Nenhum produto por aqui ainda.<br>'
+      + '<button type="button" class="btn-ver-mais" onclick="mostrarAdmin()">Cadastrar produtos</button>';
+  } else {
+    vazio.textContent = 'Nenhum produto por aqui ainda. Volte em breve — o lojista está cadastrando o catálogo da loja.';
+  }
 
   if (modoSecoes) {
     tituloLinha.hidden = true;
@@ -2386,10 +2631,22 @@ function renderDetalhe() {
   if (!p) return;
   const variantes = p.variantes || [];
   const v = variantes.find((x) => x.id === detalheVarianteId) || null;
-  const promocao = p.em_promocao ?? (p.preco_promocional != null);
+  // Promoção do que está escolhido: da opção, quando há opções; do
+  // produto, quando não há. Riscado, selo e "Só até" seguem a escolha.
+  const promo = promoDoItemCliente(v || p);
+  const promocao = !!(promo && promo.ativa);
   const preco = precoVarianteVigente(p, v);
   const precoBase = v ? v.preco : p.preco;
   const estoque = v ? v.estoque : p.estoque;
+  const estoqueTotal = variantes.length
+    ? variantes.reduce((soma, x) => soma + Math.max(0, Number(x.estoque) || 0), 0)
+    : estoque;
+  const opcoesDisponiveis = variantes.filter((x) => x.estoque > 0).length;
+  const resumoEstoque = variantes.length
+    ? (estoque > 0
+      ? `Em estoque nesta opção: ${estoque} · ${opcoesDisponiveis} de ${variantes.length} opções disponíveis (${estoqueTotal} no total)`
+      : `Opção esgotada no momento${opcoesDisponiveis ? ` · ${opcoesDisponiveis} outra(s) opção(ões) disponível(is)` : ''}`)
+    : (estoque > 0 ? `Em estoque: ${estoque}` : 'Produto esgotado no momento');
   document.getElementById('detalhe-conteudo').innerHTML = `
     <div class="detalhe">
       ${p.imagem ? `<img class="detalhe-foto" src="${esc(p.imagem)}" alt="${esc(p.nome)}" onerror="this.outerHTML='<div class=&quot;detalhe-foto sem-foto&quot;>Sem foto</div>'">`
@@ -2399,25 +2656,34 @@ function renderDetalhe() {
         <h2>${esc(p.nome)}</h2>
         ${p.descricao ? `<p class="detalhe-rotulo">Sobre este produto</p><p class="detalhe-desc">${esc(p.descricao)}</p>` : ''}
         ${variantes.length ? `
-          <p class="detalhe-rotulo">Escolha uma opção:</p>
-          <div class="variantes">
-            ${variantes.map((x) => `
+          <p class="detalhe-rotulo" id="detalhe-opcoes-rotulo">Escolha uma opção:</p>
+          <div class="variantes" role="group" aria-labelledby="detalhe-opcoes-rotulo">
+            ${variantes.map((x) => {
+              const promoX = promoDoItemCliente(x);
+              const emPromoX = !!(promoX && promoX.ativa) && x.estoque > 0;
+              const precoX = precoVarianteVigente(p, x);
+              return `
               <button type="button" class="variante-btn ${x.id === detalheVarianteId ? 'selecionada' : ''}${x.estoque <= 0 ? ' esgotada' : ''}"
                       aria-pressed="${x.id === detalheVarianteId}"
-                      aria-label="${esc(x.rotulo)}${x.estoque <= 0 ? ' (esgotado)' : ''}"
-                      onclick="escolherVariante(${x.id})">${esc(x.rotulo)}${x.estoque <= 0 ? ' (esgotado)' : ''}</button>`).join('')}
+                      aria-label="${esc(x.rotulo)}, ${fmt(precoX)}${emPromoX ? `, em promoção, de ${fmt(x.preco)}` : ''}${x.estoque <= 0 ? ', esgotado' : `, ${x.estoque} em estoque`}"
+                      onclick="escolherVariante(${x.id})">
+                <span class="variante-rotulo">${esc(x.rotulo)}</span>
+                <span class="variante-preco">${emPromoX ? `<span class="preco-antigo">${fmt(x.preco)}</span> ` : ''}${fmt(precoX)}${emPromoX ? ` <span class="variante-selo">-${promoX.desconto}%</span>` : ''}</span>
+                <span class="variante-estoque">${x.estoque <= 0 ? 'Esgotado' : `${x.estoque} em estoque`}</span>
+              </button>`;
+            }).join('')}
           </div>` : ''}
         ${promocao ? `<span class="preco-antigo">${fmt(precoBase)}</span>` : ''}
-        <span class="preco detalhe-preco${promocao ? ' promo' : ''}">${fmt(preco)}${promocao ? '<span class="etiqueta">PROMOÇÃO</span>' : ''}</span>
-        ${promocao && p.promo_fim ? `<p class="muted small">Só até ${fmtDataHora(p.promo_fim)}</p>` : ''}
-        <p class="estoque-info ${estoque > 0 ? 'disponivel' : 'esgotado'}">${estoque > 0 ? `Em estoque: ${estoque}` : 'Produto esgotado no momento'}</p>
+        <span class="preco detalhe-preco${promocao ? ' promo' : ''}">${fmt(preco)}${promocao ? `<span class="etiqueta">PROMOÇÃO${promo.desconto ? ` -${promo.desconto}%` : ''}</span>` : ''}</span>
+        ${promocao && promo.fim ? `<p class="muted small promo-ate">Só até ${fmtDataHora(promo.fim)}</p>` : ''}
+        <p class="estoque-info ${estoque > 0 ? 'disponivel' : 'esgotado'}">${resumoEstoque}</p>
         <div class="detalhe-compra">
           <span class="qtd">
-            <button type="button" onclick="alterarQtdDetalhe(-1)" aria-label="Diminuir">−</button>
-            <span id="detalhe-qtd">${detalheQtd}</span>
-            <button type="button" onclick="alterarQtdDetalhe(1)" aria-label="Aumentar">+</button>
+            <button type="button" onclick="alterarQtdDetalhe(-1)" aria-label="Diminuir a quantidade">−</button>
+            <span id="detalhe-qtd" aria-live="polite" aria-label="Quantidade escolhida">${detalheQtd}</span>
+            <button type="button" onclick="alterarQtdDetalhe(1)" aria-label="Aumentar a quantidade">+</button>
           </span>
-          <button class="btn-primary btn-block" type="button" onclick="adicionarDetalheAoCarrinho()" ${estoque <= 0 ? 'disabled' : ''}>Adicionar ao carrinho</button>
+          <button class="btn-primary btn-block" type="button" onclick="adicionarDetalheAoCarrinho()" ${estoque <= 0 ? 'disabled' : ''}>${estoque <= 0 ? 'Esgotado' : 'Adicionar ao carrinho'}</button>
         </div>
         <button class="btn-ghost btn-block" type="button" onclick="fecharDetalhe()">← Voltar à loja</button>
       </div>
@@ -2671,7 +2937,10 @@ function subtotalCarrinho() {
 
 function taxaEntrega(subtotal, tipo = 'entrega') {
   if (tipo === 'retirada') return 0;
-  return subtotal >= config.frete_gratis_acima ? 0 : config.taxa_entrega;
+  const limite = limiteFreteGratis();
+  if (limite <= 0) return 0; // frete grátis a partir de R$ 0,00
+  const valor = Number(subtotal);
+  return Number.isFinite(valor) && valor >= limite ? 0 : config.taxa_entrega;
 }
 
 function atualizarCarrinho() {
@@ -2686,14 +2955,19 @@ function atualizarCarrinho() {
   if (progresso) progresso.hidden = vazio;
   const btnFinalizar = document.getElementById('btn-finalizar-pedido');
   if (btnFinalizar) btnFinalizar.disabled = vazio;
-  const falta = Math.max(0, config.frete_gratis_acima - subtotal);
+  const limiteFrete = limiteFreteGratis();
+  const subtotalSeguro = Number.isFinite(Number(subtotal)) ? Math.max(0, Number(subtotal)) : 0;
+  const falta = limiteFrete > 0 ? Math.max(0, limiteFrete - subtotalSeguro) : 0;
   document.getElementById('frete-msg').textContent = falta > 0
     ? `Faltam ${fmt(falta)} para o frete grátis em Muriaé.`
     : 'Você ganhou frete grátis em Muriaé!';
-  document.getElementById('frete-barra').style.width =
-    (config.frete_gratis_acima > 0
-      ? Math.min(100, (subtotal / config.frete_gratis_acima) * 100)
-      : 100) + '%';
+  // Limite R$ 0,00 (ou config torta): barra cheia, nunca NaN%.
+  const progressoFrete = limiteFrete > 0
+    ? Math.min(100, Math.max(0, (subtotalSeguro / limiteFrete) * 100))
+    : 100;
+  document.getElementById('frete-barra').style.width = `${progressoFrete}%`;
+  const fundoBarra = document.getElementById('frete-barra-fundo');
+  if (fundoBarra) fundoBarra.setAttribute('aria-valuenow', String(Math.round(progressoFrete)));
 
   const el = document.getElementById('carrinho-itens');
   el.innerHTML = carrinho.length === 0
@@ -2725,9 +2999,9 @@ function atualizarCarrinho() {
         ${p && p.imagem ? `<img src="${esc(p.imagem)}" alt="" loading="lazy" decoding="async" onerror="this.outerHTML='<span class=&quot;carrinho-sem-foto&quot;>Sem foto</span>'">` : '<span class="carrinho-sem-foto">Sem foto</span>'}
         <span class="nome">${esc(nome)}${rotulo}<br><small class="muted">${fmt(preco)} cada</small>${seletorOpcao}</span>
         <span class="qtd">
-          <button type="button" onclick="alterarQtd(${item.produto_id}, -1, ${idVar})" aria-label="Diminuir">−</button>
-          ${item.quantidade}
-          <button type="button" onclick="alterarQtd(${item.produto_id}, 1, ${idVar})" aria-label="Aumentar" ${noLimite ? 'disabled' : ''}>+</button>
+          <button type="button" onclick="alterarQtd(${item.produto_id}, -1, ${idVar})" aria-label="Diminuir a quantidade de ${esc(nome)}">−</button>
+          <span aria-live="polite" aria-label="Quantidade de ${esc(nome)}">${item.quantidade}</span>
+          <button type="button" onclick="alterarQtd(${item.produto_id}, 1, ${idVar})" aria-label="Aumentar a quantidade de ${esc(nome)}" ${noLimite ? 'disabled' : ''}>+</button>
         </span>
         <strong class="carrinho-item-total">${fmt(preco * item.quantidade)}</strong>
       </div>`;
@@ -2838,10 +3112,11 @@ async function conferirCarrinho(avisar = true) {
         item.precisa_opcao = true;
         item.opcoes_disponiveis = p.variantes.map((x) => ({
           id: x.id, rotulo: x.rotulo, preco: x.preco, estoque: x.estoque,
+          preco_promocional: x.preco_promocional ?? null,
+          promo_inicio: x.promo_inicio ?? null, promo_fim: x.promo_fim ?? null,
+          em_promocao: x.em_promocao ?? null,
         }));
         item.nome = p.nome;
-        item.preco_promocional = p.preco_promocional;
-        item.em_promocao = p.em_promocao;
         if (!jaSabia) {
           avisos.push(`"${nome}" agora tem opções: escolha uma no carrinho para continuar.`);
         }
@@ -2893,17 +3168,76 @@ async function conferirCarrinho(avisar = true) {
   }
 }
 
+// Foco dos painéis (carrinho, checkout, confirmação): ao abrir, o
+// foco entra no painel; Tab fica preso dentro dele; ao fechar, o
+// foco volta para onde estava. O checkout continua fechando só pelo
+// botão Fechar (regra do dono) — Esc e clique fora não fecham.
+let elementoFocoAnterior = null;
+function guardarFocoAnterior() {
+  if (document.activeElement && document.activeElement !== document.body) {
+    elementoFocoAnterior = document.activeElement;
+  }
+}
+function restaurarFocoAnterior() {
+  if (elementoFocoAnterior && elementoFocoAnterior.isConnected
+      && elementoFocoAnterior.offsetParent !== null) {
+    elementoFocoAnterior.focus({ preventScroll: true });
+  }
+  elementoFocoAnterior = null;
+}
+function focaveisDoPainel(painel) {
+  return [...painel.querySelectorAll(
+    'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), '
+    + 'select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')]
+    .filter((el) => el.offsetParent !== null || el === document.activeElement);
+}
+function focarPainel(painel, seletorPreferido) {
+  if (!painel) return;
+  const alvo = (seletorPreferido && painel.querySelector(seletorPreferido))
+    || focaveisDoPainel(painel)[0];
+  if (alvo) alvo.focus({ preventScroll: true });
+}
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Tab') return;
+  const painel = !document.getElementById('confirmacao-backdrop').hidden
+    ? document.querySelector('.modal-confirmacao')
+    : !document.getElementById('checkout-backdrop').hidden
+      ? document.querySelector('.modal-checkout')
+      : !document.getElementById('carrinho').hidden
+        ? document.getElementById('carrinho')
+        : null;
+  if (!painel) return;
+  const focaveis = focaveisDoPainel(painel);
+  if (!focaveis.length) { e.preventDefault(); return; }
+  const primeiro = focaveis[0];
+  const ultimo = focaveis[focaveis.length - 1];
+  if (!painel.contains(document.activeElement)) {
+    e.preventDefault();
+    (e.shiftKey ? ultimo : primeiro).focus();
+  } else if (e.shiftKey && document.activeElement === primeiro) {
+    e.preventDefault();
+    ultimo.focus();
+  } else if (!e.shiftKey && document.activeElement === ultimo) {
+    e.preventDefault();
+    primeiro.focus();
+  }
+});
+
 function abrirCarrinho() {
   sincronizarCarrinhoOutraAba();
   fecharMenu();
   atualizarCarrinho();
   conferirCarrinho();
+  guardarFocoAnterior();
   document.getElementById('carrinho').hidden = false;
   document.getElementById('drawer-backdrop').hidden = false;
+  focarPainel(document.getElementById('carrinho'), '#btn-fechar-carrinho');
 }
 function fecharCarrinho() {
+  const estavaAberto = !document.getElementById('carrinho').hidden;
   document.getElementById('carrinho').hidden = true;
   document.getElementById('drawer-backdrop').hidden = true;
+  if (estavaAberto) restaurarFocoAnterior();
 }
 
 // ---------------------------------------------------------------------------
@@ -2945,6 +3279,8 @@ function enderecoDoPerfil(c) {
     semNumero,
     bairro: String(c.bairro || '').trim(),
     cep: c.cep ? formatarCepCliente(c.cep) : '',
+    complemento: String(c.complemento || '').trim(),
+    referencia: String(c.ponto_referencia || c.referencia || '').trim(),
   };
 }
 function enderecoCheckoutAtual() {
@@ -2954,16 +3290,21 @@ function enderecoCheckoutAtual() {
     semNumero: semNumeroMarcado('ck'),
     bairro: document.getElementById('ck-bairro').value.trim(),
     cep: document.getElementById('ck-cep').value.trim(),
+    complemento: document.getElementById('ck-complemento')?.value.trim() || '',
+    referencia: document.getElementById('ck-referencia')?.value.trim() || '',
   };
 }
 function enderecosIguais(a, b) {
   if (!a || !b) return false;
   return a.endereco === b.endereco && a.numero === b.numero
     && !!a.semNumero === !!b.semNumero && a.bairro === b.bairro
-    && cepDigitosCliente(a.cep) === cepDigitosCliente(b.cep);
+    && cepDigitosCliente(a.cep) === cepDigitosCliente(b.cep)
+    && String(a.complemento || '') === String(b.complemento || '')
+    && String(a.referencia || '') === String(b.referencia || '');
 }
 function enderecoVazio(e) {
-  return !e.endereco && !e.numero && !e.semNumero && !e.bairro && !cepDigitosCliente(e.cep);
+  return !e.endereco && !e.numero && !e.semNumero && !e.bairro && !cepDigitosCliente(e.cep)
+    && !e.complemento && !e.referencia;
 }
 function aplicarEnderecoPerfil(end) {
   cancelarBuscaCep('ck');
@@ -2974,6 +3315,10 @@ function aplicarEnderecoPerfil(end) {
   alternarSemNumero('ck');
   document.getElementById('ck-bairro').value = end.bairro;
   document.getElementById('ck-cep').value = end.cep;
+  const ckComplemento = document.getElementById('ck-complemento');
+  if (ckComplemento) ckComplemento.value = end.complemento || '';
+  const ckReferencia = document.getElementById('ck-referencia');
+  if (ckReferencia) ckReferencia.value = end.referencia || '';
   enderecoPerfilAplicado = { ...end };
   enderecoPerfilPendente = null;
   const aviso = document.getElementById('ck-aviso-endereco');
@@ -3012,7 +3357,9 @@ async function abrirCheckout() {
   document.getElementById('ck-total').textContent = fmt(subtotal + frete);
   document.getElementById('checkout-aviso-conta').hidden = !!tokenCliente();
   alternarEndereco();
+  guardarFocoAnterior();
   document.getElementById('checkout-backdrop').hidden = false;
+  focarPainel(document.querySelector('.modal-checkout'), '#btn-fechar-checkout');
   // Pré-preenche com os dados da conta, quando logado. O que veio do
   // perfil e não foi editado à mão acompanha o perfil: alterou o
   // endereço em Minha conta e voltou ao checkout, a entrega atualiza
@@ -3067,7 +3414,7 @@ async function abrirCheckout() {
         if (enderecoPerfilAplicado && enderecosIguais(atual, enderecoPerfilAplicado)) {
           // O perfil saiu de Muriaé: tira da entrega o endereço que
           // tinha vindo dele, sem tocar no que foi digitado à mão.
-          aplicarEnderecoPerfil({ endereco: '', numero: '', semNumero: false, bairro: '', cep: '' });
+          aplicarEnderecoPerfil({ endereco: '', numero: '', semNumero: false, bairro: '', cep: '', complemento: '', referencia: '' });
           enderecoPerfilAplicado = null;
         }
         if (avisoEndereco) {
@@ -3091,7 +3438,12 @@ async function abrirCheckout() {
   }
 }
 
-function fecharCheckout() { document.getElementById('checkout-backdrop').hidden = true; }
+function fecharCheckout() {
+  const backdrop = document.getElementById('checkout-backdrop');
+  const estavaAberto = !backdrop.hidden;
+  backdrop.hidden = true;
+  if (estavaAberto) restaurarFocoAnterior();
+}
 
 // Troco só para pagamento em dinheiro: o campo aparece quando a
 // forma escolhida contém "dinheiro" e some (limpo) nas outras, para
@@ -3233,6 +3585,10 @@ async function finalizarPedido(event) {
     numero: tipo === 'entrega' && !semNumeroMarcado('ck') ? document.getElementById('ck-numero').value.trim() : '',
     sem_numero: tipo === 'entrega' && semNumeroMarcado('ck'),
     bairro: tipo === 'entrega' ? document.getElementById('ck-bairro').value.trim() : '',
+    // Complemento/referência são do endereço de entrega: na retirada
+    // vão vazios, mesmo se a pessoa tiver digitado antes de trocar.
+    complemento: tipo === 'entrega' ? document.getElementById('ck-complemento').value.trim() : '',
+    ponto_referencia: tipo === 'entrega' ? document.getElementById('ck-referencia').value.trim() : '',
     cidade: 'Muriaé',
     cep: tipo === 'entrega' ? cepDigitosCliente(document.getElementById('ck-cep').value) : '',
     observacoes: document.getElementById('ck-observacoes').value.trim(),
@@ -3309,10 +3665,19 @@ function mensagemWhatsApp(pedido) {
     `Telefone: ${formatarTelefone(pedido.telefone)}`,
   ];
   if (pedido.tipo_entrega === 'retirada') {
+    // Retirada nunca leva endereço/complemento/referência, mesmo em
+    // pedido antigo que tenha esses campos gravados.
     linhas.push('Forma de recebimento: Retirada na loja');
   } else {
     linhas.push('Forma de recebimento: Entrega');
     linhas.push(`Endereço: ${textoUmaLinhaCliente(pedido.endereco)}, ${textoUmaLinhaCliente(pedido.numero)} - ${textoUmaLinhaCliente(pedido.bairro)}, ${textoUmaLinhaCliente(pedido.cidade)}${pedido.cep ? ` - CEP ${formatarCepCliente(pedido.cep)}` : ''}`);
+    if (textoUmaLinhaCliente(pedido.complemento)) {
+      linhas.push(`Complemento: ${textoUmaLinhaCliente(pedido.complemento)}`);
+    }
+    const referenciaPedido = textoUmaLinhaCliente(pedido.ponto_referencia || pedido.referencia);
+    if (referenciaPedido) {
+      linhas.push(`Ponto de referência: ${referenciaPedido}`);
+    }
   }
   if (pedido.observacoes) {
     // Observação indentada, sempre numa linha só sob o rótulo dela.
@@ -3329,12 +3694,13 @@ function mensagemWhatsApp(pedido) {
   for (const item of pedido.itens) {
     linhas.push(`- ${item.quantidade}x ${textoUmaLinhaCliente(nomeItemPedido(item))} — ${fmt(item.preco * item.quantidade)}`);
   }
-  linhas.push(
-    '',
-    `Subtotal: ${fmt(pedido.subtotal)}`,
-    `Taxa de entrega: ${pedido.taxa_entrega === 0 ? 'Grátis' : fmt(pedido.taxa_entrega)}`,
-    `Total: ${fmt(pedido.total)}`
-  );
+  linhas.push('', `Subtotal: ${fmt(pedido.subtotal)}`);
+  if (pedido.tipo_entrega === 'retirada') {
+    linhas.push('Retirada na loja: Grátis');
+  } else {
+    linhas.push(`Taxa de entrega: ${pedido.taxa_entrega === 0 ? 'Grátis' : fmt(pedido.taxa_entrega)}`);
+  }
+  linhas.push(`Total: ${fmt(pedido.total)}`);
   return linhas.join('\n');
 }
 
@@ -3342,17 +3708,20 @@ function mostrarConfirmacao(pedido) {
   document.getElementById('conf-numero').textContent = `#${pedido.id}`;
   document.getElementById('conf-resumo').innerHTML = `
     <div class="linha"><span>Subtotal</span><strong>${fmt(pedido.subtotal)}</strong></div>
-    <div class="linha"><span>Entrega</span><strong>${pedido.taxa_entrega === 0 ? 'Grátis' : fmt(pedido.taxa_entrega)}</strong></div>
+    <div class="linha"><span>${pedido.tipo_entrega === 'retirada' ? 'Retirada na loja' : 'Entrega'}</span><strong>${pedido.tipo_entrega === 'retirada' || pedido.taxa_entrega === 0 ? 'Grátis' : fmt(pedido.taxa_entrega)}</strong></div>
     <div class="linha total"><span>Total</span><strong>${fmt(pedido.total)}</strong></div>
     <div class="linha"><span>Pagamento</span><strong>${esc(pedido.pagamento)}</strong></div>
     ${pedido.troco_para != null ? `<div class="linha"><span>Troco para</span><strong>${fmt(pedido.troco_para)}</strong></div>` : ''}`;
   const digitosWhats = config.whatsapp_digitos || telefoneCanonicoCliente(config.whatsapp);
   const url = `https://wa.me/${digitosWhats}?text=${encodeURIComponent(mensagemWhatsApp(pedido))}`;
   document.getElementById('btn-whatsapp').href = url;
+  guardarFocoAnterior();
   document.getElementById('confirmacao-backdrop').hidden = false;
+  focarPainel(document.querySelector('.modal-confirmacao'), '#btn-whatsapp');
 }
 function fecharConfirmacao() {
   document.getElementById('confirmacao-backdrop').hidden = true;
+  restaurarFocoAnterior();
   irParaInicio();
 }
 
@@ -3601,6 +3970,8 @@ async function atualizarConta() {
     document.getElementById('perfil-bairro').value = c.bairro || '';
     document.getElementById('perfil-cidade').value = c.cidade || '';
     document.getElementById('perfil-cep').value = c.cep ? formatarCepCliente(c.cep) : '';
+    document.getElementById('perfil-complemento').value = c.complemento || '';
+    document.getElementById('perfil-referencia').value = c.ponto_referencia || c.referencia || '';
     document.getElementById('perfil-email-atual').textContent = c.email;
     // Conta antiga incompleta: a lista já mostra o que falta completar
     // para conseguir salvar o perfil (entrar e ver pedidos segue normal).
@@ -3683,7 +4054,9 @@ function renderMeusPedidos() {
           <div class="item-info">
             <strong>Pedido #${p.id}</strong> — <span class="status ${esc(p.status)}">${esc(rotuloStatusPedido(p.status))}</span><br>
             <small class="muted">${esc(fmtDataHora(p.criado_em))} · ${esc(p.pagamento)}${p.troco_para != null ? ` · troco para ${fmt(p.troco_para)}` : ''} · ${p.tipo_entrega === 'retirada' ? 'Retirada na loja' : 'Entrega'}</small>
-            <ul class="pedido-itens">${p.itens.map((i) => `<li>${i.quantidade}x ${esc(nomeItemPedido(i))}</li>`).join('')}</ul>
+            <ul class="pedido-itens">${(p.itens || []).map((i) => `<li>${i.quantidade}x ${esc(nomeItemPedido(i))} — <strong>${fmt((Number(i.preco) || 0) * i.quantidade)}</strong>${i.quantidade > 1 && i.preco != null ? ` <small class="muted">(${fmt(i.preco)} cada)</small>` : ''}</li>`).join('')}</ul>
+            <small class="muted">Subtotal: ${fmt(p.subtotal)} · ${p.tipo_entrega === 'retirada' ? 'Retirada na loja: Grátis' : `Taxa de entrega: ${p.taxa_entrega === 0 ? 'Grátis' : fmt(p.taxa_entrega)}`}</small><br>
+            <button type="button" class="btn-small btn-reenviar-pedido" onclick="reenviarPedidoWhatsApp(${p.id})">Reenviar pedido no WhatsApp</button>
           </div>
           <strong class="pedido-total">${fmt(p.total)}</strong>
         </div>`).join('')
@@ -3693,6 +4066,17 @@ function renderMeusPedidos() {
         : '');
 }
 
+
+// Reenviar o pedido para o WhatsApp da loja (igual ao protótipo):
+// mesma mensagem da confirmação, montada dos dados gravados do
+// pedido — retirada sem endereço e sem linha de taxa de entrega.
+function reenviarPedidoWhatsApp(id) {
+  const pedido = listaMeusPedidos.find((p) => p.id === id);
+  if (!pedido) return;
+  const digitosWhats = config.whatsapp_digitos || telefoneCanonicoCliente(config.whatsapp);
+  const url = `https://wa.me/${digitosWhats}?text=${encodeURIComponent(mensagemWhatsApp(pedido))}`;
+  window.open(url, '_blank', 'noopener');
+}
 
 // Aviso de andamento para o cliente logado com o site aberto: confere
 // de tempos em tempos só id/status dos pedidos dele e avisa na tela
@@ -3837,6 +4221,8 @@ async function registrarCliente(event) {
       sem_numero: semNumeroMarcado('reg'),
       bairro: document.getElementById('reg-bairro').value,
       cidade: document.getElementById('reg-cidade').value,
+      complemento: document.getElementById('reg-complemento').value.trim(),
+      ponto_referencia: document.getElementById('reg-referencia').value.trim(),
       cep: cepDigitosCliente(document.getElementById('reg-cep').value),
       senha: document.getElementById('reg-senha').value,
     }});
@@ -3879,6 +4265,8 @@ async function salvarDadosCliente(event) {
       sem_numero: semNumeroMarcado('perfil'),
       bairro: document.getElementById('perfil-bairro').value,
       cidade: document.getElementById('perfil-cidade').value,
+      complemento: document.getElementById('perfil-complemento').value.trim(),
+      ponto_referencia: document.getElementById('perfil-referencia').value.trim(),
       cep: cepDigitosCliente(document.getElementById('perfil-cep').value),
     }, token: tokenCliente() });
     document.getElementById('conta-titulo').textContent = `Olá, ${c.nome}!`;
@@ -4372,13 +4760,56 @@ function alternarSomPedidos() {
 // Texto do agendamento na lista do lojista: em promoção agora,
 // agendada para entrar, ou encerrada.
 function textoPromoAdmin(p) {
+  const variantes = p.variantes || [];
+  if (variantes.length) {
+    const ativas = variantes.filter(opcaoEmPromocao);
+    if (ativas.length) {
+      return ` <span class="etiqueta">EM PROMOÇÃO</span> <small class="muted">opção(ões): ${esc(ativas.map((v) => v.rotulo).join(', '))}</small>`;
+    }
+    const agendadas = variantes
+      .map((v) => ({ v, promo: promoDoItemCliente(v) }))
+      .filter((x) => x.promo && !x.promo.ativa && x.promo.inicio
+        && dataPromoCliente(x.promo.inicio) > new Date());
+    if (agendadas.length) {
+      const x = agendadas[0];
+      return ` <small class="muted">· promoção da opção ${esc(x.v.rotulo)} agendada: ${fmtDataHora(x.promo.inicio)}${x.promo.fim ? ' até ' + fmtDataHora(x.promo.fim) : ''}</small>`;
+    }
+    return '';
+  }
   if (p.preco_promocional == null) return '';
-  if (p.em_promocao) return ' <span class="etiqueta">EM PROMOÇÃO</span>';
-  if (p.promo_inicio) {
+  const promo = promoDoItemCliente(p);
+  if (promo && promo.ativa) return ' <span class="etiqueta">EM PROMOÇÃO</span>';
+  if (p.promo_inicio && dataPromoCliente(p.promo_inicio) > new Date()) {
     return ` <small class="muted">· promoção agendada: ${fmtDataHora(p.promo_inicio)}${p.promo_fim ? ' até ' + fmtDataHora(p.promo_fim) : ''}</small>`;
   }
   if (p.promo_fim) return ` <small class="muted">· promoção encerrada em ${fmtDataHora(p.promo_fim)}</small>`;
   return '';
+}
+
+// Linha do lojista para produto com opções: preço "a partir de" (o
+// menor vigente com estoque), estoque total somado e cada opção com
+// preço/estoque — sem esconder opção esgotada nem promoção da opção.
+function resumoOpcoesAdmin(p) {
+  const variantes = p.variantes || [];
+  if (!variantes.length) return '';
+  const estoqueTotal = variantes.reduce(
+    (soma, v) => soma + Math.max(0, Number(v.estoque) || 0), 0);
+  const opcoes = variantes.map((v) => {
+    const promo = promoDoItemCliente(v);
+    const emPromo = !!(promo && promo.ativa);
+    return `${esc(v.rotulo)}: ${emPromo ? `<span class="preco-antigo">${fmt(v.preco)}</span> ` : ''}${fmt(precoVarianteVigente(p, v))} · estoque ${v.estoque}${emPromo ? ' · em promoção' : ''}`;
+  }).join(' · ');
+  return `<br><small class="muted opcoes-admin">${variantes.length} opção(ões) · estoque total ${estoqueTotal} — ${opcoes}</small>`;
+}
+function precoAdminHtml(p) {
+  const variantes = p.variantes || [];
+  if (!variantes.length) {
+    const promo = promoDoItemCliente(p);
+    return `${promo && promo.ativa ? `<span class="preco-antigo">${fmt(p.preco)}</span> ` : ''}<strong>${fmt(precoVigente(p))}</strong>`;
+  }
+  const resumo = resumoPrecoProduto(p);
+  if (resumo.esgotado) return '<strong>Esgotado</strong>';
+  return `${resumo.base != null ? `<span class="preco-antigo">${fmt(resumo.base)}</span> ` : ''}<strong><small class="muted">a partir de </small>${fmt(resumo.preco)}</strong>`;
 }
 
 // Lista do lojista paginada no servidor (etapa 3): busca, filtro
@@ -4520,9 +4951,8 @@ function renderAdminProdutos() {
           : `<div class="mini-foto sem-foto">Sem foto</div>`}
         <div class="item-info">
           <strong>${esc(p.nome)}</strong>
-          ${p.em_promocao ? `<span class="preco-antigo">${fmt(p.preco)}</span> ` : ''}
-          <strong>${fmt(precoVigente(p))}</strong>${textoPromoAdmin(p)}
-          <small class="muted"> · ${esc(p.categoria_nome || 'sem categoria')} · estoque ${p.estoque} · ${p.ativo ? 'ativo' : 'inativo'}${(p.variantes || []).length ? ` · ${p.variantes.length} variação(ões)` : ''}</small>
+          ${precoAdminHtml(p)}${textoPromoAdmin(p)}
+          <small class="muted"> · ${esc(p.categoria_nome || 'Sem categoria')} · estoque ${(p.variantes || []).length ? (p.variantes.reduce((soma, v) => soma + Math.max(0, Number(v.estoque) || 0), 0)) : p.estoque} · ${p.ativo ? 'Ativo' : 'Inativo'}</small>${resumoOpcoesAdmin(p)}
         </div>
         <div class="acoes">
           <button class="btn-small" type="button" onclick="editarProduto(${p.id})">Editar</button>
@@ -4804,12 +5234,16 @@ function renderEditorVariantes(lista) {
 }
 
 function linhaVariante(v = {}) {
+  const valorData = (valor) => esc(String(valor || '').replace(' ', 'T').slice(0, 16));
   return `
   <div class="variante-linha" data-variante-id="${v.id ?? ''}">
-    <input type="text" placeholder="Rótulo (ex.: 1kg)" maxlength="80" value="${esc(v.rotulo ?? '')}">
-    <span class="campo-dinheiro-wrap"><input type="text" inputmode="decimal" autocomplete="off" class="campo-dinheiro" placeholder="Preço (R$, com vírgula)" value="${textoDinheiro(v.preco)}"><small class="previa-dinheiro"></small></span>
-    <input type="number" min="0" max="1000000" step="1" placeholder="Estoque" value="${v.estoque ?? ''}">
-    <button type="button" class="btn-small perigo" onclick="this.closest('.variante-linha').remove()">Remover</button>
+    <label class="variante-campo">Opção <input type="text" class="var-rotulo" placeholder="Rótulo (ex.: 15kg)" maxlength="80" value="${esc(v.rotulo ?? '')}"></label>
+    <label class="variante-campo">Preço (R$) <span class="campo-dinheiro-wrap"><input type="text" inputmode="decimal" autocomplete="off" class="campo-dinheiro var-preco" placeholder="0,00" value="${textoDinheiro(v.preco)}"><small class="previa-dinheiro"></small></span></label>
+    <label class="variante-campo">Preço promocional da opção (R$, opcional) <span class="campo-dinheiro-wrap"><input type="text" inputmode="decimal" autocomplete="off" class="campo-dinheiro var-promo" placeholder="0,00" value="${textoDinheiro(v.preco_promocional)}"><small class="previa-dinheiro"></small></span></label>
+    <label class="variante-campo">Estoque <input type="number" class="var-estoque" min="0" max="1000000" step="1" placeholder="0" value="${v.estoque ?? ''}"></label>
+    <label class="variante-campo">Início da promoção da opção <input type="datetime-local" class="var-promo-inicio" value="${valorData(v.promo_inicio)}"></label>
+    <label class="variante-campo">Fim da promoção da opção <input type="datetime-local" class="var-promo-fim" value="${valorData(v.promo_fim)}"></label>
+    <button type="button" class="btn-small perigo" onclick="this.closest('.variante-linha').remove()">Remover opção</button>
   </div>`;
 }
 
@@ -4820,20 +5254,29 @@ function adicionarLinhaVariante() {
   }
   document.getElementById('variantes-editor')
     .insertAdjacentHTML('beforeend', linhaVariante());
+  atualizarPreviasDinheiro();
 }
 
 function lerVariantesForm() {
   return [...document.querySelectorAll('#variantes-editor .variante-linha')]
     .map((linha) => {
-      const [rotulo, preco, estoque] = linha.querySelectorAll('input');
+      const rotulo = linha.querySelector('.var-rotulo');
+      const preco = linha.querySelector('.var-preco');
+      const promo = linha.querySelector('.var-promo');
+      const estoque = linha.querySelector('.var-estoque');
+      const inicio = linha.querySelector('.var-promo-inicio');
+      const fim = linha.querySelector('.var-promo-fim');
       return {
         id: linha.dataset.varianteId ? Number(linha.dataset.varianteId) : null,
         rotulo: rotulo.value.trim(),
         preco: preco.value === '' ? null : parseDinheiroCliente(preco.value),
+        preco_promocional: promo.value.trim() === '' ? null : parseDinheiroCliente(promo.value),
+        promo_inicio: inicio.value || null,
+        promo_fim: fim.value || null,
         estoque: estoque.value === '' ? 0 : Number(estoque.value),
       };
     })
-    .filter((v) => v.rotulo !== '' || v.preco != null);
+    .filter((v) => v.rotulo !== '' || v.preco != null || v.preco_promocional != null);
 }
 
 async function editarProduto(id) {
@@ -4878,7 +5321,23 @@ async function salvarProduto(event) {
   form.append('categoria_id', document.getElementById('prod-categoria').value);
   form.append('estoque', document.getElementById('prod-estoque').value);
   form.append('ativo', document.getElementById('prod-ativo').checked ? '1' : '0');
-  form.append('variantes', JSON.stringify(lerVariantesForm()));
+  const variantesForm = lerVariantesForm();
+  for (const v of variantesForm) {
+    if (v.preco_promocional != null
+        && (!(v.preco_promocional > 0) || (v.preco != null && v.preco_promocional >= v.preco))) {
+      toast(`A promoção da opção "${v.rotulo || 'sem rótulo'}" precisa ser menor que o preço dela. Confira e salve de novo.`);
+      return;
+    }
+    if ((v.promo_inicio || v.promo_fim) && v.preco_promocional == null) {
+      toast(`A opção "${v.rotulo || 'sem rótulo'}" tem data de promoção sem preço promocional. Preencha o preço promocional da opção ou apague as datas.`);
+      return;
+    }
+    if (v.promo_inicio && v.promo_fim && v.promo_fim <= v.promo_inicio) {
+      toast(`O fim da promoção da opção "${v.rotulo || 'sem rótulo'}" precisa ser depois do início.`);
+      return;
+    }
+  }
+  form.append('variantes', JSON.stringify(variantesForm));
   if (id && versaoProdutoEditando != null) {
     form.append('versao_esperada', String(versaoProdutoEditando));
   }
@@ -5030,9 +5489,8 @@ function linhaProdutoCategoriaAdmin(p) {
         : `<div class="mini-foto sem-foto">Sem foto</div>`}
       <div class="item-info">
         <strong>${esc(p.nome)}</strong>
-        ${p.em_promocao ? `<span class="preco-antigo">${fmt(p.preco)}</span> ` : ''}
-        <strong>${fmt(precoVigente(p))}</strong>${textoPromoAdmin(p)}
-        <small class="muted"> · estoque ${p.estoque} · ${p.ativo ? 'ativo' : 'inativo'}${(p.variantes || []).length ? ` · ${p.variantes.length} variação(ões)` : ''}</small>
+        ${precoAdminHtml(p)}${textoPromoAdmin(p)}
+        <small class="muted"> · estoque ${(p.variantes || []).length ? (p.variantes.reduce((soma, v) => soma + Math.max(0, Number(v.estoque) || 0), 0)) : p.estoque} · ${p.ativo ? 'Ativo' : 'Inativo'}</small>${resumoOpcoesAdmin(p)}
       </div>
       <label class="produto-categoria">Categoria
         <select onchange="alterarCategoriaProdutoAdmin(${p.id}, this)" aria-label="Categoria de ${esc(p.nome)}">${opcoesCategoriaDoProduto(p)}</select>
@@ -5098,9 +5556,20 @@ function conteudoCategoriaAdmin(produtos) {
 
 function blocoCategoriaAdmin({ chave, categoria, nome, produtos, total }) {
   const aberta = categoriaAbertaAdmin === chave;
+  const ordenadas = ordenarCategorias(categoriasAdmin);
+  const posicao = categoria
+    ? ordenadas.findIndex((c) => String(c.id) === String(categoria.id)) : -1;
+  const ordemAtual = categoria && Number.isFinite(Number(categoria.ordem))
+    ? Number(categoria.ordem) : posicao + 1;
   const acoes = categoria
-    ? `<button class="btn-small" type="button" onclick="renomearCategoria(${categoria.id})">Renomear</button>
-       <button class="btn-small perigo" type="button" onclick="excluirCategoria(${categoria.id}, this)">Excluir</button>`
+    ? `<span class="categoria-admin-controles">
+         <label>Ícone <select aria-label="Ícone da categoria ${esc(nome)}" onchange="alterarIconeCategoria(${categoria.id}, this)">${opcoesIconeCategoria(chaveIconeCategoria(categoria))}</select></label>
+         <label>Ordem <input type="number" min="0" max="9999" step="1" value="${ordemAtual}" aria-label="Ordem da categoria ${esc(nome)} na vitrine" onchange="alterarOrdemCategoria(${categoria.id}, this)"></label>
+         <button class="btn-small" type="button" aria-label="Subir a categoria ${esc(nome)}" title="Subir na vitrine" ${posicao <= 0 ? 'disabled' : ''} onclick="moverCategoriaAdmin(${categoria.id}, -1, this)">↑ Subir</button>
+         <button class="btn-small" type="button" aria-label="Descer a categoria ${esc(nome)}" title="Descer na vitrine" ${posicao < 0 || posicao >= ordenadas.length - 1 ? 'disabled' : ''} onclick="moverCategoriaAdmin(${categoria.id}, 1, this)">↓ Descer</button>
+         <button class="btn-small" type="button" onclick="renomearCategoria(${categoria.id})">Renomear</button>
+         <button class="btn-small perigo" type="button" onclick="excluirCategoria(${categoria.id}, this)">Excluir</button>
+       </span>`
     : '<small class="muted">Produtos ainda sem categoria</small>';
   return `
     <section class="categoria-admin ${aberta ? 'aberta' : ''}">
@@ -5125,7 +5594,7 @@ function renderAdminCategorias() {
       !categoriasAdmin.some((c) => String(c.id) === categoriaAbertaAdmin)) {
     categoriaAbertaAdmin = null;
   }
-  const blocos = categoriasAdmin.map((c) => blocoCategoriaAdmin({
+  const blocos = ordenarCategorias(categoriasAdmin).map((c) => blocoCategoriaAdmin({
     chave: String(c.id),
     categoria: c,
     nome: c.nome,
@@ -5198,6 +5667,10 @@ async function carregarAdminCategorias() {
     api('/api/admin/produtos?pagina=1&por_pagina=1', { token: tokenAdmin() }),
   ]);
   categoriasAdmin = cats;
+  const seletorNova = document.getElementById('nova-categoria-icone');
+  if (seletorNova && !seletorNova.options.length) {
+    seletorNova.innerHTML = opcoesIconeCategoria('paw');
+  }
   contagensCategoriasAdmin = r.contagens_categorias || {};
   semCategoriaTotalAdmin = r.sem_categoria_total ?? 0;
   totalGeralAdmin = r.total_geral ?? totalGeralAdmin;
@@ -5392,17 +5865,100 @@ async function excluirProdutoDaCategoriaAdmin(id, botao) {
   });
 }
 
+async function recarregarCategoriasTela() {
+  await carregarAdminCategorias();
+  categorias = await api('/api/categorias');
+  renderCategorias();
+  await carregarProdutos();
+}
+
 async function criarCategoria(event) {
   event.preventDefault();
   const nome = document.getElementById('nova-categoria').value;
+  const icone = document.getElementById('nova-categoria-icone')?.value || 'paw';
+  const ordemTexto = document.getElementById('nova-categoria-ordem')?.value.trim();
+  const corpo = { nome, icone };
+  if (ordemTexto) corpo.ordem = Number(ordemTexto);
   try {
-    await api('/api/admin/categorias', { metodo: 'POST', corpo: { nome }, token: tokenAdmin() });
+    await api('/api/admin/categorias', { metodo: 'POST', corpo, token: tokenAdmin() });
     document.getElementById('nova-categoria').value = '';
+    const campoOrdem = document.getElementById('nova-categoria-ordem');
+    if (campoOrdem) campoOrdem.value = '';
     toast('Categoria criada!');
-    await carregarAdminCategorias();
-    categorias = await api('/api/categorias');
-    renderCategorias();
+    await recarregarCategoriasTela();
   } catch (e) { toast(e.message); }
+}
+
+// Salva nome/ícone/ordem juntos: mandar só um campo não pode apagar
+// os outros se o servidor gravar a categoria inteira.
+async function salvarCategoriaAdmin(id, mudancas) {
+  const atual = categoriasAdmin.find((c) => String(c.id) === String(id));
+  if (!atual) return;
+  const corpo = {
+    nome: atual.nome,
+    icone: atual.icone && ICONES_CATEGORIA[atual.icone]
+      ? atual.icone : chaveIconeCategoria(atual),
+    ordem: Number.isFinite(Number(atual.ordem)) ? Number(atual.ordem) : null,
+    ...mudancas,
+  };
+  if (corpo.ordem == null) delete corpo.ordem;
+  await api(`/api/admin/categorias/${id}`, { metodo: 'PUT', corpo, token: tokenAdmin() });
+}
+
+async function alterarIconeCategoria(id, select) {
+  select.disabled = true;
+  try {
+    await salvarCategoriaAdmin(id, { icone: select.value });
+    toast('Ícone da categoria atualizado!', true);
+    await recarregarCategoriasTela();
+  } catch (e) {
+    toast(e.message);
+    await carregarAdminCategorias().catch(() => {});
+  }
+}
+
+async function alterarOrdemCategoria(id, campo) {
+  const ordem = Number(campo.value);
+  if (!Number.isInteger(ordem) || ordem < 0 || ordem > 9999) {
+    toast('A ordem da categoria precisa ser um número inteiro de 0 a 9999.');
+    await carregarAdminCategorias().catch(() => {});
+    return;
+  }
+  campo.disabled = true;
+  try {
+    await salvarCategoriaAdmin(id, { ordem });
+    toast('Ordem da categoria atualizada!', true);
+    await recarregarCategoriasTela();
+  } catch (e) {
+    toast(e.message);
+    await carregarAdminCategorias().catch(() => {});
+  }
+}
+
+// Subir/descer troca de lugar com a vizinha e grava a sequência
+// inteira de uma vez (ordem 0, 1, 2... na posição da tela).
+async function moverCategoriaAdmin(id, direcao, botao) {
+  const ordenadas = ordenarCategorias(categoriasAdmin);
+  const posicao = ordenadas.findIndex((c) => String(c.id) === String(id));
+  const destino = posicao + direcao;
+  if (posicao < 0 || destino < 0 || destino >= ordenadas.length) return;
+  const sequencia = [...ordenadas];
+  const [movida] = sequencia.splice(posicao, 1);
+  sequencia.splice(destino, 0, movida);
+  const restaurar = botao ? botaoCarregando(botao, 'Movendo…') : null;
+  try {
+    // Reordenação em lote: grava a sequência inteira de uma vez.
+    await api('/api/admin/categorias/ordem', {
+      metodo: 'PUT', corpo: { ids: sequencia.map((c) => c.id) }, token: tokenAdmin(),
+    });
+    toast('Ordem das categorias atualizada!', true);
+    await recarregarCategoriasTela();
+  } catch (e) {
+    toast(e.message);
+    await carregarAdminCategorias().catch(() => {});
+  } finally {
+    if (restaurar) restaurar();
+  }
 }
 
 async function renomearCategoria(id) {
@@ -5413,11 +5969,9 @@ async function renomearCategoria(id) {
   const nome = prompt('Novo nome da categoria:', nomeAtual);
   if (!nome || nome === nomeAtual) return;
   try {
-    await api(`/api/admin/categorias/${id}`, { metodo: 'PUT', corpo: { nome }, token: tokenAdmin() });
+    await salvarCategoriaAdmin(id, { nome });
     toast('Categoria atualizada!');
-    await carregarAdminCategorias();
-    categorias = await api('/api/categorias');
-    renderCategorias();
+    await recarregarCategoriasTela();
   } catch (e) { toast(e.message); }
 }
 
@@ -5427,10 +5981,7 @@ async function excluirCategoria(id, botao) {
     try {
       await api(`/api/admin/categorias/${id}`, { metodo: 'DELETE', token: tokenAdmin() });
       toast('Categoria excluída.');
-      await carregarAdminCategorias();
-      categorias = await api('/api/categorias');
-      renderCategorias();
-      await carregarProdutos();
+      await recarregarCategoriasTela();
     } catch (e) { toast(e.message); }
   });
 }
@@ -5504,9 +6055,11 @@ function renderAdminPedidos() {
           <strong>Pedido #${p.id}</strong> — <span class="status ${esc(p.status)}">${esc(rotuloStatusPedido(p.status))}</span><br>
           <small class="muted">${esc(fmtDataHora(p.criado_em))} · ${esc(p.cliente_nome)} · ${esc(formatarTelefone(p.telefone))} · ${esc(p.pagamento)}${p.troco_para != null ? ` · troco para ${fmt(p.troco_para)}` : ''}</small><br>
           <small>${p.tipo_entrega === 'retirada' ? 'Retirada na loja' : `Entrega: ${esc(p.endereco)}, ${esc(p.numero)} - ${esc(p.bairro)}, ${esc(p.cidade)}${p.cep ? ` - CEP ${esc(formatarCepCliente(p.cep))}` : ''}`}</small>
+          ${p.tipo_entrega !== 'retirada' && p.complemento ? `<br><small>Complemento: ${esc(p.complemento)}</small>` : ''}
+          ${p.tipo_entrega !== 'retirada' && (p.ponto_referencia || p.referencia) ? `<br><small>Ponto de referência: ${esc(p.ponto_referencia || p.referencia)}</small>` : ''}
           ${p.observacoes ? `<br><small>Observações: ${esc(p.observacoes)}</small>` : ''}
           <ul class="pedido-itens">${p.itens.map((i) => `<li>${i.quantidade}x ${esc(nomeItemPedido(i))} — ${fmt(i.preco * i.quantidade)}</li>`).join('')}</ul>
-          <small>Taxa: ${p.taxa_entrega === 0 ? 'Grátis' : fmt(p.taxa_entrega)}</small>
+          <small>${p.tipo_entrega === 'retirada' ? 'Retirada na loja: Grátis' : `Taxa de entrega: ${p.taxa_entrega === 0 ? 'Grátis' : fmt(p.taxa_entrega)}`}</small>
         </div>
         <div class="acoes pedido-acoes">
           ${botoesStatusPedido(p)}
@@ -5684,8 +6237,9 @@ async function mudarStatusPedido(id, status, botao) {
 
 // Lembretes de retorno: clientes que compraram e ficaram 30+ dias
 // sem voltar. O botão abre o WhatsApp do cliente com a mensagem
-// pronta (o lojista só aperta enviar) e registra o lembrete, para a
-// pessoa sair da lista até comprar de novo e sumir por mais 30 dias.
+// pronta, com os dias reais sem comprar; o lojista envia por lá e
+// confirma aqui, e só então o lembrete é registrado e a pessoa sai
+// da lista até comprar de novo e sumir por mais 30 dias.
 async function carregarAdminLembretes() {
   const lista = await api('/api/admin/lembretes', { token: tokenAdmin() });
   window._lembretesAdmin = lista;
@@ -5714,28 +6268,48 @@ function fmtData(s) {
   return `${partes[2]}/${partes[1]}/${partes[0]}`;
 }
 
+function mensagemLembreteCliente(c) {
+  const primeiroNome = String((c && c.nome) || '').trim().split(/\s+/)[0] || '';
+  const dias = Math.floor(Number(c && c.dias_sem_comprar));
+  const tempo = Number.isFinite(dias) && dias > 0
+    ? `Faz ${dias} dias da sua última compra com a gente.`
+    : 'Faz um tempo da sua última compra com a gente.';
+  return `Olá, ${primeiroNome}! Aqui é da S/A Armazém Pet 🐾 ${tempo} Está precisando de ração ou de alguma coisa para o seu pet? É só chamar por aqui que a gente entrega aí!`;
+}
+
 async function lembrarCliente(indice, botao) {
   const c = (window._lembretesAdmin || [])[indice];
   if (!c) return;
   const primeiroNome = String(c.nome || '').trim().split(/\s+/)[0] || '';
-  const mensagem = `Olá, ${primeiroNome}! Aqui é da S/A Armazém Pet 🐾 Faz um mês da sua última compra com a gente. Está precisando de ração ou de alguma coisa para o seu pet? É só chamar por aqui que a gente entrega aí!`;
+  const mensagem = mensagemLembreteCliente(c);
   // telefone_digitos já vem canônico do servidor; o helper só põe o
   // 55 no antigo brasileiro válido, nunca num estrangeiro.
   const digitos = telefoneCanonicoCliente(c.telefone_digitos || c.telefone);
   // Abre o WhatsApp primeiro (ainda no clique, para o navegador não
-  // bloquear a aba nova) e só depois registra o lembrete.
+  // bloquear a aba nova). Registrar só depois que o lojista confirmar
+  // que enviou: abrir a conversa não é ter lembrado o cliente, e
+  // quem não enviou continua na lista.
   window.open(`https://wa.me/${digitos}?text=${encodeURIComponent(mensagem)}`, '_blank', 'noopener');
+  const enviou = confirm(
+    `O WhatsApp abriu com a mensagem pronta para ${primeiroNome || 'o cliente'}.\n\n`
+    + 'Envie a mensagem por lá e depois confirme aqui: você enviou o lembrete?\n'
+    + 'OK = enviei, pode registrar e tirar da lista.\n'
+    + 'Cancelar = não enviei, manter na lista.');
+  if (!enviou) {
+    toast('Lembrete não registrado: o cliente continua na lista.');
+    return;
+  }
   const restaurarBotao = botaoCarregando(botao, 'Registrando…');
   try {
     await api('/api/admin/lembretes', {
       metodo: 'POST',
-      corpo: { telefone: c.telefone_digitos || c.telefone, nome: c.nome },
+      corpo: { telefone: c.telefone_digitos || c.telefone, nome: c.nome, confirmado: true },
       token: tokenAdmin(),
     });
     toast(`Lembrete registrado para ${primeiroNome}!`, true);
     await carregarAdminLembretes();
   } catch (e) {
-    toast(`O WhatsApp abriu, mas não consegui registrar o lembrete: ${e.message}`);
+    toast(`Você confirmou o envio, mas não consegui registrar o lembrete: ${e.message}`);
     await carregarAdminLembretes().catch(() => {});
   } finally {
     if (restaurarBotao) restaurarBotao();
@@ -5746,24 +6320,42 @@ async function carregarAdminConfig() {
   const cfg = await api('/api/admin/config', { token: tokenAdmin() });
   const ehTotal = (window._adminEu || {}).papel === 'total';
   document.getElementById('cfg-somente-total').hidden = ehTotal;
-  for (const id of ['cfg-taxa', 'cfg-gratis', 'cfg-pagamentos', 'cfg-whatsapp', 'btn-salvar-config']) {
+  for (const id of ['cfg-taxa', 'cfg-gratis', 'cfg-whatsapp', 'btn-salvar-config',
+    ...PAGAMENTOS_FIXOS.map((f) => f.campo)]) {
     document.getElementById(id).disabled = !ehTotal;
   }
   document.querySelectorAll('.pais-telefone[data-telefone-para="cfg-whatsapp"]')
-    .forEach((s) => { s.disabled = !ehTotal; });
+    .forEach((sel) => { sel.disabled = !ehTotal; });
   definirCampoDinheiro('cfg-taxa', cfg.taxa_entrega);
   definirCampoDinheiro('cfg-gratis', cfg.frete_gratis_acima);
-  document.getElementById('cfg-pagamentos').value = cfg.formas_pagamento.join(', ');
+  const habilitadas = new Set((cfg.formas_pagamento || []).map(chavePagamento));
+  for (const forma of PAGAMENTOS_FIXOS) {
+    document.getElementById(forma.campo).checked = cfg.pagamentos
+      ? !!cfg.pagamentos[forma.chave]
+      : habilitadas.has(forma.chave);
+  }
   preencherTelefone('cfg-whatsapp', cfg.whatsapp);
 }
 
 async function salvarConfig(event) {
   event.preventDefault();
+  const habilitados = PAGAMENTOS_FIXOS
+    .filter((f) => document.getElementById(f.campo).checked)
+    .map((f) => f.nome);
+  if (!habilitados.length) {
+    toast('Ligue pelo menos uma forma de pagamento (Pix, Dinheiro ou Cartão).');
+    return;
+  }
   try {
     const cfg = await api('/api/admin/config', { metodo: 'PUT', corpo: {
       taxa_entrega: document.getElementById('cfg-taxa').value,
       frete_gratis_acima: document.getElementById('cfg-gratis').value,
-      formas_pagamento: document.getElementById('cfg-pagamentos').value,
+      // Interruptores fixos; a config continua a lista dos nomes
+      // habilitados (formas_pagamento) no servidor.
+      pagamentos: Object.fromEntries(PAGAMENTOS_FIXOS.map((f) => [
+        f.chave, document.getElementById(f.campo).checked,
+      ])),
+      formas_pagamento: habilitados,
       whatsapp: telefoneDoCampo('cfg-whatsapp'),
     }, token: tokenAdmin() });
     aplicarConfig(cfg);

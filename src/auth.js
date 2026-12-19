@@ -42,8 +42,17 @@ function confereSenha(senha, hash) {
   try { return bcrypt.compareSync(String(senha), hash); } catch { return false; }
 }
 
+// Duração da sessão (etapa 4): cliente fica conectado por 30 dias,
+// igual ao protótipo — comprar de novo não pede login toda semana.
+// O lojista continua com 7 dias de propósito (divergência intencional
+// documentada): a conta do painel mexe em preço, pedido e equipe,
+// então a sessão dela é mais curta por segurança.
+const DURACAO_SESSAO_CLIENTE = '30d';
+const DURACAO_SESSAO_LOJISTA = '7d';
 function gerarToken(payload) {
-  return jwt.sign(payload, JWT_SECRET, { expiresIn: '7d' });
+  const duracao = payload && payload.tipo === 'cliente'
+    ? DURACAO_SESSAO_CLIENTE : DURACAO_SESSAO_LOJISTA;
+  return jwt.sign(payload, JWT_SECRET, { expiresIn: duracao });
 }
 
 function verificarToken(token) {
@@ -112,4 +121,4 @@ function exigirAdminTotal(req, res, next) {
   });
 }
 
-module.exports = { hashSenha, confereSenha, gerarToken, verificarToken, exigirCliente, exigirAdmin, exigirAdminTotal };
+module.exports = { hashSenha, confereSenha, gerarToken, verificarToken, exigirCliente, exigirAdmin, exigirAdminTotal, DURACAO_SESSAO_CLIENTE, DURACAO_SESSAO_LOJISTA };

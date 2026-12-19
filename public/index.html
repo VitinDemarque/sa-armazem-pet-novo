@@ -5,6 +5,14 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>S/A Armazém Pet — Agropecuária e Petshop em Muriaé, MG</title>
   <meta name="description" content="S/A Armazém Pet: agropecuária e petshop em Muriaé, MG. Compre online com entrega em Muriaé ou retirada na loja.">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="S/A Armazém Pet">
+  <meta property="og:title" content="S/A Armazém Pet — Agropecuária e Petshop em Muriaé, MG">
+  <meta property="og:description" content="Compre online com entrega em Muriaé ou retirada na loja.">
+  <meta property="og:url" content="https://saarmazempet.com.br/">
+  <meta property="og:image" content="https://saarmazempet.com.br/logo.jpg">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="canonical" href="https://saarmazempet.com.br/">
   <meta name="color-scheme" content="light dark">
   <script>
     // Aplica o tema antes de desenhar a página, para não piscar o tema
@@ -106,15 +114,19 @@
       <section class="info">
         <div class="info-card">
           <h3>Entrega</h3>
-          <p>Taxa de <strong id="info-taxa">R$ 7,00</strong> — <strong>grátis a partir de <span id="info-gratis">R$ 100,00</span></strong>.</p>
+          <p id="info-entrega">Taxa de <strong>R$ 7,00</strong> — <strong>grátis a partir de R$ 100,00</strong> em Muriaé/MG.</p>
         </div>
         <div class="info-card">
           <h3>Retirada na loja</h3>
-          <p>Prefere buscar? Escolha <strong>retirada na loja</strong> no checkout: é grátis e você combina a retirada pelo WhatsApp.</p>
+          <p id="info-retirada">Retirada na loja em Muriaé/MG: escolha <strong>retirada na loja</strong> no checkout, sem taxa de entrega.</p>
+        </div>
+        <div class="info-card">
+          <h3>Pagamento</h3>
+          <p id="info-pagamentos">Você paga na entrega ou na retirada: <strong>Pix, dinheiro ou cartão</strong>.</p>
         </div>
         <div class="info-card">
           <h3>Pedido pelo WhatsApp</h3>
-          <p>Ao finalizar, você envia o pedido direto para o WhatsApp da loja, com nome, endereço e pagamento. Simples e sem cadastro obrigatório.</p>
+          <p>Ao finalizar, você envia o pedido para o WhatsApp da loja, com nome, endereço e pagamento. Simples e sem cadastro obrigatório.</p>
         </div>
       </section>
     </main>
@@ -123,7 +135,8 @@
       <div class="container footer-inner">
         <div>
           <strong>S/A Armazém Pet</strong><br>
-          Agropecuária e Petshop — Muriaé, MG
+          Agropecuária e Petshop — Muriaé, MG<br>
+          <span id="footer-local">Retirada na loja em Muriaé/MG</span>
         </div>
         <div>
           <a id="link-whatsapp" href="https://wa.me/5532988532033" target="_blank" rel="noopener">WhatsApp da loja: (32) 98853-2033</a><br>
@@ -198,6 +211,10 @@
               <label>Bairro <input type="text" id="reg-bairro" autocomplete="address-level3" maxlength="100" required></label>
             </div>
             <label>Cidade <input type="text" id="reg-cidade" autocomplete="address-level2" maxlength="80" required></label>
+            <div class="grid-2">
+              <label>Complemento (opcional) <input type="text" id="reg-complemento" autocomplete="address-line3" maxlength="120" placeholder="Ex.: apto 101, bloco B, fundos"></label>
+              <label>Ponto de referência (opcional) <input type="text" id="reg-referencia" maxlength="160" placeholder="Ex.: perto da praça, casa com portão verde"></label>
+            </div>
             <label>Senha (mín. 6 caracteres) <input type="password" id="reg-senha" autocomplete="new-password" minlength="6" maxlength="256" required></label>
             <label>Confirmar senha <input type="password" id="reg-confirmar-senha" autocomplete="new-password" minlength="6" maxlength="256" required></label>
             <button class="btn-primary btn-block" type="submit">Criar minha conta</button>
@@ -220,13 +237,13 @@
             <input type="search" id="busca-meus-pedidos" placeholder="Buscar por número ou produto..." aria-label="Buscar nos meus pedidos" oninput="filtrarMeusPedidos()">
             <select id="status-meus-pedidos" aria-label="Filtrar meus pedidos por status" onchange="filtrarMeusPedidos()">
               <option value="">Todos os status</option>
-              <option value="pendente">pendente</option>
-              <option value="confirmado">confirmado</option>
-              <option value="preparando">preparando</option>
-              <option value="pronto">pronto</option>
-              <option value="a_caminho">a caminho</option>
-              <option value="entregue">entregue</option>
-              <option value="cancelado">cancelado</option>
+              <option value="pendente">Pendente</option>
+              <option value="confirmado">Confirmado</option>
+              <option value="preparando">Preparando</option>
+              <option value="pronto">Pronto</option>
+              <option value="a_caminho">A caminho</option>
+              <option value="entregue">Entregue</option>
+              <option value="cancelado">Cancelado</option>
             </select>
             <span id="contador-meus-pedidos" class="muted small"></span>
           </div>
@@ -250,6 +267,10 @@
                 <label>Bairro <input type="text" id="perfil-bairro" autocomplete="address-level3" maxlength="100" required></label>
               </div>
               <label>Cidade <input type="text" id="perfil-cidade" autocomplete="address-level2" maxlength="80" required></label>
+            <div class="grid-2">
+              <label>Complemento (opcional) <input type="text" id="perfil-complemento" autocomplete="address-line3" maxlength="120" placeholder="Ex.: apto 101, bloco B, fundos"></label>
+              <label>Ponto de referência (opcional) <input type="text" id="perfil-referencia" maxlength="160" placeholder="Ex.: perto da praça, casa com portão verde"></label>
+            </div>
               <button class="btn-primary btn-block" type="submit">Salvar dados</button>
             </form>
           </div>
@@ -377,8 +398,8 @@
               </div>
               <p class="muted small">Sem datas, a promoção vale na hora que você salvar. Com datas, ela entra e sai sozinha: dá para agendar hoje uma promoção que começa amanhã e termina depois de amanhã, sem precisar ligar nem desligar.</p>
               <fieldset class="variacoes-fieldset">
-                <legend>Variações (opcional)</legend>
-                <p class="muted small">Ex.: 1kg, 15kg, 37, Amarela — cada variação com seu preço. O cliente escolhe uma na página do produto. Sem variações, vale o preço e o estoque do produto.</p>
+                <legend>Opções do produto (opcional)</legend>
+                <p class="muted small">Ex.: 1kg, 15kg, 37, Amarela — cada opção com seu preço, seu estoque e, se quiser, sua própria promoção (preço promocional e janela só daquela opção: dá para pôr só o saco de 15kg em oferta). O cliente escolhe uma na página do produto. Sem opções, vale o preço, a promoção e o estoque do produto.</p>
                 <div id="variantes-editor"></div>
                 <button class="btn-small" type="button" onclick="adicionarLinhaVariante()">+ Adicionar variação</button>
               </fieldset>
@@ -428,14 +449,17 @@
         <div id="aba-categorias" class="aba" hidden>
           <div class="aba-cabecalho">
             <h3>Categorias</h3>
-            <p class="muted">As categorias organizam a vitrine da loja. O ícone de cada uma é o mesmo que o cliente vê no carrossel da página inicial. Clique na setinha de uma categoria para ver os produtos dela, trocar produtos de categoria e editar vários de uma vez.</p>
+            <p class="muted">As categorias organizam a vitrine da loja, na ordem daqui (menor primeiro). O ícone de cada uma é o mesmo que o cliente vê no carrossel da página inicial — troque no seletor de cada categoria, e use as setas ou o número para mudar a ordem. Clique na setinha de uma categoria para ver os produtos dela, trocar produtos de categoria e editar vários de uma vez.</p>
           </div>
           <div class="card">
             <h3>Nova categoria</h3>
-            <form onsubmit="criarCategoria(event)" class="inline-form">
-              <input type="text" id="nova-categoria" placeholder="Ex.: Brinquedos" maxlength="80" required>
+            <form onsubmit="criarCategoria(event)" class="inline-form form-nova-categoria">
+              <input type="text" id="nova-categoria" placeholder="Ex.: Brinquedos" maxlength="80" required aria-label="Nome da nova categoria">
+              <label class="campo-categoria-nova">Ícone <select id="nova-categoria-icone" aria-label="Ícone da nova categoria"></select></label>
+              <label class="campo-categoria-nova">Ordem <input type="number" id="nova-categoria-ordem" min="0" max="9999" step="1" placeholder="Automática" aria-label="Ordem da nova categoria na vitrine (opcional)"></label>
               <button class="btn-primary" type="submit">Adicionar</button>
             </form>
+            <p class="muted small">A ordem define a posição na vitrine (menor primeiro). Sem ordem, a categoria entra no fim; depois dá para subir, descer ou trocar o número em cada categoria abaixo.</p>
           </div>
           <div id="lista-categorias-admin"></div>
         </div>
@@ -449,13 +473,13 @@
             <input type="search" id="busca-pedidos-admin" placeholder="Buscar por número, cliente, telefone ou produto..." aria-label="Buscar pedidos" oninput="filtrarAdminPedidos()">
             <select id="status-pedidos-admin" aria-label="Filtrar pedidos por status" onchange="filtrarAdminPedidos()">
               <option value="">Todos os status</option>
-            <option value="pendente">pendente</option>
-            <option value="confirmado">confirmado</option>
-            <option value="preparando">preparando</option>
-            <option value="pronto">pronto</option>
-            <option value="a_caminho">a caminho</option>
-            <option value="entregue">entregue</option>
-            <option value="cancelado">cancelado</option>
+            <option value="pendente">Pendente</option>
+            <option value="confirmado">Confirmado</option>
+            <option value="preparando">Preparando</option>
+            <option value="pronto">Pronto</option>
+            <option value="a_caminho">A caminho</option>
+            <option value="entregue">Entregue</option>
+            <option value="cancelado">Cancelado</option>
             </select>
             <span id="contador-pedidos-admin" class="muted small"></span>
           </div>
@@ -465,7 +489,7 @@
         <div id="aba-lembretes" class="aba" hidden>
           <div class="aba-cabecalho">
             <h3>Clientes para lembrar</h3>
-            <p class="muted">Quem comprou e ficou 30 dias ou mais sem voltar aparece aqui, do que está há mais tempo sem comprar para o mais recente. Clique em "Lembrar no WhatsApp": abre a conversa com a mensagem pronta, é só enviar. Depois do clique o cliente sai da lista e só volta se comprar de novo e sumir por mais 30 dias.</p>
+            <p class="muted">Quem comprou e ficou 30 dias ou mais sem voltar aparece aqui, do que está há mais tempo sem comprar para o mais recente. Clique em "Lembrar no WhatsApp": abre a conversa com a mensagem pronta (com os dias reais sem comprar). Envie por lá e confirme aqui que enviou — só depois da confirmação o cliente sai da lista, e só volta se comprar de novo e sumir por mais 30 dias. Se não enviar, cancele a confirmação e ele continua na lista.</p>
           </div>
           <div id="lista-lembretes-admin"></div>
         </div>
@@ -484,7 +508,13 @@
                 <label>Taxa de entrega (R$, com vírgula) <input type="text" inputmode="decimal" autocomplete="off" class="campo-dinheiro" id="cfg-taxa" placeholder="0,00" required><small class="previa-dinheiro" data-previa-para="cfg-taxa"></small></label>
                 <label>Frete grátis a partir de (R$, com vírgula) <input type="text" inputmode="decimal" autocomplete="off" class="campo-dinheiro" id="cfg-gratis" placeholder="0,00" required><small class="previa-dinheiro" data-previa-para="cfg-gratis"></small></label>
               </div>
-              <label>Formas de pagamento (separadas por vírgula) <input type="text" id="cfg-pagamentos" maxlength="500" required></label>
+              <fieldset class="pagamentos-config">
+                <legend>Formas de pagamento aceitas</legend>
+                <p class="muted small">Ligue só o que a loja aceita na entrega ou na retirada. O cliente escolhe entre as ligadas no fechamento do pedido.</p>
+                <label class="check interruptor"><input type="checkbox" id="cfg-pag-pix"> Pix</label>
+                <label class="check interruptor"><input type="checkbox" id="cfg-pag-dinheiro"> Dinheiro</label>
+                <label class="check interruptor"><input type="checkbox" id="cfg-pag-cartao"> Cartão</label>
+              </fieldset>
               <label>WhatsApp da loja <span class="campo-telefone"><select class="pais-telefone" data-telefone-para="cfg-whatsapp" aria-label="País do telefone"></select><input type="tel" inputmode="tel" autocomplete="tel-national" id="cfg-whatsapp" placeholder="(32) 98853-2033" required></span></label>
               <p class="muted small">Confira o WhatsApp com calma: é para esse número que o cliente envia o pedido ao finalizar a compra.</p>
               <button class="btn-primary btn-block" type="submit" id="btn-salvar-config">Salvar configurações</button>
@@ -562,14 +592,14 @@
 
   <!-- ============================ CARRINHO ============================ -->
   <div class="drawer-backdrop" id="drawer-backdrop" onclick="fecharCarrinho()" hidden></div>
-  <aside class="drawer" id="carrinho" aria-label="Carrinho" hidden>
+  <aside class="drawer" id="carrinho" role="dialog" aria-modal="true" aria-labelledby="carrinho-titulo" hidden>
     <div class="drawer-header">
-      <h3>Seu carrinho</h3>
-      <button type="button" class="btn-ghost" onclick="fecharCarrinho()">Fechar ✕</button>
+      <h3 id="carrinho-titulo">Seu carrinho</h3>
+      <button type="button" class="btn-ghost" id="btn-fechar-carrinho" onclick="fecharCarrinho()">Fechar ✕</button>
     </div>
     <div class="frete-progresso" id="frete-progresso">
       <p id="frete-msg"></p>
-      <div class="barra"><div id="frete-barra"></div></div>
+      <div class="barra" role="progressbar" aria-label="Progresso para o frete grátis" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="frete-barra-fundo"><div id="frete-barra"></div></div>
     </div>
     <div id="carrinho-itens"></div>
     <div class="drawer-footer">
@@ -586,10 +616,10 @@
   <!-- Checkout só fecha pelo botão Fechar: clicar fora não fecha,
        para a pessoa não perder o andamento com um clique sem querer. -->
   <div class="modal-backdrop" id="checkout-backdrop" hidden>
-    <div class="modal modal-checkout" role="dialog" aria-label="Finalizar pedido">
+    <div class="modal modal-checkout" role="dialog" aria-modal="true" aria-labelledby="checkout-titulo">
       <div class="drawer-header">
-        <h3>Finalizar pedido</h3>
-        <button type="button" class="btn-ghost" onclick="fecharCheckout()">Fechar ✕</button>
+        <h3 id="checkout-titulo">Finalizar pedido</h3>
+        <button type="button" class="btn-ghost" id="btn-fechar-checkout" onclick="fecharCheckout()">Fechar ✕</button>
       </div>
       <form onsubmit="finalizarPedido(event)">
         <div id="checkout-aviso-conta" class="aviso" hidden>
@@ -613,8 +643,12 @@
             <label>Bairro <input type="text" id="ck-bairro" maxlength="100"></label>
           </div>
           <label>Cidade <input type="text" id="ck-cidade" value="Muriaé" readonly aria-readonly="true" title="A entrega é só em Muriaé"></label>
+          <div class="grid-2">
+            <label>Complemento (opcional) <input type="text" id="ck-complemento" maxlength="120" placeholder="Ex.: apto 101, bloco B, fundos"></label>
+            <label>Ponto de referência (opcional) <input type="text" id="ck-referencia" maxlength="160" placeholder="Ex.: perto da praça, casa com portão verde"></label>
+          </div>
         </div>
-        <label>Observações (opcional) <textarea id="ck-observacoes" rows="2" maxlength="500" placeholder="Ex.: entregar depois das 18h, casa com portão verde…"></textarea></label>
+        <label>Observações (opcional) <textarea id="ck-observacoes" rows="2" maxlength="500" placeholder="Ex.: entregar depois das 18h"></textarea></label>
         <label>Forma de pagamento <select id="ck-pagamento" required onchange="atualizarCampoTroco()"></select></label>
         <div id="ck-troco-campo" hidden>
           <label>Precisa de troco para quanto? (opcional)
@@ -634,9 +668,9 @@
 
   <!-- ============================ CONFIRMAÇÃO ============================ -->
   <div class="modal-backdrop" id="confirmacao-backdrop" onclick="if(event.target===this) fecharConfirmacao()" hidden>
-    <div class="modal modal-confirmacao" role="dialog" aria-label="Pedido confirmado">
-      <div class="conf-check">✓</div>
-      <h3>Pedido confirmado!</h3>
+    <div class="modal modal-confirmacao" role="dialog" aria-modal="true" aria-labelledby="confirmacao-titulo">
+      <div class="conf-check" aria-hidden="true">✓</div>
+      <h3 id="confirmacao-titulo">Pedido confirmado!</h3>
       <p>Pedido <strong id="conf-numero"></strong> registrado na loja.</p>
       <div id="conf-resumo"></div>
       <p>Agora envie o pedido para o WhatsApp da loja. O site não envia sozinho: toque no botão e confirme o envio no WhatsApp.</p>

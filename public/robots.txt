@@ -1,0 +1,10 @@
+# S/A Armazém Pet — agropecuária e petshop em Muriaé, MG
+# A loja pode ser indexada; só a API fica de fora (é dado para o
+# próprio site consumir, não página para buscador). As fotos dos
+# produtos (/uploads/) ficam liberadas para aparecerem na busca
+# por imagens.
+User-agent: *
+Allow: /
+Disallow: /api/
+
+Sitemap: https://saarmazempet.com.br/sitemap.xml

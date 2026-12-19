@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  S/A Armazém Pet — mapa do site para buscadores.
+
+  A loja é uma página só: as telas vivem no endereço com # (início,
+  ofertas, categoria, produto). Por isso as URLs abaixo levam o #.
+  Categoria e produto usam o id do banco (#/categoria/3,
+  #/produto/123), que depende do banco de cada instalação — por
+  isso não estão listados aqui: listar id chutado apontaria para a
+  categoria/produto errado. Se um dia o sitemap passar a ser gerado
+  pelo servidor a partir do banco, categorias e produtos entram.
+-->
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url>
+    <loc>https://saarmazempet.com.br/</loc>
+    <changefreq>daily</changefreq>
+    <priority>1.0</priority>
+  </url>
+  <url>
+    <loc>https://saarmazempet.com.br/#/</loc>
+    <changefreq>daily</changefreq>
+    <priority>1.0</priority>
+  </url>
+  <url>
+    <loc>https://saarmazempet.com.br/#/ofertas</loc>
+    <changefreq>daily</changefreq>
+    <priority>0.8</priority>
+  </url>
+</urlset>

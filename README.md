@@ -42,10 +42,18 @@ WhatsApp da loja.
   página mantém o produto, a categoria ou a busca abertos.
 - **Promoções relâmpago agendadas** — o lojista marca preço promocional com
   data e hora de início e fim; a promoção entra e sai sozinha, com selo de
-  desconto. "Melhores Promoções" vem ordenada pelo maior desconto, promoção
-  já vencida não é aceita ao salvar, e preço "a partir de"/selo nunca vêm de
-  opção esgotada (o detalhe já abre numa opção com estoque e foto quebrada
-  mostra "Sem foto", no cartão da vitrine, no detalhe e no carrinho).
+  desconto. Produto com opções tem **promoção própria por opção** (preço e
+  janela só daquela opção: dá para pôr só o saco de 15 kg em oferta), e
+  cartão, sugestão da busca e detalhe mostram riscado, selo e "Só até" da
+  opção do preço exibido. "Melhores Promoções" mostra uma prévia de
+  **8 produtos** na home (quem dá para comprar primeiro, esgotado no fim
+  da seção — vale para todas as seções), vem ordenada pelo maior desconto,
+  promoção já vencida ao salvar é apagada em silêncio (igual ao
+  protótipo, sem travar a edição), e preço "a partir de"/selo
+  nunca vêm de opção esgotada (o detalhe já abre numa opção com estoque e
+  foto quebrada mostra "Sem foto", no cartão da vitrine, no detalhe e no
+  carrinho). Catálogo vazio não mostra convite de cadastro ao visitante —
+  só o lojista logado vê o botão **Cadastrar produtos**.
   Produto que aparece duas vezes na home (promoção e seção da categoria)
   mostra a mesma quantidade nos dois cartões, e adicionar nunca passa
   do estoque.
@@ -53,7 +61,10 @@ WhatsApp da loja.
   de 5 em 5 segundos (o de promoção fica 12 segundos), com pontinhos para navegar e pausa ao passar o mouse
   ou tocar: entrega em Muriaé com frete grátis a partir de R$ 100, "Tudo
   para o seu pet", rações das melhores marcas, retirada na loja sem custo,
-  saúde e cuidado para o seu animal e "Pague na entrega" — mais o banner
+  saúde e cuidado para o seu animal e "Pague na entrega" (os banners e os
+  blocos da home acompanham a configuração: frete grátis a partir de
+  R$ 0,00 vira só "frete grátis", sem barra quebrada, e o banner de
+  pagamento lista só as formas ligadas) — mais o banner
   de promoção, que só aparece quando há promoção ativa valendo. O espaço
   nunca fica sem banner. O botão de cada banner leva ao seu tema: "Ver
   ofertas" mostra as promoções, "Ver rações" as rações de cães, gatos e
@@ -62,9 +73,12 @@ WhatsApp da loja.
   destino é pela identidade da categoria: excluir e recriar a categoria
   ou renomear não quebra o banner.
 - **Variações do produto** — o mesmo produto em tamanhos, pesos, numerações
-  ou cores, cada variação com seu preço e seu estoque (ex.: ração de 1 kg e 15 kg).
-  Opção esgotada aparece marcada **(esgotado)** e apagada no detalhe,
-  igual ao seletor do carrinho — ninguém só descobre ao clicar.
+  ou cores, cada opção com seu preço, seu estoque e sua própria promoção
+  (ex.: ração de 1 kg e 15 kg). No detalhe, cada botão de opção já mostra
+  preço e estoque; opção esgotada aparece marcada **Esgotado** e apagada,
+  igual ao seletor do carrinho — ninguém só descobre ao clicar. Na lista
+  do lojista, produto com opções mostra preço **a partir de**, estoque
+  total e cada opção com preço/estoque.
 - **Carrinho que mostra a entrega e não some** — subtotal, entrega
   (**R$ 7,00** ou **Grátis** a partir de **R$ 100,00**) e total já somado,
   com barra mostrando quanto falta para o frete grátis. A quantidade nunca
@@ -92,7 +106,14 @@ WhatsApp da loja.
   automático funcionar.
   Casa sem número tem a caixinha **Sem número** (cadastro, perfil e
   entrega do checkout): marcada, o campo número desabilita, sai da
-  lista do que falta e o endereço fica guardado como S/N.
+  lista do que falta e o endereço fica guardado como S/N. **Complemento**
+  e **ponto de referência** (opcionais) existem no cadastro, no perfil e
+  na entrega do checkout, vão na mensagem do pedido para o motoboy achar
+  a casa — e nunca aparecem em pedido de retirada (o servidor limpa os
+  dois na retirada, mesmo se vierem no envio). Cidade e CEP precisam
+  contar a mesma história: CEP de Muriaé com outra cidade, Muriaé com
+  CEP fora da faixa ou UF incoerente é recusado no cadastro, no perfil
+  e na entrega.
   O **CEP é o primeiro campo** do endereço e busca rua, bairro e
   cidade sozinho pela ViaCEP (gratuita, sem chave): a pessoa digita o
   CEP e só completa o número. Enter no CEP não envia o formulário:
@@ -116,7 +137,9 @@ WhatsApp da loja.
   checkout nunca é trocado em silêncio — o site oferece usar o do perfil.
 - **Minha conta em abas** — abre já em **Meus pedidos** (busca, filtro por
   status e "mostrar mais", sem ficar escondido lá embaixo; a data de
-  cada pedido aparece legível, ex.: 19/12/2026 às 13:17); a aba
+  cada pedido aparece legível com ano, ex.: 19/12/2026 às 13:17, cada
+  item mostra o seu valor e há botão para **reenviar o pedido no
+  WhatsApp** da loja); a aba
   **Meus dados** reúne editar nome, telefone e endereço de onde mora, e a
   aba **Troca de senha** concentra trocar e-mail e senha (sempre
   confirmando com a senha atual; trocar qualquer um dos dois encerra
@@ -135,7 +158,9 @@ WhatsApp da loja.
   com aviso, porque não recebe WhatsApp de andamento nem lembrete.
 - **Pedido no WhatsApp** — ao confirmar, o pedido fica registrado no site e
   abre o WhatsApp da loja (**+55 32 98853-2033**) com a mensagem pronta:
-  nome, telefone, endereço ou retirada, pagamento, itens, entrega e total.
+  nome, telefone, endereço (com complemento e referência) ou retirada,
+  pagamento, itens e total — a linha **Taxa de entrega** só existe em
+  pedido de entrega; retirada mostra **Retirada na loja: Grátis**.
   Pagando em **dinheiro**, o checkout pergunta "Precisa de troco para
   quanto?" (opcional): o valor vai no pedido gravado, na mensagem do
   WhatsApp (com o troco calculado) e na lista de pedidos do lojista.
@@ -153,9 +178,16 @@ WhatsApp da loja.
 - **Responsivo de verdade** — notebook, computador, iPad, iPhone e Android,
   sem quebrar em nenhum aparelho. O cartão de produto também abre pelo
   teclado (Tab chega nele, Enter ou Espaço abre o detalhe, com contorno
-  visível). Listas grandes são paginadas no servidor
+  visível). Carrinho, checkout e confirmação prendem o foco dentro do
+  painel (Tab não escapa para trás) e devolvem o foco ao fechar; Esc
+  fecha confirmação, carrinho e menu — o checkout continua fechando só
+  pelo botão **Fechar**, para não perder o andamento da compra. Alvos de
+  toque de pelo menos 40 px (inclusive os pontinhos do banner) e
+  contrastes revisados no status Pendente e na categoria selecionada.
+  Listas grandes são paginadas no servidor
   com botão "Mostrar mais" — a página inicial recebe só as seções prontas
-  (4 produtos por categoria com os totais) e cada grade/lista baixa uma
+  (prévia de 8 promoções e 4 produtos por categoria, com os totais) e
+  cada grade/lista baixa uma
   página de cada vez, sem baixar o catálogo inteiro e sem esconder produto
   da busca nem dos banners — pedir a lista de produtos sem página devolve
   só a primeira página, e a busca usa um índice pronto no servidor, sem
@@ -186,9 +218,12 @@ aberta, formulários e a aba aberta: o próximo lojista começa do zero.
   é convertida para JPG no próprio envio e JPEG pesado em MB é
   recomprimido até caber — se o navegador não conseguir converter, a
   mensagem explica o caminho no iPhone em vez de só recusar); lista paginada no
-  servidor, busca sem depender de acento, filtro **"Sem foto"** leve (só as
-  miniaturas na tela são conferidas, com nova tentativa antes de marcar
-  quebrada, e o contador enxerga o catálogo inteiro), edição e
+  servidor, busca sem depender de acento, filtro **"Sem foto"** com uma
+  definição só no servidor — sem imagem, link inválido, link de rede
+  social expirado (Facebook/Instagram) ou arquivo nosso sumido — igual
+  no filtro e no contador, que enxerga o catálogo inteiro (foto que a
+  tela viu quebrada ao carregar, com nova tentativa, soma na mesma
+  definição nos dois), edição e
   exclusão **em massa**, ativar/inativar e sanfona de categorias com troca de
   categoria direto na lista. Edição em massa e troca de categoria mudam só o
   campo escolhido, sem restaurar estoque/preço de uma tela aberta há muito
@@ -199,8 +234,17 @@ aberta, formulários e a aba aberta: o próximo lojista começa do zero.
   tela e estoque fracionado é recusado sem arredondar. Categoria, produto ou
   opção repetidos só mudando caixa/acento são recusados, sem duplicar na
   vitrine.
-- **Promoções** — preço promocional com agendamento de início e fim, por
-  produto e valendo também para as variações.
+- **Promoções** — preço promocional com agendamento de início e fim: no
+  produto sem opções vale a promoção do produto; com opções, cada opção
+  tem a sua (preço e janela próprios no formulário da opção), sem
+  percentual do produto. Na migração, a promoção antiga do produto com
+  opções virou promoção de cada opção pelo preço que o cliente já via;
+  promoção vencida ao salvar some em silêncio.
+- **Categorias com ícone e ordem** — cada categoria tem ícone próprio
+  (lista conhecida: cachorro, gato, brinquedo, saúde etc.) e ordem manual
+  na vitrine, ajustável pelas setas **Subir/Descer** ou pelo número na
+  aba Categorias; a vitrine usa ícone e ordem da API, com o desenho
+  atual de reserva para categoria sem ícone salvo.
 - **Pedidos** — lista paginada com busca (número, cliente, produto ou
   telefone do jeito que se lê: "(32) 98853-2033", com ou sem +55), filtro
   por status e "Mostrar mais": pedido antigo nunca some da
@@ -255,20 +299,26 @@ aberta, formulários e a aba aberta: o próximo lojista começa do zero.
   som depois de um toque na página, o pop-up aparece já na abertura e
   o toque começa no primeiro clique, com esse aviso escrito nele.
 - **Lembretes de 30 dias** — lista de clientes que compraram há 30 dias ou
-  mais e sumiram, com botão que abre o WhatsApp com a mensagem pronta para
-  lembrar a pessoa (nada é enviado automaticamente). Compra de verdade
+  mais e sumiram, com botão que abre o WhatsApp com a mensagem pronta
+  (com os **dias reais** sem comprar) para lembrar a pessoa; o lembrete
+  só é registrado depois que o lojista **confirma que enviou** — abrir a
+  conversa e não enviar mantém o cliente na lista (nada é enviado
+  automaticamente). Compra de verdade
   é pedido **entregue**: pendente antigo que nunca foi atendido não
   conta como última compra, e pedido recente em andamento segura o
   lembrete até resolver.
 - **Equipe da loja** — ninguém vira lojista sozinho: quem quer acesso pede
-  pela página e o **administrador total** aprova ou recusa. Só ele adiciona,
+  pela página, com **celular obrigatório** (igual ao adicionar direto na
+  equipe), e o **administrador total** aprova ou recusa. Só ele adiciona,
   aprova e remove lojistas, e só ele vê e-mail e telefone da equipe
   (lojista comum vê nome e papel de quem tem acesso). Quem foi removido
   pode pedir acesso de novo com o mesmo e-mail, voltando para a aprovação.
 - **Meu perfil** — trocar nome, e-mail e senha com confirmação da senha
   atual; trocar e-mail ou senha encerra as sessões dos outros aparelhos.
 - **Configurações** — taxa de entrega, valor do frete grátis, formas de
-  pagamento e WhatsApp da loja, sem mexer no código. Só o **administrador
+  pagamento em **três interruptores fixos (Pix, Dinheiro e Cartão)** — a
+  configuração continua sendo a lista dos nomes habilitados — e WhatsApp
+  da loja, sem mexer no código. Só o **administrador
   total** altera (lojista comum só vê os valores). Tudo é conferido antes
   de salvar: se um campo estiver errado, nada é gravado pela metade.
   WhatsApp da loja de outro país também gera link válido (o link usa
@@ -281,7 +331,10 @@ aberta, formulários e a aba aberta: o próximo lojista começa do zero.
   travar quem já entrou daquela rede com a própria conta; inclusive ao
   trocar e-mail/senha confirmando a atual), trocar e-mail ou senha encerra as
   sessões dos outros aparelhos (cliente e lojista; só a sessão atual
-  continua, com token novo), a chave que evita pedido duplicado no
+  continua, com token novo), sessão do **cliente de 30 dias** (igual ao
+  protótipo) e do **lojista de 7 dias** de propósito — a conta do painel
+  mexe em preço, pedido e equipe, então a sessão dela é mais curta —,
+  a chave que evita pedido duplicado no
   checkout só devolve o pedido para o mesmo envio — chave reusada com
   outro carrinho ou outra conta é recusada sem mostrar dado nenhum —,
   foto de produto conferida pelo
@@ -362,7 +415,11 @@ npm install --production
 # reinicie o servidor (ex.: pm2 restart armazem-pet)
 ```
 
-O script `scripts/deploy.sh` faz exatamente isso na VPS. Em hospedagem
+O script `scripts/deploy.sh` faz exatamente isso na VPS, com backup
+prévio (se o backup falhar, o deploy para sem alterar nada), atualização
+sem merge surpresa e conferência de que o site respondeu depois de
+reiniciar. Backup e deploy respeitam `DB_PATH`/`UPLOADS_DIR` do `.env`
+e trabalham no fuso de São Paulo. Em hospedagem
 gerenciada (Railway/Render), monte um **volume persistente** e aponte
 `DB_PATH` e `UPLOADS_DIR` para ele, senão banco e fotos somem no próximo deploy.
 
@@ -380,8 +437,8 @@ de produtos.
 | `scripts/atualizar-fotos.js` | Atualizar só as fotos no banco local a partir do seed, sem tocar em preço, estoque nem nas edições do lojista |
 | `scripts/pedido-teste-lembrete.js` | Criar um pedido de teste antigo para exercitar a aba Lembretes (`--apagar` remove o teste) |
 | `scripts/pedido-teste-som.js` | Criar um pedido de teste de entrega agora para ouvir o aviso sonoro de pedido novo e testar os andamentos, incluindo o A caminho, com o painel do lojista aberto ou ao abrir o painel depois (`--apagar` remove o teste) |
-| `scripts/deploy.sh` | Atualizar o site na VPS sem apagar dados e fotos |
-| `scripts/backup.sh` | Backup de `data/` e `uploads/` com a data no nome |
+| `scripts/deploy.sh` | Atualizar o site na VPS sem apagar dados e fotos: backup prévio, atualização e conferência de que o site respondeu |
+| `scripts/backup.sh` | Backup do banco e das fotos (caminhos do `.env`) com data e hora de São Paulo no nome |
 
 Todos os scripts leem o `.env` da raiz do projeto igual ao servidor
 (`DB_PATH`, `JWT_SECRET` etc.) e mostram no terminal em qual banco vão
@@ -415,21 +472,21 @@ de outra pasta.
 | Rota | O que faz |
 | --- | --- |
 | `GET /api/config` | Configurações públicas da loja (entrega, frete grátis, pagamentos, WhatsApp) |
-| `GET /api/categorias` · `GET /api/produtos` | Vitrine paginada (`?pagina=&por_pagina=`, `?secoes=1` para a home; sem página, vem a primeira — nunca o catálogo inteiro), com `?busca=` (sem depender de acento, plural e apelidos valem) e `?categoria=` |
+| `GET /api/categorias` · `GET /api/produtos` | Categorias na ordem manual do banco, com ícone; vitrine paginada (`?pagina=&por_pagina=`, `?secoes=1` para a home — 8 promoções, 4 por categoria, esgotados por último; sem página, vem a primeira — nunca o catálogo inteiro), com `?busca=` (sem depender de acento, plural e apelidos valem), `?categoria=` e `?promocao=1`; produto e opção trazem preço vigente e desconto já calculados |
 | `POST /api/auth/registro` · `POST /api/auth/login` | Conta do cliente |
 | `GET /api/auth/eu` · `PUT /api/auth/perfil` | Dados e perfil do cliente logado |
 | `PUT /api/auth/email` · `PUT /api/auth/senha` | Trocar e-mail/senha do cliente (exige a senha atual) |
 | `POST /api/pedidos` | Criar pedido (convidado ou cliente logado) |
-| `GET /api/pedidos` | Pedidos do cliente logado, paginados com `?busca=` e `?status=` |
+| `GET /api/pedidos` | Pedidos do cliente logado, paginados com `?busca=` e `?status=`; cada item traz o valor da linha e o pedido a data também em ISO (`criado_em_iso`) |
 | `GET /api/pedidos/andamento` | Consulta leve do aviso de andamento: id/status dos pedidos do cliente logado |
 | `POST /api/admin/solicitar-acesso` | Pedir acesso de lojista (fica pendente até a aprovação) |
 | `POST /api/admin/login` | Login do lojista |
 | `GET/POST/PUT/DELETE /api/admin/produtos` · `GET .../:id` · `PATCH .../:id/campos` | Produtos paginados com busca/categoria/sem-foto e contadores (`?ids=1` para seleção em massa); atualização parcial (massa/categoria) — só lojista |
-| `GET/POST/PUT/DELETE /api/admin/categorias` | Categorias — só lojista |
+| `GET/POST/PUT/DELETE /api/admin/categorias` · `PUT .../categorias/ordem` | Categorias com ícone e ordem manual (reordenar em lote aceita `{ids: [...]}` na ordem nova) — só lojista |
 | `GET /api/admin/pedidos` · `PATCH /api/admin/pedidos/:id` | Pedidos paginados com busca/status e contador de pendentes; mudança de status (cancelar devolve o estoque) — só lojista |
 | `GET /api/admin/pedidos/novos?desde_id=&avisando=` | Consulta leve do aviso de pedido novo: pedidos pendentes depois do último id visto/conferido naquele navegador, quais dos ids apitando (`avisando`) continuam pendentes e contador de pendentes — só lojista |
-| `GET/POST /api/admin/lembretes` | Clientes para lembrar após 30 dias — só lojista |
-| `GET/PUT /api/admin/config` | Taxa de entrega, frete grátis, pagamentos e WhatsApp — ver: lojista; alterar: só o administrador total |
+| `GET/POST /api/admin/lembretes` | Clientes para lembrar após 30 dias (dias reais e mensagem sugerida); registrar exige a confirmação de envio (`confirmado: true`) — só lojista |
+| `GET/PUT /api/admin/config` | Taxa de entrega, frete grátis, interruptores Pix/Dinheiro/Cartão (`pagamentos: {pix, dinheiro, cartao}`, lista antiga migra para os três) e WhatsApp — ver: lojista; alterar: só o administrador total |
 | `PUT /api/admin/perfil` · `/email` · `/senha` | Perfil do lojista (exige a senha atual) |
 | `GET/POST/DELETE /api/admin/equipe` | Equipe da loja — e-mail/telefone e adicionar/remover só o administrador total |
 | `GET /api/admin/solicitacoes` · `POST .../aprovar` · `POST .../recusar` | Pedidos de acesso — só o administrador total |

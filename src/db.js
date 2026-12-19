@@ -24,6 +24,8 @@ db.exec(`
     telefone TEXT DEFAULT '',
     endereco TEXT DEFAULT '',
     numero TEXT DEFAULT '',
+    complemento TEXT DEFAULT '', -- ex.: casa dos fundos, apto 101 (opcional)
+    ponto_referencia TEXT DEFAULT '', -- ex.: perto da padaria (opcional)
     bairro TEXT DEFAULT '',
     cidade TEXT DEFAULT 'Muriaé',
     cep TEXT DEFAULT '', -- CEP de onde a pessoa mora (pode ser outra cidade)
@@ -57,6 +59,9 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS categorias (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     nome TEXT NOT NULL UNIQUE,
+    slug TEXT,
+    icone TEXT DEFAULT 'paw', -- chave do ícone da vitrine (dog, cat, toy...)
+    ordem INTEGER, -- ordem manual da vitrine (menor aparece primeiro)
     criado_em TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
   );
 
@@ -95,6 +100,12 @@ db.exec(`
     produto_id INTEGER NOT NULL REFERENCES produtos(id) ON DELETE CASCADE,
     rotulo TEXT NOT NULL,
     preco REAL NOT NULL,
+    -- Promoção PRÓPRIA da opção (etapa 4): preço promocional e janela
+    -- só desta variação, no mesmo formato do produto. Produto com
+    -- opções não usa mais o percentual da promoção do produto.
+    preco_promocional REAL,
+    promo_inicio TEXT,
+    promo_fim TEXT,
     estoque INTEGER NOT NULL DEFAULT 0,
     ordem INTEGER NOT NULL DEFAULT 0
   );
@@ -107,6 +118,8 @@ db.exec(`
     tipo_entrega TEXT NOT NULL DEFAULT 'entrega', -- 'entrega' ou 'retirada'
     endereco TEXT DEFAULT '',
     numero TEXT DEFAULT '',
+    complemento TEXT DEFAULT '', -- só na entrega; vazio na retirada
+    ponto_referencia TEXT DEFAULT '', -- só na entrega; vazio na retirada
     bairro TEXT DEFAULT '',
     cidade TEXT DEFAULT 'Muriaé',
     cep TEXT DEFAULT '', -- CEP do endereço de entrega (Muriaé); vazio na retirada
@@ -178,6 +191,90 @@ function slugCategoria(nome) {
 }
 db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_categorias_slug ON categorias (slug)');
 
+// ---- Migração: ícone e ordem manual da categoria (etapa 4) ----
+// A vitrine deixa de depender de ordem fixa no código: cada categoria
+// guarda o próprio ícone (chave do desenho, ex.: 'dog') e a própria
+// posição. Bancos antigos ganham as colunas preenchidas com a ordem
+// definida da loja e o ícone padrão de cada categoria conhecida;
+// categoria fora da lista entra depois, em ordem alfabética, com a
+// pata ('paw') — o lojista ajusta ícone e ordem no painel.
+const CATEGORIAS_INICIAIS = [
+  'Rações para Cães',
+  'Rações para Gatos',
+  'Brinquedos',
+  'Rações para Outros Animais',
+  'Saúde e Veterinária',
+  'Agropecuária e Jardim',
+  'Petiscos e Ossos',
+  'Higiene e Beleza',
+  'Acessórios',
+  'Outros',
+];
+const ICONE_POR_SLUG = {
+  'racoes-para-caes': 'dog',
+  'racoes-para-gatos': 'cat',
+  'brinquedos': 'toy',
+  'racoes-para-outros-animais': 'bird',
+  'saude-e-veterinaria': 'pill',
+  'agropecuaria-e-jardim': 'leaf',
+  'petiscos-e-ossos': 'bone',
+  'higiene-e-beleza': 'bath',
+  'acessorios': 'tag',
+  'outros': 'box',
+};
+const ICONES_CATEGORIA_VALIDOS = ['paw', 'dog', 'cat', 'toy', 'bird', 'pill', 'leaf', 'bone', 'bath', 'tag', 'box'];
+function iconePadraoCategoria(slug, nome) {
+  if (ICONE_POR_SLUG[slug]) return ICONE_POR_SLUG[slug];
+  // Por começo de palavra: "seção" não é cão e "categoria" não é gato.
+  const texto = ` ${String(nome || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()} `;
+  const tem = (...palavras) => palavras.some((palavra) => texto.includes(` ${palavra}`));
+  if (tem('cao', 'caes', 'cachorro')) return 'dog';
+  if (tem('gato', 'gata')) return 'cat';
+  if (tem('brinquedo')) return 'toy';
+  if (tem('passaro', 'ave', 'outros animais')) return 'bird';
+  if (tem('saude', 'veterinaria', 'remedio')) return 'pill';
+  if (tem('agropecuaria', 'jardim', 'planta')) return 'leaf';
+  if (tem('petisco', 'osso')) return 'bone';
+  if (tem('higiene', 'beleza', 'banho')) return 'bath';
+  if (tem('acessorio')) return 'tag';
+  return 'paw';
+}
+if (!colunasCategorias.includes('icone')) {
+  // Sem DEFAULT aqui: com DEFAULT 'paw' as categorias antigas nasceriam
+  // todas com pata e o preenchimento do ícone padrão nunca rodaria.
+  db.exec(`ALTER TABLE categorias ADD COLUMN icone TEXT`);
+}
+if (!colunasCategorias.includes('ordem')) {
+  db.exec(`ALTER TABLE categorias ADD COLUMN ordem INTEGER`);
+}
+function preencherIconeOrdemCategorias() {
+  const posicaoDefinida = new Map(
+    CATEGORIAS_INICIAIS.map((nome, i) => [slugCategoria(nome), i]));
+  const linhas = db.prepare('SELECT id, nome, slug, icone, ordem FROM categorias').all();
+  const gravarIcone = db.prepare('UPDATE categorias SET icone = ? WHERE id = ?');
+  for (const c of linhas) {
+    if (!c.icone || !ICONES_CATEGORIA_VALIDOS.includes(c.icone)) {
+      gravarIcone.run(iconePadraoCategoria(c.slug, c.nome), c.id);
+    }
+  }
+  // Ordem definida para as conhecidas; as demais, depois da maior
+  // ordem já gravada (ou depois das dez), em ordem alfabética.
+  const semOrdem = linhas.filter((c) => c.ordem == null);
+  const maiorOrdem = linhas.reduce(
+    (maior, c) => (c.ordem == null ? maior : Math.max(maior, c.ordem)), -1);
+  let proxima = Math.max(CATEGORIAS_INICIAIS.length, maiorOrdem + 1);
+  const gravarOrdem = db.prepare('UPDATE categorias SET ordem = ? WHERE id = ?');
+  const desconhecidas = [];
+  for (const c of semOrdem) {
+    if (posicaoDefinida.has(c.slug)) gravarOrdem.run(posicaoDefinida.get(c.slug), c.id);
+    else desconhecidas.push(c);
+  }
+  desconhecidas
+    .sort((a, b) => String(a.nome).localeCompare(String(b.nome), 'pt-BR', { sensitivity: 'base' }) || a.id - b.id)
+    .forEach((c) => { gravarOrdem.run(proxima, c.id); proxima += 1; });
+}
+preencherIconeOrdemCategorias();
+
 // ---- Migração: papel do administrador (bancos criados antes dessa regra) ----
 // Bancos antigos têm a tabela `admins` sem a coluna `papel`. Nesse caso,
 // cria a coluna e promove o administrador mais antigo (a conta do dono
@@ -211,6 +308,46 @@ if (!colunasVariantes.includes('ordem')) {
   db.exec(`ALTER TABLE variantes ADD COLUMN ordem INTEGER NOT NULL DEFAULT 0`);
 }
 
+// ---- Migração: promoção própria da opção (etapa 4) ----
+// Antes, a promoção do produto valia como percentual para todas as
+// opções. Agora cada opção tem o próprio preço promocional e a
+// própria janela. Na migração, o preço que o cliente já via é
+// preservado: cada opção de produto em promoção ganha o preço
+// promocional equivalente ao percentual antigo (mínimo R$ 0,01) e a
+// mesma janela; depois a promoção do produto com opções é limpa,
+// porque quem manda passa a ser a opção. Produto sem opções mantém
+// a promoção do produto, como sempre.
+if (!colunasVariantes.includes('preco_promocional')) {
+  db.exec(`ALTER TABLE variantes ADD COLUMN preco_promocional REAL`);
+  db.exec(`ALTER TABLE variantes ADD COLUMN promo_inicio TEXT`);
+  db.exec(`ALTER TABLE variantes ADD COLUMN promo_fim TEXT`);
+  const produtosEmPromo = db.prepare(
+    `SELECT id, preco, preco_promocional, promo_inicio, promo_fim FROM produtos
+     WHERE preco_promocional IS NOT NULL AND preco > 0
+       AND EXISTS (SELECT 1 FROM variantes WHERE produto_id = produtos.id)`
+  ).all();
+  // Opção cujo preço já é menor/igual ao promocional calculado não
+  // ganha promoção (promoção precisa ser menor que o preço dela).
+  const variantesDoProduto = db.prepare(
+    'SELECT id, preco FROM variantes WHERE produto_id = ? AND preco_promocional IS NULL');
+  const gravarUma = db.prepare(
+    'UPDATE variantes SET preco_promocional = ?, promo_inicio = ?, promo_fim = ? WHERE id = ?');
+  for (const p of produtosEmPromo) {
+    for (const v of variantesDoProduto.all(p.id)) {
+      const calculado = Math.max(0.01,
+        Math.round(v.preco * (p.preco_promocional / p.preco) * 100) / 100);
+      if (calculado < v.preco) {
+        gravarUma.run(calculado, p.promo_inicio, p.promo_fim, v.id);
+      }
+    }
+  }
+  db.exec(
+    `UPDATE produtos SET preco_promocional = NULL, promo_inicio = NULL, promo_fim = NULL
+     WHERE preco_promocional IS NOT NULL
+       AND EXISTS (SELECT 1 FROM variantes WHERE produto_id = produtos.id)`
+  );
+}
+
 // ---- Migração: telefone na solicitação de acesso (bancos antigos) ----
 const colunasSolicitacoes = db.prepare('PRAGMA table_info(solicitacoes_acesso)').all().map((c) => c.name);
 if (!colunasSolicitacoes.includes('telefone')) {
@@ -233,6 +370,15 @@ if (!colunasProdutos.includes('versao')) {
 const colunasClientes = db.prepare('PRAGMA table_info(clientes)').all().map((c) => c.name);
 if (!colunasClientes.includes('cep')) {
   db.exec(`ALTER TABLE clientes ADD COLUMN cep TEXT DEFAULT ''`);
+}
+// ---- Migração: complemento e ponto de referência (etapa 4) ----
+// Campos opcionais do endereço, para o motoboy achar a casa. Bancos
+// antigos ganham as colunas vazias, sem tocar em quem já existe.
+if (!colunasClientes.includes('complemento')) {
+  db.exec(`ALTER TABLE clientes ADD COLUMN complemento TEXT DEFAULT ''`);
+}
+if (!colunasClientes.includes('ponto_referencia')) {
+  db.exec(`ALTER TABLE clientes ADD COLUMN ponto_referencia TEXT DEFAULT ''`);
 }
 
 // ---- Migração: versão do token (bancos antigos) ----
@@ -263,18 +409,51 @@ if (!colunasPedidos.includes('observacoes')) {
 if (!colunasPedidos.includes('troco_para')) {
   db.exec(`ALTER TABLE pedidos ADD COLUMN troco_para REAL`);
 }
+if (!colunasPedidos.includes('complemento')) {
+  db.exec(`ALTER TABLE pedidos ADD COLUMN complemento TEXT DEFAULT ''`);
+}
+if (!colunasPedidos.includes('ponto_referencia')) {
+  db.exec(`ALTER TABLE pedidos ADD COLUMN ponto_referencia TEXT DEFAULT ''`);
+}
 // Uma chave só pode gerar um pedido, mesmo se dois envios chegarem juntos.
 db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_pedidos_chave_idempotencia
          ON pedidos (chave_idempotencia) WHERE chave_idempotencia IS NOT NULL`);
 
 // ---- Configurações da loja (chave/valor) ----
 
+// Pagamentos da loja: três interruptores fixos (etapa 4, igual ao
+// protótipo) — Pix, Dinheiro e Cartão, ligados ou desligados pelo
+// administrador total. A lista livre antiga ("Cartão de crédito",
+// "Cartão de débito", texto digitado) migra para esses três: crédito
+// ou débito contam como Cartão ligado; forma desconhecida sai. Se
+// nada reconhecível sobrar, os três voltam ligados, para o checkout
+// nunca ficar sem forma de pagamento por causa da migração.
+const FORMAS_PAGAMENTO_FIXAS = ['Pix', 'Dinheiro', 'Cartão'];
+function formaPagamentoCanonica(valor) {
+  const texto = String(valor || '').normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
+  if (!texto) return null;
+  if (texto.includes('pix')) return 'Pix';
+  if (texto.includes('dinheiro')) return 'Dinheiro';
+  if (texto.includes('cartao')) return 'Cartão';
+  return null;
+}
+function normalizarFormasPagamento(lista) {
+  const ligadas = new Set();
+  for (const item of Array.isArray(lista) ? lista : []) {
+    const canonica = formaPagamentoCanonica(item);
+    if (canonica) ligadas.add(canonica);
+  }
+  const resultado = FORMAS_PAGAMENTO_FIXAS.filter((f) => ligadas.has(f));
+  return resultado.length ? resultado : [...FORMAS_PAGAMENTO_FIXAS];
+}
+
 const PADROES = {
   nome_loja: 'S/A Armazém Pet',
   whatsapp: process.env.WHATSAPP_NUMBER || '5532988532033',
   taxa_entrega: '7',
   frete_gratis_acima: '100',
-  formas_pagamento: JSON.stringify(['Pix', 'Dinheiro', 'Cartão de crédito', 'Cartão de débito']),
+  formas_pagamento: JSON.stringify(FORMAS_PAGAMENTO_FIXAS),
 };
 
 function getConfig(chave) {
@@ -288,8 +467,15 @@ function getAllConfig() {
   for (const chave of Object.keys(PADROES)) out[chave] = getConfig(chave);
   out.taxa_entrega = Number(out.taxa_entrega);
   out.frete_gratis_acima = Number(out.frete_gratis_acima);
-  try { out.formas_pagamento = JSON.parse(out.formas_pagamento); }
-  catch { out.formas_pagamento = ['Pix', 'Dinheiro']; }
+  try { out.formas_pagamento = normalizarFormasPagamento(JSON.parse(out.formas_pagamento)); }
+  catch { out.formas_pagamento = [...FORMAS_PAGAMENTO_FIXAS]; }
+  // Os três interruptores, para a tela de configurações ligar/desligar
+  // sem depender da lista de nomes.
+  out.pagamentos = {
+    pix: out.formas_pagamento.includes('Pix'),
+    dinheiro: out.formas_pagamento.includes('Dinheiro'),
+    cartao: out.formas_pagamento.includes('Cartão'),
+  };
   return out;
 }
 
@@ -302,26 +488,19 @@ function setConfig(chave, valor) {
 
 // ---- Dados iniciais: categorias pedidas e configurações padrão ----
 
-// As 10 categorias da vitrine, sempre na mesma ordem. Bancos antigos
-// só tinham as duas primeiras: as que faltam são criadas por nome
-// (nunca duplicadas nem reordenadas), sem tocar no que já existe.
-const CATEGORIAS_INICIAIS = [
-  'Rações para Cães',
-  'Rações para Gatos',
-  'Brinquedos',
-  'Rações para Outros Animais',
-  'Saúde e Veterinária',
-  'Agropecuária e Jardim',
-  'Petiscos e Ossos',
-  'Higiene e Beleza',
-  'Acessórios',
-  'Outros',
-];
-
+// As 10 categorias da vitrine (definidas na migração de ícone/ordem,
+// acima), sempre na mesma ordem inicial. Bancos antigos só tinham as
+// duas primeiras: as que faltam são criadas por nome, já com ícone e
+// posição, sem tocar no que já existe nem na ordem que o lojista
+// tiver ajustado.
 const inserirCategoria = db.prepare(
-  'INSERT OR IGNORE INTO categorias (nome, slug) VALUES (?, ?)'
+  'INSERT OR IGNORE INTO categorias (nome, slug, icone, ordem) VALUES (?, ?, ?, ?)'
 );
-for (const nome of CATEGORIAS_INICIAIS) inserirCategoria.run(nome, slugCategoria(nome));
+CATEGORIAS_INICIAIS.forEach((nome, ordem) => {
+  const slug = slugCategoria(nome);
+  inserirCategoria.run(nome, slug, iconePadraoCategoria(slug, nome), ordem);
+});
+preencherIconeOrdemCategorias();
 
 // Resolve o nome da categoria para o id, criando-a se não existir
 // (por exemplo, uma categoria nova vinda do seed).
@@ -330,12 +509,26 @@ function categoriaId(nome) {
   const limpo = nome.trim();
   const row = db.prepare('SELECT id FROM categorias WHERE nome = ?').get(limpo);
   if (row) return row.id;
-  return inserirCategoria.run(limpo, slugCategoria(limpo)).lastInsertRowid;
+  const slug = slugCategoria(limpo);
+  const proximaOrdem = db.prepare(
+    'SELECT COALESCE(MAX(ordem), -1) + 1 AS ordem FROM categorias').get().ordem;
+  return inserirCategoria.run(
+    limpo, slug, iconePadraoCategoria(slug, limpo), proximaOrdem).lastInsertRowid;
 }
 
 for (const [chave, valor] of Object.entries(PADROES)) {
   if (db.prepare('SELECT 1 FROM configuracoes WHERE chave = ?').get(chave) == null) {
     setConfig(chave, valor);
+  }
+}
+// Lista livre antiga de pagamentos vira os três interruptores fixos
+// já gravada, para painel e checkout enxergarem a mesma coisa.
+{
+  let gravadas = null;
+  try { gravadas = JSON.parse(getConfig('formas_pagamento')); } catch { gravadas = null; }
+  const normalizadas = normalizarFormasPagamento(gravadas);
+  if (JSON.stringify(gravadas) !== JSON.stringify(normalizadas)) {
+    setConfig('formas_pagamento', JSON.stringify(normalizadas));
   }
 }
 
@@ -410,4 +603,8 @@ importarSeedProdutos();
 // O catálogo começa vazio de propósito quando não há seed: os produtos
 // são os da loja e devem ser cadastrados na área do lojista.
 
-module.exports = { db, DB_PATH, getConfig, getAllConfig, setConfig, categoriaId, slugCategoria };
+module.exports = {
+  db, DB_PATH, getConfig, getAllConfig, setConfig, categoriaId, slugCategoria,
+  iconePadraoCategoria, ICONES_CATEGORIA_VALIDOS,
+  FORMAS_PAGAMENTO_FIXAS, formaPagamentoCanonica, normalizarFormasPagamento,
+};
