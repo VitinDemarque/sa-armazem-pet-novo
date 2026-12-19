@@ -110,15 +110,15 @@ const DDDS_BRASIL_CLIENTE = new Set([
   69,71,73,74,75,77,79,81,82,83,84,85,86,87,88,89,91,92,93,94,95,
   96,97,98,99,
 ]);
-// Brasileiro nacional válido: DDD de verdade + 8/9 dígitos (celular de
-// 9 começa com 9). É o que separa um número antigo sem o 55 de um
-// estrangeiro canônico de 11 dígitos (ex.: Chile 56 + 9 dígitos), que
-// nunca pode ganhar um 55 na frente.
+// Celular brasileiro válido: DDD de verdade + 9 dígitos começando
+// com 9. Telefone fixo (8 dígitos) não recebe WhatsApp, então a tela
+// já barra igual ao servidor. Também é o que separa um número antigo
+// sem o 55 de um estrangeiro canônico de 11 dígitos (ex.: Chile 56 +
+// 9 dígitos), que nunca pode ganhar um 55 na frente.
 function telefoneBrasileiroValidoCliente(nacional) {
-  if (!/^\d{10,11}$/.test(nacional)) return false;
+  if (!/^\d{11}$/.test(nacional)) return false;
   if (!DDDS_BRASIL_CLIENTE.has(Number(nacional.slice(0, 2)))) return false;
-  const numero = nacional.slice(2);
-  return numero.length === 9 ? numero.startsWith('9') : /^[2-9]/.test(numero);
+  return nacional.slice(2).startsWith('9');
 }
 // Telefone guardado -> dígitos do wa.me, sem corromper estrangeiro:
 // com "+" (ou 00) já é internacional; antigo brasileiro válido sem o
@@ -621,9 +621,9 @@ let somenteOfertas = false; // vitrine filtrada: só os produtos em promoção a
 // produto com id inteiro, quantidade inteira de 1 em diante (fração
 // vira o inteiro de baixo, zero/negativo/texto sai) — e repetidos do
 // mesmo produto/opção somam numa linha só.
-function carregarCarrinhoSalvo() {
+function interpretarCarrinhoSalvo(brutoTexto) {
   let bruto = null;
-  try { bruto = JSON.parse(localStorage.getItem('carrinho') || '[]'); }
+  try { bruto = JSON.parse(brutoTexto || '[]'); }
   catch (e) { bruto = null; }
   if (!Array.isArray(bruto)) return [];
   const porChave = new Map();
@@ -653,7 +653,13 @@ function carregarCarrinhoSalvo() {
   }
   return [...porChave.values()];
 }
-let carrinho = carregarCarrinhoSalvo();
+let carrinho = interpretarCarrinhoSalvo(
+  (() => { try { return localStorage.getItem('carrinho'); } catch (e) { return null; } })());
+// Última versão do carrinho que ESTA aba conhece (a que ela salvou ou
+// a que adotou de outra aba). Se o guardado no navegador for outro, o
+// carrinho mudou em outra aba e esta aba adota o novo antes de mexer
+// — sem isso, salvar daqui apagava o que a outra aba tinha adicionado.
+let carrinhoConhecido = JSON.stringify(carrinho);
 
 const tokenCliente = () => localStorage.getItem('token_cliente');
 const tokenAdmin = () => localStorage.getItem('token_admin');
@@ -709,6 +715,7 @@ function limparDadosClienteDOM() {
   listaMeusPedidos = [];
   totalMeusPedidos = 0;
   paginaMeusPedidos = 1;
+  seqMeusPedidos++; // página em voo da conta anterior não volta à tela
   limparConteudoPorId(['meus-pedidos', 'contador-meus-pedidos']);
   limparCamposPorId([
     'login-email', 'login-senha',
@@ -758,6 +765,9 @@ function limparDadosAdminDOM() {
   listaPedidosAdmin = [];
   totalPedidosAdmin = 0;
   paginaPedidosAdmin = 1;
+  seqPedidosAdmin++;
+  seqAdminProdutos++;
+  seqCategoriaAberta++;
   categoriasAdmin = [];
   produtosAdminCache.clear();
   window._produtosAdmin = [];
@@ -948,15 +958,37 @@ function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
-async function api(caminho, { metodo = 'GET', corpo = null, token = null, form = null } = {}) {
+async function api(caminho, { metodo = 'GET', corpo = null, token = null, form = null, prazoMs = null } = {}) {
   const headers = {};
   if (corpo) headers['Content-Type'] = 'application/json';
   if (token) headers['Authorization'] = `Bearer ${token}`;
-  const res = await fetch(caminho, {
-    method: metodo,
-    headers,
-    body: form || (corpo ? JSON.stringify(corpo) : null),
-  });
+  // Toda requisição tem prazo: em rede ruim, uma consulta pendurada
+  // para sempre travava o apito de pedido novo e o aviso de andamento
+  // (a trava "já estou conferindo" nunca soltava) até recarregar a
+  // página. Com prazo, ela falha, a trava solta no finally de quem
+  // chamou e o próximo ciclo tenta de novo sozinho. Leitura tem prazo
+  // menor; envio (pedido, cadastro) e foto têm mais folga.
+  const prazo = prazoMs || (form ? 60000 : (metodo === 'GET' ? 15000 : 30000));
+  const controle = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const relogio = controle ? setTimeout(() => controle.abort(), prazo) : null;
+  let res;
+  try {
+    res = await fetch(caminho, {
+      method: metodo,
+      headers,
+      body: form || (corpo ? JSON.stringify(corpo) : null),
+      ...(controle ? { signal: controle.signal } : {}),
+    });
+  } catch (e) {
+    if (e && e.name === 'AbortError') {
+      const erroPrazo = new Error('A conexão demorou demais. Confira sua internet e tente de novo.');
+      erroPrazo.codigo = 'timeout';
+      throw erroPrazo;
+    }
+    throw e;
+  } finally {
+    if (relogio) clearTimeout(relogio);
+  }
   const dados = await res.json().catch(() => ({}));
   if (!res.ok) {
     const e = new Error(dados.erro || 'Erro ao falar com o servidor.');
@@ -1625,6 +1657,10 @@ let carregandoMaisGrade = false;
 async function mostrarMaisGrade(botao) {
   if (carregandoMaisGrade || produtos.length >= totalGrade) return;
   carregandoMaisGrade = true;
+  // Filtro/busca que vale agora: se a pessoa trocar enquanto a página
+  // carrega, a resposta velha é descartada — nunca mistura produto do
+  // filtro anterior na lista nova nem sobrescreve total/página dela.
+  const seqDoFiltro = seqCarregar;
   const restaurar = botao ? botaoCarregando(botao, 'Carregando…') : null;
   try {
     const busca = document.getElementById('busca').value.trim();
@@ -1633,13 +1669,16 @@ async function mostrarMaisGrade(botao) {
     if (categoriaFiltro) params.set('categoria', categoriaFiltro);
     if (somenteOfertas) params.set('promocao', '1');
     const r = await api('/api/produtos?' + params.toString());
+    if (seqDoFiltro !== seqCarregar) return;
     const novos = (r.produtos || []).filter((p) => !produtos.some((x) => x.id === p.id));
     produtos = produtos.concat(novos);
     totalGrade = r.total ?? totalGrade;
     paginaGrade = r.pagina ?? (paginaGrade + 1);
     renderProdutos();
   } catch (e) {
-    toast('Não consegui carregar mais produtos agora. Confira sua internet e tente de novo.');
+    if (seqDoFiltro === seqCarregar) {
+      toast('Não consegui carregar mais produtos agora. Confira sua internet e tente de novo.');
+    }
   } finally {
     carregandoMaisGrade = false;
     if (restaurar) restaurar();
@@ -2295,6 +2334,7 @@ function renderDetalhe() {
 }
 
 function adicionarDetalheAoCarrinho() {
+  sincronizarCarrinhoOutraAba();
   const p = detalheProduto;
   if (!p) return;
   const v = (p.variantes || []).find((x) => x.id === detalheVarianteId) || null;
@@ -2437,13 +2477,45 @@ function observarFotos() {
 // ---------------------------------------------------------------------------
 // Carrinho
 // ---------------------------------------------------------------------------
+// Carrinho igual nas abas abertas da loja: o que uma aba adiciona,
+// tira ou limpa (pedido fechado) aparece nas outras, e nenhuma aba
+// salva por cima apagando item que a outra acabou de pôr. A adoção
+// acontece pelo aviso de mudança do navegador (storage) e, por
+// segurança, relendo o guardado antes de cada mexida no carrinho.
+function adotarCarrinhoGuardado(textoGuardado) {
+  const idsAntes = new Set(carrinho.map((i) => i.produto_id));
+  carrinho = interpretarCarrinhoSalvo(textoGuardado);
+  carrinhoConhecido = JSON.stringify(carrinho);
+  atualizarCarrinho();
+  const ids = new Set([...idsAntes, ...carrinho.map((i) => i.produto_id)]);
+  for (const id of ids) atualizaAcaoCard(id);
+  return true;
+}
+function sincronizarCarrinhoOutraAba() {
+  let guardado = null;
+  try { guardado = localStorage.getItem('carrinho'); } catch (e) { return false; }
+  if (guardado == null) {
+    if (carrinhoConhecido === '[]') return false;
+    return adotarCarrinhoGuardado('[]');
+  }
+  // Comparar já interpretado: formato antigo/corrompido não conta
+  // como mudança a cada leitura.
+  if (JSON.stringify(interpretarCarrinhoSalvo(guardado)) === carrinhoConhecido) return false;
+  return adotarCarrinhoGuardado(guardado);
+}
+window.addEventListener('storage', (e) => {
+  if (e.key === 'carrinho') sincronizarCarrinhoOutraAba();
+});
+
 function salvarCarrinho() {
-  try { localStorage.setItem('carrinho', JSON.stringify(carrinho)); }
+  carrinhoConhecido = JSON.stringify(carrinho);
+  try { localStorage.setItem('carrinho', carrinhoConhecido); }
   catch (e) { /* sem espaço/permissão: o carrinho segue nesta aba */ }
   atualizarCarrinho();
 }
 
 function adicionarAoCarrinho(id) {
+  sincronizarCarrinhoOutraAba();
   const p = produtos.find((x) => x.id === id);
   // Produto com variações: não dá para adicionar sem escolher — abre
   // a página do produto para o cliente escolher a opção.
@@ -2469,6 +2541,7 @@ function adicionarAoCarrinho(id) {
 }
 
 function alterarQtd(id, delta, varianteId = null) {
+  sincronizarCarrinhoOutraAba();
   const item = carrinho.find(
     (i) => i.produto_id === id && (i.variante_id || null) === (varianteId || null));
   if (!item) return;
@@ -2582,6 +2655,7 @@ function atualizarCarrinho() {
 // Escolher a opção de um item antigo direto no carrinho. Se a mesma
 // opção já estiver no carrinho, as quantidades somam numa linha só.
 function selecionarOpcaoCarrinho(produtoId, varianteId) {
+  sincronizarCarrinhoOutraAba();
   const vid = Number(varianteId);
   if (!Number.isInteger(vid) || vid < 1) return;
   const item = carrinho.find((i) => i.produto_id === produtoId && !i.variante_id);
@@ -2619,8 +2693,10 @@ function itemCarrinhoSemOpcao() {
 
 let conferindoCarrinho = false;
 async function conferirCarrinho(avisar = true) {
+  sincronizarCarrinhoOutraAba();
   if (!carrinho.length || conferindoCarrinho) return;
   conferindoCarrinho = true;
+  const conhecidoAoConferir = carrinhoConhecido;
   try {
     const ids = [...new Set(carrinho.map((i) => i.produto_id))];
     const atuais = new Map();
@@ -2697,6 +2773,9 @@ async function conferirCarrinho(avisar = true) {
       if (v) item.variante_rotulo = v.rotulo;
       novoCarrinho.push(item);
     }
+    // Outra aba mexeu no carrinho durante a conferência: o dela vale,
+    // esta conferência velha não salva por cima apagando item novo.
+    if (carrinhoConhecido !== conhecidoAoConferir || sincronizarCarrinhoOutraAba()) return;
     const mudou = avisos.length > 0 || novoCarrinho.length !== carrinho.length;
     carrinho = novoCarrinho;
     if (mudou) salvarCarrinho();
@@ -2715,6 +2794,7 @@ async function conferirCarrinho(avisar = true) {
 }
 
 function abrirCarrinho() {
+  sincronizarCarrinhoOutraAba();
   fecharMenu();
   atualizarCarrinho();
   conferirCarrinho();
@@ -2811,6 +2891,7 @@ function manterEnderecoDigitado() {
 }
 
 async function abrirCheckout() {
+  sincronizarCarrinhoOutraAba();
   if (carrinho.length === 0) { toast('Seu carrinho está vazio.'); return; }
   // Preços conferidos e configuração fresca ao abrir: o total que o
   // cliente vê é o que o servidor vai cobrar.
@@ -2979,12 +3060,19 @@ async function finalizarPedido(event) {
     document.getElementById('ck-cep').focus();
     return;
   }
+  sincronizarCarrinhoOutraAba();
   // Reconferência na confirmação (não só ao abrir): preço ou taxa
   // que mudou com o checkout aberto atualiza a tela e PARA aqui,
   // para a pessoa confirmar de novo vendo o total certo — nunca
-  // cobra diferente do exibido em silêncio.
+  // cobra diferente do exibido em silêncio. O total exibido é o que
+  // está escrito na tela: se outra aba mexeu no carrinho com o
+  // checkout aberto, ele também difere e a pessoa confirma de novo.
+  const totalEscritoNaTela = Number(
+    document.getElementById('ck-total').textContent.replace(/[^\d,]/g, '').replace(',', '.'));
   const subtotalExibido = subtotalCarrinho();
-  const totalExibido = subtotalExibido + taxaEntrega(subtotalExibido, tipo);
+  const totalExibido = Number.isFinite(totalEscritoNaTela) && totalEscritoNaTela > 0
+    ? totalEscritoNaTela
+    : subtotalExibido + taxaEntrega(subtotalExibido, tipo);
   const pagamentoExibido = document.getElementById('ck-pagamento').value;
   btn.textContent = 'Conferindo preços…';
   await Promise.all([conferirCarrinho(false), recarregarConfig()]);
@@ -3003,7 +3091,7 @@ async function finalizarPedido(event) {
   document.getElementById('ck-total').textContent = fmt(totalNovo);
   if (Math.abs(totalNovo - totalExibido) > 0.004
       || document.getElementById('ck-pagamento').value !== pagamentoExibido) {
-    toast(`O preço ou a taxa mudou: o novo total é ${fmt(totalNovo)}. Confira e confirme de novo.`);
+    toast(`O total mudou para ${fmt(totalNovo)} (preço, taxa ou carrinho alterado em outra aba). Confira e confirme de novo.`);
     return;
   }
   const corpo = {
@@ -3030,7 +3118,15 @@ async function finalizarPedido(event) {
     const pedido = await api('/api/pedidos', { metodo: 'POST', corpo, token: tokenCliente() });
     chavePedidoAtual = null;
     assinaturaPedidoAtual = '';
-    carrinho = [];
+    // Tira do carrinho só o que entrou neste pedido: item que outra
+    // aba adicionou durante o envio continua no carrinho.
+    sincronizarCarrinhoOutraAba();
+    for (const pedidoItem of corpo.itens) {
+      const item = carrinho.find((i) => i.produto_id === pedidoItem.produto_id
+        && (i.variante_id || null) === (pedidoItem.variante_id || null));
+      if (item) item.quantidade -= pedidoItem.quantidade;
+    }
+    carrinho = carrinho.filter((i) => i.quantidade > 0);
     salvarCarrinho();
     fecharCheckout();
     mostrarConfirmacao(pedido);
@@ -3198,7 +3294,7 @@ function telefoneClienteValido(idCampo) {
   const codigo = seletor ? seletor.value : '55';
   const nacional = campo ? campo.value.replace(/\D/g, '') : '';
   if (codigo === '55') {
-    // DDD válido + 8 ou 9 dígitos; celular de 9 dígitos começa com 9.
+    // DDD válido + 9 dígitos começando com 9; fixo não é celular.
     return telefoneBrasileiroValidoCliente(nacional);
   }
   // Outro país: a tela manda código + número (só dígitos) e o servidor
@@ -3390,13 +3486,15 @@ const LOTE_PEDIDOS_CLIENTE = 20;
 let paginaMeusPedidos = 1;
 let totalMeusPedidos = 0;
 let listaMeusPedidos = [];
+let seqMeusPedidos = 0; // troca de busca/filtro invalida página em voo
 let timerBuscaMeusPedidos = null;
 function filtrarMeusPedidos() {
   clearTimeout(timerBuscaMeusPedidos);
   timerBuscaMeusPedidos = setTimeout(() => carregarMeusPedidos(true).catch(() => {}), 300);
 }
 async function carregarMeusPedidos(reiniciar = false, botao = null) {
-  if (reiniciar) { paginaMeusPedidos = 1; listaMeusPedidos = []; }
+  if (reiniciar) { paginaMeusPedidos = 1; listaMeusPedidos = []; seqMeusPedidos++; }
+  const seq = seqMeusPedidos;
   const params = new URLSearchParams({
     pagina: String(paginaMeusPedidos), por_pagina: String(LOTE_PEDIDOS_CLIENTE),
   });
@@ -3407,6 +3505,7 @@ async function carregarMeusPedidos(reiniciar = false, botao = null) {
   const restaurar = botao ? botaoCarregando(botao, 'Carregando…') : null;
   try {
     const r = await api('/api/pedidos?' + params.toString(), { token: tokenCliente() });
+    if (seq !== seqMeusPedidos) return; // filtro trocou no meio: página velha fora
     const novos = (r.pedidos || []).filter((p) => !listaMeusPedidos.some((x) => x.id === p.id));
     listaMeusPedidos = listaMeusPedidos.concat(novos);
     totalMeusPedidos = r.total ?? listaMeusPedidos.length;
@@ -3416,9 +3515,15 @@ async function carregarMeusPedidos(reiniciar = false, botao = null) {
   }
 }
 async function mostrarMaisMeusPedidos(botao) {
+  const seq = seqMeusPedidos;
   paginaMeusPedidos++;
   try { await carregarMeusPedidos(false, botao); }
-  catch (e) { paginaMeusPedidos--; toast('Não consegui carregar mais pedidos agora. Tente de novo.'); }
+  catch (e) {
+    if (seq === seqMeusPedidos) {
+      paginaMeusPedidos--;
+      toast('Não consegui carregar mais pedidos agora. Tente de novo.');
+    }
+  }
 }
 function renderMeusPedidos() {
   const contador = document.getElementById('contador-meus-pedidos');
@@ -3524,7 +3629,7 @@ async function verificarAndamentoCliente() {
   verificandoAndamentoCliente = true;
   const token = tokenCliente();
   try {
-    const r = await api('/api/pedidos/andamento', { token });
+    const r = await api('/api/pedidos/andamento', { token, prazoMs: 8000 });
     if (tokenCliente() !== token) return; // trocou de conta no meio
     const mudancas = processarAndamentosCliente(estadoAndamentoCliente, r.pedidos);
     if (!mudancas.length) return;
@@ -3930,7 +4035,7 @@ async function verificarPedidosNovos() {
     const consultaNovos = (desdeId) => api(
       `/api/admin/pedidos/novos?desde_id=${desdeId}`
       + (avisando ? `&avisando=${avisando}` : ''),
-      { token: tokenAdmin() });
+      { token: tokenAdmin(), prazoMs: 8000 });
     let r = await consultaNovos(estadoAvisoPedidos.ultimoId);
     // Marco guardado maior que qualquer pedido do servidor só pode
     // ser de outro banco (ex.: banco local refeito): recomeça do
@@ -4143,6 +4248,7 @@ let semFotoTotalAdmin = 0;
 let contagensCategoriasAdmin = {};
 let semCategoriaTotalAdmin = 0;
 let produtosAdminCarregados = [];
+let seqAdminProdutos = 0; // troca de busca/filtro invalida página em voo
 const produtosAdminCache = new Map();
 function guardarProdutosAdminCache(lista) {
   for (const p of lista || []) produtosAdminCache.set(p.id, p);
@@ -4159,13 +4265,15 @@ function paramsAdminProdutos(extra = {}) {
   return params;
 }
 async function carregarAdminProdutos(reiniciar = true, botao = null) {
-  if (reiniciar) { paginaAdminProdutos = 1; produtosAdminCarregados = []; }
+  if (reiniciar) { paginaAdminProdutos = 1; produtosAdminCarregados = []; seqAdminProdutos++; }
+  const seq = seqAdminProdutos;
   const [cats, r] = await Promise.all([
     api('/api/categorias'),
     api('/api/admin/produtos?' + paramsAdminProdutos({
       pagina: String(paginaAdminProdutos), por_pagina: String(LOTE_ADMIN),
     }).toString(), { token: tokenAdmin() }),
   ]);
+  if (seq !== seqAdminProdutos) return; // filtro trocou no meio: página velha fora
   document.getElementById('prod-categoria').innerHTML =
     '<option value="">Sem categoria</option>' +
     cats.map((c) => `<option value="${c.id}">${esc(c.nome)}</option>`).join('');
@@ -4199,12 +4307,15 @@ let selecionadosAdmin = new Set();
 // filtrado inteiro — o lote é só o desenho na tela.
 const LOTE_ADMIN = 60;
 async function mostrarMaisAdminProdutos(botao) {
+  const seq = seqAdminProdutos;
   paginaAdminProdutos++;
   const restaurar = botao ? botaoCarregando(botao, 'Carregando…') : null;
   try { await carregarAdminProdutos(false); }
   catch (e) {
-    paginaAdminProdutos--;
-    toast('Não consegui carregar mais produtos agora. Tente de novo.');
+    if (seq === seqAdminProdutos) {
+      paginaAdminProdutos--;
+      toast('Não consegui carregar mais produtos agora. Tente de novo.');
+    }
   } finally { if (restaurar) restaurar(); }
 }
 
@@ -4617,7 +4728,14 @@ async function salvarProduto(event) {
     form.append('versao_esperada', String(versaoProdutoEditando));
   }
   const arquivo = document.getElementById('prod-imagem').files[0];
-  if (arquivo) form.append('imagem', await reduzirFoto(arquivo));
+  if (arquivo) {
+    try {
+      form.append('imagem', await reduzirFoto(arquivo));
+    } catch (e) {
+      toast(e.message, false, 9000);
+      return;
+    }
+  }
   try {
     await api(id ? `/api/admin/produtos/${id}` : '/api/admin/produtos',
       { metodo: id ? 'PUT' : 'POST', form, token: tokenAdmin() });
@@ -4628,29 +4746,80 @@ async function salvarProduto(event) {
   } catch (e) { toast(e.message); }
 }
 
-// Deixa a foto mais leve antes de enviar: reduz para no máximo 1200px de
-// largura e salva como JPEG com qualidade 0.8, para a foto ocupar menos
-// espaço no servidor e carregar mais rápido. Se o navegador não conseguir
-// reduzir (ou a foto já for pequena), envia o arquivo original — o envio
-// nunca falha por causa disso. GIF animado perde a animação ao ser reduzido.
-async function reduzirFoto(arquivo) {
-  if (!arquivo || !arquivo.type.startsWith('image/')) return arquivo;
+// Deixa a foto mais leve antes de enviar: reduz para no máximo 1200px
+// e salva como JPEG, para ocupar menos espaço no servidor e carregar
+// mais rápido. Foto do iPhone em HEIC/HEIF também passa por aqui: o
+// Safari do iPhone sabe abrir e o canvas converte para JPEG, que todo
+// aparelho mostra. JPEG pequeno em pixels mas pesado em MB (foto de
+// celular sem compressão) é recomprimido até caber no limite do
+// servidor, em vez de estourar no envio. Se o navegador não conseguir
+// abrir a foto de jeito nenhum, nada é enviado e a mensagem explica
+// o caminho — nunca sobe arquivo que a loja não consegue mostrar.
+const LIMITE_FOTO_BYTES = 5 * 1024 * 1024;
+const MENSAGEM_FOTO_HEIC = 'Não consegui converter esta foto do iPhone (HEIC) neste navegador. '
+  + 'No iPhone, abra Ajustes > Câmera > Formatos e escolha "Mais compatível", tire a foto de novo '
+  + '— ou compartilhe a foto como JPG — e envie outra vez.';
+function ehFotoHeic(arquivo) {
+  return /image\/hei[cf]/i.test(arquivo.type || '') || /\.hei[cf]$/i.test(arquivo.name || '');
+}
+async function abrirFotoParaReduzir(arquivo) {
+  if ('createImageBitmap' in window) {
+    try { return await window.createImageBitmap(arquivo); } catch (e) { /* tenta pelo <img> */ }
+  }
+  const url = URL.createObjectURL(arquivo);
   try {
-    if (!('createImageBitmap' in window)) return arquivo;
-    const bitmap = await createImageBitmap(arquivo);
-    const maiorLado = Math.max(bitmap.width, bitmap.height);
-    const escala = Math.min(1, 1200 / maiorLado);
-    if (escala === 1 && arquivo.type === 'image/jpeg') { bitmap.close(); return arquivo; }
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.max(1, Math.round(bitmap.width * escala));
-    canvas.height = Math.max(1, Math.round(bitmap.height * escala));
-    canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-    bitmap.close();
-    const blob = await new Promise((res) => canvas.toBlob(res, 'image/jpeg', 0.8));
-    if (!blob) return arquivo;
-    return new File([blob], arquivo.name.replace(/\.[^.]+$/, '') + '.jpg', { type: 'image/jpeg' });
-  } catch {
+    const img = new Image();
+    await new Promise((resolve, reject) => {
+      img.onload = resolve;
+      img.onerror = reject;
+      img.src = url;
+    });
+    return img;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+async function reduzirFoto(arquivo) {
+  if (!arquivo) return arquivo;
+  const pareceImagem = (arquivo.type || '').startsWith('image/') || ehFotoHeic(arquivo)
+    || /\.(jpe?g|png|webp|gif)$/i.test(arquivo.name || '');
+  if (!pareceImagem) return arquivo; // o servidor recusa com mensagem clara
+  let bitmap;
+  try {
+    bitmap = await abrirFotoParaReduzir(arquivo);
+  } catch (e) {
+    if (ehFotoHeic(arquivo)) throw new Error(MENSAGEM_FOTO_HEIC);
+    if (arquivo.size > LIMITE_FOTO_BYTES) {
+      throw new Error('Esta foto é grande demais (máximo 5 MB) e o navegador não conseguiu reduzi-la. '
+        + 'Envie uma versão menor da foto (por exemplo, compartilhando em tamanho médio) e tente de novo.');
+    }
     return arquivo;
+  }
+  try {
+    const largura = bitmap.width || bitmap.naturalWidth;
+    const altura = bitmap.height || bitmap.naturalHeight;
+    const maiorLado = Math.max(largura, altura);
+    const escala = Math.min(1, 1200 / maiorLado);
+    // Já é JPEG, já cabe no limite e não precisa reduzir: vai como está.
+    if (escala === 1 && arquivo.type === 'image/jpeg'
+        && arquivo.size <= LIMITE_FOTO_BYTES) return arquivo;
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(largura * escala));
+    canvas.height = Math.max(1, Math.round(altura * escala));
+    canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    // Qualidade descendo até caber: foto pesada em MB vira JPEG leve
+    // sem o lojista precisar de outro aplicativo para comprimir.
+    for (const qualidade of [0.8, 0.65, 0.5, 0.35]) {
+      const blob = await new Promise((res) => canvas.toBlob(res, 'image/jpeg', qualidade));
+      if (blob && blob.size <= LIMITE_FOTO_BYTES) {
+        return new File([blob], arquivo.name.replace(/\.[^.]+$/, '') + '.jpg',
+          { type: 'image/jpeg' });
+      }
+    }
+    throw new Error('Não consegui deixar esta foto leve o bastante (máximo 5 MB). '
+      + 'Envie uma versão menor da foto e tente de novo.');
+  } finally {
+    if (bitmap && bitmap.close) bitmap.close();
   }
 }
 
@@ -4679,6 +4848,7 @@ let categoriaAbertaAdmin = null; // id da categoria (texto) ou 'sem'
 let produtosCategoriaAberta = [];
 let totalCategoriaAberta = 0;
 let paginaCategoriaAberta = 1;
+let seqCategoriaAberta = 0; // trocar/fechar categoria invalida página em voo
 let selecionadosCategoriaAdmin = new Set();
 let edicaoMassaCategoriaAberta = false;
 let camposMassaCategoriaAdmin = { categoria: '', ativo: '', preco: '', estoque: '' };
@@ -4830,7 +5000,9 @@ async function carregarProdutosCategoriaAberta(reiniciar = true, botao = null) {
   if (!categoriaAbertaAdmin) {
     produtosCategoriaAberta = []; totalCategoriaAberta = 0; return;
   }
-  if (reiniciar) { paginaCategoriaAberta = 1; produtosCategoriaAberta = []; }
+  if (reiniciar) { paginaCategoriaAberta = 1; produtosCategoriaAberta = []; seqCategoriaAberta++; }
+  const seq = seqCategoriaAberta;
+  const categoriaDaConsulta = categoriaAbertaAdmin;
   const params = new URLSearchParams({
     categoria: categoriaAbertaAdmin,
     pagina: String(paginaCategoriaAberta), por_pagina: String(LOTE_ADMIN),
@@ -4838,6 +5010,7 @@ async function carregarProdutosCategoriaAberta(reiniciar = true, botao = null) {
   const restaurar = botao ? botaoCarregando(botao, 'Carregando…') : null;
   try {
     const r = await api('/api/admin/produtos?' + params.toString(), { token: tokenAdmin() });
+    if (seq !== seqCategoriaAberta || categoriaDaConsulta !== categoriaAbertaAdmin) return;
     const novos = (r.produtos || [])
       .filter((p) => !produtosCategoriaAberta.some((x) => x.id === p.id));
     produtosCategoriaAberta = produtosCategoriaAberta.concat(novos);
@@ -4850,13 +5023,16 @@ async function carregarProdutosCategoriaAberta(reiniciar = true, botao = null) {
   } finally { if (restaurar) restaurar(); }
 }
 async function mostrarMaisCategoriaAdmin(botao) {
+  const seq = seqCategoriaAberta;
   paginaCategoriaAberta++;
   try {
     await carregarProdutosCategoriaAberta(false, botao);
-    renderAdminCategorias();
+    if (seq === seqCategoriaAberta) renderAdminCategorias();
   } catch (e) {
-    paginaCategoriaAberta--;
-    toast('Não consegui carregar mais produtos agora. Tente de novo.');
+    if (seq === seqCategoriaAberta) {
+      paginaCategoriaAberta--;
+      toast('Não consegui carregar mais produtos agora. Tente de novo.');
+    }
   }
 }
 
@@ -5109,13 +5285,15 @@ const LOTE_PEDIDOS_ADMIN = 30;
 let paginaPedidosAdmin = 1;
 let totalPedidosAdmin = 0;
 let listaPedidosAdmin = [];
+let seqPedidosAdmin = 0; // troca de busca/filtro invalida página em voo
 let timerBuscaPedidosAdmin = null;
 function filtrarAdminPedidos() {
   clearTimeout(timerBuscaPedidosAdmin);
   timerBuscaPedidosAdmin = setTimeout(() => carregarAdminPedidos(true).catch(() => {}), 300);
 }
 async function carregarAdminPedidos(reiniciar = false, botao = null) {
-  if (reiniciar) { paginaPedidosAdmin = 1; listaPedidosAdmin = []; }
+  if (reiniciar) { paginaPedidosAdmin = 1; listaPedidosAdmin = []; seqPedidosAdmin++; }
+  const seq = seqPedidosAdmin;
   const params = new URLSearchParams({
     pagina: String(paginaPedidosAdmin), por_pagina: String(LOTE_PEDIDOS_ADMIN),
   });
@@ -5126,6 +5304,7 @@ async function carregarAdminPedidos(reiniciar = false, botao = null) {
   const restaurar = botao ? botaoCarregando(botao, 'Carregando…') : null;
   try {
     const r = await api('/api/admin/pedidos?' + params.toString(), { token: tokenAdmin() });
+    if (seq !== seqPedidosAdmin) return; // filtro trocou no meio: página velha fora
     const novos = (r.pedidos || []).filter((p) => !listaPedidosAdmin.some((x) => x.id === p.id));
     listaPedidosAdmin = listaPedidosAdmin.concat(novos);
     totalPedidosAdmin = r.total ?? listaPedidosAdmin.length;
@@ -5139,9 +5318,15 @@ async function carregarAdminPedidos(reiniciar = false, botao = null) {
   }
 }
 async function mostrarMaisAdminPedidos(botao) {
+  const seq = seqPedidosAdmin;
   paginaPedidosAdmin++;
   try { await carregarAdminPedidos(false, botao); }
-  catch (e) { paginaPedidosAdmin--; toast('Não consegui carregar mais pedidos agora. Tente de novo.'); }
+  catch (e) {
+    if (seq === seqPedidosAdmin) {
+      paginaPedidosAdmin--;
+      toast('Não consegui carregar mais pedidos agora. Tente de novo.');
+    }
+  }
 }
 function renderAdminPedidos() {
   const pedidos = listaPedidosAdmin;

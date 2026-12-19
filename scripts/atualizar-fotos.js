@@ -51,7 +51,9 @@ for (const p of produtosSeed) {
 }
 
 const produtosBanco = db.prepare('SELECT id, nome, imagem FROM produtos').all();
-const atualizar = db.prepare('UPDATE produtos SET imagem = ? WHERE id = ?');
+// Sobe a versão junto: o índice de busca do servidor e a trava de
+// edição do lojista enxergam a foto nova, sem tela velha por cima.
+const atualizar = db.prepare('UPDATE produtos SET imagem = ?, versao = versao + 1 WHERE id = ?');
 
 let atualizados = 0;
 let aindaSemFoto = 0;

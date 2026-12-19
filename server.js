@@ -122,6 +122,20 @@ function detectarTipoImagem(buffer) {
 }
 
 const MENSAGEM_FOTO_INVALIDA = 'A foto do produto precisa ser uma imagem de verdade (JPG, PNG, WebP ou GIF).';
+// Foto do iPhone em HEIC/HEIF: o navegador do lojista converte para
+// JPEG antes de enviar; se ela chegar assim mesmo (navegador que não
+// converteu), a recusa explica o caminho em vez de só dizer inválida
+// — HEIC guardado no servidor não abre na maioria dos aparelhos.
+function ehFotoHeic(buffer) {
+  if (!buffer || buffer.length < 12) return false;
+  if (buffer.subarray(4, 8).toString('ascii') !== 'ftyp') return false;
+  const marca = buffer.subarray(8, 12).toString('ascii').toLowerCase();
+  return ['heic', 'heix', 'hevc', 'hevx', 'heim', 'heis', 'hevm', 'hevs',
+    'mif1', 'mif2', 'msf1', 'heif'].includes(marca);
+}
+const MENSAGEM_FOTO_HEIC = 'Esta foto está em HEIC, o formato do iPhone, e não abre na maioria dos aparelhos. '
+  + 'Envie pelo Safari do iPhone (o site converte para JPG sozinho) ou, no iPhone, abra Ajustes > Câmera > '
+  + 'Formatos, escolha "Mais compatível", tire a foto de novo e envie outra vez.';
 
 // Middleware do campo "imagem": recebe, valida o conteúdo e grava com
 // nome novo e extensão do tipo detectado. Arquivo inválido nem chega
@@ -130,13 +144,15 @@ function uploadFotoProduto(req, res, next) {
   upload.single('imagem')(req, res, (err) => {
     if (err) {
       const mensagem = err.code === 'LIMIT_FILE_SIZE'
-        ? 'A foto do produto é grande demais (máximo 5 MB).'
+        ? 'A foto do produto é grande demais (máximo 5 MB). Envie pelo site, que reduz a foto antes de enviar, ou mande uma versão menor.'
         : MENSAGEM_FOTO_INVALIDA;
       return erro(res, 400, mensagem);
     }
     if (!req.file) return next();
     const tipo = detectarTipoImagem(req.file.buffer);
-    if (!tipo) return erro(res, 400, MENSAGEM_FOTO_INVALIDA);
+    if (!tipo) {
+      return erro(res, 400, ehFotoHeic(req.file.buffer) ? MENSAGEM_FOTO_HEIC : MENSAGEM_FOTO_INVALIDA);
+    }
     const nomeArquivo = `${Date.now()}-${crypto.randomBytes(8).toString('hex')}${tipo.ext}`;
     try {
       fs.writeFileSync(path.join(PASTA_UPLOADS, nomeArquivo), req.file.buffer);
@@ -247,11 +263,13 @@ const DDDS_BRASIL = new Set([
   96,97,98,99,
 ]);
 function telefoneBrasileiroValido(nacional) {
-  // DDD válido + 8 ou 9 dígitos; celular de 9 dígitos começa com 9.
-  if (!/^\d{10,11}$/.test(nacional)) return false;
+  // Celular brasileiro de verdade: DDD válido + 9 dígitos começando
+  // com 9. Telefone fixo (8 dígitos) não recebe WhatsApp de andamento
+  // nem lembrete, então não entra como celular em cadastro, perfil,
+  // pedido, equipe nem no WhatsApp da loja.
+  if (!/^\d{11}$/.test(nacional)) return false;
   if (!DDDS_BRASIL.has(Number(nacional.slice(0, 2)))) return false;
-  const numero = nacional.slice(2);
-  return numero.length === 9 ? numero.startsWith('9') : /^[2-9]/.test(numero);
+  return nacional.slice(2).startsWith('9');
 }
 function telefoneCanonico(valor) {
   if (!ehTexto(valor) && typeof valor !== 'number') return null;
@@ -285,7 +303,7 @@ function telefoneCanonico(valor) {
   }
   return null;
 }
-const MENSAGEM_TELEFONE = 'Informe um celular válido: escolha o país e digite o número completo, com DDD (ex.: (32) 98853-2033).';
+const MENSAGEM_TELEFONE = 'Informe um celular válido: escolha o país e digite o número completo, com DDD e 9 dígitos (ex.: (32) 98853-2033). Telefone fixo não recebe WhatsApp.';
 function emailValidoEntrada(email) {
   return ehTexto(email) && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
 }
@@ -530,8 +548,9 @@ function adminPublico(linha) {
 // Paginação das listas grandes (etapa 3): a tela pede uma página por vez
 // (?pagina=1&por_pagina=48) e recebe { itens, total, pagina, por_pagina,
 // total_paginas } — o contador mostra o total do filtro inteiro, então
-// nenhum produto/pedido some da vista. Sem ?pagina, a resposta continua
-// sendo a lista simples de antes (compatibilidade).
+// nenhum produto/pedido some da vista. Nas listas de produtos, sem
+// ?pagina vem a primeira página: o catálogo inteiro nunca é a
+// resposta padrão de ninguém.
 function lerPaginacao(req, padrao = 48) {
   if (req.query.pagina == null && req.query.por_pagina == null) return null;
   const pagina = Math.max(1, Math.floor(Number(req.query.pagina)) || 1);
@@ -650,6 +669,66 @@ const APELIDOS_BUSCA_CATEGORIA = {
   'Saúde e Veterinária': 'remedio medicamento',
 };
 
+// ---------------------------------------------------------------------------
+// Catálogo leve: índice em memória + página como padrão.
+// Antes, cada busca varria o catálogo inteiro no banco, remontando o
+// texto de busca de milhares de produtos a cada tecla, e pedir
+// /api/produtos sem página devolvia o catálogo todo (~1,7 MB) para
+// qualquer um baixar. Agora o servidor mantém um índice pronto
+// (produto + texto de busca já normalizado, em ordem alfabética
+// pt-BR) e só o reconstrói quando algo muda de verdade: a impressão
+// digital é contagem + soma das versões dos produtos (toda edição,
+// baixa/devolução de estoque, importação e foto atualizada sobem a
+// versão) + categorias. A resposta continua paginada — sem pedir
+// página, vem a primeira página, nunca o catálogo inteiro.
+// ---------------------------------------------------------------------------
+let cacheCatalogo = null;
+function catalogoIndexado() {
+  const resumo = db.prepare(
+    `SELECT COUNT(*) AS total, COALESCE(SUM(versao), 0) AS soma_versao,
+            COALESCE(MAX(id), 0) AS maior_id FROM produtos`).get();
+  const cats = db.prepare('SELECT id, nome, slug FROM categorias ORDER BY id').all();
+  const chave = `${resumo.total}|${resumo.soma_versao}|${resumo.maior_id}|`
+    + cats.map((c) => `${c.id}:${c.nome}:${c.slug || ''}`).join(';');
+  if (cacheCatalogo && cacheCatalogo.chave === chave) return cacheCatalogo.entradas;
+  const comparadorNome = new Intl.Collator('pt-BR', { sensitivity: 'base', numeric: true });
+  const entradas = db.prepare(
+    `SELECT p.*, c.nome AS categoria_nome
+     FROM produtos p LEFT JOIN categorias c ON c.id = p.categoria_id`
+  ).all()
+    .sort((a, b) => comparadorNome.compare(String(a.nome), String(b.nome)) || a.id - b.id)
+    .map((p) => ({
+      p,
+      busca: textoParaBusca(
+        `${p.nome} ${p.descricao || ''} ${p.categoria_nome || ''} ${APELIDOS_BUSCA_CATEGORIA[p.categoria_nome] || ''}`),
+      buscaNome: textoParaBusca(p.nome),
+    }));
+  cacheCatalogo = { chave, entradas };
+  return entradas;
+}
+// Variações de vários produtos numa consulta só (a página inteira),
+// em vez de uma consulta por produto da página.
+function variantesDeProdutos(ids) {
+  const porProduto = new Map(ids.map((id) => [id, []]));
+  if (!ids.length) return porProduto;
+  const linhas = db.prepare(
+    `SELECT id, produto_id, rotulo, preco, estoque FROM variantes
+     WHERE produto_id IN (${ids.map(() => '?').join(',')})
+     ORDER BY produto_id, ordem, id`
+  ).all(...ids);
+  for (const v of linhas) {
+    if (porProduto.has(v.produto_id)) porProduto.get(v.produto_id).push(v);
+  }
+  return porProduto;
+}
+function entradasComOpcoes(entradas, agora) {
+  const variantes = variantesDeProdutos(entradas.map((e) => e.p.id));
+  return entradas.map((e) => ({
+    ...comFlagPromocao(e.p, agora),
+    variantes: variantes.get(e.p.id) || [],
+  }));
+}
+
 app.get('/api/produtos', (req, res) => {
   limparPromocoesVencidas();
   const { busca = '', categoria = '', promocao = '', limite = '', secoes = '' } = req.query;
@@ -658,41 +737,30 @@ app.get('/api/produtos', (req, res) => {
   if (limite !== '' && (!/^\d+$/.test(String(limite)) || Number(limite) < 1)) {
     return erro(res, 400, 'Limite de produtos inválido.');
   }
-  const condicoes = ['p.ativo = 1'];
-  const params = [];
-  if (categoria === 'sem') {
-    condicoes.push('p.categoria_id IS NULL');
-  } else if (categoria) {
+  let idsCategorias = null;
+  if (categoria && categoria !== 'sem') {
     // Uma categoria ("3") ou várias juntas ("1,2,4", o banner de rações
     // mostra cães, gatos e outros animais de uma vez).
-    const partes = String(categoria).split(',');
-    const ids = partes.map(Number);
+    const ids = String(categoria).split(',').map(Number);
     if (ids.some((n) => !Number.isInteger(n) || n < 1)) {
       return erro(res, 400, 'Categoria inválida.');
     }
-    condicoes.push(`p.categoria_id IN (${ids.map(() => '?').join(',')})`);
-    params.push(...ids);
+    idsCategorias = new Set(ids);
   }
   const agora = agoraLocal();
-  // Sem comVariantes aqui: as opções só são buscadas para os produtos
-  // que vão na resposta (página/seções), não para o catálogo inteiro.
-  // Produtos em ordem alfabética, igual ao protótipo — a vitrine não
-  // muda de ordem conforme a data de cadastro de cada produto.
-  const comparadorNome = new Intl.Collator('pt-BR', { sensitivity: 'base', numeric: true });
-  let linhas = db.prepare(
-    `SELECT p.*, c.nome AS categoria_nome
-     FROM produtos p LEFT JOIN categorias c ON c.id = p.categoria_id
-     WHERE ${condicoes.join(' AND ')}`
-  ).all(...params)
-    .sort((a, b) => comparadorNome.compare(String(a.nome), String(b.nome)) || a.id - b.id)
-    .map((p) => comFlagPromocao(p, agora));
+  // Índice em memória, já em ordem alfabética pt-BR (igual ao
+  // protótipo): filtrar aqui não varre o banco nem remonta texto de
+  // busca; só a página que vai na resposta ganha as opções.
+  let entradas = catalogoIndexado().filter((e) => e.p.ativo === 1);
+  if (categoria === 'sem') {
+    entradas = entradas.filter((e) => e.p.categoria_id == null);
+  } else if (idsCategorias) {
+    entradas = entradas.filter((e) => idsCategorias.has(e.p.categoria_id));
+  }
   const palavras = palavrasDaBusca(busca);
   if (palavras.length) {
-    linhas = linhas.filter((p) => {
-      const texto = textoParaBusca(
-        `${p.nome} ${p.descricao || ''} ${p.categoria_nome || ''} ${APELIDOS_BUSCA_CATEGORIA[p.categoria_nome] || ''}`);
-      return palavras.every((palavra) => correspondePalavraBusca(texto, palavra));
-    });
+    entradas = entradas.filter((e) => palavras
+      .every((palavra) => correspondePalavraBusca(e.busca, palavra)));
   }
   // promocao=1: só os produtos em promoção neste momento (a janela
   // agendada é respeitada aqui, no servidor).
@@ -700,40 +768,45 @@ app.get('/api/produtos', (req, res) => {
   // tamanho do desconto, não pela ordem de cadastro.
   const descontoPct = (p) => (p.preco > 0 && p.preco_promocional != null
     ? 1 - p.preco_promocional / p.preco : 0);
+  const emPromoAgora = (e) => emPromocao(e.p, agora);
+  const porDesconto = (a, b) => descontoPct(b.p) - descontoPct(a.p) || b.p.id - a.p.id;
   if (promocao === '1') {
-    linhas = linhas.filter((p) => p.em_promocao)
-      .sort((a, b) => descontoPct(b) - descontoPct(a) || b.id - a.id);
+    entradas = entradas.filter(emPromoAgora).sort(porDesconto);
   }
-  const comOpcoes = (lista) => lista.map((p) => ({ ...p, variantes: variantesDe(p.id) }));
   // secoes=1: página inicial pronta do servidor — promoções e uma seção
   // por categoria com os 4 primeiros e o total de cada uma. A home não
   // baixa mais o catálogo inteiro só para desenhar as seções.
   if (secoes === '1') {
-    const promos = linhas.filter((p) => p.em_promocao)
-      .sort((a, b) => descontoPct(b) - descontoPct(a) || b.id - a.id);
+    const promos = entradas.filter(emPromoAgora).sort(porDesconto);
     const cats = categoriasNaOrdemDaVitrine();
-    const semCategoria = linhas.filter((p) => p.categoria_id == null);
+    const semCategoria = entradas.filter((e) => e.p.categoria_id == null);
     return res.json({
-      total: linhas.length,
-      promocoes: { total: promos.length, produtos: comOpcoes(promos.slice(0, 4)) },
+      total: entradas.length,
+      promocoes: { total: promos.length, produtos: entradasComOpcoes(promos.slice(0, 4), agora) },
       categorias: cats.map((c) => {
-        const itens = linhas.filter((p) => String(p.categoria_id) === String(c.id));
-        return { id: c.id, nome: c.nome, total: itens.length, produtos: comOpcoes(itens.slice(0, 4)) };
+        const itens = entradas.filter((e) => String(e.p.categoria_id) === String(c.id));
+        return {
+          id: c.id, nome: c.nome, total: itens.length,
+          produtos: entradasComOpcoes(itens.slice(0, 4), agora),
+        };
       }).filter((c) => c.total > 0),
-      sem_categoria: { total: semCategoria.length, produtos: comOpcoes(semCategoria.slice(0, 4)) },
+      sem_categoria: {
+        total: semCategoria.length,
+        produtos: entradasComOpcoes(semCategoria.slice(0, 4), agora),
+      },
     });
   }
   // limite=N: devolve só os primeiros N (as sugestões da busca ao vivo
   // pedem 8, para não baixar centenas de produtos a cada tecla).
   const teto = Number(limite);
   if (Number.isFinite(teto) && teto > 0) {
-    return res.json(comOpcoes(linhas.slice(0, Math.min(teto, 50))));
+    return res.json(entradasComOpcoes(entradas.slice(0, Math.min(teto, 50)), agora));
   }
-  const pag = lerPaginacao(req, 48);
-  if (pag) {
-    return res.json(envelopePagina('produtos', comOpcoes(fatiarPagina(linhas, pag)), linhas.length, pag));
-  }
-  res.json(comOpcoes(linhas));
+  // Sem página pedida, vem a primeira página — o catálogo inteiro
+  // nunca é a resposta padrão.
+  const pag = lerPaginacao(req, 48) || { pagina: 1, porPagina: 48 };
+  return res.json(envelopePagina(
+    'produtos', entradasComOpcoes(fatiarPagina(entradas, pag), agora), entradas.length, pag));
 });
 
 app.get('/api/produtos/:id', (req, res) => {
@@ -1305,15 +1378,35 @@ app.post('/api/pedidos', (req, res) => {
   res.status(201).json(pedido);
 });
 
-// Busca em pedidos: número, nome, telefone (só dígitos) e itens.
-// Sem acento nem ordem de palavras, igual à busca de produtos.
-function pedidoCasaBusca(p, palavras) {
-  if (!palavras.length) return true;
+// Busca em pedidos: número, nome, telefone e itens. Sem acento nem
+// ordem de palavras, igual à busca de produtos. Telefone pode ser
+// digitado do jeito que a pessoa lê — "(32) 98853-2033",
+// "32 98853-2033", "+55 32 98853-2033" ou só o final — porque a
+// conferência é pelos dígitos contra o telefone guardado.
+function pedidoCasaBusca(p, busca) {
+  const textoBruto = String(busca || '').trim();
+  if (!textoBruto) return true;
   const itens = JSON.parse(p.itens || '[]');
   const texto = normalizarBusca(
     `#${p.id} ${p.id} ${p.cliente_nome} ${p.telefone} ${String(p.telefone).replace(/\D/g, '')} `
     + itens.map((i) => i.nome).join(' '));
-  return palavras.every((palavra) => texto.includes(palavra));
+  const palavrasTexto = normalizarBusca(textoBruto).split(/\s+/)
+    .filter((palavra) => /[a-z]/.test(palavra));
+  if (!palavrasTexto.every((palavra) => texto.includes(palavra))) return false;
+  const digitosBusca = textoBruto.replace(/\D/g, '');
+  // Sequência longa de dígitos (ou telefone com pontuação) é busca
+  // por telefone; número curto continua casando id/texto como antes.
+  const pareceTelefone = digitosBusca.length >= 9
+    || (digitosBusca.length >= 8 && /[()+\-]/.test(textoBruto));
+  if (pareceTelefone) {
+    const digitosPedido = String(p.telefone || '').replace(/\D/g, '');
+    const semPais = digitosPedido.startsWith('55') ? digitosPedido.slice(2) : digitosPedido;
+    return digitosPedido.includes(digitosBusca) || semPais.includes(digitosBusca)
+      || digitosBusca.endsWith(semPais);
+  }
+  const palavrasNumeros = normalizarBusca(textoBruto).split(/\s+/)
+    .filter((palavra) => palavra && !/[a-z]/.test(palavra));
+  return palavrasNumeros.every((palavra) => texto.includes(palavra.replace(/\D/g, '') || palavra));
 }
 function listarPedidos(req, condicoes, params) {
   const { status = '', busca = '' } = req.query;
@@ -1321,8 +1414,7 @@ function listarPedidos(req, condicoes, params) {
   let linhas = db.prepare(
     `SELECT * FROM pedidos WHERE ${condicoes.join(' AND ')} ORDER BY criado_em DESC, id DESC`
   ).all(...params);
-  const palavras = normalizarBusca(busca).split(/\s+/).filter(Boolean);
-  if (palavras.length) linhas = linhas.filter((p) => pedidoCasaBusca(p, palavras));
+  if (String(busca).trim()) linhas = linhas.filter((p) => pedidoCasaBusca(p, busca));
   return linhas.map((p) => { const { chave_resumo, ...resto } = p; return { ...resto, itens: JSON.parse(p.itens) }; });
 }
 
@@ -1507,50 +1599,49 @@ app.get('/api/admin/produtos', exigirAdmin, (req, res) => {
     const imagem = String(p.imagem || '').trim();
     return !imagem || /fbcdn|facebook/i.test(imagem) || idsQuebradas.has(p.id);
   };
-  const todos = db.prepare(
-    `SELECT p.*, c.nome AS categoria_nome
-     FROM produtos p LEFT JOIN categorias c ON c.id = p.categoria_id
-     ORDER BY p.nome COLLATE NOCASE, p.id`
-  ).all().map((p) => comFlagPromocao(p, agora));
+  // Mesmo índice leve da vitrine (ordem alfabética pt-BR, texto de
+  // busca pronto): contadores enxergam o catálogo inteiro sem baixar
+  // nem varrer o banco a cada página.
+  const todas = catalogoIndexado();
   const contagens = {};
   let semCategoriaTotal = 0;
-  for (const p of todos) {
-    if (p.categoria_id == null) semCategoriaTotal++;
-    else contagens[p.categoria_id] = (contagens[p.categoria_id] || 0) + 1;
+  let semFotoTotal = 0;
+  for (const e of todas) {
+    if (e.p.categoria_id == null) semCategoriaTotal++;
+    else contagens[e.p.categoria_id] = (contagens[e.p.categoria_id] || 0) + 1;
+    if (ehSemFoto(e.p)) semFotoTotal++;
   }
   const extras = {
-    total_geral: todos.length,
-    sem_foto_total: todos.filter(ehSemFoto).length,
+    total_geral: todas.length,
+    sem_foto_total: semFotoTotal,
     contagens_categorias: contagens,
     sem_categoria_total: semCategoriaTotal,
   };
-  let linhas = todos;
+  let entradas = todas;
   const palavras = palavrasDaBusca(busca);
   if (palavras.length) {
-    linhas = linhas.filter((p) => {
-      const texto = textoParaBusca(p.nome);
-      return palavras.every((palavra) => correspondePalavraBusca(texto, palavra));
-    });
+    entradas = entradas.filter((e) => palavras
+      .every((palavra) => correspondePalavraBusca(e.buscaNome, palavra)));
   }
-  if (categoria === 'sem') linhas = linhas.filter((p) => p.categoria_id == null);
-  else if (categoria) linhas = linhas.filter((p) => String(p.categoria_id) === String(categoria));
-  if (sem_foto === '1') linhas = linhas.filter(ehSemFoto);
+  if (categoria === 'sem') entradas = entradas.filter((e) => e.p.categoria_id == null);
+  else if (categoria) {
+    entradas = entradas.filter((e) => String(e.p.categoria_id) === String(categoria));
+  }
+  if (sem_foto === '1') entradas = entradas.filter((e) => ehSemFoto(e.p));
   if (ids === '1') {
     const comOpcoes = new Set(db.prepare('SELECT DISTINCT produto_id FROM variantes')
       .all().map((v) => v.produto_id));
     return res.json({
-      ids: linhas.map((p) => p.id),
-      ids_com_opcoes: linhas.filter((p) => comOpcoes.has(p.id)).map((p) => p.id),
-      total: linhas.length, ...extras,
+      ids: entradas.map((e) => e.p.id),
+      ids_com_opcoes: entradas.filter((e) => comOpcoes.has(e.p.id)).map((e) => e.p.id),
+      total: entradas.length, ...extras,
     });
   }
-  const pag = lerPaginacao(req, 60);
-  if (pag) {
-    const pagina = fatiarPagina(linhas, pag)
-      .map((p) => ({ ...p, variantes: variantesDe(p.id) }));
-    return res.json(envelopePagina('produtos', pagina, linhas.length, pag, extras));
-  }
-  res.json(linhas.map((p) => ({ ...p, variantes: variantesDe(p.id) })));
+  // Sem página pedida, vem a primeira página — nunca o catálogo todo.
+  const pag = lerPaginacao(req, 60) || { pagina: 1, porPagina: 60 };
+  return res.json(envelopePagina(
+    'produtos', entradasComOpcoes(fatiarPagina(entradas, pag), agora),
+    entradas.length, pag, extras));
 });
 
 // Um produto do lojista pelo id (formulário de edição sem baixar a
@@ -2172,7 +2263,7 @@ app.put('/api/admin/config', exigirAdminTotal, (req, res) => {
   }
   if (whatsapp != null) {
     const canonico = telefoneCanonico(whatsapp);
-    if (!canonico) return erro(res, 400, 'Número de WhatsApp inválido.');
+    if (!canonico) return erro(res, 400, 'Informe um celular válido para o WhatsApp da loja, com DDD e 9 dígitos (ex.: (32) 98853-2033). Telefone fixo não recebe WhatsApp.');
     // Guardado sempre com o 55 do Brasil, que é o formato do wa.me.
     novos.whatsapp = canonico;
   }

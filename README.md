@@ -116,7 +116,9 @@ WhatsApp da loja.
   forma (código do país + número, estrangeiro com o sinal de + para
   nunca ser confundido com brasileiro antigo), então ninguém aparece
   duplicado e número de outro país não é corrompido ao exibir,
-  preencher, salvar ou abrir o WhatsApp.
+  preencher, salvar ou abrir o WhatsApp. Brasileiro precisa ser celular
+  de verdade (DDD + 9 dígitos começando com 9): telefone fixo é recusado
+  com aviso, porque não recebe WhatsApp de andamento nem lembrete.
 - **Pedido no WhatsApp** — ao confirmar, o pedido fica registrado no site e
   abre o WhatsApp da loja (**+55 32 98853-2033**) com a mensagem pronta:
   nome, telefone, endereço ou retirada, pagamento, itens, entrega e total.
@@ -136,8 +138,16 @@ WhatsApp da loja.
   com botão "Mostrar mais" — a página inicial recebe só as seções prontas
   (4 produtos por categoria com os totais) e cada grade/lista baixa uma
   página de cada vez, sem baixar o catálogo inteiro e sem esconder produto
-  da busca nem dos banners. Endereço errado mostra uma página 404 bonita no
-  visual da loja.
+  da busca nem dos banners — pedir a lista de produtos sem página devolve
+  só a primeira página, e a busca usa um índice pronto no servidor, sem
+  varrer o catálogo a cada tecla. "Mostrar mais" nunca mistura página de
+  um filtro na lista de outro, mesmo trocando o filtro com a página
+  carregando. O **carrinho é o mesmo nas abas abertas** da loja: o que uma
+  aba adiciona aparece nas outras, nenhuma aba apaga item da outra ao
+  salvar, e fechar o pedido tira do carrinho só o que entrou nele. Toda
+  consulta ao servidor tem prazo: em rede ruim ela falha e tenta de novo
+  sozinha, sem travar aviso nenhum até recarregar. Endereço errado mostra
+  uma página 404 bonita no visual da loja.
 
 ## 🧑‍🌾 Para o lojista
 
@@ -151,7 +161,10 @@ da conta anterior saem da tela — nada fica esperando o próximo login
 no mesmo aparelho, nem o banner de WhatsApp de andamento.
 
 - **Produtos** — cadastrar, editar e excluir com foto (a foto é reduzida no
-  navegador ao enviar e fica guardada no servidor); lista paginada no
+  navegador ao enviar e fica guardada no servidor; foto do iPhone em HEIC
+  é convertida para JPG no próprio envio e JPEG pesado em MB é
+  recomprimido até caber — se o navegador não conseguir converter, a
+  mensagem explica o caminho no iPhone em vez de só recusar); lista paginada no
   servidor, busca sem depender de acento, filtro **"Sem foto"** leve (só as
   miniaturas na tela são conferidas, com nova tentativa antes de marcar
   quebrada, e o contador enxerga o catálogo inteiro), edição e
@@ -165,8 +178,9 @@ no mesmo aparelho, nem o banner de WhatsApp de andamento.
   vitrine.
 - **Promoções** — preço promocional com agendamento de início e fim, por
   produto e valendo também para as variações.
-- **Pedidos** — lista paginada com busca (número, cliente, telefone ou
-  produto), filtro por status e "Mostrar mais": pedido antigo nunca some da
+- **Pedidos** — lista paginada com busca (número, cliente, produto ou
+  telefone do jeito que se lê: "(32) 98853-2033", com ou sem +55), filtro
+  por status e "Mostrar mais": pedido antigo nunca some da
   vista e o contador de pendentes enxerga todos. O andamento de cada
   pedido é uma fileira de **botõezinhos coloridos, um embaixo do
   outro** (pendente → confirmado → preparando → pronto → a caminho →
@@ -366,7 +380,7 @@ de outra pasta.
 | Rota | O que faz |
 | --- | --- |
 | `GET /api/config` | Configurações públicas da loja (entrega, frete grátis, pagamentos, WhatsApp) |
-| `GET /api/categorias` · `GET /api/produtos` | Vitrine paginada (`?pagina=&por_pagina=`, `?secoes=1` para a home), com `?busca=` (sem depender de acento) e `?categoria=` |
+| `GET /api/categorias` · `GET /api/produtos` | Vitrine paginada (`?pagina=&por_pagina=`, `?secoes=1` para a home; sem página, vem a primeira — nunca o catálogo inteiro), com `?busca=` (sem depender de acento, plural e apelidos valem) e `?categoria=` |
 | `POST /api/auth/registro` · `POST /api/auth/login` | Conta do cliente |
 | `GET /api/auth/eu` · `PUT /api/auth/perfil` | Dados e perfil do cliente logado |
 | `PUT /api/auth/email` · `PUT /api/auth/senha` | Trocar e-mail/senha do cliente (exige a senha atual) |
