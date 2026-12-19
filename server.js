@@ -191,17 +191,48 @@ function numero(valor, padrao = null) {
   return Number.isFinite(n) ? n : padrao;
 }
 
+// Tetos únicos dos campos que a pessoa digita (etapa 3): altos o
+// bastante para nunca apertar o uso real da loja — o maior nome do
+// catálogo tem 85 letras, a maior descrição 205 e o maior preço
+// R$ 950 — e baixos o bastante para nome de 5.000 letras, 500 opções
+// ou preço/estoque astronômicos serem recusados com erro claro, em
+// vez de gravados. A tela usa os mesmos tetos nos maxlength.
+const LIMITES = {
+  nomePessoa: 120,
+  email: 254,
+  senhaNova: 256,
+  endereco: 200,
+  numeroEndereco: 20,
+  bairro: 100,
+  cidade: 80,
+  observacoes: 500,
+  nomeProduto: 160,
+  descricaoProduto: 2000,
+  nomeCategoria: 80,
+  rotuloVariante: 80,
+  variantesPorProduto: 50,
+  preco: 1000000,
+  estoque: 1000000,
+  taxaEntrega: 10000,
+  freteGratis: 1000000,
+  formasPagamento: 10,
+  formaPagamento: 40,
+  itensPorPedido: 100,
+  quantidadePorItem: 999,
+};
+
 // Dinheiro no padrão brasileiro, sem nunca interpretar errado:
 // "89,90" e "89.90" valem 89,90; "1.234,56" vale 1234,56; "1.234"
 // (ponto de milhar, sem centavos) vale 1234; número JSON vale ele
 // mesmo. Qualquer outra coisa (letra, sinal, 3 casas decimais) volta
 // null e quem chamou recusa com erro claro — preço errado em silêncio
 // é o erro que não pode acontecer. Negativo também volta null.
-function dinheiro(valor) {
+function dinheiro(valor, maximo = LIMITES.preco) {
   if (typeof valor === 'number') {
-    return Number.isFinite(valor) && valor >= 0 ? Math.round(valor * 100) / 100 : null;
+    return Number.isFinite(valor) && valor >= 0 && valor <= maximo
+      ? Math.round(valor * 100) / 100 : null;
   }
-  if (typeof valor !== 'string') return null;
+  if (typeof valor !== 'string' || valor.length > 32) return null;
   const s = valor.trim().replace(/^R\$\s*/i, '').replace(/\s/g, '');
   if (!s) return null;
   let texto = null;
@@ -211,7 +242,8 @@ function dinheiro(valor) {
   else if (/^\d+\.\d{1,2}$/.test(s)) texto = s;
   if (texto == null) return null;
   const n = Number(texto);
-  return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) / 100 : null;
+  return Number.isFinite(n) && n >= 0 && n <= maximo
+    ? Math.round(n * 100) / 100 : null;
 }
 
 // Validações de entrada compartilhadas. Tipo errado no JSON vira 400
@@ -232,8 +264,9 @@ function textoUmaLinha(valor) {
 // Limites dos campos do pedido, iguais aos maxlength da tela: nome ou
 // observação gigante não entra (a URL do WhatsApp nem abriria).
 const LIMITES_PEDIDO = {
-  cliente_nome: 120, endereco: 200, numero: 20, bairro: 100,
-  cidade: 80, observacoes: 500,
+  cliente_nome: LIMITES.nomePessoa, endereco: LIMITES.endereco,
+  numero: LIMITES.numeroEndereco, bairro: LIMITES.bairro,
+  cidade: LIMITES.cidade, observacoes: LIMITES.observacoes,
 };
 // Campo de perfil nunca grava o texto "null"/"undefined": cliente de
 // API que manda a palavra em vez de valor vazio vira campo vazio, não
@@ -250,6 +283,23 @@ function chaveNome(valor) {
 function inteiroValido(valor, minimo = 0) {
   return Number.isInteger(valor) && valor >= minimo;
 }
+// Inteiro vindo de formulário/API sem conversão silenciosa: aceita
+// número inteiro ou texto só de dígitos (FormData manda texto), mas
+// boolean, objeto, lista, fração e texto com letra voltam null —
+// true nunca vira estoque 1 nem categoria 1 sem ninguém perceber.
+function lerInteiroEstrito(valor, minimo = 0, maximo = Number.MAX_SAFE_INTEGER) {
+  let n = null;
+  if (typeof valor === 'number' && Number.isInteger(valor)) n = valor;
+  else if (typeof valor === 'string' && /^-?\d+$/.test(valor.trim())) n = Number(valor.trim());
+  return n != null && Number.isSafeInteger(n) && n >= minimo && n <= maximo ? n : null;
+}
+function textoDentroDoLimite(valor, limite) {
+  return ehTexto(valor) && valor.trim().length <= limite;
+}
+function senhaNovaValida(senha) {
+  return ehTexto(senha) && senha.length >= 6 && senha.length <= LIMITES.senhaNova;
+}
+const MENSAGEM_SENHA_NOVA = `A senha precisa ter de 6 a ${LIMITES.senhaNova} caracteres.`;
 // Telefone em forma canônica: código do país + número, só dígitos
 // (ex.: 5532988532033). O seletor de país do site já manda assim; um
 // telefone brasileiro antigo guardado sem o 55 ("(32) 98853-2033")
@@ -305,7 +355,8 @@ function telefoneCanonico(valor) {
 }
 const MENSAGEM_TELEFONE = 'Informe um celular válido: escolha o país e digite o número completo, com DDD e 9 dígitos (ex.: (32) 98853-2033). Telefone fixo não recebe WhatsApp.';
 function emailValidoEntrada(email) {
-  return ehTexto(email) && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
+  return ehTexto(email) && email.trim().length <= LIMITES.email
+    && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
 }
 function cidadeEhMuriae(valor) {
   return ehTexto(valor)
@@ -383,6 +434,53 @@ function registrarFalhaTentativa(req, escopo, email, maxFalhas, bloqueioMs) {
 
 function limparTentativas(req, escopo, email) {
   tentativas.delete(chaveTentativa(req, escopo, email));
+}
+
+// Login também tem teto por IP, para barrar a varredura de senhas
+// testando muitos e-mails diferentes do mesmo endereço — o limite
+// por IP+e-mail sozinho não via isso. Para não travar a vítima que
+// divide a rede com o atacante (Wi-Fi da loja, rede móvel), quem já
+// entrou com sucesso daquele IP com aquele e-mail fica reconhecido
+// neste servidor e continua podendo tentar a própria conta mesmo
+// com o teto do IP estourado; o limite da própria conta (10 erros)
+// continua valendo para ela. Sucesso não zera o teto do IP, senão
+// bastaria alternar um acerto para varrer sem parar.
+const MAX_FALHAS_LOGIN_IP = 30;
+const loginsReconhecidos = new Map(); // chave IP+e-mail -> validade
+function loginReconhecido(req, escopo, email) {
+  const chave = chaveTentativa(req, `${escopo}-reconhecido`, email);
+  const validade = loginsReconhecidos.get(chave) || 0;
+  if (validade <= Date.now()) {
+    loginsReconhecidos.delete(chave);
+    return false;
+  }
+  return true;
+}
+function reconhecerLogin(req, escopo, email) {
+  loginsReconhecidos.set(
+    chaveTentativa(req, `${escopo}-reconhecido`, email),
+    Date.now() + 30 * 24 * 60 * 60 * 1000);
+  if (loginsReconhecidos.size > 5000) {
+    const agora = Date.now();
+    for (const [k, validade] of loginsReconhecidos) {
+      if (validade <= agora) loginsReconhecidos.delete(k);
+    }
+  }
+}
+function loginBloqueado(req, res, escopo, email) {
+  if (bloqueadoPorTentativas(req, res, escopo, email,
+    'Muitas tentativas de entrar com a senha errada.')) return true;
+  if (loginReconhecido(req, escopo, email)) return false;
+  return bloqueadoPorTentativas(req, res, `${escopo}-ip`, '',
+    'Muitas tentativas de entrar com a senha errada desta rede.');
+}
+function registrarFalhaLogin(req, escopo, email) {
+  registrarFalhaTentativa(req, escopo, email, 10, 15 * 60 * 1000);
+  registrarFalhaTentativa(req, `${escopo}-ip`, '', MAX_FALHAS_LOGIN_IP, 15 * 60 * 1000);
+}
+function registrarSucessoLogin(req, escopo, email) {
+  limparTentativas(req, escopo, email);
+  reconhecerLogin(req, escopo, email);
 }
 
 // Hora local no formato "AAAA-MM-DDTHH:MM", igual ao que o campo
@@ -473,16 +571,23 @@ function lerVariantes(valor) {
     return { lista: [], erro: 'Variações inválidas.' };
   }
   if (!Array.isArray(arr)) return { lista: [], erro: 'Variações inválidas.' };
+  if (arr.length > LIMITES.variantesPorProduto) {
+    return { lista: [], erro: `Um produto pode ter no máximo ${LIMITES.variantesPorProduto} opções. Junte ou remova algumas opções e tente de novo.` };
+  }
   const lista = [];
   const rotulosVistos = new Set();
   for (const v of arr) {
     if (!v || typeof v !== 'object' || Array.isArray(v)) {
       return { lista: [], erro: 'Variações inválidas.' };
     }
-    const rotulo = textoLimpo(v.rotulo);
+    const rotulo = textoUmaLinha(v.rotulo);
     const preco = dinheiro(v.preco);
-    const estoqueBruto = v.estoque == null || v.estoque === '' ? 0 : Number(v.estoque);
+    const estoque = v.estoque == null || v.estoque === ''
+      ? 0 : lerInteiroEstrito(v.estoque, 0, LIMITES.estoque);
     if (!rotulo) return { lista: [], erro: 'Toda variação precisa de um rótulo (ex.: 1kg, 15kg, 37, Amarela).' };
+    if (rotulo.length > LIMITES.rotuloVariante) {
+      return { lista: [], erro: `O rótulo da opção precisa ter no máximo ${LIMITES.rotuloVariante} caracteres.` };
+    }
     // Rótulo repetido (mesmo mudando caixa/acento) confunde o cliente
     // e a devolução de estoque pelo rótulo no cancelamento: recusado.
     if (rotulosVistos.has(chaveNome(rotulo))) {
@@ -490,17 +595,16 @@ function lerVariantes(valor) {
     }
     rotulosVistos.add(chaveNome(rotulo));
     if (preco == null || !(preco > 0)) {
-      return { lista: [], erro: `A variação "${rotulo}" precisa de um preço maior que zero.` };
+      return { lista: [], erro: `A variação "${rotulo}" precisa de um preço maior que zero e de no máximo R$ 1.000.000,00.` };
     }
-    if (!Number.isInteger(estoqueBruto) || estoqueBruto < 0) {
-      return { lista: [], erro: `O estoque da variação "${rotulo}" precisa ser um número inteiro, zero ou maior.` };
+    if (estoque == null) {
+      return { lista: [], erro: `O estoque da variação "${rotulo}" precisa ser um número inteiro de 0 a ${LIMITES.estoque}.` };
     }
-    const estoque = estoqueBruto;
-    if (v.id != null && v.id !== '' && !inteiroValido(Number(v.id), 1)) {
+    const id = v.id == null || v.id === '' ? null : lerInteiroEstrito(v.id, 1);
+    if (v.id != null && v.id !== '' && id == null) {
       return { lista: [], erro: 'Variações inválidas.' };
     }
-    const id = Math.floor(numero(v.id, 0));
-    lista.push({ id: id > 0 ? id : null, rotulo, preco, estoque });
+    lista.push({ id, rotulo, preco, estoque });
   }
   return { lista, erro: null };
 }
@@ -583,7 +687,15 @@ function configPublica() {
     `SELECT preco_promocional, promo_inicio, promo_fim FROM produtos
      WHERE ativo = 1 AND preco_promocional IS NOT NULL`
   ).all();
-  return { ...getAllConfig(), tem_promocao_ativa: candidatos.some((p) => emPromocao(p, agora)) };
+  const config = getAllConfig();
+  return {
+    ...config,
+    // O wa.me só aceita dígitos: número estrangeiro guardado com "+"
+    // (para a tela distinguir do brasileiro antigo) ganha aqui a
+    // forma do link, sem sinal nenhum.
+    whatsapp_digitos: String(config.whatsapp || '').replace(/\D/g, ''),
+    tem_promocao_ativa: candidatos.some((p) => emPromocao(p, agora)),
+  };
 }
 
 app.get('/api/config', (_req, res) => {
@@ -729,9 +841,43 @@ function entradasComOpcoes(entradas, agora) {
   }));
 }
 
+// Relevância da busca: quem tem o termo no começo do nome vem
+// primeiro, depois quem tem no nome, e só então quem casou pela
+// descrição/categoria/apelido. Sem isso, a ordem alfabética enterrava
+// o produto procurado atrás de quem só citava o termo na descrição
+// ("ração" sugeria ALCON, "coleira" começava por ARGOLA). Dentro de
+// cada grupo vale a ordem alfabética de sempre; em ofertas, o maior
+// desconto desempata dentro do grupo.
+function relevanciaBusca(entrada, palavras) {
+  const tokensNome = entrada.buscaNome.split(' ').filter(Boolean);
+  // Nome começando pelo termo procurado (na busca de várias palavras,
+  // a primeira abre o nome e as outras aparecem como começo de
+  // palavra dele): "RACAO BASICA" antes de "BRINQUEDO RACAO".
+  const comecaComTermo = tokensNome.length > 0
+    && tokensNome[0].startsWith(palavras[0])
+    && palavras.slice(1).every((palavra) =>
+      tokensNome.some((token) => token.startsWith(palavra)));
+  if (comecaComTermo) return 0;
+  const estaNoNome = palavras.every((palavra) =>
+    correspondePalavraBusca(entrada.buscaNome, palavra));
+  return estaNoNome ? 1 : 2;
+}
+function ordenarPorRelevancia(entradas, palavras, desempate = null) {
+  return entradas
+    .map((entrada, posicao) => ({ entrada, posicao, grupo: relevanciaBusca(entrada, palavras) }))
+    .sort((a, b) => a.grupo - b.grupo
+      || (desempate ? desempate(a.entrada, b.entrada) : 0)
+      || a.posicao - b.posicao)
+    .map(({ entrada }) => entrada);
+}
+
 app.get('/api/produtos', (req, res) => {
   limparPromocoesVencidas();
   const { busca = '', categoria = '', promocao = '', limite = '', secoes = '' } = req.query;
+  if (![busca, categoria, promocao, limite, secoes].every(ehTexto)
+      || busca.length > 200) {
+    return erro(res, 400, 'Busca inválida. Encurte o termo e tente de novo.');
+  }
   // Parâmetro inválido é erro claro, nunca o catálogo inteiro disfarçado
   // de resposta: categoria=abc ou limite=-5 não podem virar "tudo".
   if (limite !== '' && (!/^\d+$/.test(String(limite)) || Number(limite) < 1)) {
@@ -771,7 +917,14 @@ app.get('/api/produtos', (req, res) => {
   const emPromoAgora = (e) => emPromocao(e.p, agora);
   const porDesconto = (a, b) => descontoPct(b.p) - descontoPct(a.p) || b.p.id - a.p.id;
   if (promocao === '1') {
-    entradas = entradas.filter(emPromoAgora).sort(porDesconto);
+    entradas = entradas.filter(emPromoAgora);
+    // Com busca, a relevância manda e o desconto desempata dentro do
+    // grupo; sem busca, "Melhores Promoções" é maior desconto primeiro.
+    entradas = palavras.length
+      ? ordenarPorRelevancia(entradas, palavras, porDesconto)
+      : entradas.sort(porDesconto);
+  } else if (palavras.length && secoes !== '1') {
+    entradas = ordenarPorRelevancia(entradas, palavras);
   }
   // secoes=1: página inicial pronta do servidor — promoções e uma seção
   // por categoria com os 4 primeiros e o total de cada uma. A home não
@@ -844,6 +997,30 @@ function semNumeroEndereco(dados) {
 function numeroEnderecoParaGuardar(dados) {
   return semNumeroEndereco(dados) ? 'S/N' : textoPerfil(dados && dados.numero);
 }
+// Tamanho máximo dos dados da pessoa, igual no cadastro e no perfil:
+// campo gigante é recusado dizendo qual é o teto, em vez de gravado.
+function problemaLimitesCliente(corpo, { incluirConta = false } = {}) {
+  const dados = corpo && typeof corpo === 'object' ? corpo : {};
+  const campos = [
+    ['nome', dados.nome, LIMITES.nomePessoa],
+    ['endereço', dados.endereco, LIMITES.endereco],
+    ['número', dados.numero, LIMITES.numeroEndereco],
+    ['bairro', dados.bairro, LIMITES.bairro],
+    ['cidade', dados.cidade, LIMITES.cidade],
+  ];
+  for (const [rotulo, valor, limite] of campos) {
+    if (ehTexto(valor) && valor.trim().length > limite) {
+      return `O campo ${rotulo} precisa ter no máximo ${limite} caracteres.`;
+    }
+  }
+  if (incluirConta && ehTexto(dados.email) && dados.email.trim().length > LIMITES.email) {
+    return `O e-mail precisa ter no máximo ${LIMITES.email} caracteres.`;
+  }
+  if (incluirConta && ehTexto(dados.senha) && dados.senha.length > LIMITES.senhaNova) {
+    return MENSAGEM_SENHA_NOVA;
+  }
+  return null;
+}
 function camposClienteFaltando(corpo, { incluirConta = false } = {}) {
   const dados = corpo && typeof corpo === 'object' ? corpo : {};
   const campos = [
@@ -858,7 +1035,7 @@ function camposClienteFaltando(corpo, { incluirConta = false } = {}) {
     ['cidade', () => !!textoPerfil(dados.cidade)],
     ['CEP com 8 dígitos', () => cepValido(textoPerfil(dados.cep))],
     ...(incluirConta ? [
-      ['senha com pelo menos 6 caracteres', () => ehTexto(dados.senha) && dados.senha.length >= 6],
+      ['senha com pelo menos 6 caracteres', () => senhaNovaValida(dados.senha)],
     ] : []),
   ];
   return campos.filter(([, valido]) => !valido()).map(([rotulo]) => rotulo);
@@ -879,6 +1056,8 @@ app.post('/api/auth/registro', (req, res) => {
     || (senha != null && !ehTexto(senha))) {
     return erro(res, 400, 'Confira os dados informados e tente de novo.');
   }
+  const problemaLimites = problemaLimitesCliente(req.body, { incluirConta: true });
+  if (problemaLimites) return erro(res, 400, problemaLimites);
   const faltando = camposClienteFaltando(req.body, { incluirConta: true });
   if (faltando.length) {
     return erro(res, 400, mensagemCamposFaltando('Para criar sua conta,', faltando));
@@ -893,7 +1072,7 @@ app.post('/api/auth/registro', (req, res) => {
   }
   const r = db.prepare(
     'INSERT INTO clientes (nome, email, senha_hash, telefone, endereco, numero, bairro, cidade, cep) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
-  ).run(textoLimpo(nome), emailNormalizado, hashSenha(senha), telefoneCanonico(telefone) || '', textoLimpo(endereco), numeroEnderecoParaGuardar(req.body), textoLimpo(bairro), textoLimpo(cidade), cepDigitos(cep));
+  ).run(textoUmaLinha(nome), emailNormalizado, hashSenha(senha), telefoneCanonico(telefone) || '', textoUmaLinha(endereco), numeroEnderecoParaGuardar(req.body), textoUmaLinha(bairro), textoUmaLinha(cidade), cepDigitos(cep));
   limparTentativas(req, 'registro-cliente', email);
   const cliente = db.prepare('SELECT * FROM clientes WHERE id = ?').get(r.lastInsertRowid);
   res.status(201).json({
@@ -904,15 +1083,17 @@ app.post('/api/auth/registro', (req, res) => {
 
 app.post('/api/auth/login', (req, res) => {
   const { email, senha } = req.body;
-  if (!textoLimpo(email) || !ehTexto(senha) || !senha) return erro(res, 400, 'Informe e-mail e senha.');
-  if (bloqueadoPorTentativas(req, res, 'login-cliente', email,
-    'Muitas tentativas de entrar com a senha errada.')) return;
+  if (!textoLimpo(email) || !ehTexto(senha) || !senha || senha.length > 1024
+      || textoLimpo(email).length > LIMITES.email) {
+    return erro(res, 400, 'Informe e-mail e senha.');
+  }
+  if (loginBloqueado(req, res, 'login-cliente', email)) return;
   const cliente = db.prepare('SELECT * FROM clientes WHERE email = ?').get(String(email).trim().toLowerCase());
   if (!cliente || !confereSenha(senha, cliente.senha_hash)) {
-    registrarFalhaTentativa(req, 'login-cliente', email, 10, 15 * 60 * 1000);
+    registrarFalhaLogin(req, 'login-cliente', email);
     return erro(res, 401, 'E-mail ou senha incorretos.');
   }
-  limparTentativas(req, 'login-cliente', email);
+  registrarSucessoLogin(req, 'login-cliente', email);
   res.json({
     token: gerarToken({ tipo: 'cliente', id: cliente.id, nome: cliente.nome, email: cliente.email, tv: cliente.token_versao || 0 }),
     cliente: clientePublico(cliente),
@@ -935,15 +1116,19 @@ app.get('/api/auth/eu', exigirCliente, (req, res) => {
 // novo para continuar; a próxima entrada já usa o e-mail/senha novos.
 // O papel do lojista nunca é alterado pelo perfil.
 function emailValido(email) {
-  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+  return emailValidoEntrada(email);
 }
 
 // Troca de e-mail igual para cliente e lojista, cada um na sua tabela
 // ('clientes' ou 'admins' — nome fixo do código, nunca vindo do pedido).
-// Devolve { status, mensagem } se não trocou; null se trocou.
+// Devolve { status, mensagem } se não trocou; se trocou, devolve
+// { tokenVersao } — trocar o e-mail encerra as sessões dos outros
+// aparelhos igual à troca de senha, porque sessão aberta com o
+// e-mail antigo não pode continuar valendo depois da troca.
 function trocarEmail(req, tabela, id, corpo, mensagemJaExiste) {
   const { novo_email, senha_atual } = corpo;
-  if (!textoLimpo(novo_email) || !ehTexto(senha_atual) || !senha_atual) {
+  if (!textoLimpo(novo_email) || !ehTexto(senha_atual) || !senha_atual
+      || senha_atual.length > 1024) {
     return { status: 400, mensagem: 'Informe o novo e-mail e a sua senha atual.' };
   }
   const emailNormalizado = String(novo_email).trim().toLowerCase();
@@ -968,8 +1153,10 @@ function trocarEmail(req, tabela, id, corpo, mensagemJaExiste) {
   if (db.prepare(`SELECT 1 FROM ${tabela} WHERE email = ? AND id != ?`).get(emailNormalizado, id)) {
     return { status: 409, mensagem: mensagemJaExiste };
   }
-  db.prepare(`UPDATE ${tabela} SET email = ? WHERE id = ?`).run(emailNormalizado, id);
-  return null;
+  db.prepare(`UPDATE ${tabela} SET email = ?, token_versao = token_versao + 1 WHERE id = ?`)
+    .run(emailNormalizado, id);
+  const atualizada = db.prepare(`SELECT token_versao FROM ${tabela} WHERE id = ?`).get(id);
+  return { tokenVersao: atualizada.token_versao };
 }
 
 // Troca de senha igual para cliente e lojista, cada um na sua tabela.
@@ -978,11 +1165,12 @@ function trocarEmail(req, tabela, id, corpo, mensagemJaExiste) {
 // (os tokens dos outros aparelhos param de valer na hora).
 function trocarSenha(req, tabela, id, corpo) {
   const { senha_atual, nova_senha } = corpo;
-  if (!ehTexto(senha_atual) || !senha_atual || !ehTexto(nova_senha) || !nova_senha) {
+  if (!ehTexto(senha_atual) || !senha_atual || senha_atual.length > 1024
+      || !ehTexto(nova_senha) || !nova_senha) {
     return { status: 400, mensagem: 'Informe a senha atual e a nova senha.' };
   }
-  if (nova_senha.length < 6) {
-    return { status: 400, mensagem: 'A nova senha precisa ter pelo menos 6 caracteres.' };
+  if (!senhaNovaValida(nova_senha)) {
+    return { status: 400, mensagem: MENSAGEM_SENHA_NOVA.replace('A senha', 'A nova senha') };
   }
   const conta = db.prepare(`SELECT * FROM ${tabela} WHERE id = ?`).get(id);
   if (!conta) return { status: 401, mensagem: 'Conta não encontrada.' };
@@ -1011,6 +1199,8 @@ app.put('/api/auth/perfil', exigirCliente, (req, res) => {
     || typeof sem_numero !== 'boolean') {
     return erro(res, 400, 'Confira os dados informados e tente de novo.');
   }
+  const problemaLimites = problemaLimitesCliente(req.body);
+  if (problemaLimites) return erro(res, 400, problemaLimites);
   // Salvar o perfil exige o cadastro completo, igual à criação da
   // conta. Quem já tinha conta incompleta não perde nada — continua
   // entrando normalmente —, mas ao salvar precisa completar o que
@@ -1022,8 +1212,8 @@ app.put('/api/auth/perfil', exigirCliente, (req, res) => {
   const r = db.prepare(
     'UPDATE clientes SET nome = ?, telefone = ?, endereco = ?, numero = ?, bairro = ?, cidade = ?, cep = ? WHERE id = ?'
   ).run(
-    textoPerfil(nome), telefoneCanonico(textoPerfil(telefone)) || '', textoPerfil(endereco),
-    numeroEnderecoParaGuardar(req.body), textoPerfil(bairro), textoPerfil(cidade), cepDigitos(textoPerfil(cep)),
+    textoUmaLinha(nome), telefoneCanonico(textoPerfil(telefone)) || '', textoUmaLinha(endereco),
+    numeroEnderecoParaGuardar(req.body), textoUmaLinha(bairro), textoUmaLinha(cidade), cepDigitos(textoPerfil(cep)),
     req.cliente.id
   );
   if (r.changes === 0) return erro(res, 401, 'Conta não encontrada.');
@@ -1032,10 +1222,14 @@ app.put('/api/auth/perfil', exigirCliente, (req, res) => {
 });
 
 app.put('/api/auth/email', exigirCliente, (req, res) => {
-  const e = trocarEmail(req, 'clientes', req.cliente.id, req.body, 'Já existe uma conta com este e-mail.');
-  if (e) return erro(res, e.status, e.mensagem);
+  const r = trocarEmail(req, 'clientes', req.cliente.id, req.body, 'Já existe uma conta com este e-mail.');
+  if (r.status) return erro(res, r.status, r.mensagem);
   const cliente = db.prepare('SELECT * FROM clientes WHERE id = ?').get(req.cliente.id);
-  res.json(clientePublico(cliente));
+  res.json({
+    ...clientePublico(cliente),
+    mensagem: 'E-mail trocado! As sessões dos outros aparelhos foram encerradas.',
+    token: gerarToken({ tipo: 'cliente', id: cliente.id, nome: cliente.nome, email: cliente.email, tv: r.tokenVersao }),
+  });
 });
 
 app.put('/api/auth/senha', exigirCliente, (req, res) => {
@@ -1107,7 +1301,19 @@ function itensParaResumo(itens) {
 function resumoPedido(dados) {
   return crypto.createHash('sha256').update(JSON.stringify(dados)).digest('hex');
 }
-function resumoCorpoPedido(corpo, clienteId) {
+// Pagamento em dinheiro é o que libera o campo de troco no checkout:
+// vale o nome configurado pela loja contendo "dinheiro" (ex.:
+// "Dinheiro", "Dinheiro na entrega"), sem depender de caixa/acento.
+function pagamentoEhDinheiro(pagamento) {
+  return ehTexto(pagamento)
+    && normalizarBusca(pagamento).includes('dinheiro');
+}
+function trocoDoCorpo(corpo) {
+  const bruto = corpo && typeof corpo === 'object' ? corpo.troco_para : null;
+  if (bruto == null || bruto === '') return null;
+  return dinheiro(bruto);
+}
+function resumoCorpoPedido(corpo, clienteId, incluirTroco = true) {
   const dados = corpo && typeof corpo === 'object' ? corpo : {};
   const tipo = dados.tipo_entrega || 'entrega';
   const entrega = tipo === 'entrega';
@@ -1123,10 +1329,13 @@ function resumoCorpoPedido(corpo, clienteId) {
     entrega ? cepDigitos(dados.cep) : '',
     textoUmaLinha(dados.observacoes),
     ehTexto(dados.pagamento) ? dados.pagamento : '',
+    ...(incluirTroco
+      ? [pagamentoEhDinheiro(dados.pagamento) ? trocoDoCorpo(dados) : null]
+      : []),
     itensParaResumo(dados.itens),
   ]);
 }
-function resumoPedidoGravado(pedido) {
+function resumoPedidoGravado(pedido, incluirTroco = true) {
   // Pedido antigo, de antes do resumo guardado: reconstrói dos campos
   // gravados (já normalizados) para a comparação continuar valendo.
   return resumoPedido([
@@ -1141,6 +1350,7 @@ function resumoPedidoGravado(pedido) {
     pedido.cep || '',
     pedido.observacoes || '',
     pedido.pagamento,
+    ...(incluirTroco ? [pedido.troco_para ?? null] : []),
     itensParaResumo(pedido.itens),
   ]);
 }
@@ -1171,7 +1381,14 @@ function responderPedidoRepetido(req, res, pedidoExistente) {
   const { clienteId, sessaoExpirada } = clienteDoCheckout(req);
   if (sessaoExpirada) return erro(res, 401, MENSAGEM_SESSAO_CHECKOUT);
   const esperado = pedidoExistente.chave_resumo || resumoPedidoGravado(pedidoExistente);
-  if (resumoCorpoPedido(req.body, clienteId) !== esperado) {
+  const confere = resumoCorpoPedido(req.body, clienteId) === esperado
+    // Chave criada antes do campo de troco: o resumo antigo não tinha
+    // o troco; sem troco no pedido, a repetição continua valendo.
+    || (pedidoExistente.troco_para == null
+      && resumoCorpoPedido(req.body, clienteId, false)
+        === (pedidoExistente.chave_resumo
+          || resumoPedidoGravado(pedidoExistente, false)));
+  if (!confere) {
     return erro(res, 409, 'Este envio já foi usado para outro pedido. Recarregue a página e tente de novo.');
   }
   const { chave_resumo, ...pedido } = pedidoExistente;
@@ -1190,7 +1407,7 @@ app.post('/api/pedidos', (req, res) => {
   const {
     cliente_nome, telefone, tipo_entrega = 'entrega',
     endereco = '', numero = '', sem_numero = false, bairro = '', cidade = 'Muriaé', cep = '',
-    observacoes = '', pagamento, itens = [],
+    observacoes = '', pagamento, troco_para = null, itens = [],
   } = req.body;
 
   if (!textoUmaLinha(cliente_nome) || !textoLimpo(telefone)) {
@@ -1227,8 +1444,20 @@ app.post('/api/pedidos', (req, res) => {
   if (!ehTexto(pagamento) || !config.formas_pagamento.includes(pagamento)) {
     return erro(res, 400, 'Forma de pagamento inválida.');
   }
+  // Troco só faz sentido pagando em dinheiro: em outra forma, valor
+  // de troco vindo no envio é recusado em vez de gravado à toa.
+  const trocoPara = troco_para == null || troco_para === '' ? null : dinheiro(troco_para);
+  if (troco_para != null && troco_para !== '' && !pagamentoEhDinheiro(pagamento)) {
+    return erro(res, 400, 'Troco só vale para pagamento em dinheiro.');
+  }
+  if (troco_para != null && troco_para !== '' && (trocoPara == null || !(trocoPara > 0))) {
+    return erro(res, 400, 'Informe um valor de troco válido, com vírgula (ex.: 100,00), ou deixe o campo vazio.');
+  }
   if (!Array.isArray(itens) || itens.length === 0) {
     return erro(res, 400, 'O carrinho está vazio.');
+  }
+  if (itens.length > LIMITES.itensPorPedido) {
+    return erro(res, 400, `O pedido pode ter no máximo ${LIMITES.itensPorPedido} itens diferentes. Divida em dois pedidos, por favor.`);
   }
 
   // Os preços são calculados no servidor a partir do banco — o cliente
@@ -1248,8 +1477,8 @@ app.post('/api/pedidos', (req, res) => {
     }
     // Quantidade precisa ser inteira e pelo menos 1: 0, negativa,
     // fracionária ou texto são recusados, nunca viram 1 em silêncio.
-    if (!inteiroValido(item.quantidade, 1)) {
-      return erro(res, 400, 'A quantidade de cada item precisa ser um número inteiro, pelo menos 1.');
+    if (!inteiroValido(item.quantidade, 1) || item.quantidade > LIMITES.quantidadePorItem) {
+      return erro(res, 400, `A quantidade de cada item precisa ser um número inteiro de 1 a ${LIMITES.quantidadePorItem}.`);
     }
     if (item.variante_id != null && item.variante_id !== ''
         && !inteiroValido(item.variante_id, 1)) {
@@ -1294,6 +1523,9 @@ app.post('/api/pedidos', (req, res) => {
   const taxaEntrega = tipo_entrega === 'retirada' ? 0
     : (subtotal >= config.frete_gratis_acima ? 0 : config.taxa_entrega);
   const total = Math.round((subtotal + taxaEntrega) * 100) / 100;
+  if (trocoPara != null && trocoPara < total) {
+    return erro(res, 400, `O valor para o troco precisa ser pelo menos o total do pedido (${total.toFixed(2).replace('.', ',')}). Confira e tente de novo.`);
+  }
 
   // Se veio com token de cliente, vincula o pedido à conta dele.
   // Token presente mas expirado/inválido NÃO vira pedido de convidado
@@ -1307,6 +1539,13 @@ app.post('/api/pedidos', (req, res) => {
   // o checkout aberto, o pedido NÃO fecha cobrando outro valor em
   // silêncio — devolve o total novo para a tela atualizar e a pessoa
   // confirmar de novo vendo o valor certo.
+  if (req.body.total_esperado != null
+      && (typeof req.body.total_esperado !== 'number'
+        || !Number.isFinite(req.body.total_esperado)
+        || req.body.total_esperado < 0
+        || req.body.total_esperado > LIMITES.preco * LIMITES.itensPorPedido)) {
+    return erro(res, 400, 'Confira o total do pedido e tente de novo.');
+  }
   const totalEsperado = Number(req.body.total_esperado);
   if (Number.isFinite(totalEsperado) && Math.abs(totalEsperado - total) > 0.004) {
     return res.status(409).json({
@@ -1347,8 +1586,8 @@ app.post('/api/pedidos', (req, res) => {
     r = db.prepare(
       `INSERT INTO pedidos
        (cliente_id, cliente_nome, telefone, tipo_entrega, endereco, numero, bairro, cidade,
-        cep, observacoes, pagamento, subtotal, taxa_entrega, total, chave_idempotencia, chave_resumo, itens)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        cep, observacoes, pagamento, troco_para, subtotal, taxa_entrega, total, chave_idempotencia, chave_resumo, itens)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       clienteId, textoUmaLinha(cliente_nome), telefoneCanonico(telefone), tipo_entrega,
       // Retirada não pede endereço de entrega: não guarda endereço à toa.
@@ -1358,7 +1597,7 @@ app.post('/api/pedidos', (req, res) => {
       tipo_entrega === 'entrega' ? 'Muriaé' : (textoUmaLinha(cidade) || 'Muriaé'),
       tipo_entrega === 'entrega' ? cepDigitos(cep) : '',
       textoUmaLinha(observacoes),
-      pagamento, subtotal, taxaEntrega, total, chaveIdempotencia,
+      pagamento, trocoPara, subtotal, taxaEntrega, total, chaveIdempotencia,
       chaveIdempotencia ? resumoCorpoPedido(req.body, clienteId) : null, JSON.stringify(itensPedido)
     );
     db.exec('COMMIT');
@@ -1457,10 +1696,13 @@ app.post('/api/admin/solicitar-acesso', (req, res) => {
   if (!textoLimpo(nome) || !textoLimpo(email) || !ehTexto(senha) || !senha) {
     return erro(res, 400, 'Informe nome, e-mail e senha.');
   }
+  if (!textoDentroDoLimite(nome, LIMITES.nomePessoa)) {
+    return erro(res, 400, `O nome precisa ter no máximo ${LIMITES.nomePessoa} caracteres.`);
+  }
   if (!emailValidoEntrada(email)) return erro(res, 400, 'Informe um e-mail válido.');
   if (!textoOpcionalValido(telefone)) return erro(res, 400, MENSAGEM_TELEFONE);
   if (textoLimpo(telefone) && !telefoneCanonico(telefone)) return erro(res, 400, MENSAGEM_TELEFONE);
-  if (senha.length < 6) return erro(res, 400, 'A senha precisa ter pelo menos 6 caracteres.');
+  if (!senhaNovaValida(senha)) return erro(res, 400, MENSAGEM_SENHA_NOVA);
   const emailNormalizado = String(email).trim().toLowerCase();
   if (db.prepare('SELECT 1 FROM admins WHERE email = ?').get(emailNormalizado)) {
     return erro(res, 409, 'Já existe um lojista com este e-mail.');
@@ -1480,12 +1722,12 @@ app.post('/api/admin/solicitar-acesso', (req, res) => {
     db.prepare(
       `UPDATE solicitacoes_acesso SET nome = ?, senha_hash = ?, telefone = ?, status = 'pendente',
        criado_em = datetime('now', 'localtime') WHERE id = ?`
-    ).run(textoLimpo(nome), hashSenha(senha), telefoneCanonico(telefone) || '', pedido.id);
+    ).run(textoUmaLinha(nome), hashSenha(senha), telefoneCanonico(telefone) || '', pedido.id);
   } else {
     db.prepare(
       `INSERT INTO solicitacoes_acesso (nome, email, senha_hash, telefone, status)
        VALUES (?, ?, ?, ?, 'pendente')`
-    ).run(textoLimpo(nome), emailNormalizado, hashSenha(senha), telefoneCanonico(telefone) || '');
+    ).run(textoUmaLinha(nome), emailNormalizado, hashSenha(senha), telefoneCanonico(telefone) || '');
   }
   limparTentativas(req, 'solicitar-acesso', email);
   res.status(201).json({ ok: true, mensagem: 'Pedido enviado. O administrador total precisa aprovar seu acesso antes de você entrar.' });
@@ -1493,15 +1735,17 @@ app.post('/api/admin/solicitar-acesso', (req, res) => {
 
 app.post('/api/admin/login', (req, res) => {
   const { email, senha } = req.body;
-  if (!textoLimpo(email) || !ehTexto(senha) || !senha) return erro(res, 400, 'Informe e-mail e senha.');
-  if (bloqueadoPorTentativas(req, res, 'login-lojista', email,
-    'Muitas tentativas de entrar com a senha errada.')) return;
+  if (!textoLimpo(email) || !ehTexto(senha) || !senha || senha.length > 1024
+      || textoLimpo(email).length > LIMITES.email) {
+    return erro(res, 400, 'Informe e-mail e senha.');
+  }
+  if (loginBloqueado(req, res, 'login-lojista', email)) return;
   const admin = db.prepare('SELECT * FROM admins WHERE email = ?').get(String(email).trim().toLowerCase());
   if (!admin || !confereSenha(senha, admin.senha_hash)) {
-    registrarFalhaTentativa(req, 'login-lojista', email, 10, 15 * 60 * 1000);
+    registrarFalhaLogin(req, 'login-lojista', email);
     return erro(res, 401, 'E-mail ou senha incorretos.');
   }
-  limparTentativas(req, 'login-lojista', email);
+  registrarSucessoLogin(req, 'login-lojista', email);
   res.json({
     token: gerarToken({ tipo: 'admin', id: admin.id, nome: admin.nome, email: admin.email, papel: admin.papel || 'lojista', tv: admin.token_versao || 0 }),
     admin: adminPublico(admin),
@@ -1520,16 +1764,23 @@ app.get('/api/admin/eu', exigirAdmin, (req, res) => {
 app.put('/api/admin/perfil', exigirAdmin, (req, res) => {
   const { nome } = req.body;
   if (!textoPerfil(nome)) return erro(res, 400, 'Informe o seu nome.');
-  db.prepare('UPDATE admins SET nome = ? WHERE id = ?').run(textoPerfil(nome), req.admin.id);
+  if (!textoDentroDoLimite(nome, LIMITES.nomePessoa)) {
+    return erro(res, 400, `O nome precisa ter no máximo ${LIMITES.nomePessoa} caracteres.`);
+  }
+  db.prepare('UPDATE admins SET nome = ? WHERE id = ?').run(textoUmaLinha(nome), req.admin.id);
   const admin = db.prepare('SELECT * FROM admins WHERE id = ?').get(req.admin.id);
   res.json(adminPublico(admin));
 });
 
 app.put('/api/admin/email', exigirAdmin, (req, res) => {
-  const e = trocarEmail(req, 'admins', req.admin.id, req.body, 'Já existe um lojista com este e-mail.');
-  if (e) return erro(res, e.status, e.mensagem);
+  const r = trocarEmail(req, 'admins', req.admin.id, req.body, 'Já existe um lojista com este e-mail.');
+  if (r.status) return erro(res, r.status, r.mensagem);
   const admin = db.prepare('SELECT * FROM admins WHERE id = ?').get(req.admin.id);
-  res.json(adminPublico(admin));
+  res.json({
+    ...adminPublico(admin),
+    mensagem: 'E-mail trocado! As sessões dos outros aparelhos foram encerradas.',
+    token: gerarToken({ tipo: 'admin', id: admin.id, nome: admin.nome, email: admin.email, papel: admin.papel || 'lojista', tv: r.tokenVersao }),
+  });
 });
 
 app.put('/api/admin/senha', exigirAdmin, (req, res) => {
@@ -1544,16 +1795,24 @@ app.put('/api/admin/senha', exigirAdmin, (req, res) => {
 });
 
 // Categorias (admin)
+function problemaNomeCategoria(nome) {
+  if (!textoLimpo(nome)) return 'Informe o nome da categoria.';
+  if (!textoDentroDoLimite(nome, LIMITES.nomeCategoria)) {
+    return `O nome da categoria precisa ter no máximo ${LIMITES.nomeCategoria} caracteres.`;
+  }
+  return null;
+}
 app.post('/api/admin/categorias', exigirAdmin, (req, res) => {
   const { nome } = req.body;
-  if (!textoLimpo(nome)) return erro(res, 400, 'Informe o nome da categoria.');
+  const problema = problemaNomeCategoria(nome);
+  if (problema) return erro(res, 400, problema);
   // "brinquedos" ao lado de "Brinquedos" é a mesma categoria duas
   // vezes na vitrine: caixa e acento não criam categoria nova.
   const existente = db.prepare('SELECT nome FROM categorias').all()
     .find((c) => chaveNome(c.nome) === chaveNome(nome));
   if (existente) return erro(res, 409, `Já existe a categoria "${existente.nome}".`);
   try {
-    const r = db.prepare('INSERT INTO categorias (nome, slug) VALUES (?, ?)').run(textoLimpo(nome), slugCategoria(nome));
+    const r = db.prepare('INSERT INTO categorias (nome, slug) VALUES (?, ?)').run(textoUmaLinha(nome), slugCategoria(nome));
     res.status(201).json(db.prepare('SELECT * FROM categorias WHERE id = ?').get(r.lastInsertRowid));
   } catch {
     return erro(res, 409, 'Já existe uma categoria com este nome.');
@@ -1562,12 +1821,13 @@ app.post('/api/admin/categorias', exigirAdmin, (req, res) => {
 
 app.put('/api/admin/categorias/:id', exigirAdmin, (req, res) => {
   const { nome } = req.body;
-  if (!textoLimpo(nome)) return erro(res, 400, 'Informe o nome da categoria.');
+  const problema = problemaNomeCategoria(nome);
+  if (problema) return erro(res, 400, problema);
   const existente = db.prepare('SELECT id, nome FROM categorias WHERE id != ?').all(req.params.id)
     .find((c) => chaveNome(c.nome) === chaveNome(nome));
   if (existente) return erro(res, 409, `Já existe a categoria "${existente.nome}".`);
   try {
-    const r = db.prepare('UPDATE categorias SET nome = ? WHERE id = ?').run(textoLimpo(nome), req.params.id);
+    const r = db.prepare('UPDATE categorias SET nome = ? WHERE id = ?').run(textoUmaLinha(nome), req.params.id);
     if (r.changes === 0) return erro(res, 404, 'Categoria não encontrada.');
     res.json(db.prepare('SELECT * FROM categorias WHERE id = ?').get(req.params.id));
   } catch {
@@ -1590,6 +1850,9 @@ app.get('/api/admin/produtos', exigirAdmin, (req, res) => {
   limparPromocoesVencidas();
   const agora = agoraLocal();
   const { busca = '', categoria = '', sem_foto = '', quebradas = '', ids = '' } = req.query;
+  if (![busca, categoria, sem_foto, quebradas, ids].every(ehTexto) || busca.length > 200) {
+    return erro(res, 400, 'Busca inválida. Encurte o termo e tente de novo.');
+  }
   // Fotos que a tela viu quebradas ao carregar (link com cara de válido):
   // entram no "sem foto" junto com quem não tem link ou tem link do
   // Facebook já expirado.
@@ -1620,8 +1883,10 @@ app.get('/api/admin/produtos', exigirAdmin, (req, res) => {
   let entradas = todas;
   const palavras = palavrasDaBusca(busca);
   if (palavras.length) {
-    entradas = entradas.filter((e) => palavras
-      .every((palavra) => correspondePalavraBusca(e.buscaNome, palavra)));
+    entradas = ordenarPorRelevancia(
+      entradas.filter((e) => palavras
+        .every((palavra) => correspondePalavraBusca(e.buscaNome, palavra))),
+      palavras);
   }
   if (categoria === 'sem') entradas = entradas.filter((e) => e.p.categoria_id == null);
   else if (categoria) {
@@ -1660,6 +1925,9 @@ app.get('/api/admin/produtos/:id', exigirAdmin, (req, res) => {
 // Valida uma data de agendamento ("AAAA-MM-DDTHH:MM", hora local).
 // Vazio vale como sem agendamento (null); formato errado é erro.
 function lerDataPromo(valor) {
+  if (valor != null && !ehTexto(valor)) {
+    return { valor: null, erro: 'Data de início ou fim da promoção inválida.' };
+  }
   const s = String(valor ?? '').trim();
   if (!s) return { valor: null, erro: null };
   if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(s)) {
@@ -1687,17 +1955,29 @@ function lerProdutoDoForm(req) {
   const vars = lerVariantes(variantes);
   const precoPromocional = preco_promocional === '' || preco_promocional == null
     ? null : dinheiro(preco_promocional);
-  const estoqueNumero = estoque === '' || estoque == null ? 0 : Number(estoque);
-  const categoriaNumero = categoria_id === '' || categoria_id == null ? null : Number(categoria_id);
+  const estoqueNumero = estoque === '' || estoque == null
+    ? 0 : lerInteiroEstrito(estoque, 0, LIMITES.estoque);
+  const categoriaNumero = categoria_id === '' || categoria_id == null
+    ? null : lerInteiroEstrito(categoria_id, 1);
+  const ativoValido = [true, false, 1, 0, '1', '0'].includes(ativo);
+  const nomeLimpo = textoUmaLinha(nome);
+  const descricaoLimpa = ehTexto(descricao)
+    ? descricao.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, ' ').trim() : '';
   return {
-    nome: textoLimpo(nome),
-    descricao: ehTexto(descricao) ? descricao : '',
+    nome: nomeLimpo,
+    descricao: descricaoLimpa,
     erro_tipos: (!textoOpcionalValido(nome) || !textoOpcionalValido(descricao))
-      ? 'Confira o nome e a descrição do produto.' : null,
-    erro_estoque: (!Number.isInteger(estoqueNumero) || estoqueNumero < 0)
-      ? 'O estoque precisa ser um número inteiro, zero ou maior.' : null,
-    erro_categoria: (categoriaNumero != null && !inteiroValido(categoriaNumero, 1))
+      ? 'Confira o nome e a descrição do produto.'
+      : nomeLimpo.length > LIMITES.nomeProduto
+        ? `O nome do produto precisa ter no máximo ${LIMITES.nomeProduto} caracteres.`
+        : descricaoLimpa.length > LIMITES.descricaoProduto
+          ? `A descrição do produto precisa ter no máximo ${LIMITES.descricaoProduto} caracteres.`
+          : null,
+    erro_estoque: estoqueNumero == null
+      ? `O estoque precisa ser um número inteiro de 0 a ${LIMITES.estoque}.` : null,
+    erro_categoria: (categoria_id !== '' && categoria_id != null && categoriaNumero == null)
       ? 'A categoria escolhida é inválida. Recarregue a página e escolha outra.' : null,
+    erro_ativo: ativoValido ? null : 'Valor de produto ativo inválido.',
     preco: dinheiro(preco),
     preco_promocional: precoPromocional,
     // Preço promocional preenchido mas ilegível não pode virar "sem
@@ -1711,8 +1991,8 @@ function lerProdutoDoForm(req) {
     variantes: vars.lista,
     erro_variantes: vars.erro,
     categoria_id: categoriaNumero,
-    estoque: Number.isInteger(estoqueNumero) && estoqueNumero >= 0 ? estoqueNumero : 0,
-    ativo: ativo === '0' || ativo === 0 || ativo === false ? 0 : 1,
+    estoque: estoqueNumero ?? 0,
+    ativo: ativo === true || ativo === 1 || ativo === '1' ? 1 : 0,
   };
 }
 
@@ -1724,13 +2004,14 @@ function validarProduto(dados, atual = null) {
   if (dados.erro_tipos) return dados.erro_tipos;
   if (!dados.nome) return 'Informe o nome do produto.';
   if (dados.preco == null || !(dados.preco > 0)) {
-    return 'Informe um preço maior que zero, com vírgula (ex.: 89,90).';
+    return 'Informe um preço maior que zero e de no máximo R$ 1.000.000,00, com vírgula (ex.: 89,90).';
   }
   if (dados.preco_promocional != null && !(dados.preco_promocional > 0)) {
-    return 'O preço promocional precisa ser maior que zero. Para tirar a promoção, deixe o campo vazio.';
+    return 'O preço promocional precisa ser maior que zero e de no máximo R$ 1.000.000,00. Para tirar a promoção, deixe o campo vazio.';
   }
   if (dados.erro_estoque) return dados.erro_estoque;
   if (dados.erro_categoria) return dados.erro_categoria;
+  if (dados.erro_ativo) return dados.erro_ativo;
   if (dados.erro_preco_promocional) return dados.erro_preco_promocional;
   if (dados.preco_promocional != null && dados.preco_promocional >= dados.preco) {
     return 'O preço promocional precisa ser menor que o preço normal.';
@@ -1795,7 +2076,7 @@ app.put('/api/admin/produtos/:id', exigirAdmin, uploadFotoProduto, (req, res) =>
   // lojista editou), a versão não bate e nada é gravado.
   const versaoEsperada = req.body.versao_esperada;
   if (versaoEsperada != null && versaoEsperada !== '') {
-    if (!inteiroValido(Number(versaoEsperada), 1) || Number(versaoEsperada) !== atual.versao) {
+    if (lerInteiroEstrito(versaoEsperada, 1) !== atual.versao) {
       apagarUploadNovo(req);
       return erro(res, 409, 'Este produto foi alterado depois que você abriu a edição (estoque ou preço podem ter mudado). Recarregue a lista e abra o produto de novo para não desfazer a alteração.');
     }
@@ -1853,8 +2134,8 @@ app.patch('/api/admin/produtos/:id/campos', exigirAdmin, (req, res) => {
 
   if (campos.includes('categoria_id')) {
     const bruto = corpo.categoria_id;
-    const categoriaId = bruto === '' || bruto == null ? null : Number(bruto);
-    if (categoriaId != null && !inteiroValido(categoriaId, 1)) {
+    const categoriaId = bruto === '' || bruto == null ? null : lerInteiroEstrito(bruto, 1);
+    if (bruto !== '' && bruto != null && categoriaId == null) {
       return erro(res, 400, 'A categoria escolhida é inválida. Recarregue a página e escolha outra.');
     }
     if (categoriaId != null
@@ -1889,9 +2170,9 @@ app.patch('/api/admin/produtos/:id/campos', exigirAdmin, (req, res) => {
     if (temOpcoes) {
       ignorados.push('estoque');
     } else {
-      const estoque = Number(corpo.estoque);
-      if (!Number.isInteger(estoque) || estoque < 0) {
-        return erro(res, 400, 'O estoque precisa ser um número inteiro, zero ou maior.');
+      const estoque = lerInteiroEstrito(corpo.estoque, 0, LIMITES.estoque);
+      if (estoque == null) {
+        return erro(res, 400, `O estoque precisa ser um número inteiro de 0 a ${LIMITES.estoque}.`);
       }
       sets.push('estoque = ?'); params.push(estoque);
     }
@@ -2131,11 +2412,12 @@ app.patch('/api/admin/pedidos/:id', exigirAdmin, (req, res) => {
 });
 
 // Lembretes de retorno (admin): clientes que compraram e sumiram.
-// Agrupa os pedidos não cancelados por telefone (só dígitos, para o
-// mesmo cliente com o número escrito de jeitos diferentes contar uma
-// vez só) e lista quem fez a última compra há 30 dias ou mais e ainda
-// não foi lembrado depois dessa compra. Quem já foi lembrado sai da
-// lista e só volta se comprar de novo e ficar mais 30 dias sem voltar.
+// Compra de verdade é pedido ENTREGUE: pendente antigo que nunca foi
+// atendido não conta como última compra (nem cria lembrete sozinho).
+// Pedido recente ainda em andamento segura o lembrete — não faz
+// sentido lembrar quem está com compra a caminho. Agrupa por telefone
+// canônico e lista quem entregou há 30 dias ou mais e ainda não foi
+// lembrado depois dessa compra.
 const DIAS_LEMBRETE = 30;
 
 function soDigitos(s) {
@@ -2153,13 +2435,18 @@ app.get('/api/admin/lembretes', exigirAdmin, (_req, res) => {
       ultimoLembrete.set(canonico, l.criado_em);
     }
   }
-  // Primeiro pedido de cada telefone na ordem acima = compra mais recente.
+  // Primeiro entregue de cada telefone = última compra; primeiro não
+  // cancelado = movimento mais recente (segura o lembrete se for novo).
   const ultimaCompra = new Map();
+  const ultimoMovimento = new Map();
   for (const p of pedidos) {
     // Forma canônica: com e sem +55 é o mesmo cliente, uma linha só.
     const telefone = telefoneCanonico(p.telefone) || soDigitos(p.telefone);
-    if (!telefone || ultimaCompra.has(telefone)) continue;
-    ultimaCompra.set(telefone, p);
+    if (!telefone) continue;
+    if (!ultimoMovimento.has(telefone)) ultimoMovimento.set(telefone, p);
+    if (p.status === 'entregue' && !ultimaCompra.has(telefone)) {
+      ultimaCompra.set(telefone, p);
+    }
   }
   const agora = Date.now();
   const lista = [];
@@ -2169,6 +2456,14 @@ app.get('/api/admin/lembretes', exigirAdmin, (_req, res) => {
     if (Number.isNaN(compra.getTime())) continue;
     const dias = Math.floor((agora - compra.getTime()) / 86400000);
     if (dias < DIAS_LEMBRETE) continue;
+    const movimento = ultimoMovimento.get(telefone);
+    if (movimento && movimento.id !== p.id) {
+      const quandoMovimento = new Date(String(movimento.criado_em).replace(' ', 'T'));
+      if (!Number.isNaN(quandoMovimento.getTime())
+          && Math.floor((agora - quandoMovimento.getTime()) / 86400000) < DIAS_LEMBRETE) {
+        continue; // compra recente em andamento: lembrar depois
+      }
+    }
     const lembradoEm = ultimoLembrete.get(telefone);
     if (lembradoEm && lembradoEm >= p.criado_em) continue;
     let itens = [];
@@ -2197,13 +2492,16 @@ app.get('/api/admin/lembretes', exigirAdmin, (_req, res) => {
 // abriu o WhatsApp com a mensagem pronta): ele sai da lista.
 app.post('/api/admin/lembretes', exigirAdmin, (req, res) => {
   const telefone = telefoneCanonico(req.body && req.body.telefone);
-  const nome = textoLimpo(req.body && req.body.nome);
+  const nome = textoUmaLinha(req.body && req.body.nome);
   if (!telefone) return erro(res, 400, 'Telefone inválido.');
+  if (nome.length > LIMITES.nomePessoa) {
+    return erro(res, 400, `O nome precisa ter no máximo ${LIMITES.nomePessoa} caracteres.`);
+  }
   // Registrar de novo o mesmo cliente (mesmo telefone com ou sem +55)
   // não cria linha repetida: se já há lembrete depois da última compra
-  // dele, devolve o que já existe.
+  // ENTREGUE dele, devolve o que já existe.
   const compras = db.prepare(
-    "SELECT telefone, criado_em FROM pedidos WHERE status <> 'cancelado' ORDER BY criado_em DESC, id DESC"
+    "SELECT telefone, criado_em FROM pedidos WHERE status = 'entregue' ORDER BY criado_em DESC, id DESC"
   ).all();
   const compraDoCliente = compras.find((p) => telefoneCanonico(p.telefone) === telefone);
   const existentes = db.prepare(
@@ -2233,13 +2531,13 @@ app.put('/api/admin/config', exigirAdminTotal, (req, res) => {
   // metade (taxa nova salva e WhatsApp recusado) não acontece mais.
   const novos = {};
   if (taxa_entrega != null) {
-    const v = dinheiro(taxa_entrega);
-    if (v == null || v < 0) return erro(res, 400, 'Taxa de entrega inválida.');
+    const v = dinheiro(taxa_entrega, LIMITES.taxaEntrega);
+    if (v == null) return erro(res, 400, `Taxa de entrega inválida. Use um valor de R$ 0,00 a R$ ${LIMITES.taxaEntrega.toLocaleString('pt-BR')}, com vírgula.`);
     novos.taxa_entrega = v;
   }
   if (frete_gratis_acima != null) {
-    const v = dinheiro(frete_gratis_acima);
-    if (v == null || v < 0) return erro(res, 400, 'Valor do frete grátis inválido.');
+    const v = dinheiro(frete_gratis_acima, LIMITES.freteGratis);
+    if (v == null) return erro(res, 400, 'Valor do frete grátis inválido. Confira o valor, com vírgula.');
     novos.frete_gratis_acima = v;
   }
   if (formas_pagamento != null) {
@@ -2252,19 +2550,32 @@ app.put('/api/admin/config', exigirAdminTotal, (req, res) => {
     // Sem repetidas ("Pix, Pix" aparecia duas vezes no checkout).
     const vistas = new Set();
     const lista = [];
-    for (const forma of bruta.map((f) => f.trim()).filter(Boolean)) {
-      const chave = forma.toLowerCase();
+    for (const formaBruta of bruta) {
+      const forma = textoUmaLinha(formaBruta);
+      if (!forma) continue;
+      if (forma.length > LIMITES.formaPagamento) {
+        return erro(res, 400, `Cada forma de pagamento precisa ter no máximo ${LIMITES.formaPagamento} caracteres.`);
+      }
+      const chave = chaveNome(forma);
       if (vistas.has(chave)) continue;
       vistas.add(chave);
       lista.push(forma);
     }
     if (lista.length === 0) return erro(res, 400, 'Informe ao menos uma forma de pagamento.');
+    if (lista.length > LIMITES.formasPagamento) {
+      return erro(res, 400, `Informe no máximo ${LIMITES.formasPagamento} formas de pagamento.`);
+    }
     novos.formas_pagamento = JSON.stringify(lista);
   }
   if (whatsapp != null) {
+    if (!ehTexto(whatsapp)) {
+      return erro(res, 400, 'Informe um celular válido para o WhatsApp da loja, com DDD e 9 dígitos (ex.: (32) 98853-2033). Telefone fixo não recebe WhatsApp.');
+    }
     const canonico = telefoneCanonico(whatsapp);
     if (!canonico) return erro(res, 400, 'Informe um celular válido para o WhatsApp da loja, com DDD e 9 dígitos (ex.: (32) 98853-2033). Telefone fixo não recebe WhatsApp.');
-    // Guardado sempre com o 55 do Brasil, que é o formato do wa.me.
+    // Guardado na forma canônica (estrangeiro com "+", para a tela
+    // não confundir com brasileiro antigo); o link wa.me usa só os
+    // dígitos de whatsapp_digitos, nunca o sinal.
     novos.whatsapp = canonico;
   }
   db.exec('BEGIN');
@@ -2333,16 +2644,19 @@ app.post('/api/admin/equipe', exigirAdminTotal, (req, res) => {
   if (!textoLimpo(nome) || !textoLimpo(email) || !ehTexto(senha) || !senha) {
     return erro(res, 400, 'Informe nome, e-mail e senha.');
   }
+  if (!textoDentroDoLimite(nome, LIMITES.nomePessoa)) {
+    return erro(res, 400, `O nome precisa ter no máximo ${LIMITES.nomePessoa} caracteres.`);
+  }
   if (!emailValidoEntrada(email)) return erro(res, 400, 'Informe um e-mail válido.');
   if (!textoOpcionalValido(telefone)) return erro(res, 400, MENSAGEM_TELEFONE);
   if (textoLimpo(telefone) && !telefoneCanonico(telefone)) return erro(res, 400, MENSAGEM_TELEFONE);
-  if (senha.length < 6) return erro(res, 400, 'A senha precisa ter pelo menos 6 caracteres.');
+  if (!senhaNovaValida(senha)) return erro(res, 400, MENSAGEM_SENHA_NOVA);
   const emailNormalizado = String(email).trim().toLowerCase();
   if (db.prepare('SELECT 1 FROM admins WHERE email = ?').get(emailNormalizado)) {
     return erro(res, 409, 'Já existe um lojista com este e-mail.');
   }
   const r = db.prepare('INSERT INTO admins (nome, email, senha_hash, telefone, papel) VALUES (?, ?, ?, ?, \'lojista\')')
-    .run(textoLimpo(nome), emailNormalizado, hashSenha(senha), telefoneCanonico(telefone) || '');
+    .run(textoUmaLinha(nome), emailNormalizado, hashSenha(senha), telefoneCanonico(telefone) || '');
   res.status(201).json(db.prepare('SELECT id, nome, email, telefone, papel, criado_em FROM admins WHERE id = ?').get(r.lastInsertRowid));
 });
 

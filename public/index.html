@@ -173,8 +173,8 @@
           </div>
           <p class="muted">Com a conta, seus dados já vêm preenchidos no checkout e você acompanha seus pedidos aqui.</p>
           <form onsubmit="loginCliente(event)">
-            <label>E-mail <input type="email" id="login-email" required></label>
-            <label>Senha <input type="password" id="login-senha" required></label>
+            <label>E-mail <input type="email" id="login-email" autocomplete="email" maxlength="254" required></label>
+            <label>Senha <input type="password" id="login-senha" autocomplete="current-password" maxlength="1024" required></label>
             <button class="btn-primary btn-block" type="submit">Entrar</button>
           </form>
           <p class="auth-troca">Não tenho conta. <button type="button" class="link-troca" onclick="mostrarCadastroCliente()">Criar minha conta</button></p>
@@ -187,18 +187,19 @@
           <form id="form-criar-conta" novalidate onsubmit="registrarCliente(event)">
             <p class="muted">Preencha todos os campos para criar sua conta.</p>
             <div class="aviso faltando-campos" id="reg-faltando" role="status" aria-live="polite" hidden></div>
-            <label>Nome completo <input type="text" id="reg-nome" autocomplete="name" required></label>
-            <label>E-mail <input type="email" id="reg-email" autocomplete="email" required></label>
+            <label>Nome completo <input type="text" id="reg-nome" autocomplete="name" maxlength="120" required></label>
+            <label>E-mail <input type="email" id="reg-email" autocomplete="email" maxlength="254" required></label>
             <label>Telefone (WhatsApp) <span class="campo-telefone"><select class="pais-telefone" data-telefone-para="reg-telefone" aria-label="País do telefone"></select><input type="tel" inputmode="tel" autocomplete="tel-national" id="reg-telefone" placeholder="(32) 98853-2033" required></span></label>
             <label>CEP <input type="text" class="campo-cep" id="reg-cep" inputmode="numeric" autocomplete="postal-code" placeholder="00000-000" maxlength="9" required></label>
             <p class="cep-status muted small" id="reg-cep-status" role="status" aria-live="polite" hidden></p>
-            <label>Endereço (rua/av.) <input type="text" id="reg-endereco" autocomplete="street-address" required></label>
+            <label>Endereço (rua/av.) <input type="text" id="reg-endereco" autocomplete="street-address" maxlength="200" required></label>
             <div class="grid-2">
-              <div class="campo-numero"><label>Número <input type="text" id="reg-numero" autocomplete="address-line2" required></label><label class="check sem-numero"><input type="checkbox" id="reg-sem-numero" onchange="alternarSemNumero('reg')"> Sem número</label></div>
-              <label>Bairro <input type="text" id="reg-bairro" autocomplete="address-level3" required></label>
+              <div class="campo-numero"><label>Número <input type="text" id="reg-numero" autocomplete="address-line2" maxlength="20" required></label><label class="check sem-numero"><input type="checkbox" id="reg-sem-numero" onchange="alternarSemNumero('reg')"> Sem número</label></div>
+              <label>Bairro <input type="text" id="reg-bairro" autocomplete="address-level3" maxlength="100" required></label>
             </div>
-            <label>Cidade <input type="text" id="reg-cidade" autocomplete="address-level2" required></label>
-            <label>Senha (mín. 6 caracteres) <input type="password" id="reg-senha" autocomplete="new-password" minlength="6" required></label>
+            <label>Cidade <input type="text" id="reg-cidade" autocomplete="address-level2" maxlength="80" required></label>
+            <label>Senha (mín. 6 caracteres) <input type="password" id="reg-senha" autocomplete="new-password" minlength="6" maxlength="256" required></label>
+            <label>Confirmar senha <input type="password" id="reg-confirmar-senha" autocomplete="new-password" minlength="6" maxlength="256" required></label>
             <button class="btn-primary btn-block" type="submit">Criar minha conta</button>
           </form>
           <p class="auth-troca">Já tenho conta. <button type="button" class="link-troca" onclick="mostrarLoginCliente()">Entrar</button></p>
@@ -239,16 +240,16 @@
             </div>
             <form id="form-perfil-cliente" novalidate onsubmit="salvarDadosCliente(event)">
               <div class="aviso faltando-campos" id="perfil-faltando" role="status" aria-live="polite" hidden></div>
-              <label>Nome completo <input type="text" id="perfil-nome" autocomplete="name" required></label>
+              <label>Nome completo <input type="text" id="perfil-nome" autocomplete="name" maxlength="120" required></label>
               <label>Telefone (WhatsApp) <span class="campo-telefone"><select class="pais-telefone" data-telefone-para="perfil-telefone" aria-label="País do telefone"></select><input type="tel" inputmode="tel" autocomplete="tel-national" id="perfil-telefone" placeholder="(32) 98853-2033" required></span></label>
               <label>CEP <input type="text" class="campo-cep" id="perfil-cep" inputmode="numeric" autocomplete="postal-code" placeholder="00000-000" maxlength="9" required></label>
               <p class="cep-status muted small" id="perfil-cep-status" role="status" aria-live="polite" hidden></p>
-              <label>Endereço (rua/av.) <input type="text" id="perfil-endereco" autocomplete="street-address" required></label>
+              <label>Endereço (rua/av.) <input type="text" id="perfil-endereco" autocomplete="street-address" maxlength="200" required></label>
               <div class="grid-2">
-                <div class="campo-numero"><label>Número <input type="text" id="perfil-numero" autocomplete="address-line2" required></label><label class="check sem-numero"><input type="checkbox" id="perfil-sem-numero" onchange="alternarSemNumero('perfil')"> Sem número</label></div>
-                <label>Bairro <input type="text" id="perfil-bairro" autocomplete="address-level3" required></label>
+                <div class="campo-numero"><label>Número <input type="text" id="perfil-numero" autocomplete="address-line2" maxlength="20" required></label><label class="check sem-numero"><input type="checkbox" id="perfil-sem-numero" onchange="alternarSemNumero('perfil')"> Sem número</label></div>
+                <label>Bairro <input type="text" id="perfil-bairro" autocomplete="address-level3" maxlength="100" required></label>
               </div>
-              <label>Cidade <input type="text" id="perfil-cidade" autocomplete="address-level2" required></label>
+              <label>Cidade <input type="text" id="perfil-cidade" autocomplete="address-level2" maxlength="80" required></label>
               <button class="btn-primary btn-block" type="submit">Salvar dados</button>
             </form>
           </div>
@@ -261,15 +262,15 @@
             </div>
             <p class="muted">Seu e-mail atual é <strong id="perfil-email-atual"></strong>. Para trocar o e-mail ou a senha, confirme com a sua senha atual.</p>
             <form onsubmit="trocarEmailCliente(event)">
-              <label>Novo e-mail <input type="email" id="perfil-novo-email" required></label>
-              <label>Senha atual <input type="password" id="perfil-email-senha" required></label>
+              <label>Novo e-mail <input type="email" id="perfil-novo-email" autocomplete="email" maxlength="254" required></label>
+              <label>Senha atual <input type="password" id="perfil-email-senha" autocomplete="current-password" maxlength="1024" required></label>
               <button class="btn-primary btn-block" type="submit">Trocar e-mail</button>
             </form>
             <p class="auth-divisor"><span>ou</span></p>
             <form onsubmit="trocarSenhaCliente(event)">
-              <label>Senha atual <input type="password" id="perfil-senha-atual" required></label>
-              <label>Nova senha (mín. 6 caracteres) <input type="password" id="perfil-nova-senha" minlength="6" required></label>
-              <label>Confirmar nova senha <input type="password" id="perfil-confirmar-senha" minlength="6" required></label>
+              <label>Senha atual <input type="password" id="perfil-senha-atual" autocomplete="current-password" maxlength="1024" required></label>
+              <label>Nova senha (mín. 6 caracteres) <input type="password" id="perfil-nova-senha" autocomplete="new-password" minlength="6" maxlength="256" required></label>
+              <label>Confirmar nova senha <input type="password" id="perfil-confirmar-senha" autocomplete="new-password" minlength="6" maxlength="256" required></label>
               <button class="btn-primary btn-block" type="submit">Trocar senha</button>
             </form>
           </div>
@@ -304,8 +305,8 @@
           </div>
           <p class="muted">Área restrita: só quem tem conta de lojista vê e altera a loja.</p>
           <form onsubmit="loginAdmin(event)">
-            <label>E-mail <input type="email" id="admin-email" required></label>
-            <label>Senha <input type="password" id="admin-senha" required></label>
+            <label>E-mail <input type="email" id="admin-email" autocomplete="username" maxlength="254" required></label>
+            <label>Senha <input type="password" id="admin-senha" autocomplete="current-password" maxlength="1024" required></label>
             <button class="btn-primary btn-block" type="submit">Entrar</button>
           </form>
         </div>
@@ -322,10 +323,10 @@
             <li>Você entra com a conta aprovada</li>
           </ol>
           <form onsubmit="solicitarAcesso(event)">
-            <label>Nome <input type="text" id="sol-nome" required></label>
-            <label>E-mail <input type="email" id="sol-email" required></label>
+            <label>Nome <input type="text" id="sol-nome" autocomplete="name" maxlength="120" required></label>
+            <label>E-mail <input type="email" id="sol-email" autocomplete="email" maxlength="254" required></label>
             <label>Celular (WhatsApp, opcional) <span class="campo-telefone"><select class="pais-telefone" data-telefone-para="sol-telefone" aria-label="País do telefone"></select><input type="tel" inputmode="tel" autocomplete="tel-national" id="sol-telefone" placeholder="(32) 98853-2033"></span></label>
-            <label>Senha (mín. 6 caracteres) <input type="password" id="sol-senha" minlength="6" required></label>
+            <label>Senha (mín. 6 caracteres) <input type="password" id="sol-senha" autocomplete="new-password" minlength="6" maxlength="256" required></label>
             <button class="btn-primary btn-block" type="submit">Enviar pedido de acesso</button>
           </form>
         </div>
@@ -364,8 +365,8 @@
             <h3 id="form-produto-titulo">Adicionar produto</h3>
             <form id="form-produto" onsubmit="salvarProduto(event)">
               <input type="hidden" id="prod-id">
-              <label>Nome <input type="text" id="prod-nome" required></label>
-              <label>Descrição <textarea id="prod-descricao" rows="2"></textarea></label>
+              <label>Nome <input type="text" id="prod-nome" maxlength="160" required></label>
+              <label>Descrição <textarea id="prod-descricao" rows="2" maxlength="2000"></textarea></label>
               <div class="grid-2">
                 <label>Preço (R$, com vírgula) <input type="text" inputmode="decimal" autocomplete="off" class="campo-dinheiro" id="prod-preco" placeholder="0,00" required><small class="previa-dinheiro" data-previa-para="prod-preco"></small></label>
                 <label>Preço promocional (R$, opcional) <input type="text" inputmode="decimal" autocomplete="off" class="campo-dinheiro" id="prod-promo" placeholder="0,00" ><small class="previa-dinheiro" data-previa-para="prod-promo"></small></label>
@@ -383,7 +384,7 @@
               </fieldset>
               <div class="grid-2">
                 <label>Categoria <select id="prod-categoria"></select></label>
-                <label>Estoque <input type="number" id="prod-estoque" min="0" value="0"></label>
+                <label>Estoque <input type="number" id="prod-estoque" min="0" max="1000000" step="1" value="0"></label>
               </div>
               <label>Foto do produto <input type="file" id="prod-imagem" accept="image/*,.heic,.heif"></label>
               <p class="muted" id="prod-imagem-atual"></p>
@@ -414,7 +415,7 @@
             </div>
             <div class="grid-2">
               <label>Preço (R$, com vírgula) <input type="text" inputmode="decimal" autocomplete="off" class="campo-dinheiro" id="massa-preco" placeholder="Manter o preço"><small class="previa-dinheiro" data-previa-para="massa-preco"></small></label>
-              <label>Estoque <input type="number" id="massa-estoque" min="0" step="1" placeholder="Manter o estoque"></label>
+              <label>Estoque <input type="number" id="massa-estoque" min="0" max="1000000" step="1" placeholder="Manter o estoque"></label>
             </div>
             <div class="form-actions">
               <button class="btn-primary" type="button" id="btn-aplicar-massa" onclick="aplicarEdicaoMassa()">Aplicar aos produtos</button>
@@ -432,7 +433,7 @@
           <div class="card">
             <h3>Nova categoria</h3>
             <form onsubmit="criarCategoria(event)" class="inline-form">
-              <input type="text" id="nova-categoria" placeholder="Ex.: Brinquedos" required>
+              <input type="text" id="nova-categoria" placeholder="Ex.: Brinquedos" maxlength="80" required>
               <button class="btn-primary" type="submit">Adicionar</button>
             </form>
           </div>
@@ -483,7 +484,7 @@
                 <label>Taxa de entrega (R$, com vírgula) <input type="text" inputmode="decimal" autocomplete="off" class="campo-dinheiro" id="cfg-taxa" placeholder="0,00" required><small class="previa-dinheiro" data-previa-para="cfg-taxa"></small></label>
                 <label>Frete grátis a partir de (R$, com vírgula) <input type="text" inputmode="decimal" autocomplete="off" class="campo-dinheiro" id="cfg-gratis" placeholder="0,00" required><small class="previa-dinheiro" data-previa-para="cfg-gratis"></small></label>
               </div>
-              <label>Formas de pagamento (separadas por vírgula) <input type="text" id="cfg-pagamentos" required></label>
+              <label>Formas de pagamento (separadas por vírgula) <input type="text" id="cfg-pagamentos" maxlength="500" required></label>
               <label>WhatsApp da loja <span class="campo-telefone"><select class="pais-telefone" data-telefone-para="cfg-whatsapp" aria-label="País do telefone"></select><input type="tel" inputmode="tel" autocomplete="tel-national" id="cfg-whatsapp" placeholder="(32) 98853-2033" required></span></label>
               <p class="muted small">Confira o WhatsApp com calma: é para esse número que o cliente envia o pedido ao finalizar a compra.</p>
               <button class="btn-primary btn-block" type="submit" id="btn-salvar-config">Salvar configurações</button>
@@ -505,10 +506,10 @@
             <h3>Adicionar lojista</h3>
             <p class="muted">Só o administrador total adiciona lojistas direto. A nova conta poderá alterar produtos e pedidos; configurações da loja só o administrador total altera.</p>
             <form onsubmit="adicionarLojista(event)">
-              <label>Nome <input type="text" id="eq-nome" required></label>
-              <label>E-mail <input type="email" id="eq-email" required></label>
+              <label>Nome <input type="text" id="eq-nome" autocomplete="name" maxlength="120" required></label>
+              <label>E-mail <input type="email" id="eq-email" autocomplete="email" maxlength="254" required></label>
               <label>Celular (WhatsApp, opcional) <span class="campo-telefone"><select class="pais-telefone" data-telefone-para="eq-telefone" aria-label="País do telefone"></select><input type="tel" inputmode="tel" autocomplete="tel-national" id="eq-telefone" placeholder="(32) 98853-2033"></span></label>
-              <label>Senha (mín. 6 caracteres) <input type="password" id="eq-senha" minlength="6" required></label>
+              <label>Senha (mín. 6 caracteres) <input type="password" id="eq-senha" autocomplete="new-password" minlength="6" maxlength="256" required></label>
               <button class="btn-primary btn-block" type="submit">Adicionar lojista</button>
             </form>
           </div>
@@ -530,7 +531,7 @@
               <p class="muted">E-mail atual: <strong id="perfil-admin-email-atual"></strong><br>
               Papel: <strong id="perfil-admin-papel"></strong> <span class="small">(o papel não muda pelo perfil)</span></p>
               <form onsubmit="salvarNomeAdmin(event)">
-                <label>Nome <input type="text" id="perfil-admin-nome" required></label>
+                <label>Nome <input type="text" id="perfil-admin-nome" autocomplete="name" maxlength="120" required></label>
                 <button class="btn-primary btn-block" type="submit">Salvar nome</button>
               </form>
             </div>
@@ -541,15 +542,15 @@
               </div>
               <p class="muted">Para trocar o e-mail ou a senha, confirme com a sua senha atual. Você continua logado depois da troca; na próxima entrada, use os dados novos.</p>
               <form onsubmit="trocarEmailAdmin(event)">
-                <label>Novo e-mail <input type="email" id="perfil-admin-novo-email" required></label>
-                <label>Senha atual <input type="password" id="perfil-admin-email-senha" required></label>
+                <label>Novo e-mail <input type="email" id="perfil-admin-novo-email" autocomplete="email" maxlength="254" required></label>
+                <label>Senha atual <input type="password" id="perfil-admin-email-senha" autocomplete="current-password" maxlength="1024" required></label>
                 <button class="btn-primary btn-block" type="submit">Trocar e-mail</button>
               </form>
               <p class="auth-divisor"><span>ou</span></p>
               <form onsubmit="trocarSenhaAdmin(event)">
-                <label>Senha atual <input type="password" id="perfil-admin-senha-atual" required></label>
-                <label>Nova senha (mín. 6 caracteres) <input type="password" id="perfil-admin-nova-senha" minlength="6" required></label>
-                <label>Confirmar nova senha <input type="password" id="perfil-admin-confirmar-senha" minlength="6" required></label>
+                <label>Senha atual <input type="password" id="perfil-admin-senha-atual" autocomplete="current-password" maxlength="1024" required></label>
+                <label>Nova senha (mín. 6 caracteres) <input type="password" id="perfil-admin-nova-senha" autocomplete="new-password" minlength="6" maxlength="256" required></label>
+                <label>Confirmar nova senha <input type="password" id="perfil-admin-confirmar-senha" autocomplete="new-password" minlength="6" maxlength="256" required></label>
                 <button class="btn-primary btn-block" type="submit">Trocar senha</button>
               </form>
             </div>
@@ -566,7 +567,7 @@
       <h3>Seu carrinho</h3>
       <button type="button" class="btn-ghost" onclick="fecharCarrinho()">Fechar ✕</button>
     </div>
-    <div class="frete-progresso">
+    <div class="frete-progresso" id="frete-progresso">
       <p id="frete-msg"></p>
       <div class="barra"><div id="frete-barra"></div></div>
     </div>
@@ -575,7 +576,7 @@
       <div class="linha"><span>Subtotal</span><strong id="carrinho-subtotal">R$ 0,00</strong></div>
       <div class="linha"><span>Entrega</span><strong id="carrinho-frete">—</strong></div>
       <div class="linha total"><span>Total</span><strong id="carrinho-total">R$ 0,00</strong></div>
-      <button class="btn-primary btn-block" type="button" onclick="abrirCheckout()">Finalizar pedido</button>
+      <button class="btn-primary btn-block" type="button" id="btn-finalizar-pedido" onclick="abrirCheckout()">Finalizar pedido</button>
       <button class="btn-ghost btn-block" type="button" onclick="fecharCarrinho()">Continuar comprando</button>
       <p class="muted small">Você pode comprar sem criar conta. No final, o pedido vai para o WhatsApp da loja.</p>
     </div>
@@ -599,7 +600,7 @@
           <label class="check"><input type="radio" name="tipo_entrega" value="entrega" checked onchange="alternarEndereco()"> Entrega</label>
           <label class="check"><input type="radio" name="tipo_entrega" value="retirada" onchange="alternarEndereco()"> Retirada na loja (grátis)</label>
         </fieldset>
-        <label>Nome completo <input type="text" id="ck-nome" maxlength="120" required></label>
+        <label>Nome completo <input type="text" id="ck-nome" autocomplete="name" maxlength="120" required></label>
         <label>Telefone (WhatsApp) <span class="campo-telefone"><select class="pais-telefone" data-telefone-para="ck-telefone" aria-label="País do telefone"></select><input type="tel" inputmode="tel" autocomplete="tel-national" id="ck-telefone" placeholder="(32) 98853-2033" required></span></label>
         <div id="ck-endereco-campos">
           <div id="ck-aviso-endereco" class="aviso" hidden></div>
@@ -614,7 +615,13 @@
           <label>Cidade <input type="text" id="ck-cidade" value="Muriaé" readonly aria-readonly="true" title="A entrega é só em Muriaé"></label>
         </div>
         <label>Observações (opcional) <textarea id="ck-observacoes" rows="2" maxlength="500" placeholder="Ex.: entregar depois das 18h, casa com portão verde…"></textarea></label>
-        <label>Forma de pagamento <select id="ck-pagamento" required></select></label>
+        <label>Forma de pagamento <select id="ck-pagamento" required onchange="atualizarCampoTroco()"></select></label>
+        <div id="ck-troco-campo" hidden>
+          <label>Precisa de troco para quanto? (opcional)
+            <input type="text" inputmode="decimal" autocomplete="off" class="campo-dinheiro" id="ck-troco" placeholder="Ex.: 100,00">
+            <small class="previa-dinheiro" data-previa-para="ck-troco"></small>
+          </label>
+        </div>
         <div class="totais-card">
           <div class="linha"><span>Subtotal</span><strong id="ck-subtotal"></strong></div>
           <div class="linha"><span>Entrega</span><strong id="ck-frete"></strong></div>

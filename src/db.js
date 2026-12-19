@@ -112,6 +112,7 @@ db.exec(`
     cep TEXT DEFAULT '', -- CEP do endereço de entrega (Muriaé); vazio na retirada
     observacoes TEXT DEFAULT '',
     pagamento TEXT NOT NULL,
+    troco_para REAL, -- pagando em dinheiro: troco para quanto (opcional)
     subtotal REAL NOT NULL,
     taxa_entrega REAL NOT NULL,
     total REAL NOT NULL,
@@ -258,6 +259,9 @@ if (!colunasPedidos.includes('cep')) {
 }
 if (!colunasPedidos.includes('observacoes')) {
   db.exec(`ALTER TABLE pedidos ADD COLUMN observacoes TEXT DEFAULT ''`);
+}
+if (!colunasPedidos.includes('troco_para')) {
+  db.exec(`ALTER TABLE pedidos ADD COLUMN troco_para REAL`);
 }
 // Uma chave só pode gerar um pedido, mesmo se dois envios chegarem juntos.
 db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_pedidos_chave_idempotencia

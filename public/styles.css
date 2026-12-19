@@ -467,6 +467,13 @@ a { color: var(--azul); }
   box-shadow: 0 10px 24px rgba(43, 33, 24, .14);
   border-color: var(--laranja);
 }
+/* Cartão alcançado pelo teclado (Tab): contorno bem visível nos dois
+   temas; Enter/Espaço abre o detalhe, igual ao clique. */
+.produto:focus-visible {
+  outline: 3px solid var(--azul);
+  outline-offset: 3px;
+  border-color: var(--laranja);
+}
 .produto img, .produto .sem-foto {
   width: 100%; aspect-ratio: 1 / 1; height: auto; object-fit: cover; background: var(--foto-fundo);
   display: flex; align-items: center; justify-content: center;
@@ -1018,6 +1025,10 @@ legend { font-weight: 700; color: var(--azul); }
 }
 .variante-btn:hover { transform: translateY(-1px); background: rgba(11, 11, 143, .06); }
 .variante-btn.selecionada { background: var(--laranja-botao); border-color: var(--laranja-botao); color: #fff; }
+/* Opção esgotada no detalhe: marcada "(esgotado)" e apagada, para
+   ninguém só descobrir ao clicar — igual ao seletor do carrinho. */
+.variante-btn.esgotada { opacity: .55; border-style: dashed; }
+.variante-btn.esgotada.selecionada { opacity: .8; }
 .detalhe-preco { display: block; font-size: 28px; margin: 8px 0; }
 .detalhe-compra { display: flex; gap: 12px; align-items: center; margin: 16px 0; }
 .detalhe-compra .btn-block { margin-top: 0; }

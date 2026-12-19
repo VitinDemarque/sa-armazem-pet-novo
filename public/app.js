@@ -721,14 +721,18 @@ function limparDadosClienteDOM() {
     'login-email', 'login-senha',
     'reg-nome', 'reg-email', 'reg-telefone', 'reg-cep', 'reg-endereco',
     'reg-numero', 'reg-sem-numero', 'reg-bairro', 'reg-cidade', 'reg-senha',
+    'reg-confirmar-senha',
     'busca-meus-pedidos', 'status-meus-pedidos',
     'perfil-nome', 'perfil-telefone', 'perfil-cep', 'perfil-endereco',
     'perfil-numero', 'perfil-sem-numero', 'perfil-bairro', 'perfil-cidade',
     'perfil-novo-email', 'perfil-email-senha', 'perfil-senha-atual',
     'perfil-nova-senha', 'perfil-confirmar-senha',
     'ck-nome', 'ck-telefone', 'ck-cep', 'ck-endereco', 'ck-numero',
-    'ck-sem-numero', 'ck-bairro', 'ck-observacoes',
+    'ck-sem-numero', 'ck-bairro', 'ck-observacoes', 'ck-troco',
   ]);
+  const campoTroco = document.getElementById('ck-troco-campo');
+  if (campoTroco) campoTroco.hidden = true;
+  atualizarPreviasDinheiro();
   for (const id of ['reg-telefone', 'perfil-telefone', 'ck-telefone']) {
     const seletor = seletorPaisDoCampo(id);
     if (seletor) seletor.value = '55';
@@ -770,6 +774,28 @@ function limparDadosAdminDOM() {
   seqCategoriaAberta++;
   categoriasAdmin = [];
   produtosAdminCache.clear();
+  produtosAdminCarregados = [];
+  paginaAdminProdutos = 1;
+  totalAdminProdutos = 0;
+  totalGeralAdmin = 0;
+  semFotoTotalAdmin = 0;
+  contagensCategoriasAdmin = {};
+  semCategoriaTotalAdmin = 0;
+  buscaAdmin = '';
+  filtroSemFotoAdmin = false;
+  selecionadosAdmin.clear();
+  categoriaAbertaAdmin = null;
+  produtosCategoriaAberta = [];
+  totalCategoriaAberta = 0;
+  paginaCategoriaAberta = 1;
+  selecionadosCategoriaAdmin.clear();
+  edicaoMassaCategoriaAberta = false;
+  camposMassaCategoriaAdmin = { categoria: '', ativo: '', preco: '', estoque: '' };
+  equipeAdmin = [];
+  fotosQuebradasAdmin.clear();
+  fotosQuebradasQuando.clear();
+  clearTimeout(timerBuscaAdmin);
+  clearTimeout(timerBuscaPedidosAdmin);
   window._produtosAdmin = [];
   window._lembretesAdmin = [];
   limparConteudoPorId([
@@ -778,6 +804,7 @@ function limparDadosAdminDOM() {
     'contador-tab-produtos', 'contador-tab-categorias',
     'contador-tab-pedidos', 'contador-tab-lembretes',
     'contador-admin-produtos', 'contador-pedidos-admin',
+    'contador-selecionados',
     'admin-quem', 'perfil-admin-email-atual', 'perfil-admin-papel',
     'aviso-whats-status-detalhe',
   ]);
@@ -791,8 +818,49 @@ function limparDadosAdminDOM() {
     'perfil-admin-email-senha', 'perfil-admin-senha-atual',
     'perfil-admin-nova-senha', 'perfil-admin-confirmar-senha',
   ]);
-  const seletorSol = seletorPaisDoCampo('sol-telefone');
-  if (seletorSol) seletorSol.value = '55';
+  for (const id of ['sol-telefone', 'cfg-whatsapp', 'eq-telefone']) {
+    const seletor = seletorPaisDoCampo(id);
+    if (seletor) seletor.value = '55';
+  }
+  // Formulário de produto, edição em massa e barra de seleção voltam
+  // ao estado inicial: produto aberto para edição, campos de massa e
+  // seleção de um lojista não aparecem para o próximo que entrar.
+  limparFormProduto();
+  fecharEdicaoMassa();
+  const barra = document.getElementById('barra-exclusao');
+  if (barra) barra.hidden = true;
+  const selecionarTodos = document.getElementById('selecionar-todos');
+  if (selecionarTodos) {
+    selecionarTodos.checked = false;
+    selecionarTodos.indeterminate = false;
+  }
+  for (const id of ['btn-excluir-selecionados', 'btn-editar-selecionados']) {
+    const botao = document.getElementById(id);
+    if (botao) botao.disabled = true;
+  }
+  const btnExcluir = document.getElementById('btn-excluir-selecionados');
+  if (btnExcluir) btnExcluir.textContent = 'Excluir selecionados';
+  const btnEditar = document.getElementById('btn-editar-selecionados');
+  if (btnEditar) btnEditar.textContent = 'Editar selecionados';
+  const btnSemFoto = document.getElementById('btn-filtro-sem-foto');
+  if (btnSemFoto) {
+    btnSemFoto.textContent = 'Sem foto';
+    btnSemFoto.classList.remove('ativo');
+    btnSemFoto.setAttribute('aria-pressed', 'false');
+  }
+  for (const id of ['cfg-somente-total', 'solicitacoes-card', 'equipe-adicionar-card']) {
+    const el = document.getElementById(id);
+    if (el) el.hidden = true;
+  }
+  // Volta para a primeira aba sem carregar nada (sem token aqui).
+  document.querySelectorAll('.tab[data-tab]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.tab === 'produtos');
+  });
+  for (const nome of ['produtos', 'categorias', 'pedidos', 'lembretes', 'config', 'equipe', 'perfil']) {
+    const aba = document.getElementById(`aba-${nome}`);
+    if (aba) aba.hidden = nome !== 'produtos';
+  }
+  atualizarPreviasDinheiro();
   const linkWhats = document.getElementById('aviso-whats-status-link');
   if (linkWhats) linkWhats.removeAttribute('href');
   fecharAvisoWhatsStatus();
@@ -1310,13 +1378,17 @@ function nomeItemPedido(i) {
   return i.variante_rotulo ? `${i.nome} — ${i.variante_rotulo}` : i.nome;
 }
 
-// "2026-12-10T09:00" -> "10/12/2026 09:00" (para mostrar o agendamento).
+// "2026-12-19 13:17:03" (banco) e "2026-12-10T09:00" (promoção)
+// viram "19/12/2026 às 13:17": data do pedido nunca aparece crua
+// do banco, com segundos, na tela do cliente nem na do lojista.
 function fmtDataHora(s) {
   if (!s) return '';
-  const [data, hora] = String(s).split('T');
+  const texto = String(s).trim();
+  const [data, horaBruta = ''] = texto.split(/[T ]/);
   const partes = data.split('-');
-  if (partes.length !== 3) return String(s);
-  return `${partes[2]}/${partes[1]}/${partes[0]}${hora ? ' ' + hora : ''}`;
+  if (partes.length !== 3) return texto;
+  const hora = horaBruta.slice(0, 5);
+  return `${partes[2]}/${partes[1]}/${partes[0]}${hora ? ` às ${hora}` : ''}`;
 }
 
 
@@ -1614,13 +1686,17 @@ function aplicarConfig(cfg) {
   document.getElementById('info-taxa').textContent = fmt(config.taxa_entrega);
   document.getElementById('info-gratis').textContent = fmt(config.frete_gratis_acima);
   const linkWhats = document.getElementById('link-whatsapp');
-  linkWhats.href = `https://wa.me/${config.whatsapp}`;
+  // wa.me só aceita dígitos: estrangeiro guardado com "+" não pode
+  // virar wa.me/+... (link quebrado).
+  const digitosWhats = config.whatsapp_digitos || telefoneCanonicoCliente(config.whatsapp);
+  linkWhats.href = `https://wa.me/${digitosWhats}`;
   linkWhats.textContent = `WhatsApp da loja: ${formatarTelefone(config.whatsapp)}`;
   renderBannersHome();
   const sel = document.getElementById('ck-pagamento');
   const escolhido = sel.value;
   sel.innerHTML = config.formas_pagamento.map((f) => `<option>${esc(f)}</option>`).join('');
   if (config.formas_pagamento.includes(escolhido)) sel.value = escolhido;
+  atualizarCampoTroco();
 }
 async function recarregarConfig() {
   try { aplicarConfig(await api('/api/config')); }
@@ -2047,6 +2123,16 @@ function atualizaAcaoCard(id) {
     .forEach((area) => { area.innerHTML = acaoCard(p); });
 }
 
+// Cartão de produto pelo teclado: Tab chega no cartão e Enter ou
+// Espaço abre o detalhe, igual ao clique. Tecla dentro dos botões
+// do cartão (Adicionar, −/+) continua sendo deles, sem abrir junto.
+function teclaCartaoProduto(event, id, cartao) {
+  if (event.key !== 'Enter' && event.key !== ' ') return;
+  if (event.target !== cartao) return;
+  event.preventDefault();
+  abrirDetalhe(id, cartao);
+}
+
 function cartaoProduto(p) {
   const promocao = emPromocao(p);
   const temVariantes = (p.variantes || []).length > 0;
@@ -2070,7 +2156,10 @@ function cartaoProduto(p) {
   const desconto = promocao && !esgotado && p.preco > 0 && p.preco_promocional != null
     ? Math.round((1 - p.preco_promocional / p.preco) * 100) : 0;
   return `
-  <article class="produto" data-produto-id="${p.id}" onclick="abrirDetalhe(${p.id}, this)">
+  <article class="produto" data-produto-id="${p.id}" tabindex="0"
+           aria-label="Ver detalhes de ${esc(p.nome)}"
+           onclick="abrirDetalhe(${p.id}, this)"
+           onkeydown="teclaCartaoProduto(event, ${p.id}, this)">
     ${desconto > 0 ? `<span class="selo-desconto">-${desconto}%</span>` : ''}
     ${esgotado ? `<span class="selo-esgotado">Esgotado</span>` : ''}
     ${p.imagem ? `<img class="foto-produto" data-src="${esc(p.imagem)}" alt="${esc(p.nome)}" loading="lazy" decoding="async" onerror="if (this.getAttribute('src')) this.outerHTML='<div class=&quot;sem-foto&quot;>Sem foto</div>'">`
@@ -2313,8 +2402,10 @@ function renderDetalhe() {
           <p class="detalhe-rotulo">Escolha uma opção:</p>
           <div class="variantes">
             ${variantes.map((x) => `
-              <button type="button" class="variante-btn ${x.id === detalheVarianteId ? 'selecionada' : ''}"
-                      onclick="escolherVariante(${x.id})">${esc(x.rotulo)}</button>`).join('')}
+              <button type="button" class="variante-btn ${x.id === detalheVarianteId ? 'selecionada' : ''}${x.estoque <= 0 ? ' esgotada' : ''}"
+                      aria-pressed="${x.id === detalheVarianteId}"
+                      aria-label="${esc(x.rotulo)}${x.estoque <= 0 ? ' (esgotado)' : ''}"
+                      onclick="escolherVariante(${x.id})">${esc(x.rotulo)}${x.estoque <= 0 ? ' (esgotado)' : ''}</button>`).join('')}
           </div>` : ''}
         ${promocao ? `<span class="preco-antigo">${fmt(precoBase)}</span>` : ''}
         <span class="preco detalhe-preco${promocao ? ' promo' : ''}">${fmt(preco)}${promocao ? '<span class="etiqueta">PROMOÇÃO</span>' : ''}</span>
@@ -2588,12 +2679,21 @@ function atualizarCarrinho() {
   document.getElementById('cart-count').textContent = qtd;
 
   const subtotal = subtotalCarrinho();
+  const vazio = carrinho.length === 0;
+  // Carrinho vazio não mostra entrega nem barra de frete grátis nem
+  // botão de finalizar ativo: não há o que entregar nem finalizar.
+  const progresso = document.getElementById('frete-progresso');
+  if (progresso) progresso.hidden = vazio;
+  const btnFinalizar = document.getElementById('btn-finalizar-pedido');
+  if (btnFinalizar) btnFinalizar.disabled = vazio;
   const falta = Math.max(0, config.frete_gratis_acima - subtotal);
   document.getElementById('frete-msg').textContent = falta > 0
     ? `Faltam ${fmt(falta)} para o frete grátis em Muriaé.`
     : 'Você ganhou frete grátis em Muriaé!';
   document.getElementById('frete-barra').style.width =
-    Math.min(100, (subtotal / config.frete_gratis_acima) * 100) + '%';
+    (config.frete_gratis_acima > 0
+      ? Math.min(100, (subtotal / config.frete_gratis_acima) * 100)
+      : 100) + '%';
 
   const el = document.getElementById('carrinho-itens');
   el.innerHTML = carrinho.length === 0
@@ -2640,10 +2740,10 @@ function atualizarCarrinho() {
   const entrega = taxaEntrega(subtotal);
   document.getElementById('carrinho-subtotal').textContent = fmt(subtotal);
   const elFrete = document.getElementById('carrinho-frete');
-  elFrete.textContent = entrega === 0 ? 'Grátis' : fmt(entrega);
-  elFrete.classList.toggle('frete-gratis', entrega === 0);
+  elFrete.textContent = vazio ? '—' : (entrega === 0 ? 'Grátis' : fmt(entrega));
+  elFrete.classList.toggle('frete-gratis', !vazio && entrega === 0);
   document.getElementById('carrinho-total').textContent =
-    fmt(carrinho.length === 0 ? 0 : subtotal + entrega);
+    fmt(vazio ? 0 : subtotal + entrega);
 }
 
 
@@ -2993,6 +3093,25 @@ async function abrirCheckout() {
 
 function fecharCheckout() { document.getElementById('checkout-backdrop').hidden = true; }
 
+// Troco só para pagamento em dinheiro: o campo aparece quando a
+// forma escolhida contém "dinheiro" e some (limpo) nas outras, para
+// troco digitado não ir parar num pedido pago no Pix/cartão.
+function pagamentoEhDinheiroCliente(pagamento) {
+  return normalizarBusca(pagamento).includes('dinheiro');
+}
+function atualizarCampoTroco() {
+  const campo = document.getElementById('ck-troco-campo');
+  const select = document.getElementById('ck-pagamento');
+  if (!campo || !select) return;
+  const emDinheiro = pagamentoEhDinheiroCliente(select.value);
+  campo.hidden = !emDinheiro;
+  if (!emDinheiro) {
+    const troco = document.getElementById('ck-troco');
+    if (troco) troco.value = '';
+    atualizarPreviasDinheiro();
+  }
+}
+
 function alternarEndereco() {
   const tipo = document.querySelector('input[name="tipo_entrega"]:checked').value;
   const campos = document.getElementById('ck-endereco-campos');
@@ -3094,6 +3213,17 @@ async function finalizarPedido(event) {
     toast(`O total mudou para ${fmt(totalNovo)} (preço, taxa ou carrinho alterado em outra aba). Confira e confirme de novo.`);
     return;
   }
+  // Troco (só em dinheiro, opcional): se a pessoa preencheu, precisa
+  // cobrir o total — troco para menos que o total não existe.
+  const pagamentoEscolhido = document.getElementById('ck-pagamento').value;
+  const trocoTexto = pagamentoEhDinheiroCliente(pagamentoEscolhido)
+    ? document.getElementById('ck-troco').value.trim() : '';
+  const trocoPara = trocoTexto ? parseDinheiroCliente(trocoTexto) : null;
+  if (trocoTexto && (trocoPara == null || trocoPara < totalNovo)) {
+    toast(`Informe um valor de troco de pelo menos ${fmt(totalNovo)} (o total do pedido), com vírgula — ou deixe o campo vazio.`);
+    document.getElementById('ck-troco').focus();
+    return;
+  }
   const corpo = {
     total_esperado: Math.round(totalNovo * 100) / 100,
     cliente_nome: document.getElementById('ck-nome').value.trim(),
@@ -3106,7 +3236,8 @@ async function finalizarPedido(event) {
     cidade: 'Muriaé',
     cep: tipo === 'entrega' ? cepDigitosCliente(document.getElementById('ck-cep').value) : '',
     observacoes: document.getElementById('ck-observacoes').value.trim(),
-    pagamento: document.getElementById('ck-pagamento').value,
+    pagamento: pagamentoEscolhido,
+    troco_para: trocoPara,
     itens: carrinho.map((i) => ({
       produto_id: i.produto_id,
       variante_id: i.variante_id || undefined,
@@ -3187,7 +3318,14 @@ function mensagemWhatsApp(pedido) {
     // Observação indentada, sempre numa linha só sob o rótulo dela.
     linhas.push('Observações:', `  ${textoUmaLinhaCliente(pedido.observacoes)}`);
   }
-  linhas.push(`Pagamento: ${textoUmaLinhaCliente(pedido.pagamento)}`, '', 'Itens:');
+  linhas.push(`Pagamento: ${textoUmaLinhaCliente(pedido.pagamento)}`);
+  if (pedido.troco_para != null) {
+    const troco = Math.round((Number(pedido.troco_para) - Number(pedido.total)) * 100) / 100;
+    linhas.push(troco > 0
+      ? `Troco para: ${fmt(pedido.troco_para)} (troco de ${fmt(troco)})`
+      : `Troco para: ${fmt(pedido.troco_para)} (sem troco)`);
+  }
+  linhas.push('', 'Itens:');
   for (const item of pedido.itens) {
     linhas.push(`- ${item.quantidade}x ${textoUmaLinhaCliente(nomeItemPedido(item))} — ${fmt(item.preco * item.quantidade)}`);
   }
@@ -3206,8 +3344,10 @@ function mostrarConfirmacao(pedido) {
     <div class="linha"><span>Subtotal</span><strong>${fmt(pedido.subtotal)}</strong></div>
     <div class="linha"><span>Entrega</span><strong>${pedido.taxa_entrega === 0 ? 'Grátis' : fmt(pedido.taxa_entrega)}</strong></div>
     <div class="linha total"><span>Total</span><strong>${fmt(pedido.total)}</strong></div>
-    <div class="linha"><span>Pagamento</span><strong>${esc(pedido.pagamento)}</strong></div>`;
-  const url = `https://wa.me/${config.whatsapp}?text=${encodeURIComponent(mensagemWhatsApp(pedido))}`;
+    <div class="linha"><span>Pagamento</span><strong>${esc(pedido.pagamento)}</strong></div>
+    ${pedido.troco_para != null ? `<div class="linha"><span>Troco para</span><strong>${fmt(pedido.troco_para)}</strong></div>` : ''}`;
+  const digitosWhats = config.whatsapp_digitos || telefoneCanonicoCliente(config.whatsapp);
+  const url = `https://wa.me/${digitosWhats}?text=${encodeURIComponent(mensagemWhatsApp(pedido))}`;
   document.getElementById('btn-whatsapp').href = url;
   document.getElementById('confirmacao-backdrop').hidden = false;
 }
@@ -3339,7 +3479,8 @@ function camposObrigatoriosCliente(prefixo, incluirConta) {
     { id: `${prefixo}-bairro`, rotulo: 'bairro', valido: () => textoClientePreenchido(valor('bairro')) },
     { id: `${prefixo}-cidade`, rotulo: 'cidade', valido: () => textoClientePreenchido(valor('cidade')) },
     ...(incluirConta ? [
-      { id: `${prefixo}-senha`, rotulo: 'senha com pelo menos 6 caracteres', valido: () => valor('senha').length >= 6 },
+      { id: `${prefixo}-senha`, rotulo: 'senha com pelo menos 6 caracteres', valido: () => valor('senha').length >= 6 && valor('senha').length <= 256 },
+      { id: `${prefixo}-confirmar-senha`, rotulo: 'confirmação da senha igual à senha', valido: () => valor('senha').length >= 6 && document.getElementById(`${prefixo}-confirmar-senha`)?.value === valor('senha') },
     ] : []),
   ];
   return campos;
@@ -3541,7 +3682,7 @@ function renderMeusPedidos() {
         <div class="item-lista">
           <div class="item-info">
             <strong>Pedido #${p.id}</strong> — <span class="status ${esc(p.status)}">${esc(rotuloStatusPedido(p.status))}</span><br>
-            <small class="muted">${esc(p.criado_em)} · ${esc(p.pagamento)} · ${p.tipo_entrega === 'retirada' ? 'Retirada na loja' : 'Entrega'}</small>
+            <small class="muted">${esc(fmtDataHora(p.criado_em))} · ${esc(p.pagamento)}${p.troco_para != null ? ` · troco para ${fmt(p.troco_para)}` : ''} · ${p.tipo_entrega === 'retirada' ? 'Retirada na loja' : 'Entrega'}</small>
             <ul class="pedido-itens">${p.itens.map((i) => `<li>${i.quantidade}x ${esc(nomeItemPedido(i))}</li>`).join('')}</ul>
           </div>
           <strong class="pedido-total">${fmt(p.total)}</strong>
@@ -3758,8 +3899,11 @@ async function trocarEmailCliente(event) {
       senha_atual: document.getElementById('perfil-email-senha').value,
     }, token: tokenCliente() });
     document.getElementById('perfil-email-atual').textContent = c.email;
+    // Trocar o e-mail encerra as sessões dos outros aparelhos; esta
+    // continua com o token novo que o servidor reemitiu.
+    if (c.token) localStorage.setItem('token_cliente', c.token);
     event.target.reset();
-    toast('E-mail trocado! Da próxima vez que entrar, use o e-mail novo.', true);
+    toast(c.mensagem || 'E-mail trocado! Da próxima vez que entrar, use o e-mail novo.', true);
   } catch (e) { toast(e.message); }
 }
 
@@ -4551,13 +4695,13 @@ function fecharEdicaoMassa() {
 // e estoque fracionado é recusado com aviso, nunca arredondado calado.
 function validarMassaPrecoEstoque(precoTexto, estoqueTexto) {
   const preco = precoTexto === '' ? null : parseDinheiroCliente(precoTexto);
-  if (precoTexto !== '' && (preco == null || !(preco > 0))) {
-    return { erro: 'O preço em massa precisa ser maior que zero, com vírgula (ex.: 89,90). Para não mudar o preço, deixe o campo vazio.' };
+  if (precoTexto !== '' && (preco == null || !(preco > 0) || preco > 1000000)) {
+    return { erro: 'O preço em massa precisa ser maior que zero e de no máximo R$ 1.000.000,00, com vírgula (ex.: 89,90). Para não mudar o preço, deixe o campo vazio.' };
   }
   let estoque = null;
   if (estoqueTexto !== '') {
-    if (!/^\d+$/.test(estoqueTexto)) {
-      return { erro: 'O estoque em massa precisa ser um número inteiro, zero ou maior (sem fração). Nada foi arredondado.' };
+    if (!/^\d+$/.test(estoqueTexto) || Number(estoqueTexto) > 1000000) {
+      return { erro: 'O estoque em massa precisa ser um número inteiro de 0 a 1.000.000 (sem fração). Nada foi arredondado.' };
     }
     estoque = Number(estoqueTexto);
   }
@@ -4621,9 +4765,16 @@ async function aplicarEdicaoMassa() {
   }
   toast(`${alterados} produto(s) atualizado(s).`
     + (puladosOpcoes ? ` ${puladosOpcoes} com opções: preço/estoque em massa pulados (vale cada opção).` : '')
-    + (falhas.length ? ` ${falhas.length} falharam. Tente de novo os que ficaram.` : ''));
-  fecharEdicaoMassa();
-  selecionadosAdmin.clear();
+    + (falhas.length ? ` ${falhas.length} falharam e continuam selecionados para tentar de novo.` : ''));
+  // Quem falhou continua selecionado (e o painel aberto com os
+  // campos) para tentar de novo sem remarcar tudo; quem deu certo sai.
+  for (const id of ids) if (!falhas.includes(id)) selecionadosAdmin.delete(id);
+  if (falhas.length) {
+    document.getElementById('edicao-massa-titulo').textContent =
+      `Editar ${falhas.length} produto(s) selecionado(s)`;
+  } else {
+    fecharEdicaoMassa();
+  }
   restaurarBotao();
   await carregarAdminProdutos();
   await carregarProdutos();
@@ -4655,14 +4806,18 @@ function renderEditorVariantes(lista) {
 function linhaVariante(v = {}) {
   return `
   <div class="variante-linha" data-variante-id="${v.id ?? ''}">
-    <input type="text" placeholder="Rótulo (ex.: 1kg)" value="${esc(v.rotulo ?? '')}">
+    <input type="text" placeholder="Rótulo (ex.: 1kg)" maxlength="80" value="${esc(v.rotulo ?? '')}">
     <span class="campo-dinheiro-wrap"><input type="text" inputmode="decimal" autocomplete="off" class="campo-dinheiro" placeholder="Preço (R$, com vírgula)" value="${textoDinheiro(v.preco)}"><small class="previa-dinheiro"></small></span>
-    <input type="number" min="0" placeholder="Estoque" value="${v.estoque ?? ''}">
+    <input type="number" min="0" max="1000000" step="1" placeholder="Estoque" value="${v.estoque ?? ''}">
     <button type="button" class="btn-small perigo" onclick="this.closest('.variante-linha').remove()">Remover</button>
   </div>`;
 }
 
 function adicionarLinhaVariante() {
+  if (document.querySelectorAll('#variantes-editor .variante-linha').length >= 50) {
+    toast('Um produto pode ter no máximo 50 opções.');
+    return;
+  }
   document.getElementById('variantes-editor')
     .insertAdjacentHTML('beforeend', linhaVariante());
 }
@@ -4914,7 +5069,7 @@ function painelEdicaoMassaCategoriaAdmin() {
       </div>
       <div class="grid-2">
         <label>Preço (R$, com vírgula) <input type="text" inputmode="decimal" autocomplete="off" class="campo-dinheiro" id="cat-massa-preco" placeholder="Manter o preço" value="${esc(campos.preco)}" oninput="limparCampoDinheiro(this); guardarCampoMassaCategoriaAdmin('preco', this.value)"><small class="previa-dinheiro" data-previa-para="cat-massa-preco"></small></label>
-        <label>Estoque <input type="number" id="cat-massa-estoque" min="0" step="1" placeholder="Manter o estoque" value="${esc(campos.estoque)}" oninput="guardarCampoMassaCategoriaAdmin('estoque', this.value)"></label>
+        <label>Estoque <input type="number" id="cat-massa-estoque" min="0" max="1000000" step="1" placeholder="Manter o estoque" value="${esc(campos.estoque)}" oninput="guardarCampoMassaCategoriaAdmin('estoque', this.value)"></label>
       </div>
       <div class="form-actions">
         <button class="btn-primary" type="button" id="btn-aplicar-massa-categoria" onclick="aplicarEdicaoMassaCategoriaAdmin()">Aplicar aos produtos</button>
@@ -5185,9 +5340,11 @@ async function aplicarEdicaoMassaCategoriaAdmin() {
   }
   toast(`${alterados} produto(s) atualizado(s).`
     + (puladosOpcoes ? ` ${puladosOpcoes} com opções: preço/estoque em massa pulados (vale cada opção).` : '')
-    + (falhas.length ? ` ${falhas.length} falharam. Tente de novo os que ficaram.` : ''));
-  fecharEdicaoMassaCategoriaAdmin();
-  selecionadosCategoriaAdmin.clear();
+    + (falhas.length ? ` ${falhas.length} falharam e continuam selecionados para tentar de novo.` : ''));
+  for (const id of ids) {
+    if (!falhas.includes(id)) selecionadosCategoriaAdmin.delete(id);
+  }
+  if (!falhas.length) fecharEdicaoMassaCategoriaAdmin();
   restaurarBotao();
   await carregarAdminCategorias();
   await carregarProdutos();
@@ -5345,7 +5502,7 @@ function renderAdminPedidos() {
       <div class="item-lista">
         <div class="item-info">
           <strong>Pedido #${p.id}</strong> — <span class="status ${esc(p.status)}">${esc(rotuloStatusPedido(p.status))}</span><br>
-          <small class="muted">${esc(p.criado_em)} · ${esc(p.cliente_nome)} · ${esc(formatarTelefone(p.telefone))} · ${esc(p.pagamento)}</small><br>
+          <small class="muted">${esc(fmtDataHora(p.criado_em))} · ${esc(p.cliente_nome)} · ${esc(formatarTelefone(p.telefone))} · ${esc(p.pagamento)}${p.troco_para != null ? ` · troco para ${fmt(p.troco_para)}` : ''}</small><br>
           <small>${p.tipo_entrega === 'retirada' ? 'Retirada na loja' : `Entrega: ${esc(p.endereco)}, ${esc(p.numero)} - ${esc(p.bairro)}, ${esc(p.cidade)}${p.cep ? ` - CEP ${esc(formatarCepCliente(p.cep))}` : ''}`}</small>
           ${p.observacoes ? `<br><small>Observações: ${esc(p.observacoes)}</small>` : ''}
           <ul class="pedido-itens">${p.itens.map((i) => `<li>${i.quantidade}x ${esc(nomeItemPedido(i))} — ${fmt(i.preco * i.quantidade)}</li>`).join('')}</ul>
@@ -5609,7 +5766,7 @@ async function salvarConfig(event) {
       formas_pagamento: document.getElementById('cfg-pagamentos').value,
       whatsapp: telefoneDoCampo('cfg-whatsapp'),
     }, token: tokenAdmin() });
-    config = cfg;
+    aplicarConfig(cfg);
     toast('Configurações salvas!');
     await carregarTudo();
   } catch (e) { toast(e.message); }
@@ -5740,8 +5897,10 @@ async function trocarEmailAdmin(event) {
     }, token: tokenAdmin() });
     window._adminEu = eu;
     document.getElementById('perfil-admin-email-atual').textContent = eu.email;
+    // Idem ao cliente: outros aparelhos caem, este continua logado.
+    if (eu.token) localStorage.setItem('token_admin', eu.token);
     event.target.reset();
-    toast('E-mail trocado! Da próxima vez que entrar, use o e-mail novo.', true);
+    toast(eu.mensagem || 'E-mail trocado! Da próxima vez que entrar, use o e-mail novo.', true);
   } catch (e) { toast(e.message); }
 }
 

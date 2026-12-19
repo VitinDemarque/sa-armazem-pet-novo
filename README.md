@@ -31,7 +31,10 @@ WhatsApp da loja.
   "racao gatos", "gatos racao" e "ração para gatos" encontram os mesmos produtos.
   Singular e plural também valem igual ("rações", "brinquedos", "sachês" e
   "remédios" acham os produtos cadastrados no singular), e o nome da
-  categoria entra na busca. As categorias aparecem sempre na ordem definida
+  categoria entra na busca. Quem tem o termo no começo do nome vem
+  primeiro, depois quem tem no nome, e só então quem casou pela
+  descrição ou categoria — o produto procurado não fica enterrado
+  atrás de quem só cita o termo na descrição. As categorias aparecem sempre na ordem definida
   da loja (rações para cães e gatos primeiro) e os produtos em ordem
   alfabética, igual ao protótipo. Cada lugar da vitrine tem seu endereço
   (produto, categoria, ofertas e busca): o **voltar do navegador** devolve
@@ -60,12 +63,16 @@ WhatsApp da loja.
   ou renomear não quebra o banner.
 - **Variações do produto** — o mesmo produto em tamanhos, pesos, numerações
   ou cores, cada variação com seu preço e seu estoque (ex.: ração de 1 kg e 15 kg).
+  Opção esgotada aparece marcada **(esgotado)** e apagada no detalhe,
+  igual ao seletor do carrinho — ninguém só descobre ao clicar.
 - **Carrinho que mostra a entrega e não some** — subtotal, entrega
   (**R$ 7,00** ou **Grátis** a partir de **R$ 100,00**) e total já somado,
   com barra mostrando quanto falta para o frete grátis. A quantidade nunca
   passa do estoque, o carrinho fica salvo ao recarregar a página e, ao
   voltar, preço, estoque e disponibilidade são conferidos com aviso se
-  algo mudou ou saiu do ar. Falha passageira de rede não tira item do
+  algo mudou ou saiu do ar. Carrinho vazio não mostra entrega nem
+  barra de frete grátis e o botão de finalizar fica desligado.
+  Falha passageira de rede não tira item do
   carrinho, e item antigo de produto que ganhou opções ganha um seletor
   de opção dentro do próprio carrinho.
 - **Compra como convidado ou com conta** — sem login, é só preencher os dados;
@@ -78,6 +85,11 @@ WhatsApp da loja.
   (nome, e-mail, celular, endereço, número, bairro, cidade, CEP e senha):
   a tela mostra o que falta preencher, atualizando conforme a pessoa
   digita, e o servidor não cria conta nem salva perfil faltando nada.
+  O cadastro pede **confirmar a senha** (sem recuperação de senha,
+  um erro de digitação não pode custar a conta), todo campo de senha
+  tem o botão de olho para mostrar/ocultar, e login/cadastro/checkout
+  avisam o navegador do que cada campo é para o preenchimento
+  automático funcionar.
   Casa sem número tem a caixinha **Sem número** (cadastro, perfil e
   entrega do checkout): marcada, o campo número desabilita, sai da
   lista do que falta e o endereço fica guardado como S/N.
@@ -103,10 +115,12 @@ WhatsApp da loja.
   a atualização sem perder o carrinho; endereço digitado à mão no
   checkout nunca é trocado em silêncio — o site oferece usar o do perfil.
 - **Minha conta em abas** — abre já em **Meus pedidos** (busca, filtro por
-  status e "mostrar mais", sem ficar escondido lá embaixo); a aba
+  status e "mostrar mais", sem ficar escondido lá embaixo; a data de
+  cada pedido aparece legível, ex.: 19/12/2026 às 13:17); a aba
   **Meus dados** reúne editar nome, telefone e endereço de onde mora, e a
   aba **Troca de senha** concentra trocar e-mail e senha (sempre
-  confirmando com a senha atual). No menu, quem não entrou vê
+  confirmando com a senha atual; trocar qualquer um dos dois encerra
+  as sessões dos outros aparelhos). No menu, quem não entrou vê
   **Entrar / Criar conta**; cliente conectado vê só o **nome** no mesmo
   lugar (nome grande corta com três pontinhos, sem esticar o menu), e
   clicar ali abre a Minha conta.
@@ -122,6 +136,9 @@ WhatsApp da loja.
 - **Pedido no WhatsApp** — ao confirmar, o pedido fica registrado no site e
   abre o WhatsApp da loja (**+55 32 98853-2033**) com a mensagem pronta:
   nome, telefone, endereço ou retirada, pagamento, itens, entrega e total.
+  Pagando em **dinheiro**, o checkout pergunta "Precisa de troco para
+  quanto?" (opcional): o valor vai no pedido gravado, na mensagem do
+  WhatsApp (com o troco calculado) e na lista de pedidos do lojista.
   Nome, endereço e observações são gravados numa linha só e com tamanho
   limitado, para ninguém enfiar linha falsa de total/pagamento na mensagem.
   Ao abrir o checkout e de novo ao confirmar, preços e configuração da
@@ -134,7 +151,9 @@ WhatsApp da loja.
 - **Tema claro e escuro** — botão sol/lua na página inicial, escolha salva no
   aparelho e contraste revisado tela por tela nos dois temas.
 - **Responsivo de verdade** — notebook, computador, iPad, iPhone e Android,
-  sem quebrar em nenhum aparelho. Listas grandes são paginadas no servidor
+  sem quebrar em nenhum aparelho. O cartão de produto também abre pelo
+  teclado (Tab chega nele, Enter ou Espaço abre o detalhe, com contorno
+  visível). Listas grandes são paginadas no servidor
   com botão "Mostrar mais" — a página inicial recebe só as seções prontas
   (4 produtos por categoria com os totais) e cada grade/lista baixa uma
   página de cada vez, sem baixar o catálogo inteiro e sem esconder produto
@@ -158,7 +177,9 @@ encerra a de lojista — sempre com aviso na tela do que aconteceu, para
 ninguém ficar logado dos dois lados ao mesmo tempo e se confundir. Ao
 sair ou trocar de conta, pedidos, perfil, checkout e listas do painel
 da conta anterior saem da tela — nada fica esperando o próximo login
-no mesmo aparelho, nem o banner de WhatsApp de andamento.
+no mesmo aparelho, nem o banner de WhatsApp de andamento. No painel,
+sair também limpa seleção de produtos, busca, filtros, categoria
+aberta, formulários e a aba aberta: o próximo lojista começa do zero.
 
 - **Produtos** — cadastrar, editar e excluir com foto (a foto é reduzida no
   navegador ao enviar e fica guardada no servidor; foto do iPhone em HEIC
@@ -172,7 +193,9 @@ no mesmo aparelho, nem o banner de WhatsApp de andamento.
   categoria direto na lista. Edição em massa e troca de categoria mudam só o
   campo escolhido, sem restaurar estoque/preço de uma tela aberta há muito
   tempo; em produto com opções, preço/estoque em massa são pulados com aviso
-  (vale o preço e o estoque de cada opção). Preço zero em massa é barrado na
+  (vale o preço e o estoque de cada opção). Quem falhar na edição em
+  massa continua selecionado, com o painel aberto, para tentar de novo
+  sem remarcar tudo. Preço zero em massa é barrado na
   tela e estoque fracionado é recusado sem arredondar. Categoria, produto ou
   opção repetidos só mudando caixa/acento são recusados, sem duplicar na
   vitrine.
@@ -181,7 +204,9 @@ no mesmo aparelho, nem o banner de WhatsApp de andamento.
 - **Pedidos** — lista paginada com busca (número, cliente, produto ou
   telefone do jeito que se lê: "(32) 98853-2033", com ou sem +55), filtro
   por status e "Mostrar mais": pedido antigo nunca some da
-  vista e o contador de pendentes enxerga todos. O andamento de cada
+  vista e o contador de pendentes enxerga todos. A data aparece
+  legível (19/12/2026 às 13:17) e pedido em dinheiro mostra o troco
+  para quanto, quando o cliente informou. O andamento de cada
   pedido é uma fileira de **botõezinhos coloridos, um embaixo do
   outro** (pendente → confirmado → preparando → pronto → a caminho →
   entregue, e cancelado): o atual fica preenchido e é só clicar no
@@ -231,23 +256,30 @@ no mesmo aparelho, nem o banner de WhatsApp de andamento.
   o toque começa no primeiro clique, com esse aviso escrito nele.
 - **Lembretes de 30 dias** — lista de clientes que compraram há 30 dias ou
   mais e sumiram, com botão que abre o WhatsApp com a mensagem pronta para
-  lembrar a pessoa (nada é enviado automaticamente).
+  lembrar a pessoa (nada é enviado automaticamente). Compra de verdade
+  é pedido **entregue**: pendente antigo que nunca foi atendido não
+  conta como última compra, e pedido recente em andamento segura o
+  lembrete até resolver.
 - **Equipe da loja** — ninguém vira lojista sozinho: quem quer acesso pede
   pela página e o **administrador total** aprova ou recusa. Só ele adiciona,
   aprova e remove lojistas, e só ele vê e-mail e telefone da equipe
   (lojista comum vê nome e papel de quem tem acesso). Quem foi removido
   pode pedir acesso de novo com o mesmo e-mail, voltando para a aprovação.
 - **Meu perfil** — trocar nome, e-mail e senha com confirmação da senha
-  atual; trocar a senha encerra as sessões dos outros aparelhos.
+  atual; trocar e-mail ou senha encerra as sessões dos outros aparelhos.
 - **Configurações** — taxa de entrega, valor do frete grátis, formas de
   pagamento e WhatsApp da loja, sem mexer no código. Só o **administrador
   total** altera (lojista comum só vê os valores). Tudo é conferido antes
   de salvar: se um campo estiver errado, nada é gravado pela metade.
+  WhatsApp da loja de outro país também gera link válido (o link usa
+  só os dígitos, nunca o sinal de +).
 - **Preço sempre com vírgula** — nos campos de dinheiro o ponto não entra
   (vira vírgula na hora) e o valor formatado aparece para conferir antes de
   salvar, para nenhum preço sair 100 vezes maior por engano.
-- **Segurança reforçada** — limite de tentativas de senha (inclusive ao
-  trocar e-mail/senha confirmando a atual), trocar a senha encerra as
+- **Segurança reforçada** — limite de tentativas de senha por conta e
+  também por rede (varrer muitos e-mails do mesmo endereço trava, sem
+  travar quem já entrou daquela rede com a própria conta; inclusive ao
+  trocar e-mail/senha confirmando a atual), trocar e-mail ou senha encerra as
   sessões dos outros aparelhos (cliente e lojista; só a sessão atual
   continua, com token novo), a chave que evita pedido duplicado no
   checkout só devolve o pedido para o mesmo envio — chave reusada com
@@ -255,7 +287,10 @@ no mesmo aparelho, nem o banner de WhatsApp de andamento.
   foto de produto conferida pelo
   conteúdo real do arquivo (arquivo disfarçado é recusado), cabeçalhos de
   proteção do navegador e senhas guardadas com hash — senha longa conta
-  inteira, sem corte silencioso. Parâmetro inválido na vitrine responde erro
+  inteira, sem corte silencioso. Campos têm tetos únicos e claros
+  (nome, descrição, preço, estoque, opções, formas de pagamento) e
+  tipo incoerente é recusado com erro, nunca convertido em silêncio.
+  Parâmetro inválido na vitrine responde erro
   claro, nunca o catálogo inteiro.
 
 ## 🚀 Como rodar
