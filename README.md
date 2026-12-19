@@ -29,12 +29,23 @@ WhatsApp da loja.
   com foto, nome e preço logo abaixo do campo, sem precisar apertar pesquisar;
   e a busca não depende de acento nem da ordem das palavras:
   "racao gatos", "gatos racao" e "ração para gatos" encontram os mesmos produtos.
+  Singular e plural também valem igual ("rações", "brinquedos", "sachês" e
+  "remédios" acham os produtos cadastrados no singular), e o nome da
+  categoria entra na busca. As categorias aparecem sempre na ordem definida
+  da loja (rações para cães e gatos primeiro) e os produtos em ordem
+  alfabética, igual ao protótipo. Cada lugar da vitrine tem seu endereço
+  (produto, categoria, ofertas e busca): o **voltar do navegador** devolve
+  a lista de onde a pessoa veio em vez de sair da loja, e atualizar a
+  página mantém o produto, a categoria ou a busca abertos.
 - **Promoções relâmpago agendadas** — o lojista marca preço promocional com
   data e hora de início e fim; a promoção entra e sai sozinha, com selo de
   desconto. "Melhores Promoções" vem ordenada pelo maior desconto, promoção
   já vencida não é aceita ao salvar, e preço "a partir de"/selo nunca vêm de
   opção esgotada (o detalhe já abre numa opção com estoque e foto quebrada
-  mostra "Sem foto", no detalhe e no carrinho).
+  mostra "Sem foto", no cartão da vitrine, no detalhe e no carrinho).
+  Produto que aparece duas vezes na home (promoção e seção da categoria)
+  mostra a mesma quantidade nos dois cartões, e adicionar nunca passa
+  do estoque.
 - **Carrossel de banners** — na página inicial, os banners passam sozinhos
   de 5 em 5 segundos (o de promoção fica 12 segundos), com pontinhos para navegar e pausa ao passar o mouse
   ou tocar: entrega em Muriaé com frete grátis a partir de R$ 100, "Tudo

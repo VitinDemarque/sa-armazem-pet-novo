@@ -1113,9 +1113,12 @@ function rolarParaProdutos() {
     window.scrollTo({ top: Math.max(0, y), behavior: 'smooth' });
   });
 }
-function mostrarLoja() {
+function mostrarLoja(opcoes = {}) {
   // Só volta para a vitrine, sem mexer no filtro atual: quem chamou
   // (voltar do detalhe, menu de categorias) decide o que mostrar.
+  // Quem volta da conta/lojista pelo botão pede para registrar a rota
+  // da lista atual, para atualizar a página não cair no produto antigo.
+  if (opcoes.registrar) registrarRota(rotaDaVitrineAtual());
   mostrar(true, false, false);
   carregarProdutos();
 }
@@ -1127,9 +1130,125 @@ function irParaInicio() {
   categoriaFiltro = '';
   document.getElementById('busca').value = '';
   document.getElementById('titulo-produtos').textContent = 'Nossos produtos';
+  registrarRota('#/');
   renderCategorias();
   mostrarLoja();
 }
+
+// ---------------------------------------------------------------------------
+// Histórico do navegador na vitrine: cada lugar da loja tem seu
+// endereço com # — #/ (início), #/categoria/3, #/categorias/1,2,4
+// (tema de banner), #/ofertas, #/busca/racoes e #/produto/123. Assim o
+// botão/gesto voltar do celular volta para a lista de onde a pessoa
+// veio em vez de sair da loja, e atualizar a página mantém produto,
+// categoria ou busca abertos. Conta e lojista não entram no endereço.
+// ---------------------------------------------------------------------------
+let aplicandoRota = false;
+if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
+
+function rotaDaVitrineAtual() {
+  const busca = document.getElementById('busca').value.trim();
+  if (busca) return `#/busca/${encodeURIComponent(busca)}`;
+  if (somenteOfertas) return '#/ofertas';
+  if (categoriaFiltro === 'sem') return '#/categoria/sem';
+  if (categoriaFiltro) {
+    const ids = String(categoriaFiltro).split(',').filter(Boolean);
+    return ids.length > 1 ? `#/categorias/${ids.join(',')}` : `#/categoria/${ids[0]}`;
+  }
+  return '#/';
+}
+
+function registrarRota(rota, substituir = false) {
+  if (aplicandoRota || !rota) return;
+  const atual = location.hash || '#/';
+  if (atual === rota && !substituir) return;
+  try {
+    // Guarda onde a pessoa estava rolada nesta lista, para o voltar
+    // devolver a tela no mesmo ponto, não no topo.
+    history.replaceState(
+      { ...(history.state || {}), loja: true, scrollY: window.scrollY }, '', atual);
+    if (substituir) {
+      history.replaceState(
+        { loja: true, interno: !!(history.state && history.state.interno), scrollY: 0 }, '', rota);
+    } else {
+      history.pushState({ loja: true, interno: true, scrollY: 0 }, '', rota);
+    }
+  } catch (e) { /* navegador sem histórico: a loja segue sem endereço */ }
+}
+
+function tituloCategoriasRota(ids) {
+  const chave = ids.join(',');
+  if (chave === '1,2,4') return 'Rações';
+  if (ids.length === 1) {
+    return categorias.find((c) => String(c.id) === String(ids[0]))?.nome || 'Produtos';
+  }
+  return ids
+    .map((id) => categorias.find((c) => String(c.id) === String(id))?.nome)
+    .filter(Boolean)
+    .join(' · ') || 'Produtos';
+}
+
+// Põe a vitrine no estado que o endereço pede (voltar/avançar do
+// navegador e abertura/atualização da página com # no endereço).
+async function aplicarRotaAtual(opcoes = {}) {
+  const bruto = String(location.hash || '#/').replace(/^#\/?/, '');
+  const partes = bruto.split('/').filter((p) => p !== '');
+  const decodificar = (s) => { try { return decodeURIComponent(s); } catch (e) { return s; } };
+  const rolagemSalva = Number(history.state && history.state.scrollY) || 0;
+  aplicandoRota = true;
+  try {
+    if (partes[0] === 'produto' && /^\d+$/.test(partes[1] || '')) {
+      // Link direto/atualizar no produto: a vitrine carrega atrás para
+      // carrinho e preços terem a lista, e o detalhe abre por cima.
+      if (opcoes.prepararVitrine) {
+        sairModoOfertas();
+        categoriaFiltro = '';
+        document.getElementById('busca').value = '';
+        document.getElementById('titulo-produtos').textContent = 'Nossos produtos';
+        renderCategorias();
+        await carregarProdutos();
+      }
+      await abrirDetalhe(Number(partes[1]));
+      return;
+    }
+
+    sairModoOfertas();
+    categoriaFiltro = '';
+    document.getElementById('busca').value = '';
+    let titulo = 'Nossos produtos';
+    let mostrarVoltar = false;
+    if (partes[0] === 'ofertas') {
+      somenteOfertas = true;
+      titulo = 'Produtos em promoção';
+      mostrarVoltar = true;
+    } else if (partes[0] === 'busca' && partes[1]) {
+      document.getElementById('busca').value = decodificar(partes.slice(1).join('/'));
+      titulo = 'Resultados da busca';
+    } else if (partes[0] === 'categoria' && partes[1] === 'sem') {
+      categoriaFiltro = 'sem';
+      titulo = 'Outros produtos';
+      mostrarVoltar = true;
+    } else if ((partes[0] === 'categoria' || partes[0] === 'categorias') && partes[1]) {
+      const ids = decodificar(partes[1]).split(',').map((s) => s.trim()).filter(Boolean);
+      const validos = ids.filter((id) => categorias.some((c) => String(c.id) === String(id)));
+      if (validos.length) {
+        categoriaFiltro = validos.join(',');
+        titulo = tituloCategoriasRota(validos);
+        mostrarVoltar = validos.length > 1;
+      }
+    }
+    document.getElementById('titulo-produtos').textContent = titulo;
+    document.getElementById('btn-voltar-ofertas').hidden = !mostrarVoltar;
+    detalheProduto = null;
+    mostrar(true, false, false);
+    renderCategorias();
+    await carregarProdutos();
+    window.scrollTo(0, rolagemSalva);
+  } finally {
+    aplicandoRota = false;
+  }
+}
+window.addEventListener('hashchange', () => { aplicarRotaAtual(); });
 
 // Preço que vale agora para o produto: o promocional, quando a promoção
 // está vigente (o servidor manda o selo `em_promocao`, que já respeita
@@ -1290,10 +1409,14 @@ function bannerAcao(acao, bannerId) {
     categoriaFiltro = banner.categorias.join(',');
     document.getElementById('titulo-produtos').textContent = banner.tituloProdutos || 'Produtos';
     document.getElementById('btn-voltar-ofertas').hidden = false;
+    registrarRota(banner.categorias.length > 1
+      ? `#/categorias/${banner.categorias.join(',')}`
+      : `#/categoria/${banner.categorias[0]}`);
   } else {
     categoriaFiltro = '';
     document.getElementById('titulo-produtos').textContent = 'Nossos produtos';
     document.getElementById('btn-voltar-ofertas').hidden = true;
+    registrarRota('#/');
   }
   renderCategorias();
   carregarProdutos().then(rolarParaProdutos);
@@ -1410,6 +1533,7 @@ function mostrarOfertas() {
   document.getElementById('busca').value = '';
   document.getElementById('titulo-produtos').textContent = 'Produtos em promoção';
   document.getElementById('btn-voltar-ofertas').hidden = false;
+  registrarRota('#/ofertas');
   renderCategorias();
   carregarProdutos().then(rolarParaProdutos);
 }
@@ -1426,6 +1550,7 @@ function voltarOfertas() {
   categoriaFiltro = '';
   document.getElementById('busca').value = '';
   document.getElementById('btn-voltar-ofertas').hidden = true;
+  registrarRota('#/');
   renderCategorias();
   document.getElementById('titulo-produtos').textContent = 'Nossos produtos';
   carregarProdutos();
@@ -1468,7 +1593,15 @@ async function carregarTudo() {
 
   categorias = await api('/api/categorias').catch(() => []);
   renderCategorias();
-  await carregarProdutos();
+  // Endereço com # manda no que abre: atualizar no produto, numa
+  // categoria ou numa busca volta para o mesmo lugar.
+  if (!location.hash) registrarRota('#/', true);
+  else if (!(history.state && history.state.loja)) {
+    try {
+      history.replaceState({ loja: true, interno: false, scrollY: 0 }, '', location.hash);
+    } catch (e) { /* segue sem estado de histórico */ }
+  }
+  await aplicarRotaAtual({ prepararVitrine: true });
   atualizarCarrinho();
   conferirCarrinho();
   atualizarBotaoConta();
@@ -1563,7 +1696,9 @@ function buscar() {
   // A busca vale para a loja inteira, igual às sugestões: sem isso,
   // depois de "Ver rações"/"Ver remédios" ela só achava dentro do tema.
   categoriaFiltro = '';
+  const termo = document.getElementById('busca').value.trim();
   document.getElementById('titulo-produtos').textContent = 'Resultados da busca';
+  registrarRota(termo ? `#/busca/${encodeURIComponent(termo)}` : '#/');
   renderCategorias();
   carregarProdutos();
 }
@@ -1669,6 +1804,10 @@ async function atualizarSugestoes() {
 
 function abrirSugestao(id, elemento) {
   fecharSugestoes();
+  // A busca digitada entra no histórico antes do produto: voltar do
+  // detalhe devolve os resultados dessa busca, não a home.
+  const termo = campoBusca.value.trim();
+  if (termo) registrarRota(`#/busca/${encodeURIComponent(termo)}`);
   abrirDetalhe(id, elemento);
 }
 
@@ -1765,6 +1904,7 @@ function filtrarCategoria(id) {
   categoriaFiltro = id;
   document.getElementById('titulo-produtos').textContent =
     id ? (categorias.find((c) => String(c.id) === String(id))?.nome || 'Produtos') : 'Nossos produtos';
+  registrarRota(id ? `#/categoria/${id}` : '#/');
   renderCategorias();
   carregarProdutos();
   rolarParaProdutos();
@@ -1850,12 +1990,15 @@ function alterarQtdCard(id, delta) {
   atualizaAcaoCard(id);
 }
 
-// Troca só a área de ação do cartão, sem redesenhar a grade inteira.
+// Troca só a área de ação dos cartões, sem redesenhar a grade inteira.
+// O mesmo produto pode estar duas vezes na home (promoção + seção da
+// categoria): TODOS os cartões dele atualizam juntos, senão um fica
+// com a quantidade e o outro continua "Adicionar ao carrinho".
 function atualizaAcaoCard(id) {
   const p = produtos.find((x) => x.id === id);
-  const area = document.querySelector(`article[data-produto-id="${id}"] .produto-acao`);
-  if (!p || !area) return;
-  area.innerHTML = acaoCard(p);
+  if (!p) return;
+  document.querySelectorAll(`article[data-produto-id="${id}"] .produto-acao`)
+    .forEach((area) => { area.innerHTML = acaoCard(p); });
 }
 
 function cartaoProduto(p) {
@@ -1884,7 +2027,7 @@ function cartaoProduto(p) {
   <article class="produto" data-produto-id="${p.id}" onclick="abrirDetalhe(${p.id}, this)">
     ${desconto > 0 ? `<span class="selo-desconto">-${desconto}%</span>` : ''}
     ${esgotado ? `<span class="selo-esgotado">Esgotado</span>` : ''}
-    ${p.imagem ? `<img class="foto-produto" data-src="${esc(p.imagem)}" alt="${esc(p.nome)}" loading="lazy" decoding="async">`
+    ${p.imagem ? `<img class="foto-produto" data-src="${esc(p.imagem)}" alt="${esc(p.nome)}" loading="lazy" decoding="async" onerror="if (this.getAttribute('src')) this.outerHTML='<div class=&quot;sem-foto&quot;>Sem foto</div>'">`
                : `<div class="sem-foto">S/A Armazém Pet</div>`}
     <div class="produto-body">
       <h3>${esc(p.nome)}</h3>
@@ -1937,6 +2080,7 @@ function verSemCategoria() {
   document.getElementById('busca').value = '';
   document.getElementById('titulo-produtos').textContent = 'Outros produtos';
   document.getElementById('btn-voltar-ofertas').hidden = false;
+  registrarRota('#/categoria/sem');
   renderCategorias();
   carregarProdutos().then(rolarParaProdutos);
 }
@@ -2014,6 +2158,7 @@ let detalheQtd = 1;
 
 let seqDetalhe = 0;
 async function abrirDetalhe(id, elemento) {
+  registrarRota(`#/produto/${id}`);
   const seq = ++seqDetalhe;
   // Feedback imediato do clique: o cartão/sugestão marca que está
   // abrindo e a tela de detalhe já aparece com "Carregando…", em vez
@@ -2051,8 +2196,16 @@ async function abrirDetalhe(id, elemento) {
 }
 
 function fecharDetalhe() {
+  // Veio de uma lista da própria loja: voltar do navegador e este
+  // botão fazem a mesma coisa, devolvendo a lista de origem.
+  if (/^#\/produto\/\d+$/.test(location.hash) && history.state && history.state.interno) {
+    history.back();
+    return;
+  }
+  // Link direto para o produto (sem lista atrás): vai para a vitrine.
   document.getElementById('view-detalhe').hidden = true;
   detalheProduto = null;
+  registrarRota('#/');
   mostrarLoja();
 }
 
@@ -2207,8 +2360,8 @@ function observarFotos() {
   // Foto que não carrega (link quebrado, por exemplo): na lista do lojista
   // vira o bloco "Sem foto" em vez de mostrar o ícone de imagem quebrada, e
   // o produto fica registrado em fotosQuebradasAdmin para entrar no filtro
-  // "Sem foto" e na contagem do botão. A vitrine não entra aqui: lá o
-  // cartão já tem o próprio "S/A Armazém Pet".
+  // "Sem foto" e na contagem do botão. Na vitrine, o cartão troca a
+  // foto quebrada pelo bloco "Sem foto" no próprio onerror da imagem.
   fotos.forEach((img) => {
     if (img.classList.contains('mini-foto') && !img.dataset.monitorFoto) {
       img.dataset.monitorFoto = '1';
@@ -2289,6 +2442,15 @@ function adicionarAoCarrinho(id) {
   // a página do produto para o cliente escolher a opção.
   if (p && (p.variantes || []).length) { abrirDetalhe(id); return; }
   const item = carrinho.find((i) => i.produto_id === id && !i.variante_id);
+  // Nunca passa do estoque, nem clicando no cartão repetido da home:
+  // o servidor conferiria no pedido, mas o carrinho não pode prometer
+  // o que a loja não tem.
+  if (p && p.estoque <= 0) { toast('Produto esgotado no momento.'); atualizaAcaoCard(id); return; }
+  if (p && item && item.quantidade >= p.estoque) {
+    toast(`Você já tem ${item.quantidade} no carrinho e só temos ${p.estoque} em estoque.`);
+    atualizaAcaoCard(id);
+    return;
+  }
   if (item) item.quantidade += 1;
   else carrinho.push({
     produto_id: id, variante_id: null, variante_rotulo: '',

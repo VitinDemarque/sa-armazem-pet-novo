@@ -579,17 +579,81 @@ app.get('/api/config', (_req, res) => {
   res.json(configPublica());
 });
 
+// Ordem definida das categorias da vitrine, igual à do protótipo:
+// rações de cães e gatos primeiro, não ordem alfabética. Categoria
+// nova ou renomeada entra depois das dez, em ordem alfabética.
+const ORDEM_CATEGORIAS_VITRINE = [
+  'Rações para Cães',
+  'Rações para Gatos',
+  'Brinquedos',
+  'Rações para Outros Animais',
+  'Saúde e Veterinária',
+  'Agropecuária e Jardim',
+  'Petiscos e Ossos',
+  'Higiene e Beleza',
+  'Acessórios',
+  'Outros',
+];
+function categoriasNaOrdemDaVitrine() {
+  const posicao = new Map(ORDEM_CATEGORIAS_VITRINE.map((nome, i) => [nome, i]));
+  return db.prepare('SELECT id, nome FROM categorias').all()
+    .sort((a, b) => {
+      const pa = posicao.has(a.nome) ? posicao.get(a.nome) : ORDEM_CATEGORIAS_VITRINE.length;
+      const pb = posicao.has(b.nome) ? posicao.get(b.nome) : ORDEM_CATEGORIAS_VITRINE.length;
+      return pa - pb
+        || String(a.nome).localeCompare(String(b.nome), 'pt-BR', { sensitivity: 'base' })
+        || a.id - b.id;
+    });
+}
+
 app.get('/api/categorias', (_req, res) => {
-  const linhas = db.prepare('SELECT id, nome FROM categorias ORDER BY nome').all();
-  res.json(linhas);
+  res.json(categoriasNaOrdemDaVitrine());
 });
 
 // Busca do cliente sem depender de acento nem da ordem das palavras:
 // "racao gatos", "ração gatos" e "gatos racao" acham os mesmos produtos.
-// Cada palavra digitada precisa aparecer no nome ou na descrição.
+// Cada palavra digitada precisa aparecer no nome, na descrição ou no
+// nome da categoria. Singular e plural também são a mesma busca:
+// "rações", "brinquedos", "coleiras", "sachês" e "remédios" encontram
+// os produtos cadastrados no singular (e o contrário também).
 function normalizarBusca(s) {
   return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 }
+function singularizarPalavraBusca(palavra) {
+  const p = String(palavra || '');
+  if (p.length <= 3) return p;
+  if (p.endsWith('oes')) return `${p.slice(0, -3)}ao`; // rações -> ração
+  if (p.endsWith('aes')) return `${p.slice(0, -3)}ao`; // cães -> cão
+  if (p.endsWith('eis')) return `${p.slice(0, -3)}el`; // papéis -> papel
+  if (p.endsWith('ais')) return `${p.slice(0, -3)}al`; // animais -> animal
+  if (p.endsWith('ois')) return `${p.slice(0, -3)}ol`;
+  if (p.endsWith('ens')) return `${p.slice(0, -3)}em`; // itens -> item
+  if (p.endsWith('s') && !p.endsWith('ss')) return p.slice(0, -1);
+  return p;
+}
+function textoParaBusca(s) {
+  return normalizarBusca(s)
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean)
+    .map(singularizarPalavraBusca)
+    .join(' ');
+}
+function palavrasDaBusca(busca) {
+  return textoParaBusca(busca).split(/\s+/).filter(Boolean);
+}
+// Palavra curta precisa ser começo de palavra do texto: "cão" (de
+// "cães") não pode casar dentro de "ração" e trazer a loja inteira.
+// Palavra maior continua casando no meio, como sempre foi.
+function correspondePalavraBusca(texto, palavra) {
+  if (palavra.length > 3) return texto.includes(palavra);
+  return texto.split(' ').some((token) => token.startsWith(palavra));
+}
+// Apelidos que o cliente usa para a categoria: quem procura "remédios"
+// quer a Saúde e Veterinária (é até o texto do banner "Ver remédios"),
+// mesmo sem nenhum produto com essa palavra no nome/descrição.
+const APELIDOS_BUSCA_CATEGORIA = {
+  'Saúde e Veterinária': 'remedio medicamento',
+};
 
 app.get('/api/produtos', (req, res) => {
   limparPromocoesVencidas();
@@ -617,17 +681,22 @@ app.get('/api/produtos', (req, res) => {
   const agora = agoraLocal();
   // Sem comVariantes aqui: as opções só são buscadas para os produtos
   // que vão na resposta (página/seções), não para o catálogo inteiro.
+  // Produtos em ordem alfabética, igual ao protótipo — a vitrine não
+  // muda de ordem conforme a data de cadastro de cada produto.
+  const comparadorNome = new Intl.Collator('pt-BR', { sensitivity: 'base', numeric: true });
   let linhas = db.prepare(
     `SELECT p.*, c.nome AS categoria_nome
      FROM produtos p LEFT JOIN categorias c ON c.id = p.categoria_id
-     WHERE ${condicoes.join(' AND ')}
-     ORDER BY p.criado_em DESC, p.id DESC`
-  ).all(...params).map((p) => comFlagPromocao(p, agora));
-  const palavras = normalizarBusca(busca).split(/\s+/).filter(Boolean);
+     WHERE ${condicoes.join(' AND ')}`
+  ).all(...params)
+    .sort((a, b) => comparadorNome.compare(String(a.nome), String(b.nome)) || a.id - b.id)
+    .map((p) => comFlagPromocao(p, agora));
+  const palavras = palavrasDaBusca(busca);
   if (palavras.length) {
     linhas = linhas.filter((p) => {
-      const texto = normalizarBusca(`${p.nome} ${p.descricao || ''}`);
-      return palavras.every((palavra) => texto.includes(palavra));
+      const texto = textoParaBusca(
+        `${p.nome} ${p.descricao || ''} ${p.categoria_nome || ''} ${APELIDOS_BUSCA_CATEGORIA[p.categoria_nome] || ''}`);
+      return palavras.every((palavra) => correspondePalavraBusca(texto, palavra));
     });
   }
   // promocao=1: só os produtos em promoção neste momento (a janela
@@ -647,7 +716,7 @@ app.get('/api/produtos', (req, res) => {
   if (secoes === '1') {
     const promos = linhas.filter((p) => p.em_promocao)
       .sort((a, b) => descontoPct(b) - descontoPct(a) || b.id - a.id);
-    const cats = db.prepare('SELECT id, nome FROM categorias ORDER BY nome').all();
+    const cats = categoriasNaOrdemDaVitrine();
     const semCategoria = linhas.filter((p) => p.categoria_id == null);
     return res.json({
       total: linhas.length,
@@ -1440,11 +1509,11 @@ app.get('/api/admin/produtos', exigirAdmin, (req, res) => {
     sem_categoria_total: semCategoriaTotal,
   };
   let linhas = todos;
-  const palavras = normalizarBusca(busca).split(/\s+/).filter(Boolean);
+  const palavras = palavrasDaBusca(busca);
   if (palavras.length) {
     linhas = linhas.filter((p) => {
-      const texto = normalizarBusca(p.nome);
-      return palavras.every((palavra) => texto.includes(palavra));
+      const texto = textoParaBusca(p.nome);
+      return palavras.every((palavra) => correspondePalavraBusca(texto, palavra));
     });
   }
   if (categoria === 'sem') linhas = linhas.filter((p) => p.categoria_id == null);
