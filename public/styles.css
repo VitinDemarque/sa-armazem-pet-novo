@@ -856,7 +856,10 @@ legend { font-weight: 700; color: var(--azul); }
    na largura do painel; em tela menor a fileira continua
    rolando de lado. O respiro interno de cima do .tabs fica,
    então o hover continua sem cortar. */
-.tabs-admin { gap: 6px; }
+.tabs-admin { gap: 6px; scrollbar-width: thin; }
+.tabs-admin::-webkit-scrollbar { display: block; height: 5px; }
+.tabs-admin::-webkit-scrollbar-thumb { background: rgba(11, 11, 143, .35); border-radius: 999px; }
+.tabs-admin::-webkit-scrollbar-track { background: transparent; }
 .tabs-admin .tab { padding: 8px 12px; font-size: 15px; gap: 5px; }
 .tabs-admin .tab-icone svg { width: 15px; height: 15px; }
 .tabs-admin .tab-contador { padding: 1px 6px; font-size: 11px; }
@@ -2084,3 +2087,8 @@ select:focus-visible, textarea:focus-visible, .produto:focus-visible {
   .form-nova-categoria .campo-categoria-nova { flex: 1 1 140px; }
   .campo-categoria-nova select, .campo-categoria-nova input { width: 100%; }
 }
+
+/* Ofertas de WhatsApp de andamento empilhadas + link no card do pedido. */
+#aviso-whats-status { display: flex; flex-direction: column; gap: 8px; }
+#aviso-whats-status[hidden] { display: none; }
+.btn-whats-cliente { text-decoration: none; text-align: center; }

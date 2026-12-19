@@ -19,11 +19,12 @@ const {
   iconePadraoCategoria, ICONES_CATEGORIA_VALIDOS,
   FORMAS_PAGAMENTO_FIXAS, formaPagamentoCanonica,
 } = require('./src/db');
-const { hashSenha, confereSenha, gerarToken, exigirCliente, exigirAdmin, exigirAdminTotal } = require('./src/auth');
+const { hashSenha, confereSenha, gerarToken, exigirCliente, exigirAdmin, exigirAdminTotal, revogarSessao, sessaoRevogada } = require('./src/auth');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
 app.disable('x-powered-by');
+app.disable('etag'); // resposta autenticada não ganha ETag para cache reaproveitar
 // Atrás de um proxy reverso (Nginx na VPS), TRUST_PROXY=1 faz o
 // limite de tentativas enxergar o IP real de cada visitante. Sem
 // proxy, deixe desligado: senão dá para falsificar o IP no cabeçalho.
@@ -70,6 +71,15 @@ app.use((req, res, next) => {
 const PASTA_UPLOADS = caminhoDoProjeto(process.env.UPLOADS_DIR, path.join(__dirname, 'uploads'));
 fs.mkdirSync(PASTA_UPLOADS, { recursive: true });
 
+// Resposta de área logada (ou com token) nunca fica em cache do
+// navegador/proxy: dado de cliente/lojista não reaparece depois do Sair.
+app.use('/api', (req, res, next) => {
+  if (req.headers.authorization
+      || /^\/(auth|admin|pedidos)(\/|$)/.test(req.path || '')) {
+    res.set({ 'Cache-Control': 'no-store', Pragma: 'no-cache' });
+  }
+  next();
+});
 app.use(express.json({ limit: '100kb' }));
 app.use(express.urlencoded({ extended: true, limit: '100kb' }));
 // Corpo JSON precisa ser um objeto: lista, texto ou número solto é
@@ -615,8 +625,10 @@ function descontoPercentual(preco, precoPromocional) {
 // servidor, para cartão, sugestão de busca, detalhe e carrinho
 // mostrarem a promoção da opção sem refazer a conta (item 26).
 function variantePublica(v, agora) {
-  const vigente = precoVarianteVigente(null, v, agora);
-  const emPromo = emPromocao(v, agora);
+  // Opção esgotada não está em promoção para o cliente: sem selo, sem
+  // preço promocional no cartão/detalhe (igual à regra do produto).
+  const emPromo = v.estoque > 0 && emPromocao(v, agora);
+  const vigente = emPromo ? Math.max(0.01, v.preco_promocional) : v.preco;
   const desconto = emPromo ? descontoPercentual(v.preco, vigente) : 0;
   return {
     ...v,
@@ -661,8 +673,10 @@ function montarProduto(p, variantes, agora) {
     desconto = comEstoque.length
       ? Math.max(0, ...comEstoque.map((v) => v.desconto_percentual)) : 0;
   } else {
-    emPromo = emPromocao(p, a);
-    precoAPartirDe = precoVigente(p, a);
+    // Produto sem opções ESGOTADO não acende oferta: banner, seção de
+    // promoções e selo só com estoque (antes só a opção conferia).
+    emPromo = p.estoque > 0 && emPromocao(p, a);
+    precoAPartirDe = emPromo ? p.preco_promocional : p.preco;
     desconto = emPromo ? descontoPercentual(p.preco, p.preco_promocional) : 0;
   }
   return {
@@ -751,6 +765,9 @@ function lerVariantes(valor) {
     }
     const inicioPromo = lerDataPromo(v.promo_inicio ?? '');
     const fimPromo = lerDataPromo(v.promo_fim ?? '');
+    if (!temPromo && (inicioPromo.valor || fimPromo.valor)) {
+      return { lista: [], erro: `A opção "${rotulo}" tem data de promoção sem preço promocional. Preencha o preço promocional da opção ou apague as datas.` };
+    }
     if (inicioPromo.erro || fimPromo.erro) {
       return { lista: [], erro: `Data de início ou fim da promoção da opção "${rotulo}" inválida.` };
     }
@@ -860,7 +877,8 @@ function configPublica() {
   const agora = agoraLocal();
   const candidatos = db.prepare(
     `SELECT preco_promocional, promo_inicio, promo_fim FROM produtos
-     WHERE ativo = 1 AND preco_promocional IS NOT NULL
+     WHERE ativo = 1 AND preco_promocional IS NOT NULL AND estoque > 0
+       AND NOT EXISTS (SELECT 1 FROM variantes WHERE produto_id = produtos.id)
      UNION ALL
      SELECT v.preco_promocional, v.promo_inicio, v.promo_fim
      FROM variantes v JOIN produtos p ON p.id = v.produto_id
@@ -1270,6 +1288,8 @@ app.post('/api/auth/registro', (req, res) => {
   const { nome, email, senha, telefone = '', endereco = '', numero = '', sem_numero = false, complemento = '', ponto_referencia = '', bairro = '', cidade = '', cep = '', uf = '' } = req.body;
   if (bloqueadoPorTentativas(req, res, 'registro-cliente', email,
     'Muitas tentativas de cadastro seguidas.')) return;
+  if (bloqueadoPorTentativas(req, res, 'registro-cliente-ip', '',
+    'Muitas tentativas de cadastro seguidas desta rede.')) return;
   if (![nome, email, telefone, endereco, numero, complemento, ponto_referencia, bairro, cidade, cep, uf].every(textoOpcionalValido)
     || typeof sem_numero !== 'boolean'
     || (senha != null && !ehTexto(senha))) {
@@ -1310,7 +1330,10 @@ app.post('/api/auth/login', (req, res) => {
   }
   if (loginBloqueado(req, res, 'login-cliente', email)) return;
   const cliente = db.prepare('SELECT * FROM clientes WHERE email = ?').get(String(email).trim().toLowerCase());
-  if (!cliente || !confereSenha(senha, cliente.senha_hash)) {
+  // Confere sempre (hash falso se não existe): tempo igual, sem
+  // revelar se o e-mail está cadastrado.
+  const senhaClienteOk = confereSenha(senha, cliente && cliente.senha_hash);
+  if (!cliente || !senhaClienteOk) {
     registrarFalhaLogin(req, 'login-cliente', email);
     return erro(res, 401, 'E-mail ou senha incorretos.');
   }
@@ -1319,6 +1342,13 @@ app.post('/api/auth/login', (req, res) => {
     token: gerarToken({ tipo: 'cliente', id: cliente.id, nome: cliente.nome, email: cliente.email, tv: cliente.token_versao || 0 }),
     cliente: clientePublico(cliente),
   });
+});
+
+// Sair encerra a sessão NO SERVIDOR (igual ao protótipo): o token
+// desta sessão para de valer na hora, mesmo se tiver sido copiado.
+app.post('/api/auth/logout', exigirCliente, (req, res) => {
+  revogarSessao(req.cliente);
+  res.json({ ok: true });
 });
 
 app.get('/api/auth/eu', exigirCliente, (req, res) => {
@@ -1373,6 +1403,13 @@ function trocarEmail(req, tabela, id, corpo, mensagemJaExiste) {
   }
   if (db.prepare(`SELECT 1 FROM ${tabela} WHERE email = ? AND id != ?`).get(emailNormalizado, id)) {
     return { status: 409, mensagem: mensagemJaExiste };
+  }
+  // Lojista trocando para o e-mail de um pedido de acesso pendente
+  // deixaria o pedido impossível de aprovar: recusa igual ao protótipo.
+  if (tabela === 'admins'
+      && db.prepare("SELECT 1 FROM solicitacoes_acesso WHERE email = ? AND status = 'pendente'")
+        .get(emailNormalizado)) {
+    return { status: 409, mensagem: 'Este e-mail tem um pedido de acesso de lojista pendente. O administrador total precisa aprovar ou recusar o pedido antes de você usar este e-mail.' };
   }
   db.prepare(`UPDATE ${tabela} SET email = ?, token_versao = token_versao + 1 WHERE id = ?`)
     .run(emailNormalizado, id);
@@ -1598,7 +1635,7 @@ function resumoPedidoGravado(pedido, opcoes = {}) {
 // depender do formato "AAAA-MM-DD HH:MM:SS" do banco.
 function prepararPedido(pedido) {
   if (!pedido) return pedido;
-  const { chave_resumo, ...resto } = pedido;
+  const { chave_resumo, chave_idempotencia, ...resto } = pedido;
   let itens = resto.itens;
   if (ehTexto(itens)) {
     try { itens = JSON.parse(itens); } catch { itens = []; }
@@ -1629,7 +1666,7 @@ function clienteDoCheckout(req) {
     const dados = verificarToken(header.slice(7));
     if (dados.tipo !== 'cliente') throw new Error('tipo');
     const conta = db.prepare('SELECT token_versao FROM clientes WHERE id = ?').get(dados.id);
-    if (!conta || (dados.tv || 0) !== (conta.token_versao || 0)) {
+    if (!conta || (dados.tv || 0) !== (conta.token_versao || 0) || sessaoRevogada(dados)) {
       throw new Error('cliente inexistente ou sessão encerrada');
     }
     return { clienteId: dados.id };
@@ -1665,6 +1702,15 @@ function responderPedidoRepetido(req, res, pedidoExistente) {
           : resumoPedidoGravado(pedidoExistente, opcoes))));
   if (!confere) {
     return erro(res, 409, 'Este envio já foi usado para outro pedido. Recarregue a página e tente de novo.');
+  }
+  // Pedido já cancelado pela loja não volta como "confirmado": avisa e
+  // a tela mantém o carrinho para a pessoa decidir se pede de novo.
+  if (pedidoExistente.status === 'cancelado') {
+    return res.status(409).json({
+      erro: `O pedido #${pedidoExistente.id} já foi cancelado pela loja, então este envio não vale mais. Confira o carrinho e confirme de novo se quiser fazer um pedido novo.`,
+      pedido_cancelado: true,
+      status: 'cancelado',
+    });
   }
   return res.status(201).json({ ...prepararPedido(pedidoExistente), duplicado: true });
 }
@@ -1795,7 +1841,7 @@ app.post('/api/pedidos', (req, res) => {
     if (totalPedidoItem > disponivel) {
       return erro(res, 400, `Estoque insuficiente para ${produto.nome}${varianteRotulo ? ` (${varianteRotulo})` : ''}. Restam ${disponivel}.`);
     }
-    subtotal += preco * quantidade;
+    subtotal += Math.round(preco * 100) * quantidade; // soma em centavos
     itensPedido.push({
       produto_id: produto.id,
       variante_id: variante ? variante.id : null,
@@ -1803,11 +1849,13 @@ app.post('/api/pedidos', (req, res) => {
       nome: produto.nome, preco, quantidade,
     });
   }
-  subtotal = Math.round(subtotal * 100) / 100;
+  const subtotalCentavos = subtotal;
+  subtotal = subtotalCentavos / 100;
   const taxaEntrega = tipo_entrega === 'retirada' ? 0
-    : (subtotal >= config.frete_gratis_acima ? 0 : config.taxa_entrega);
-  const total = Math.round((subtotal + taxaEntrega) * 100) / 100;
-  if (trocoPara != null && trocoPara < total) {
+    : (subtotalCentavos >= Math.round(config.frete_gratis_acima * 100)
+      ? 0 : config.taxa_entrega);
+  const total = (subtotalCentavos + Math.round(taxaEntrega * 100)) / 100;
+  if (trocoPara != null && Math.round(trocoPara * 100) < Math.round(total * 100)) {
     return erro(res, 400, `O valor para o troco precisa ser pelo menos o total do pedido (${total.toFixed(2).replace('.', ',')}). Confira e tente de novo.`);
   }
 
@@ -1990,11 +2038,11 @@ app.get('/api/pedidos/andamento', exigirCliente, (req, res) => {
 // Pedido de acesso de lojista: só grava o pedido como pendente. Quem
 // pediu NÃO consegue fazer login enquanto o administrador total não aprovar.
 app.post('/api/admin/solicitar-acesso', (req, res) => {
-  const { nome, email, senha, telefone = '' } = req.body;
+  const { nome, email, senha, confirmar_senha, telefone = '' } = req.body;
   if (bloqueadoPorTentativas(req, res, 'solicitar-acesso', email,
     'Muitos pedidos de acesso seguidos.')) return;
-  registrarFalhaTentativa(req, 'solicitar-acesso', email, 5, 15 * 60 * 1000);
-  registrarFalhaTentativa(req, 'solicitar-acesso-ip', '', 20, 15 * 60 * 1000);
+  if (bloqueadoPorTentativas(req, res, 'solicitar-acesso-ip', '',
+    'Muitos pedidos de acesso seguidos desta rede.')) return;
   if (!textoLimpo(nome) || !textoLimpo(email) || !ehTexto(senha) || !senha) {
     return erro(res, 400, 'Informe nome, e-mail e senha.');
   }
@@ -2008,6 +2056,12 @@ app.post('/api/admin/solicitar-acesso', (req, res) => {
     return erro(res, 400, MENSAGEM_TELEFONE);
   }
   if (!senhaNovaValida(senha)) return erro(res, 400, MENSAGEM_SENHA_NOVA);
+  if (confirmar_senha != null && confirmar_senha !== senha) {
+    return erro(res, 400, 'A senha e a confirmação não são iguais.');
+  }
+  // Só pedido válido conta para o limite (por e-mail e por rede).
+  registrarFalhaTentativa(req, 'solicitar-acesso', email, 5, 15 * 60 * 1000);
+  registrarFalhaTentativa(req, 'solicitar-acesso-ip', '', 20, 15 * 60 * 1000);
   const emailNormalizado = String(email).trim().toLowerCase();
   if (db.prepare('SELECT 1 FROM admins WHERE email = ?').get(emailNormalizado)) {
     return erro(res, 409, 'Já existe um lojista com este e-mail.');
@@ -2046,7 +2100,8 @@ app.post('/api/admin/login', (req, res) => {
   }
   if (loginBloqueado(req, res, 'login-lojista', email)) return;
   const admin = db.prepare('SELECT * FROM admins WHERE email = ?').get(String(email).trim().toLowerCase());
-  if (!admin || !confereSenha(senha, admin.senha_hash)) {
+  const senhaAdminOk = confereSenha(senha, admin && admin.senha_hash);
+  if (!admin || !senhaAdminOk) {
     registrarFalhaLogin(req, 'login-lojista', email);
     return erro(res, 401, 'E-mail ou senha incorretos.');
   }
@@ -2055,6 +2110,11 @@ app.post('/api/admin/login', (req, res) => {
     token: gerarToken({ tipo: 'admin', id: admin.id, nome: admin.nome, email: admin.email, papel: admin.papel || 'lojista', tv: admin.token_versao || 0 }),
     admin: adminPublico(admin),
   });
+});
+
+app.post('/api/admin/logout', exigirAdmin, (req, res) => {
+  revogarSessao(req.admin);
+  res.json({ ok: true });
 });
 
 app.get('/api/admin/eu', exigirAdmin, (req, res) => {
@@ -2149,8 +2209,13 @@ app.post('/api/admin/categorias', exigirAdmin, (req, res) => {
   const existente = db.prepare('SELECT nome FROM categorias').all()
     .find((c) => chaveNome(c.nome) === chaveNome(nome));
   if (existente) return erro(res, 409, `Já existe a categoria "${existente.nome}".`);
+  const slugNovo = slugCategoria(nome);
+  const donaDoSlug = db.prepare('SELECT nome FROM categorias WHERE slug = ?').get(slugNovo);
+  if (donaDoSlug) {
+    return erro(res, 409, `"${textoUmaLinha(nome)}" é parecido demais com a categoria "${donaDoSlug.nome}" (os dois geram o mesmo endereço "${slugNovo}"). Escolha um nome mais diferente.`);
+  }
   try {
-    const slug = slugCategoria(nome);
+    const slug = slugNovo;
     const ordemFinal = ordem ?? db.prepare(
       'SELECT COALESCE(MAX(ordem), -1) + 1 AS ordem FROM categorias').get().ordem;
     const r = db.prepare(
@@ -2440,13 +2505,17 @@ function validarProduto(dados, atual = null) {
       v.promo_fim = null;
     }
   }
-  // Produto com opções: quem manda na promoção é cada opção. A
-  // promoção do produto vinda no formulário é limpa (não vira
-  // percentual nas opções nem fica guardada para ressuscitar).
-  if (dados.variantes && dados.variantes.length) {
-    dados.preco_promocional = null;
-    dados.promo_inicio = null;
-    dados.promo_fim = null;
+  // Data de promoção sem preço promocional é janela órfã: recusa
+  // dizendo o que fazer, em vez de gravar promoção que nunca entra.
+  if (dados.preco_promocional == null && (dados.promo_inicio || dados.promo_fim)) {
+    return 'Você preencheu data de promoção sem preço promocional. Preencha o preço promocional ou apague as datas.';
+  }
+  // Produto com opções: quem manda na promoção é cada opção. Promoção
+  // do produto junto de opções não some em silêncio: recusa e explica
+  // onde pôr (na opção), para o lojista não achar que pôs em oferta.
+  if (dados.variantes && dados.variantes.length
+      && (dados.preco_promocional != null || dados.promo_inicio || dados.promo_fim)) {
+    return 'Produto com opções tem a promoção em cada opção, não no produto. Apague o preço promocional e as datas do produto e ponha a promoção na opção que você quer em oferta.';
   }
   // Nome idêntico a outro produto (caixa/acento não diferenciam) é
   // recusado na criação e ao renomear; editar um produto antigo que
@@ -2514,7 +2583,41 @@ app.put('/api/admin/produtos/:id', exigirAdmin, uploadFotoProduto, (req, res) =>
     apagarUploadNovo(req);
     return erro(res, 400, problema);
   }
-  const imagem = req.file ? `/uploads/${req.file.filename}` : atual.imagem;
+  // Mudar a ESTRUTURA de opções com pedido em aberto quebraria a
+  // devolução de estoque no cancelamento (opção removida = estoque
+  // some; ganhar opções = devolução cai no estoque base escondido).
+  // Recusa só a mudança estrutural que afeta pedido aberto; editar
+  // preço/estoque/rótulo das mesmas opções continua livre.
+  {
+    const existentes = variantesDe(atual.id);
+    const idsNovos = new Set((dados.variantes || []).map((v) => v.id).filter(Boolean));
+    const removidas = existentes.filter((v) => !idsNovos.has(v.id));
+    const ganhouOpcoes = existentes.length === 0 && (dados.variantes || []).length > 0;
+    if (removidas.length || ganhouOpcoes) {
+      const abertos = db.prepare(
+        `SELECT id, itens FROM pedidos
+          WHERE status NOT IN ('entregue', 'cancelado')`).all();
+      for (const pedido of abertos) {
+        let itens = [];
+        try { itens = JSON.parse(pedido.itens); } catch { itens = []; }
+        const doProduto = itens.filter((i) => Number(i.produto_id) === Number(atual.id));
+        if (!doProduto.length) continue;
+        const afeta = ganhouOpcoes
+          || doProduto.some((i) => removidas.some((v) =>
+            Number(i.variante_id) === Number(v.id)
+            || (i.variante_rotulo && chaveNome(i.variante_rotulo) === chaveNome(v.rotulo))));
+        if (afeta) {
+          apagarUploadNovo(req);
+          return erro(res, 409, `Não dá para ${ganhouOpcoes ? 'adicionar opções a' : 'remover opções de'} "${atual.nome}" agora: o pedido #${pedido.id} ainda está em aberto com este produto e a devolução de estoque dele depende das opções atuais. Entregue ou cancele esse pedido primeiro, ou edite só preço/estoque das opções que já existem.`);
+        }
+      }
+    }
+  }
+  // Remover foto (paridade com o protótipo): remover_imagem=1 sem
+  // arquivo novo deixa o produto sem foto; com arquivo novo, troca.
+  const removerImagem = ['1', 'true', true].includes(req.body.remover_imagem);
+  const imagem = req.file ? `/uploads/${req.file.filename}`
+    : (removerImagem ? '' : atual.imagem);
   db.exec('BEGIN');
   try {
     db.prepare(
@@ -2531,7 +2634,7 @@ app.put('/api/admin/produtos/:id', exigirAdmin, uploadFotoProduto, (req, res) =>
     return erro(res, 500, 'Não foi possível salvar o produto.');
   }
   // Só depois de salvar com sucesso a foto antiga sai do disco.
-  if (req.file && atual.imagem && atual.imagem !== imagem) apagarArquivo(atual.imagem);
+  if ((req.file || removerImagem) && atual.imagem && atual.imagem !== imagem) apagarArquivo(atual.imagem);
   res.json(comVariantes(db.prepare('SELECT * FROM produtos WHERE id = ?').get(req.params.id)));
 });
 
@@ -2719,6 +2822,19 @@ function ajustarEstoquePedido(itens, sinal) {
           ? db.prepare('SELECT * FROM variantes WHERE produto_id = ? AND rotulo = ?').get(item.produto_id, item.variante_rotulo)
           : null);
       if (!variante) {
+        // Legado: opção removida depois do pedido e produto hoje sem
+        // opções — a devolução cai no estoque do produto, não some.
+        const produtoBase = db.prepare('SELECT * FROM produtos WHERE id = ?').get(item.produto_id);
+        const temOpcoesHoje = produtoBase
+          && db.prepare('SELECT 1 FROM variantes WHERE produto_id = ? LIMIT 1').get(item.produto_id);
+        if (produtoBase && !temOpcoesHoje) {
+          if (sinal < 0 && item.quantidade > produtoBase.estoque) {
+            return `Estoque insuficiente para reativar o pedido: ${item.nome}. Restam ${produtoBase.estoque}.`;
+          }
+          db.prepare('UPDATE produtos SET estoque = estoque + ?, versao = versao + 1 WHERE id = ?')
+            .run(sinal * item.quantidade, item.produto_id);
+          continue;
+        }
         // Na devolução (cancelar) não há o que ajustar; na baixa
         // (reabrir cancelado), item que não existe mais barra a
         // reabertura — senão o pedido volta e chega a entregue sem
@@ -2821,8 +2937,12 @@ app.patch('/api/admin/pedidos/:id', exigirAdmin, (req, res) => {
         return erro(res, 400, problema);
       }
     }
-    const upd = db.prepare('UPDATE pedidos SET status = ? WHERE id = ? AND status = ?')
-      .run(status, req.params.id, atual.status);
+    const upd = db.prepare(
+      `UPDATE pedidos SET status = ?,
+         entregue_em = CASE WHEN ? = 'entregue' AND entregue_em IS NULL
+           THEN datetime('now', 'localtime') ELSE entregue_em END
+       WHERE id = ? AND status = ?`)
+      .run(status, status, req.params.id, atual.status);
     if (upd.changes === 0) {
       db.exec('ROLLBACK');
       return res.status(409).json({
@@ -2856,6 +2976,10 @@ app.get('/api/admin/lembretes', exigirAdmin, (_req, res) => {
   const pedidos = db.prepare(
     "SELECT * FROM pedidos WHERE status <> 'cancelado' ORDER BY criado_em DESC, id DESC"
   ).all();
+  // Última compra conta da ENTREGA (entregue_em), não da criação:
+  // pedido criado há 40 dias e entregue hoje não gera lembrete.
+  // Pedido antigo sem entregue_em usa a criação (melhor dado que há).
+  const dataCompra = (p) => p.entregue_em || p.criado_em;
   const ultimoLembrete = new Map();
   for (const l of db.prepare('SELECT telefone, criado_em FROM lembretes_enviados').all()) {
     const canonico = telefoneCanonico(l.telefone) || soDigitos(l.telefone);
@@ -2872,15 +2996,16 @@ app.get('/api/admin/lembretes', exigirAdmin, (_req, res) => {
     const telefone = telefoneCanonico(p.telefone) || soDigitos(p.telefone);
     if (!telefone) continue;
     if (!ultimoMovimento.has(telefone)) ultimoMovimento.set(telefone, p);
-    if (p.status === 'entregue' && !ultimaCompra.has(telefone)) {
-      ultimaCompra.set(telefone, p);
+    if (p.status === 'entregue') {
+      const guardada = ultimaCompra.get(telefone);
+      if (!guardada || dataCompra(p) > dataCompra(guardada)) ultimaCompra.set(telefone, p);
     }
   }
   const agora = Date.now();
   const lista = [];
   for (const [telefone, p] of ultimaCompra) {
     // criado_em é "AAAA-MM-DD HH:MM:SS" na hora local da loja.
-    const compra = new Date(String(p.criado_em).replace(' ', 'T'));
+    const compra = new Date(String(dataCompra(p)).replace(' ', 'T'));
     if (Number.isNaN(compra.getTime())) continue;
     const dias = Math.floor((agora - compra.getTime()) / 86400000);
     if (dias < DIAS_LEMBRETE) continue;
@@ -2893,7 +3018,7 @@ app.get('/api/admin/lembretes', exigirAdmin, (_req, res) => {
       }
     }
     const lembradoEm = ultimoLembrete.get(telefone);
-    if (lembradoEm && lembradoEm >= p.criado_em) continue;
+    if (lembradoEm && lembradoEm >= dataCompra(p)) continue;
     let itens = [];
     try { itens = JSON.parse(p.itens); } catch { itens = []; }
     const primeiroNome = String(p.cliente_nome || '').trim().split(/\s+/)[0] || '';
@@ -2901,7 +3026,7 @@ app.get('/api/admin/lembretes', exigirAdmin, (_req, res) => {
       nome: p.cliente_nome,
       telefone: p.telefone,
       telefone_digitos: telefone,
-      ultima_compra: p.criado_em,
+      ultima_compra: dataCompra(p),
       ultima_compra_iso: compra.toISOString(),
       // Dias REAIS desde a última compra (não só "faz um mês"): a
       // mensagem pronta usa este número.
@@ -2946,14 +3071,17 @@ app.post('/api/admin/lembretes', exigirAdmin, (req, res) => {
   // não cria linha repetida: se já há lembrete depois da última compra
   // ENTREGUE dele, devolve o que já existe.
   const compras = db.prepare(
-    "SELECT telefone, criado_em FROM pedidos WHERE status = 'entregue' ORDER BY criado_em DESC, id DESC"
+    `SELECT telefone, criado_em, entregue_em,
+            COALESCE(entregue_em, criado_em) AS data_compra
+       FROM pedidos WHERE status = 'entregue'
+      ORDER BY data_compra DESC, id DESC`
   ).all();
   const compraDoCliente = compras.find((p) => telefoneCanonico(p.telefone) === telefone);
   const existentes = db.prepare(
     'SELECT id, telefone, criado_em FROM lembretes_enviados ORDER BY criado_em DESC, id DESC'
   ).all().filter((l) => telefoneCanonico(l.telefone) === telefone);
   const jaLembrado = existentes.find((l) =>
-    !compraDoCliente || l.criado_em >= compraDoCliente.criado_em);
+    !compraDoCliente || l.criado_em >= compraDoCliente.data_compra);
   if (jaLembrado) {
     return res.json({ ok: true, id: jaLembrado.id, duplicado: true });
   }
@@ -2983,6 +3111,9 @@ app.put('/api/admin/config', exigirAdminTotal, (req, res) => {
   if (frete_gratis_acima != null) {
     const v = dinheiro(frete_gratis_acima, LIMITES.freteGratis);
     if (v == null) return erro(res, 400, 'Valor do frete grátis inválido. Confira o valor, com vírgula.');
+    if (!(v > 0)) {
+      return erro(res, 400, 'Frete grátis a partir de R$ 0,00 deixaria TODA entrega grátis. Informe um valor maior que zero (ex.: 100,00) — para entrega sempre grátis, deixe a taxa de entrega em R$ 0,00.');
+    }
     novos.frete_gratis_acima = v;
   }
   // Pagamentos: três interruptores fixos (Pix, Dinheiro, Cartão).
@@ -3072,7 +3203,10 @@ app.post('/api/admin/solicitacoes/:id/aprovar', exigirAdminTotal, (req, res) => 
   if (!pedido) return erro(res, 404, 'Pedido não encontrado.');
   if (pedido.status !== 'pendente') return erro(res, 409, 'Este pedido já foi decidido.');
   if (db.prepare('SELECT 1 FROM admins WHERE email = ?').get(pedido.email)) {
-    return erro(res, 409, 'Já existe um lojista com este e-mail.');
+    // Pedido órfão (conta criada por outro caminho): fecha o pedido
+    // em vez de deixar pendente impossível de aprovar para sempre.
+    db.prepare(`UPDATE solicitacoes_acesso SET status = 'recusado' WHERE id = ?`).run(pedido.id);
+    return erro(res, 409, 'Já existe um lojista com este e-mail, então este pedido foi encerrado. A pessoa já pode entrar com a conta existente.');
   }
   db.exec('BEGIN');
   try {
@@ -3107,7 +3241,7 @@ app.get('/api/admin/equipe', exigirAdmin, (req, res) => {
 });
 
 app.post('/api/admin/equipe', exigirAdminTotal, (req, res) => {
-  const { nome, email, senha, telefone = '' } = req.body;
+  const { nome, email, senha, confirmar_senha, telefone = '' } = req.body;
   if (!textoLimpo(nome) || !textoLimpo(email) || !ehTexto(senha) || !senha) {
     return erro(res, 400, 'Informe nome, e-mail e senha.');
   }
@@ -3121,9 +3255,18 @@ app.post('/api/admin/equipe', exigirAdminTotal, (req, res) => {
     return erro(res, 400, MENSAGEM_TELEFONE);
   }
   if (!senhaNovaValida(senha)) return erro(res, 400, MENSAGEM_SENHA_NOVA);
+  if (confirmar_senha != null && confirmar_senha !== senha) {
+    return erro(res, 400, 'A senha e a confirmação não são iguais.');
+  }
   const emailNormalizado = String(email).trim().toLowerCase();
   if (db.prepare('SELECT 1 FROM admins WHERE email = ?').get(emailNormalizado)) {
     return erro(res, 409, 'Já existe um lojista com este e-mail.');
+  }
+  // Adicionar direto quem tem pedido pendente deixaria o pedido órfão:
+  // aprova ou recusa o pedido primeiro (igual ao protótipo).
+  if (db.prepare("SELECT 1 FROM solicitacoes_acesso WHERE email = ? AND status = 'pendente'")
+    .get(emailNormalizado)) {
+    return erro(res, 409, 'Este e-mail tem um pedido de acesso pendente. Aprove ou recuse o pedido na lista acima em vez de adicionar direto, para o pedido não ficar órfão.');
   }
   const r = db.prepare('INSERT INTO admins (nome, email, senha_hash, telefone, papel) VALUES (?, ?, ?, ?, \'lojista\')')
     .run(textoUmaLinha(nome), emailNormalizado, hashSenha(senha), telefoneCanonico(telefone) || '');

@@ -25,8 +25,16 @@
 // Variações não estão no seed e não são tocadas pelo reimport.
 // Respeita DB_PATH do .env como o servidor (ver src/env.js).
 //
+// Produto excluído no painel NÃO volta no reimport e produto
+// renomeado não duplica: o mapa produtos_seed_mapa liga cada item do
+// seed ao produto do banco (excluído fica marcado e é pulado, com
+// aviso na prévia; renomeado atualiza o mesmo produto mantendo o nome
+// do painel). Seed defeituoso é validado item a item: nome repetido,
+// preço/estoque tortos e categoria com slug colidindo são relatados
+// e pulados, sem derrubar a importação inteira.
+//
 // O servidor também importa esse seed sozinho na primeira execução,
-// quando a tabela de produtos está vazia (ver src/db.js).
+// em banco novo (ver src/db.js).
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -50,51 +58,101 @@ if (!Array.isArray(produtos)) {
   process.exit(1);
 }
 
-const { db, categoriaId, DB_PATH } = require('../src/db');
+const { db, categoriaId, slugCategoria, chaveNomeSeed, DB_PATH } = require('../src/db');
 console.log(`Banco: ${DB_PATH}`);
 console.log(confirmar
   ? 'Modo: APLICAR (com backup do banco antes).'
   : 'Modo: PRÉVIA — nada será gravado. Para aplicar, rode de novo com --confirmar.');
 
-const existe = db.prepare(
-  `SELECT id, categoria_id, descricao, preco, preco_promocional, estoque, ativo, imagem
-   FROM produtos WHERE nome = ?`
-);
 const categoriaPorNome = db.prepare('SELECT id FROM categorias WHERE nome = ?');
+// Produtos do banco por chave de nome normalizada + mapa do seed.
+const produtosBanco = db.prepare(
+  `SELECT id, nome, categoria_id, descricao, preco, preco_promocional, estoque, ativo, imagem
+   FROM produtos`).all();
+const bancoPorChave = new Map();
+for (const prod of produtosBanco) {
+  const chave = chaveNomeSeed(prod.nome);
+  if (!bancoPorChave.has(chave)) bancoPorChave.set(chave, prod);
+}
+const bancoPorId = new Map(produtosBanco.map((prod) => [prod.id, prod]));
+const mapaSeed = new Map(db.prepare(
+  'SELECT chave, nome_seed, produto_id FROM produtos_seed_mapa').all()
+  .map((m) => [m.chave, m]));
+const slugsCategoria = new Map(db.prepare('SELECT nome, slug FROM categorias').all()
+  .map((c) => [c.slug, c.nome]));
 
 // Monta o plano inteiro antes de gravar: a prévia e a aplicação usam
 // exatamente o mesmo plano, então o que a prévia mostra é o que o
 // --confirmar faz.
 const plano = [];
-let invalidos = 0;
+const invalidosLista = [];
+const chavesSeedVistas = new Set();
 for (const p of produtos) {
-  if (typeof p.nome !== 'string' || !p.nome.trim()) { invalidos++; continue; }
-  if (typeof p.preco !== 'number' || !(p.preco > 0)) { invalidos++; continue; }
-  const atual = existe.get(p.nome);
-  const estoqueSeed = Number.isFinite(Number(p.estoque)) ? Math.trunc(Number(p.estoque)) : 0;
-  if (!atual) {
-    plano.push({ tipo: 'inserir', p, estoque: estoqueSeed });
+  const nomeBruto = p && typeof p === 'object' && !Array.isArray(p) ? p.nome : null;
+  const rotulo = typeof nomeBruto === 'string' && nomeBruto.trim()
+    ? nomeBruto.trim() : '(sem nome)';
+  const invalido = (motivo) => invalidosLista.push(`${rotulo}: ${motivo}`);
+  if (!p || typeof p !== 'object' || Array.isArray(p)) { invalido('item não é um produto'); continue; }
+  if (typeof p.nome !== 'string' || !p.nome.trim()) { invalido('nome vazio'); continue; }
+  if (p.nome.trim().length > 160) { invalido('nome com mais de 160 caracteres'); continue; }
+  if (typeof p.preco !== 'number' || !Number.isFinite(p.preco)
+      || !(p.preco > 0) || p.preco > 1000000) { invalido(`preço inválido (${p.preco})`); continue; }
+  // Fracionado é granel (kg): trunca. Negativo/absurdo não entra.
+  if (typeof p.estoque !== 'number' || !Number.isFinite(p.estoque)
+      || p.estoque < 0 || p.estoque > 1000000) {
+    invalido(`estoque inválido (${p.estoque}) — precisa ser de 0 a 1.000.000`); continue;
+  }
+  if (p.categoria != null && (typeof p.categoria !== 'string' || p.categoria.trim().length > 80)) {
+    invalido('categoria inválida'); continue;
+  }
+  const chave = chaveNomeSeed(p.nome);
+  if (chavesSeedVistas.has(chave)) { invalido('nome repetido no seed (mesmo produto duas vezes)'); continue; }
+  chavesSeedVistas.add(chave);
+  // Categoria com slug colidindo ("Pet-Shop" x "Pet Shop"): o produto
+  // entra sem categoria e a prévia avisa — nada derruba a importação.
+  let categoria = typeof p.categoria === 'string' ? p.categoria.trim() : '';
+  let categoriaColidiu = null;
+  if (categoria) {
+    const slug = slugCategoria(categoria);
+    const dona = slugsCategoria.get(slug);
+    if (dona && chaveNomeSeed(dona) !== chaveNomeSeed(categoria)) {
+      categoriaColidiu = dona;
+      categoria = '';
+    } else {
+      slugsCategoria.set(slug, categoria);
+    }
+  }
+  const estoqueSeed = Math.trunc(p.estoque);
+  const preco = Math.round(Number(p.preco) * 100) / 100;
+  // Identidade: mapa primeiro (excluído/renomeado), depois nome igual.
+  const mapa = mapaSeed.get(chave);
+  if (mapa && mapa.produto_id == null) {
+    plano.push({ tipo: 'excluido', p, chave, categoriaColidiu });
     continue;
   }
-  const preco = Number(p.preco);
+  const atual = (mapa && bancoPorId.get(mapa.produto_id)) || bancoPorChave.get(chave) || null;
+  if (!atual) {
+    plano.push({ tipo: 'inserir', p, chave, categoria, categoriaColidiu, preco, estoque: estoqueSeed });
+    continue;
+  }
   const ativo = p.ativo ? 1 : 0;
-  const catExistente = (typeof p.categoria === 'string' && p.categoria.trim())
-    ? categoriaPorNome.get(p.categoria.trim()) : null;
-  const categoriaNova = !!(typeof p.categoria === 'string' && p.categoria.trim() && !catExistente);
-  const catId = catExistente ? catExistente.id : atual.categoria_id;
+  const catExistente = categoria ? categoriaPorNome.get(categoria) : null;
+  const categoriaNova = !!(categoria && !catExistente);
+  const catId = categoria ? (catExistente ? catExistente.id : atual.categoria_id)
+    : (categoriaColidiu ? null : atual.categoria_id);
   const desc = (typeof p.descricao === 'string' && p.descricao.trim())
-    ? p.descricao : (atual.descricao || '');
+    ? p.descricao.slice(0, 2000) : (atual.descricao || '');
   const img = (typeof p.imagem === 'string' && p.imagem.trim())
     ? p.imagem : (atual.imagem || '');
-  // Estoque de quem já existe só muda com --sincronizar-estoque.
   const estoque = sincronizarEstoque ? estoqueSeed : atual.estoque;
-  // Promoção acima (ou igual) do preço novo não é promoção: encerra.
   const encerrarPromocao = atual.preco_promocional != null && atual.preco_promocional >= preco;
   const mudou = atual.preco !== preco || atual.estoque !== estoque || atual.ativo !== ativo
     || atual.categoria_id !== catId || categoriaNova
     || (atual.descricao || '') !== desc || (atual.imagem || '') !== img || encerrarPromocao;
   plano.push({
-    tipo: mudou ? 'atualizar' : 'igual', p, atual, preco, ativo, catId, categoriaNova,
+    tipo: mudou ? 'atualizar' : 'igual', p, chave, atual, preco, ativo, catId,
+    categoria, categoriaNova, categoriaColidiu,
+    renomeado: chaveNomeSeed(atual.nome) !== chave ? atual.nome : null,
     desc, img, estoque, estoqueSeed, encerrarPromocao,
     precoMudou: atual.preco !== preco,
     estoqueRessuscitaria: !sincronizarEstoque && estoqueSeed > atual.estoque,
@@ -102,14 +160,38 @@ for (const p of produtos) {
 }
 
 const inserir = plano.filter((i) => i.tipo === 'inserir');
+const excluidos = plano.filter((i) => i.tipo === 'excluido');
+const renomeados = plano.filter((i) => i.renomeado);
+const colisoes = plano.filter((i) => i.categoriaColidiu);
 const atualizar = plano.filter((i) => i.tipo === 'atualizar');
 const iguais = plano.filter((i) => i.tipo === 'igual');
 const promocoesEncerradas = atualizar.filter((i) => i.encerrarPromocao);
 const precosMudando = atualizar.filter((i) => i.precoMudou);
 const estoquePreservado = plano.filter((i) => i.estoqueRessuscitaria);
 
-console.log(`Seed: ${produtos.length} produtos (${invalidos} inválidos ignorados).`);
+console.log(`Seed: ${produtos.length} produtos (${invalidosLista.length} inválidos ignorados).`);
+for (const linha of invalidosLista.slice(0, 20)) console.log(`  inválido: ${linha}`);
+if (invalidosLista.length > 20) console.log(`  ... e mais ${invalidosLista.length - 20} inválidos.`);
 console.log(`Novos a inserir: ${inserir.length}.`);
+for (const i of inserir.slice(0, 50)) console.log(`  novo: ${i.p.nome.trim()}`);
+if (inserir.length > 50) console.log(`  ... e mais ${inserir.length - 50} novos (confira a lista antes de confirmar).`);
+if (excluidos.length) {
+  console.log(`Excluídos no painel que NÃO voltam: ${excluidos.length}.`);
+  for (const i of excluidos.slice(0, 20)) console.log(`  excluído (fica fora): ${i.p.nome.trim()}`);
+  if (excluidos.length > 20) console.log(`  ... e mais ${excluidos.length - 20} excluídos.`);
+}
+if (renomeados.length) {
+  console.log(`Renomeados no painel (atualiza o mesmo, sem duplicar): ${renomeados.length}.`);
+  for (const i of renomeados.slice(0, 20)) {
+    console.log(`  seed "${i.p.nome.trim()}" = painel "${i.renomeado}" (nome do painel fica)`);
+  }
+}
+if (colisoes.length) {
+  console.log(`Categoria com nome parecido demais (produto entra sem categoria): ${colisoes.length}.`);
+  for (const i of colisoes.slice(0, 10)) {
+    console.log(`  ${i.p.nome.trim()}: categoria do seed colide com "${i.categoriaColidiu}"`);
+  }
+}
 console.log(`Existentes a atualizar: ${atualizar.length} (preço mudando: ${precosMudando.length}).`);
 console.log(`Existentes sem mudança: ${iguais.length}.`);
 if (promocoesEncerradas.length) {
@@ -155,21 +237,30 @@ const atualizarStmt = db.prepare(
    WHERE id = ?`
 );
 
-try {
-  db.exec('BEGIN');
-  for (const item of plano) {
-    if (item.tipo === 'inserir') {
-      inserirStmt.run(
-        item.p.nome.trim(),
-        typeof item.p.descricao === 'string' ? item.p.descricao : '',
-        Number(item.p.preco),
-        categoriaId(item.p.categoria),
-        typeof item.p.imagem === 'string' ? item.p.imagem : '',
-        item.estoque,
-        item.p.ativo ? 1 : 0,
-      );
-    } else if (item.tipo === 'atualizar') {
-      const catId = item.categoriaNova ? categoriaId(item.p.categoria) : item.catId;
+  const gravarMapa = db.prepare(
+    `INSERT INTO produtos_seed_mapa (chave, nome_seed, produto_id) VALUES (?, ?, ?)
+     ON CONFLICT(chave) DO UPDATE SET nome_seed = excluded.nome_seed,
+       produto_id = excluded.produto_id`);
+  try {
+    db.exec('BEGIN');
+    for (const item of plano) {
+      if (item.tipo === 'inserir') {
+        const r = inserirStmt.run(
+          item.p.nome.trim(),
+          typeof item.p.descricao === 'string' ? item.p.descricao.slice(0, 2000) : '',
+          item.preco,
+          categoriaId(item.categoria),
+          typeof item.p.imagem === 'string' ? item.p.imagem : '',
+          item.estoque,
+          item.p.ativo ? 1 : 0,
+        );
+        gravarMapa.run(item.chave, item.p.nome.trim(), r.lastInsertRowid);
+      } else if (item.tipo === 'atualizar' || item.tipo === 'igual') {
+        // Grava o mapa também de quem já existia (banco antigo sem
+        // mapa): da próxima vez, excluído/renomeado são reconhecidos.
+        gravarMapa.run(item.chave, item.p.nome.trim(), item.atual.id);
+        if (item.tipo === 'igual') continue;
+        const catId = item.categoriaNova ? categoriaId(item.categoria) : item.catId;
       const enc = item.encerrarPromocao ? 1 : 0;
       atualizarStmt.run(
         item.preco, item.estoque, item.ativo, catId, item.desc, item.img,
@@ -186,6 +277,6 @@ try {
 }
 
 const total = db.prepare('SELECT COUNT(*) AS n FROM produtos').get().n;
-console.log(`Inseridos: ${inserir.length}. Atualizados: ${atualizar.length}.`);
+console.log(`Inseridos: ${inserir.length}. Atualizados: ${atualizar.length}. Excluídos mantidos fora: ${excluidos.length}. Inválidos pulados: ${invalidosLista.length}.`);
 console.log(`Promoções encerradas: ${promocoesEncerradas.length}.`);
 console.log(`Total de produtos no banco: ${total}.`);

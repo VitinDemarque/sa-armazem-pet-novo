@@ -346,8 +346,9 @@
           <form onsubmit="solicitarAcesso(event)">
             <label>Nome <input type="text" id="sol-nome" autocomplete="name" maxlength="120" required></label>
             <label>E-mail <input type="email" id="sol-email" autocomplete="email" maxlength="254" required></label>
-            <label>Celular (WhatsApp, opcional) <span class="campo-telefone"><select class="pais-telefone" data-telefone-para="sol-telefone" aria-label="País do telefone"></select><input type="tel" inputmode="tel" autocomplete="tel-national" id="sol-telefone" placeholder="(32) 98853-2033"></span></label>
+            <label>Celular (WhatsApp) <span class="campo-telefone"><select class="pais-telefone" data-telefone-para="sol-telefone" aria-label="País do telefone"></select><input type="tel" inputmode="tel" autocomplete="tel-national" id="sol-telefone" placeholder="(32) 98853-2033" required></span></label>
             <label>Senha (mín. 6 caracteres) <input type="password" id="sol-senha" autocomplete="new-password" minlength="6" maxlength="256" required></label>
+            <label>Confirmar senha <input type="password" id="sol-confirmar-senha" autocomplete="new-password" minlength="6" maxlength="256" required></label>
             <button class="btn-primary btn-block" type="submit">Enviar pedido de acesso</button>
           </form>
         </div>
@@ -372,7 +373,7 @@
           <button type="button" class="tab" data-tab="pedidos" onclick="abaAdmin('pedidos')"><span class="tab-icone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M9 12h6M9 16h6"/></svg></span> Pedidos <span class="tab-contador" id="contador-tab-pedidos"></span></button>
           <button type="button" class="tab" data-tab="lembretes" onclick="abaAdmin('lembretes')"><span class="tab-icone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg></span> Lembretes <span class="tab-contador" id="contador-tab-lembretes"></span></button>
           <button type="button" class="tab" data-tab="config" onclick="abaAdmin('config')"><span class="tab-icone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9 17 7M7 17l-2.1 2.1"/></svg></span> Configurações</button>
-          <button type="button" class="tab" data-tab="equipe" onclick="abaAdmin('equipe')"><span class="tab-icone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></span> Equipe da loja</button>
+          <button type="button" class="tab" data-tab="equipe" onclick="abaAdmin('equipe')"><span class="tab-icone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></span> Equipe da loja <span class="tab-contador" id="contador-tab-equipe"></span></button>
           <button type="button" class="tab" data-tab="perfil" onclick="abaAdmin('perfil')"><span class="tab-icone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="10" r="3"/><path d="M7 20.7V19a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v1.7"/></svg></span> Meu perfil</button>
           <button type="button" class="tab sair" onclick="sairAdmin()"><span class="tab-icone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></svg></span> Sair</button>
         </div>
@@ -538,8 +539,9 @@
             <form onsubmit="adicionarLojista(event)">
               <label>Nome <input type="text" id="eq-nome" autocomplete="name" maxlength="120" required></label>
               <label>E-mail <input type="email" id="eq-email" autocomplete="email" maxlength="254" required></label>
-              <label>Celular (WhatsApp, opcional) <span class="campo-telefone"><select class="pais-telefone" data-telefone-para="eq-telefone" aria-label="País do telefone"></select><input type="tel" inputmode="tel" autocomplete="tel-national" id="eq-telefone" placeholder="(32) 98853-2033"></span></label>
+              <label>Celular (WhatsApp) <span class="campo-telefone"><select class="pais-telefone" data-telefone-para="eq-telefone" aria-label="País do telefone"></select><input type="tel" inputmode="tel" autocomplete="tel-national" id="eq-telefone" placeholder="(32) 98853-2033" required></span></label>
               <label>Senha (mín. 6 caracteres) <input type="password" id="eq-senha" autocomplete="new-password" minlength="6" maxlength="256" required></label>
+              <label>Confirmar senha <input type="password" id="eq-confirmar-senha" autocomplete="new-password" minlength="6" maxlength="256" required></label>
               <button class="btn-primary btn-block" type="submit">Adicionar lojista</button>
             </form>
           </div>
@@ -562,7 +564,8 @@
               Papel: <strong id="perfil-admin-papel"></strong> <span class="small">(o papel não muda pelo perfil)</span></p>
               <form onsubmit="salvarNomeAdmin(event)">
                 <label>Nome <input type="text" id="perfil-admin-nome" autocomplete="name" maxlength="120" required></label>
-                <button class="btn-primary btn-block" type="submit">Salvar nome</button>
+                <label>Celular (WhatsApp) <span class="campo-telefone"><select class="pais-telefone" data-telefone-para="perfil-admin-telefone" aria-label="País do telefone"></select><input type="tel" inputmode="tel" autocomplete="tel-national" id="perfil-admin-telefone" placeholder="(32) 98853-2033" required></span></label>
+                <button class="btn-primary btn-block" type="submit">Salvar dados</button>
               </form>
             </div>
             <div class="card">
@@ -697,16 +700,7 @@
   <!-- Depois de mudar o andamento, oferece a mensagem prontinha de
        WhatsApp para o cliente: o lojista toca, confere e só aperta
        enviar no WhatsApp. Nada é enviado sozinho. -->
-  <div class="aviso-pedido aviso-whats-status" id="aviso-whats-status" role="alert" hidden>
-    <a class="aviso-pedido-corpo" id="aviso-whats-status-link" href="#" target="_blank" rel="noopener" onclick="fecharAvisoWhatsStatus()">
-      <span class="aviso-pedido-texto">
-        <strong id="aviso-whats-status-titulo">Avisar o cliente?</strong>
-        <small id="aviso-whats-status-detalhe"></small>
-        <small class="aviso-pedido-acao">Toque para abrir o WhatsApp com a mensagem pronta</small>
-      </span>
-    </a>
-    <button type="button" class="aviso-pedido-fechar" onclick="fecharAvisoWhatsStatus()" aria-label="Não avisar agora">✕</button>
-  </div>
+  <div id="aviso-whats-status" hidden></div>
   </div>
 
   <div class="toast" id="toast" hidden></div>

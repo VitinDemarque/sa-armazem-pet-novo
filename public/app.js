@@ -805,7 +805,7 @@ function limparDadosAdminDOM() {
     'lista-produtos-admin', 'lista-categorias-admin', 'lista-pedidos-admin',
     'lista-lembretes-admin', 'lista-solicitacoes', 'lista-equipe',
     'contador-tab-produtos', 'contador-tab-categorias',
-    'contador-tab-pedidos', 'contador-tab-lembretes',
+    'contador-tab-pedidos', 'contador-tab-lembretes', 'contador-tab-equipe',
     'contador-admin-produtos', 'contador-pedidos-admin',
     'contador-selecionados',
     'admin-quem', 'perfil-admin-email-atual', 'perfil-admin-papel',
@@ -813,16 +813,16 @@ function limparDadosAdminDOM() {
   ]);
   limparCamposPorId([
     'admin-email', 'admin-senha',
-    'sol-nome', 'sol-email', 'sol-telefone', 'sol-senha',
+    'sol-nome', 'sol-email', 'sol-telefone', 'sol-senha', 'sol-confirmar-senha',
     'busca-admin', 'busca-pedidos-admin', 'status-pedidos-admin',
     'nova-categoria', 'nova-categoria-ordem', 'cfg-taxa', 'cfg-gratis',
     'cfg-pag-pix', 'cfg-pag-dinheiro', 'cfg-pag-cartao',
-    'cfg-whatsapp', 'eq-nome', 'eq-email', 'eq-telefone', 'eq-senha',
-    'perfil-admin-nome', 'perfil-admin-novo-email',
+    'cfg-whatsapp', 'eq-nome', 'eq-email', 'eq-telefone', 'eq-senha', 'eq-confirmar-senha',
+    'perfil-admin-nome', 'perfil-admin-telefone', 'perfil-admin-novo-email',
     'perfil-admin-email-senha', 'perfil-admin-senha-atual',
     'perfil-admin-nova-senha', 'perfil-admin-confirmar-senha',
   ]);
-  for (const id of ['sol-telefone', 'cfg-whatsapp', 'eq-telefone']) {
+  for (const id of ['sol-telefone', 'cfg-whatsapp', 'eq-telefone', 'perfil-admin-telefone']) {
     const seletor = seletorPaisDoCampo(id);
     if (seletor) seletor.value = '55';
   }
@@ -865,22 +865,35 @@ function limparDadosAdminDOM() {
     if (aba) aba.hidden = nome !== 'produtos';
   }
   atualizarPreviasDinheiro();
-  const linkWhats = document.getElementById('aviso-whats-status-link');
-  if (linkWhats) linkWhats.removeAttribute('href');
-  fecharAvisoWhatsStatus();
+  ofertasWhatsStatus = [];
+  renderOfertasWhatsStatus();
 }
-function encerrarSessaoAdmin() {
+function revogarSessaoNoServidor(caminho, token) {
+  if (!token) return;
+  // Fire-and-forget com keepalive: a tela sai na hora, o servidor
+  // revoga o token desta sessão mesmo se a página fechar.
+  try {
+    fetch(caminho, {
+      method: 'POST', keepalive: true,
+      headers: { Authorization: `Bearer ${token}` },
+    }).catch(() => {});
+  } catch { /* sem rede: sessão local já saiu */ }
+}
+function encerrarSessaoAdmin(revogar = false) {
   const tinha = !!tokenAdmin();
+  if (revogar) revogarSessaoNoServidor('/api/admin/logout', tokenAdmin());
   pararAvisoPedidos();
   localStorage.removeItem('token_admin');
+  localStorage.removeItem('admin_eu');
   window._adminEu = null;
   limparDadosAdminDOM();
   document.getElementById('admin-panel').hidden = true;
   document.getElementById('admin-auth').hidden = false;
   return tinha;
 }
-function encerrarSessaoCliente() {
+function encerrarSessaoCliente(revogar = false) {
   const tinha = !!tokenCliente();
+  if (revogar) revogarSessaoNoServidor('/api/auth/logout', tokenCliente());
   pararAvisoAndamentoCliente();
   localStorage.removeItem('token_cliente');
   limparNomeCliente();
@@ -897,7 +910,7 @@ function encerrarSessaoCliente() {
 // neste navegador, a sessão dele termina aqui. Devolve se ele saiu,
 // para a tela avisar.
 function entrarComoCliente(token, nome = '') {
-  const saiuLojista = encerrarSessaoAdmin();
+  const saiuLojista = encerrarSessaoAdmin(true);
   localStorage.setItem('token_cliente', token);
   tokenNomeClienteBuscado = '';
   const limpo = String(nome || '').trim();
@@ -909,7 +922,7 @@ function entrarComoCliente(token, nome = '') {
 }
 // Entrar como lojista: idem, encerrando a sessão de cliente.
 function entrarComoLojista(token) {
-  const saiuCliente = encerrarSessaoCliente();
+  const saiuCliente = encerrarSessaoCliente(true);
   localStorage.setItem('token_admin', token);
   return saiuCliente;
 }
@@ -918,8 +931,8 @@ function entrarComoLojista(token) {
 // em vez de o site adivinhar qual das duas ela queria manter.
 function resolverLoginDuplicadoAntigo() {
   if (!tokenCliente() || !tokenAdmin()) return;
-  encerrarSessaoCliente();
-  encerrarSessaoAdmin();
+  encerrarSessaoCliente(true);
+  encerrarSessaoAdmin(true);
   toast('Você estava logado(a) como cliente e lojista ao mesmo tempo. Saí das duas contas: agora é um login por vez — entre só em uma.', false, 7000);
 }
 // Trocar de login numa aba vale nas outras abas abertas da loja: o
@@ -2931,16 +2944,26 @@ function precoItemCarrinho(item) {
   return precoVarianteVigente(p, v);
 }
 
+// Dinheiro na tela sempre em CENTAVOS inteiros: somar 61,90+37,80+0,30
+// em decimal dá 99,999... e o checkout travava em loop no subtotal de
+// exatamente R$ 100,00 (tela cobrava entrega, servidor dava grátis).
+function centavosDe(valor) { return Math.round((Number(valor) || 0) * 100); }
+function subtotalCarrinhoCentavos() {
+  return carrinho.reduce((soma, item) =>
+    soma + centavosDe(precoItemCarrinho(item)) * item.quantidade, 0);
+}
 function subtotalCarrinho() {
-  return carrinho.reduce((soma, item) => soma + precoItemCarrinho(item) * item.quantidade, 0);
+  return subtotalCarrinhoCentavos() / 100;
 }
 
 function taxaEntrega(subtotal, tipo = 'entrega') {
   if (tipo === 'retirada') return 0;
   const limite = limiteFreteGratis();
-  if (limite <= 0) return 0; // frete grátis a partir de R$ 0,00
-  const valor = Number(subtotal);
-  return Number.isFinite(valor) && valor >= limite ? 0 : config.taxa_entrega;
+  if (limite <= 0) return 0; // config antiga com limite 0: grátis sempre
+  return centavosDe(subtotal) >= centavosDe(limite) ? 0 : config.taxa_entrega;
+}
+function totalComEntrega(subtotal, tipo = 'entrega') {
+  return (centavosDe(subtotal) + centavosDe(taxaEntrega(subtotal, tipo))) / 100;
 }
 
 function atualizarCarrinho() {
@@ -2957,7 +2980,8 @@ function atualizarCarrinho() {
   if (btnFinalizar) btnFinalizar.disabled = vazio;
   const limiteFrete = limiteFreteGratis();
   const subtotalSeguro = Number.isFinite(Number(subtotal)) ? Math.max(0, Number(subtotal)) : 0;
-  const falta = limiteFrete > 0 ? Math.max(0, limiteFrete - subtotalSeguro) : 0;
+  const falta = limiteFrete > 0
+    ? Math.max(0, centavosDe(limiteFrete) - centavosDe(subtotalSeguro)) / 100 : 0;
   document.getElementById('frete-msg').textContent = falta > 0
     ? `Faltam ${fmt(falta)} para o frete grátis em Muriaé.`
     : 'Você ganhou frete grátis em Muriaé!';
@@ -3017,7 +3041,7 @@ function atualizarCarrinho() {
   elFrete.textContent = vazio ? '—' : (entrega === 0 ? 'Grátis' : fmt(entrega));
   elFrete.classList.toggle('frete-gratis', !vazio && entrega === 0);
   document.getElementById('carrinho-total').textContent =
-    fmt(vazio ? 0 : subtotal + entrega);
+    fmt(vazio ? 0 : totalComEntrega(subtotal));
 }
 
 
@@ -3354,7 +3378,7 @@ async function abrirCheckout() {
   const frete = taxaEntrega(subtotal, tipo);
   document.getElementById('ck-subtotal').textContent = fmt(subtotal);
   document.getElementById('ck-frete').textContent = frete === 0 ? 'Grátis' : fmt(frete);
-  document.getElementById('ck-total').textContent = fmt(subtotal + frete);
+  document.getElementById('ck-total').textContent = fmt(totalComEntrega(subtotal, tipo));
   document.getElementById('checkout-aviso-conta').hidden = !!tokenCliente();
   alternarEndereco();
   guardarFocoAnterior();
@@ -3475,7 +3499,7 @@ function alternarEndereco() {
   const subtotal = subtotalCarrinho();
   const frete = taxaEntrega(subtotal, tipo);
   document.getElementById('ck-frete').textContent = frete === 0 ? 'Grátis' : fmt(frete);
-  document.getElementById('ck-total').textContent = fmt(subtotal + frete);
+  document.getElementById('ck-total').textContent = fmt(totalComEntrega(subtotal, tipo));
   atualizarBotaoEnvioCep('ck');
 }
 
@@ -3542,8 +3566,8 @@ async function finalizarPedido(event) {
     document.getElementById('ck-total').textContent.replace(/[^\d,]/g, '').replace(',', '.'));
   const subtotalExibido = subtotalCarrinho();
   const totalExibido = Number.isFinite(totalEscritoNaTela) && totalEscritoNaTela > 0
-    ? totalEscritoNaTela
-    : subtotalExibido + taxaEntrega(subtotalExibido, tipo);
+    ? centavosDe(totalEscritoNaTela) / 100
+    : totalComEntrega(subtotalExibido, tipo);
   const pagamentoExibido = document.getElementById('ck-pagamento').value;
   btn.textContent = 'Conferindo preços…';
   await Promise.all([conferirCarrinho(false), recarregarConfig()]);
@@ -3556,11 +3580,11 @@ async function finalizarPedido(event) {
   }
   const subtotalNovo = subtotalCarrinho();
   const freteNovo = taxaEntrega(subtotalNovo, tipo);
-  const totalNovo = subtotalNovo + freteNovo;
+  const totalNovo = totalComEntrega(subtotalNovo, tipo);
   document.getElementById('ck-subtotal').textContent = fmt(subtotalNovo);
   document.getElementById('ck-frete').textContent = freteNovo === 0 ? 'Grátis' : fmt(freteNovo);
   document.getElementById('ck-total').textContent = fmt(totalNovo);
-  if (Math.abs(totalNovo - totalExibido) > 0.004
+  if (centavosDe(totalNovo) !== centavosDe(totalExibido)
       || document.getElementById('ck-pagamento').value !== pagamentoExibido) {
     toast(`O total mudou para ${fmt(totalNovo)} (preço, taxa ou carrinho alterado em outra aba). Confira e confirme de novo.`);
     return;
@@ -3571,13 +3595,13 @@ async function finalizarPedido(event) {
   const trocoTexto = pagamentoEhDinheiroCliente(pagamentoEscolhido)
     ? document.getElementById('ck-troco').value.trim() : '';
   const trocoPara = trocoTexto ? parseDinheiroCliente(trocoTexto) : null;
-  if (trocoTexto && (trocoPara == null || trocoPara < totalNovo)) {
+  if (trocoTexto && (trocoPara == null || centavosDe(trocoPara) < centavosDe(totalNovo))) {
     toast(`Informe um valor de troco de pelo menos ${fmt(totalNovo)} (o total do pedido), com vírgula — ou deixe o campo vazio.`);
     document.getElementById('ck-troco').focus();
     return;
   }
   const corpo = {
-    total_esperado: Math.round(totalNovo * 100) / 100,
+    total_esperado: centavosDe(totalNovo) / 100,
     cliente_nome: document.getElementById('ck-nome').value.trim(),
     telefone: telefoneDoCampo('ck-telefone'),
     tipo_entrega: tipo,
@@ -3618,7 +3642,14 @@ async function finalizarPedido(event) {
     fecharCheckout();
     mostrarConfirmacao(pedido);
   } catch (e) {
-    if (e && e.status === 409 && e.dados && e.dados.preco_mudou) {
+    if (e && e.status === 409 && e.dados && e.dados.pedido_cancelado) {
+      // Envio repetido de pedido que a loja já cancelou: nada de
+      // "confirmado" nem WhatsApp — carrinho fica, chave nova no
+      // próximo confirmar se a pessoa quiser pedir de novo.
+      chavePedidoAtual = null;
+      assinaturaPedidoAtual = '';
+      toast(e.message, false, 9000);
+    } else if (e && e.status === 409 && e.dados && e.dados.preco_mudou) {
       // Mudou entre a conferência e o envio: mostra o total novo e
       // espera a pessoa confirmar de novo. Nada foi cobrado/gravado.
       document.getElementById('ck-subtotal').textContent = fmt(e.dados.subtotal);
@@ -3634,7 +3665,7 @@ async function finalizarPedido(event) {
       atualizarBotaoConta();
       document.getElementById('checkout-aviso-conta').hidden = false;
       toast(e.message);
-    } else if (!(e && e.status === 409 && e.dados && e.dados.preco_mudou)) {
+    } else if (!(e && e.status === 409 && e.dados && (e.dados.preco_mudou || e.dados.pedido_cancelado))) {
       toast(e.message);
     }
   }
@@ -4240,7 +4271,7 @@ async function registrarCliente(event) {
 }
 
 function sairCliente() {
-  encerrarSessaoCliente();
+  encerrarSessaoCliente(true);
   atualizarConta();
 }
 
@@ -4322,12 +4353,19 @@ async function trocarSenhaCliente(event) {
 // pedido para o administrador total aprovar.
 async function solicitarAcesso(event) {
   event.preventDefault();
+  if (document.getElementById('sol-senha').value
+      !== document.getElementById('sol-confirmar-senha').value) {
+    toast('A senha e a confirmação não são iguais.');
+    document.getElementById('sol-confirmar-senha').focus();
+    return;
+  }
   try {
     await api('/api/admin/solicitar-acesso', { metodo: 'POST', corpo: {
       nome: document.getElementById('sol-nome').value,
       email: document.getElementById('sol-email').value,
       telefone: telefoneDoCampo('sol-telefone'),
       senha: document.getElementById('sol-senha').value,
+      confirmar_senha: document.getElementById('sol-confirmar-senha').value,
     }});
     toast('Pedido enviado! O administrador total precisa aprovar seu acesso antes de você entrar.');
     event.target.reset();
@@ -4341,6 +4379,7 @@ async function loginAdmin(event) {
       email: document.getElementById('admin-email').value,
       senha: document.getElementById('admin-senha').value,
     }});
+    if (r.admin) guardarAdminEu(r.admin);
     const saiuCliente = entrarComoLojista(r.token);
     if (saiuCliente) toast('Você saiu da conta de cliente para entrar como lojista.', false, 6000);
     entrarPainelAdmin();
@@ -4348,10 +4387,35 @@ async function loginAdmin(event) {
 }
 
 function sairAdmin() {
-  encerrarSessaoAdmin();
+  encerrarSessaoAdmin(true);
   mostrarAdmin();
 }
 
+// Quem é o lojista logado fica guardado do login: se a consulta
+// /api/admin/eu falhar na abertura (rede), o administrador total não
+// vira "lojista comum" na tela — e abrir Config/Equipe/Perfil tenta
+// buscar de novo antes de desenhar.
+function guardarAdminEu(eu) {
+  window._adminEu = eu;
+  try { localStorage.setItem('admin_eu', JSON.stringify(eu)); } catch { /* sem storage */ }
+}
+function adminEuGuardado() {
+  if (window._adminEu) return window._adminEu;
+  try { return JSON.parse(localStorage.getItem('admin_eu') || 'null'); }
+  catch { return null; }
+}
+async function refrescarAdminEu() {
+  try {
+    const eu = await api('/api/admin/eu', { token: tokenAdmin() });
+    guardarAdminEu(eu);
+    document.getElementById('admin-quem').textContent =
+      `Olá, ${eu.nome} · ${eu.papel === 'total' ? 'Administrador total' : 'Lojista'}`;
+    return eu;
+  } catch (e) {
+    if (e && e.status === 401) throw e;
+    return adminEuGuardado();
+  }
+}
 async function entrarPainelAdmin() {
   let eu = null;
   try {
@@ -4370,6 +4434,8 @@ async function entrarPainelAdmin() {
     toast('Sem conexão agora: o painel abriu, mas pode não carregar. '
       + 'O aviso de pedido novo continua tentando.');
   }
+  if (eu) guardarAdminEu(eu);
+  else eu = adminEuGuardado();
   if (eu) {
     window._adminEu = eu;
     document.getElementById('admin-quem').textContent =
@@ -4386,11 +4452,19 @@ async function entrarPainelAdmin() {
   // Contador da aba Lembretes já na entrada do painel, para o
   // lojista ver de cara se tem cliente para lembrar.
   carregarAdminLembretes().catch(() => {});
+  atualizarContadorEquipe().catch(() => {});
 }
 
 async function abaAdmin(aba) {
   document.querySelectorAll('.tab[data-tab]').forEach((b) =>
     b.classList.toggle('active', b.dataset.tab === aba));
+  // No celular as abas rolam de lado: a ativa entra na vista sozinha
+  // (Equipe/Perfil/Sair nasciam fora da tela sem pista nenhuma).
+  document.querySelector(`.tab[data-tab="${aba}"]`)
+    ?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
+  if (['config', 'equipe', 'perfil'].includes(aba)) {
+    await refrescarAdminEu().catch(() => {});
+  }
   for (const nome of ['produtos', 'categorias', 'pedidos', 'lembretes', 'config', 'equipe', 'perfil']) {
     document.getElementById(`aba-${nome}`).hidden = nome !== aba;
   }
@@ -4402,7 +4476,9 @@ async function abaAdmin(aba) {
   if (aba === 'pedidos') {
     try {
       await carregarAdminPedidos(true);
-      fecharAvisoPedidoNovo();
+      // Com busca/filtro, o pedido novo pode nem estar na lista:
+      // só marca como visto (para o apito) sem filtro nenhum.
+      if (!pedidosAdminFiltrados()) fecharAvisoPedidoNovo();
     } catch (e) {
       toast('Não consegui carregar os pedidos agora. O aviso continua até a lista abrir.');
       throw e;
@@ -4600,14 +4676,18 @@ async function verificarPedidosNovos() {
       return;
     }
     const abaPedidos = document.getElementById('aba-pedidos');
-    if (abaPedidos && !abaPedidos.hidden
+    const vendoPedidos = abaPedidos && !abaPedidos.hidden
+      && document.visibilityState === 'visible'
+      && !pedidosAdminFiltrados();
+    if (vendoPedidos
       && (primeiraVerificacao
         ? estadoAvisoPedidos.suprimirPrimeiroAviso : true)) {
-      // Lojista já na aba Pedidos: a lista aberta se atualiza com o
-      // pedido novo e, carregando, conta como visto (sem pop-up).
-      // Se a recarga falhar, cai para o pop-up apitando normal.
+      // Lojista já vendo a aba Pedidos sem filtro: a lista se atualiza
+      // (preservando as páginas abertas) e conta como visto, sem
+      // pop-up. Filtrada/buscada ou página em segundo plano NÃO
+      // engole o apito: o pedido novo pode nem aparecer na lista.
       try {
-        await carregarAdminPedidos(true);
+        await recarregarAdminPedidosAbertos();
         fecharAvisoPedidoNovo();
         return;
       } catch (e) { /* segue para o aviso abaixo */ }
@@ -4620,9 +4700,14 @@ async function verificarPedidosNovos() {
     if (tocarSom) tocarSomPedidoNovo();
     agendarRepeticaoSomAviso();
   } catch (e) {
-    // Sessão vencida: para de conferir em silêncio (o painel avisa
-    // pelo caminho normal). Falha de rede: tenta no próximo ciclo.
-    if (e && e.status === 401) pararAvisoPedidos();
+    // Sessão vencida NÃO mata o apito em silêncio: avisa e encerra a
+    // sessão do painel, para o lojista entrar de novo e voltar a
+    // ouvir pedido novo. Falha de rede: tenta no próximo ciclo.
+    if (e && e.status === 401 && tokenAdmin()) {
+      encerrarSessaoAdmin();
+      toast('Sua sessão de lojista expirou e o aviso de pedido novo parou. Entre de novo para voltar a receber os pedidos.', false, 9000);
+      mostrarAdmin();
+    }
   } finally {
     verificandoPedidosNovos = false;
   }
@@ -4664,9 +4749,18 @@ function fecharAvisoPedidoNovo(marcarVisto = true) {
     tituloOriginalPagina = null;
   }
 }
+function pedidosAdminFiltrados() {
+  return !!(document.getElementById('busca-pedidos-admin')?.value.trim()
+    || document.getElementById('status-pedidos-admin')?.value);
+}
 async function verPedidosNovos() {
   // Não marca como visto aqui: quem marca é a aba Pedidos, depois
   // que a lista carrega (se falhar, o aviso continua apitando).
+  // Limpa busca/filtro para o pedido novo aparecer de verdade.
+  const busca = document.getElementById('busca-pedidos-admin');
+  const status = document.getElementById('status-pedidos-admin');
+  if (busca) busca.value = '';
+  if (status) status.value = '';
   if (document.getElementById('admin-panel').hidden) await mostrarAdmin();
   try { await abaAdmin('pedidos'); } catch (e) { return; }
   document.getElementById('aba-pedidos')
@@ -4849,12 +4943,22 @@ async function carregarAdminProdutos(reiniciar = true, botao = null) {
     }).toString(), { token: tokenAdmin() }),
   ]);
   if (seq !== seqAdminProdutos) return; // filtro trocou no meio: página velha fora
-  document.getElementById('prod-categoria').innerHTML =
+  // Recarregar a lista reconstrói os selects, mas NÃO reseta a
+  // categoria escolhida no formulário/edição em massa em silêncio
+  // (salvar tirava o produto da categoria sem o lojista ver).
+  const selProd = document.getElementById('prod-categoria');
+  const selMassa = document.getElementById('massa-categoria');
+  const valorProd = selProd.value;
+  const valorMassa = selMassa.value;
+  selProd.innerHTML =
     '<option value="">Sem categoria</option>' +
     cats.map((c) => `<option value="${c.id}">${esc(c.nome)}</option>`).join('');
-  document.getElementById('massa-categoria').innerHTML =
-    '<option value="">Manter a categoria</option>' +
+  selMassa.innerHTML =
+    '<option value="">Manter a categoria</option>'
+    + '<option value="__sem__">Sem categoria</option>' +
     cats.map((c) => `<option value="${c.id}">${esc(c.nome)}</option>`).join('');
+  if ([...selProd.options].some((o) => o.value === valorProd)) selProd.value = valorProd;
+  if ([...selMassa.options].some((o) => o.value === valorMassa)) selMassa.value = valorMassa;
   const novos = (r.produtos || []).filter((p) => !produtosAdminCarregados.some((x) => x.id === p.id));
   produtosAdminCarregados = produtosAdminCarregados.concat(novos);
   guardarProdutosAdminCache(r.produtos || []);
@@ -5183,7 +5287,7 @@ async function aplicarEdicaoMassa() {
   let puladosOpcoes = 0;
   for (const id of ids) {
     const campos = {};
-    if (categoria !== '') campos.categoria_id = categoria;
+    if (categoria !== '') campos.categoria_id = categoria === '__sem__' ? '' : categoria;
     if (preco != null) campos.preco = preco;
     if (estoque != null) campos.estoque = estoque;
     if (ativo !== '') campos.ativo = ativo === '1';
@@ -5211,7 +5315,9 @@ async function aplicarEdicaoMassa() {
 }
 
 let versaoProdutoEditando = null;
+let removerFotoProduto = false;
 function limparFormProduto() {
+  removerFotoProduto = false;
   document.getElementById('form-produto').reset();
   document.getElementById('prod-id').value = '';
   versaoProdutoEditando = null;
@@ -5276,7 +5382,8 @@ function lerVariantesForm() {
         estoque: estoque.value === '' ? 0 : Number(estoque.value),
       };
     })
-    .filter((v) => v.rotulo !== '' || v.preco != null || v.preco_promocional != null);
+    .filter((v) => v.rotulo !== '' || v.preco != null || v.preco_promocional != null
+      || v.estoque > 0 || v.promo_inicio || v.promo_fim);
 }
 
 async function editarProduto(id) {
@@ -5300,12 +5407,24 @@ async function editarProduto(id) {
   document.getElementById('prod-categoria').value = p.categoria_id ?? '';
   document.getElementById('prod-estoque').value = p.estoque;
   document.getElementById('prod-ativo').checked = !!p.ativo;
+  // Foto escolhida para outro produto não vaza para este: o campo de
+  // arquivo nasce limpo a cada edição aberta.
+  document.getElementById('prod-imagem').value = '';
+  removerFotoProduto = false;
   document.getElementById('prod-imagem-atual').innerHTML = p.imagem
-    ? `<img class="mini-foto" src="${esc(p.imagem)}" alt="Foto atual do produto"> Foto atual — envie outra foto para trocar.`
+    ? `<img class="mini-foto" src="${esc(p.imagem)}" alt="Foto atual do produto"> Foto atual — envie outra foto para trocar. <button type="button" class="btn-small perigo" onclick="marcarRemoverFotoProduto()">Remover foto</button>`
     : 'Sem foto. Envie uma para trocar.';
   renderEditorVariantes(p.variantes || []);
   document.getElementById('form-produto-titulo').textContent = `Editar produto #${p.id}`;
   window.scrollTo(0, 0);
+}
+
+function marcarRemoverFotoProduto() {
+  if (!confirm('Remover a foto deste produto ao salvar? O produto fica sem foto na loja.')) return;
+  removerFotoProduto = true;
+  document.getElementById('prod-imagem').value = '';
+  document.getElementById('prod-imagem-atual').innerHTML =
+    'Foto será removida ao salvar. Envie outra foto se quiser trocar em vez de remover.';
 }
 
 async function salvarProduto(event) {
@@ -5322,7 +5441,26 @@ async function salvarProduto(event) {
   form.append('estoque', document.getElementById('prod-estoque').value);
   form.append('ativo', document.getElementById('prod-ativo').checked ? '1' : '0');
   const variantesForm = lerVariantesForm();
+  const promoProduto = document.getElementById('prod-promo').value.trim();
+  const inicioProduto = document.getElementById('prod-promo-inicio').value;
+  const fimProduto = document.getElementById('prod-promo-fim').value;
+  if (!promoProduto && (inicioProduto || fimProduto)) {
+    toast('Você preencheu data de promoção sem preço promocional. Preencha o preço promocional ou apague as datas.');
+    return;
+  }
+  if (variantesForm.length && (promoProduto || inicioProduto || fimProduto)) {
+    toast('Produto com opções tem a promoção em cada opção, não no produto. Apague o preço promocional e as datas do produto e ponha a promoção na opção que você quer em oferta.', false, 9000);
+    return;
+  }
   for (const v of variantesForm) {
+    if (!v.rotulo) {
+      toast('Uma opção está sem rótulo (ex.: 1kg, 15kg). Preencha o rótulo ou remova a linha da opção — nada foi descartado em silêncio.');
+      return;
+    }
+    if (v.preco == null) {
+      toast(`A opção "${v.rotulo}" está sem preço. Preencha o preço dela ou remova a linha.`);
+      return;
+    }
     if (v.preco_promocional != null
         && (!(v.preco_promocional > 0) || (v.preco != null && v.preco_promocional >= v.preco))) {
       toast(`A promoção da opção "${v.rotulo || 'sem rótulo'}" precisa ser menor que o preço dela. Confira e salve de novo.`);
@@ -5342,6 +5480,7 @@ async function salvarProduto(event) {
     form.append('versao_esperada', String(versaoProdutoEditando));
   }
   const arquivo = document.getElementById('prod-imagem').files[0];
+  if (removerFotoProduto && !arquivo) form.append('remover_imagem', '1');
   if (arquivo) {
     try {
       form.append('imagem', await reduzirFoto(arquivo));
@@ -6063,6 +6202,9 @@ function renderAdminPedidos() {
         </div>
         <div class="acoes pedido-acoes">
           ${botoesStatusPedido(p)}
+          ${telefoneCanonicoCliente(p.telefone).length >= 8
+            ? `<a class="btn-small btn-whats-cliente" href="https://wa.me/${telefoneCanonicoCliente(p.telefone)}" target="_blank" rel="noopener">WhatsApp do cliente</a>`
+            : ''}
           <strong class="pedido-total">${fmt(p.total)}</strong>
         </div>
       </div>`).join('')
@@ -6176,19 +6318,42 @@ function linkWhatsAppStatus(pedido, status) {
   if (!mensagem || digitos.length < 8) return ''; // estrangeiro pode ter 11 dígitos no total
   return `https://wa.me/${digitos}?text=${encodeURIComponent(mensagem)}`;
 }
+// Ofertas de WhatsApp de andamento EMPILHAM: mudar o andamento de
+// dois pedidos seguidos não apaga a oferta anterior sem o lojista ver.
+let ofertasWhatsStatus = [];
+function renderOfertasWhatsStatus() {
+  const caixa = document.getElementById('aviso-whats-status');
+  if (!caixa) return;
+  caixa.hidden = ofertasWhatsStatus.length === 0;
+  caixa.innerHTML = ofertasWhatsStatus.map((oferta) => `
+    <div class="aviso-pedido aviso-whats-status" role="alert">
+      <a class="aviso-pedido-corpo" href="${esc(oferta.link)}" target="_blank" rel="noopener"
+         onclick="fecharAvisoWhatsStatus(${oferta.pedidoId})">
+        <span class="aviso-pedido-texto">
+          <strong>Avisar o cliente?</strong>
+          <small>${esc(oferta.detalhe)}</small>
+          <small class="aviso-pedido-acao">Toque para abrir o WhatsApp com a mensagem pronta</small>
+        </span>
+      </a>
+      <button type="button" class="aviso-pedido-fechar" onclick="fecharAvisoWhatsStatus(${oferta.pedidoId})" aria-label="Não avisar agora">✕</button>
+    </div>`).join('');
+}
 function oferecerWhatsAppStatus(pedido, status) {
   const link = linkWhatsAppStatus(pedido, status);
-  const aviso = document.getElementById('aviso-whats-status');
-  if (!link || !aviso) return false;
-  document.getElementById('aviso-whats-status-link').href = link;
-  document.getElementById('aviso-whats-status-detalhe').textContent =
-    `Pedido #${pedido.id} · ${pedido.cliente_nome} · agora está ${rotuloStatusPedido(status).toLowerCase()}`;
-  aviso.hidden = false;
+  if (!link) return false;
+  ofertasWhatsStatus = ofertasWhatsStatus.filter((o) => o.pedidoId !== pedido.id);
+  ofertasWhatsStatus.push({
+    pedidoId: pedido.id,
+    link,
+    detalhe: `Pedido #${pedido.id} · ${pedido.cliente_nome} · agora está ${rotuloStatusPedido(status).toLowerCase()}`,
+  });
+  renderOfertasWhatsStatus();
   return true;
 }
-function fecharAvisoWhatsStatus() {
-  const aviso = document.getElementById('aviso-whats-status');
-  if (aviso) aviso.hidden = true;
+function fecharAvisoWhatsStatus(pedidoId) {
+  ofertasWhatsStatus = pedidoId == null
+    ? [] : ofertasWhatsStatus.filter((o) => o.pedidoId !== pedidoId);
+  renderOfertasWhatsStatus();
 }
 
 async function mudarStatusPedido(id, status, botao) {
@@ -6207,6 +6372,14 @@ async function mudarStatusPedido(id, status, botao) {
   if (status === 'cancelado'
       && !confirm(`Cancelar o pedido #${id}? O estoque dos itens volta para a loja.`)) {
     return;
+  }
+  // Entregue é irreversível (não cancela nem volta): confirma sempre,
+  // ainda mais pulando etapas direto de pendente/confirmado.
+  if (status === 'entregue') {
+    const pulando = !['pronto', 'a_caminho'].includes(anterior);
+    if (!confirm(`Marcar o pedido #${id} como ENTREGUE?${pulando ? ` Ele ainda está ${rotuloStatusPedido(anterior).toLowerCase()} e vai pular as etapas do meio.` : ''} Depois de entregue não dá para cancelar nem voltar de etapa.`)) {
+      return;
+    }
   }
   // Enquanto salva, nenhum botão do andamento aceita outro clique.
   const pedido = listaPedidosAdmin.find((p) => p.id === id) || { id };
@@ -6318,7 +6491,7 @@ async function lembrarCliente(indice, botao) {
 
 async function carregarAdminConfig() {
   const cfg = await api('/api/admin/config', { token: tokenAdmin() });
-  const ehTotal = (window._adminEu || {}).papel === 'total';
+  const ehTotal = (adminEuGuardado() || {}).papel === 'total';
   document.getElementById('cfg-somente-total').hidden = ehTotal;
   for (const id of ['cfg-taxa', 'cfg-gratis', 'cfg-whatsapp', 'btn-salvar-config',
     ...PAGAMENTOS_FIXOS.map((f) => f.campo)]) {
@@ -6339,6 +6512,12 @@ async function carregarAdminConfig() {
 
 async function salvarConfig(event) {
   event.preventDefault();
+  const gratis = parseDinheiroCliente(document.getElementById('cfg-gratis').value);
+  if (gratis != null && !(gratis > 0)) {
+    toast('Frete grátis a partir de R$ 0,00 deixaria TODA entrega grátis. Informe um valor maior que zero (ex.: 100,00) — para entrega sempre grátis, deixe a taxa de entrega em R$ 0,00.', false, 9000);
+    document.getElementById('cfg-gratis').focus();
+    return;
+  }
   const habilitados = PAGAMENTOS_FIXOS
     .filter((f) => document.getElementById(f.campo).checked)
     .map((f) => f.nome);
@@ -6364,8 +6543,19 @@ async function salvarConfig(event) {
   } catch (e) { toast(e.message); }
 }
 
+async function atualizarContadorEquipe() {
+  const contador = document.getElementById('contador-tab-equipe');
+  if (!contador) return;
+  if ((adminEuGuardado() || {}).papel !== 'total' || !tokenAdmin()) {
+    contador.textContent = '';
+    return;
+  }
+  const solicitacoes = await api('/api/admin/solicitacoes', { token: tokenAdmin() });
+  const pendentes = solicitacoes.filter((s) => s.status === 'pendente').length;
+  contador.textContent = pendentes ? `(${pendentes})` : '';
+}
 async function carregarEquipe() {
-  const eu = window._adminEu || {};
+  const eu = adminEuGuardado() || {};
   const ehTotal = eu.papel === 'total';
   document.getElementById('solicitacoes-card').hidden = !ehTotal;
   document.getElementById('equipe-adicionar-card').hidden = !ehTotal;
@@ -6389,6 +6579,8 @@ async function carregarEquipe() {
   if (ehTotal) {
     const solicitacoes = await api('/api/admin/solicitacoes', { token: tokenAdmin() });
     const pendentes = solicitacoes.filter((s) => s.status === 'pendente');
+    const contadorEquipe = document.getElementById('contador-tab-equipe');
+    if (contadorEquipe) contadorEquipe.textContent = pendentes.length ? `(${pendentes.length})` : '';
     document.getElementById('lista-solicitacoes').innerHTML = pendentes.length === 0
       ? '<p class="empty empty-compact">Nenhum pedido de acesso pendente.<br><span class="small">Novos pedidos aparecem aqui para o administrador total aprovar ou recusar.</span></p>'
       : pendentes.map((s) => `
@@ -6440,12 +6632,19 @@ async function removerLojista(id, botao) {
 
 async function adicionarLojista(event) {
   event.preventDefault();
+  if (document.getElementById('eq-senha').value
+      !== document.getElementById('eq-confirmar-senha').value) {
+    toast('A senha e a confirmação não são iguais.');
+    document.getElementById('eq-confirmar-senha').focus();
+    return;
+  }
   try {
     await api('/api/admin/equipe', { metodo: 'POST', corpo: {
       nome: document.getElementById('eq-nome').value,
       email: document.getElementById('eq-email').value,
       telefone: telefoneDoCampo('eq-telefone'),
       senha: document.getElementById('eq-senha').value,
+      confirmar_senha: document.getElementById('eq-confirmar-senha').value,
     }, token: tokenAdmin() });
     toast('Lojista adicionado!');
     event.target.reset();
@@ -6460,8 +6659,9 @@ async function adicionarLojista(event) {
 // novo reemitido pelo servidor.
 async function carregarPerfilAdmin() {
   const eu = await api('/api/admin/eu', { token: tokenAdmin() });
-  window._adminEu = eu;
+  guardarAdminEu(eu);
   document.getElementById('perfil-admin-nome').value = eu.nome || '';
+  preencherTelefone('perfil-admin-telefone', eu.telefone || '');
   document.getElementById('perfil-admin-email-atual').textContent = eu.email;
   document.getElementById('perfil-admin-papel').textContent =
     eu.papel === 'total' ? 'Administrador total' : 'Lojista';
@@ -6472,11 +6672,12 @@ async function salvarNomeAdmin(event) {
   try {
     const eu = await api('/api/admin/perfil', { metodo: 'PUT', corpo: {
       nome: document.getElementById('perfil-admin-nome').value,
+      telefone: telefoneDoCampo('perfil-admin-telefone'),
     }, token: tokenAdmin() });
-    window._adminEu = eu;
+    guardarAdminEu(eu);
     document.getElementById('admin-quem').textContent =
       `Olá, ${eu.nome} · ${eu.papel === 'total' ? 'Administrador total' : 'Lojista'}`;
-    toast('Nome salvo!', true);
+    toast('Dados salvos!', true);
   } catch (e) { toast(e.message); }
 }
 
@@ -6487,7 +6688,7 @@ async function trocarEmailAdmin(event) {
       novo_email: document.getElementById('perfil-admin-novo-email').value,
       senha_atual: document.getElementById('perfil-admin-email-senha').value,
     }, token: tokenAdmin() });
-    window._adminEu = eu;
+    guardarAdminEu(eu);
     document.getElementById('perfil-admin-email-atual').textContent = eu.email;
     // Idem ao cliente: outros aparelhos caem, este continua logado.
     if (eu.token) localStorage.setItem('token_admin', eu.token);

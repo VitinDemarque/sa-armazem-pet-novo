@@ -54,7 +54,9 @@ WhatsApp da loja.
   foto quebrada mostra "Sem foto", no cartão da vitrine, no detalhe e no
   carrinho). Catálogo vazio não mostra convite de cadastro ao visitante —
   só o lojista logado vê o botão **Cadastrar produtos**.
-  Produto que aparece duas vezes na home (promoção e seção da categoria)
+  Produto **esgotado não acende oferta**: sem estoque, nada de banner,
+  seção de promoções, selo ou preço promocional no cartão/detalhe —
+  vale para produto sem opções e para cada opção. Produto que aparece duas vezes na home (promoção e seção da categoria)
   mostra a mesma quantidade nos dois cartões, e adicionar nunca passa
   do estoque.
 - **Carrossel de banners** — na página inicial, os banners passam sozinhos
@@ -86,6 +88,9 @@ WhatsApp da loja.
   voltar, preço, estoque e disponibilidade são conferidos com aviso se
   algo mudou ou saiu do ar. Carrinho vazio não mostra entrega nem
   barra de frete grátis e o botão de finalizar fica desligado.
+  As contas da tela são em **centavos inteiros**: subtotal de
+  exatamente R$ 100,00 ganha frete grátis sem travar o checkout, e
+  troco para exatamente o total é aceito.
   Falha passageira de rede não tira item do
   carrinho, e item antigo de produto que ganhou opções ganha um seletor
   de opção dentro do próprio carrinho.
@@ -209,7 +214,10 @@ encerra a de lojista — sempre com aviso na tela do que aconteceu, para
 ninguém ficar logado dos dois lados ao mesmo tempo e se confundir. Ao
 sair ou trocar de conta, pedidos, perfil, checkout e listas do painel
 da conta anterior saem da tela — nada fica esperando o próximo login
-no mesmo aparelho, nem o banner de WhatsApp de andamento. No painel,
+no mesmo aparelho, nem o banner de WhatsApp de andamento. **Sair
+encerra a sessão no servidor** (cliente e lojista, igual ao
+protótipo): o token daquela sessão para de valer na hora, mesmo
+copiado, sem derrubar os outros aparelhos da conta. No painel,
 sair também limpa seleção de produtos, busca, filtros, categoria
 aberta, formulários e a aba aberta: o próximo lojista começa do zero.
 
@@ -230,7 +238,15 @@ aberta, formulários e a aba aberta: o próximo lojista começa do zero.
   tempo; em produto com opções, preço/estoque em massa são pulados com aviso
   (vale o preço e o estoque de cada opção). Quem falhar na edição em
   massa continua selecionado, com o painel aberto, para tentar de novo
-  sem remarcar tudo. Preço zero em massa é barrado na
+  sem remarcar tudo. Recarregar a lista não reseta a categoria do
+  formulário nem da edição em massa, a edição em massa da aba
+  Produtos também tem **Sem categoria**, foto escolhida para um
+  produto não vaza para outro ao abrir a edição e dá para **remover
+  a foto** do produto (igual ao protótipo). Linha de opção incompleta
+  (só estoque/data, sem rótulo ou sem preço) avisa em vez de ser
+  descartada em silêncio, e mudar a estrutura de opções com pedido
+  em aberto é recusado com o número do pedido — a devolução de
+  estoque do cancelamento nunca some. Preço zero em massa é barrado na
   tela e estoque fracionado é recusado sem arredondar. Categoria, produto ou
   opção repetidos só mudando caixa/acento são recusados, sem duplicar na
   vitrine.
@@ -239,12 +255,19 @@ aberta, formulários e a aba aberta: o próximo lojista começa do zero.
   tem a sua (preço e janela próprios no formulário da opção), sem
   percentual do produto. Na migração, a promoção antiga do produto com
   opções virou promoção de cada opção pelo preço que o cliente já via;
-  promoção vencida ao salvar some em silêncio.
+  promoção vencida ao salvar some em silêncio. Data de promoção sem
+  preço promocional, ou promoção do produto junto de opções, é
+  recusada explicando onde pôr — nada some em silêncio.
 - **Categorias com ícone e ordem** — cada categoria tem ícone próprio
   (lista conhecida: cachorro, gato, brinquedo, saúde etc.) e ordem manual
   na vitrine, ajustável pelas setas **Subir/Descer** ou pelo número na
   aba Categorias; a vitrine usa ícone e ordem da API, com o desenho
-  atual de reserva para categoria sem ícone salvo.
+  atual de reserva para categoria sem ícone salvo. Categoria padrão
+  excluída **não ressuscita** ao reiniciar o servidor (as padrão só
+  nascem em banco novo), nome parecido demais com outra categoria
+  ("Pet-Shop" x "Pet Shop") é recusado explicando a colisão, e no
+  celular as abas do painel têm pista de rolagem e a aba ativa entra
+  na vista sozinha.
 - **Pedidos** — lista paginada com busca (número, cliente, produto ou
   telefone do jeito que se lê: "(32) 98853-2033", com ou sem +55), filtro
   por status e "Mostrar mais": pedido antigo nunca some da
@@ -275,7 +298,12 @@ aberta, formulários e a aba aberta: o próximo lojista começa do zero.
   deixa variação por R$ 0,00 — o preço vigente mínimo é R$ 0,01. Pedido já entregue
   não pode ser cancelado. Repetir o envio do mesmo pedido (rede caiu depois
   de gravar) devolve o pedido já criado, sem duplicar nem baixar estoque
-  de novo. **Pedido novo avisa com som**: pop-up clicável (leva à aba
+  de novo — mas se a loja já **cancelou** esse pedido, o envio repetido
+  avisa o cancelamento em vez de mostrar "confirmado" e o carrinho
+  fica para a pessoa decidir. **Entregue pede confirmação** (é
+  irreversível, ainda mais pulando etapas), as ofertas de WhatsApp de
+  andamento **empilham** sem uma apagar a outra e cada card de pedido
+  tem o **WhatsApp do cliente**. **Pedido novo avisa com som**: pop-up clicável (leva à aba
   Pedidos) e um toque sonoro gerado no navegador, repetindo até o
   lojista ver — estilo aplicativo de delivery, sem arquivo de som e
   sem custo. Vale com o painel aberto e também ao abrir a área do
@@ -293,6 +321,10 @@ aberta, formulários e a aba aberta: o próximo lojista começa do zero.
   ela aberta a lista se atualiza sozinha ao chegar pedido novo. O
   pop-up de pedido novo e o cartão de WhatsApp empilham sem se
   cobrirem, e fila grande de pendentes não para de apitar sozinha.
+  Com a aba Pedidos **filtrada/buscada** ou a página em segundo
+  plano, o apito não é engolido; sem filtro e com a página visível, a
+  lista se atualiza preservando as páginas abertas. Sessão vencida
+  **avisa e encerra o painel** em vez de matar o apito em silêncio.
   O botão **"Som de pedido novo"** no topo
   do painel silencia ou reativa o toque (o pop-up continua) e a
   escolha fica guardada naquele navegador. Como o navegador só libera
@@ -306,15 +338,25 @@ aberta, formulários e a aba aberta: o próximo lojista começa do zero.
   automaticamente). Compra de verdade
   é pedido **entregue**: pendente antigo que nunca foi atendido não
   conta como última compra, e pedido recente em andamento segura o
-  lembrete até resolver.
+  lembrete até resolver. Os 30 dias contam da **entrega**
+  (`entregue_em`), não da criação do pedido.
 - **Equipe da loja** — ninguém vira lojista sozinho: quem quer acesso pede
   pela página, com **celular obrigatório** (igual ao adicionar direto na
   equipe), e o **administrador total** aprova ou recusa. Só ele adiciona,
   aprova e remove lojistas, e só ele vê e-mail e telefone da equipe
   (lojista comum vê nome e papel de quem tem acesso). Quem foi removido
   pode pedir acesso de novo com o mesmo e-mail, voltando para a aprovação.
-- **Meu perfil** — trocar nome, e-mail e senha com confirmação da senha
-  atual; trocar e-mail ou senha encerra as sessões dos outros aparelhos.
+  Pedir acesso e adicionar lojista pedem **confirmar a senha**, a aba
+  Equipe mostra o **contador de pedidos pendentes** para o total, e
+  pedido pendente nunca fica órfão: adicionar direto ou trocar o
+  e-mail para o e-mail de um pedido pendente é recusado até aprovar
+  ou recusar o pedido.
+- **Meu perfil** — trocar nome, **celular**, e-mail e senha com
+  confirmação da senha atual; trocar e-mail ou senha encerra as
+  sessões dos outros aparelhos. Se a consulta de quem está logado
+  falhar ao abrir o painel, o administrador total não vira lojista
+  comum na tela: o login fica guardado e abrir
+  Configurações/Equipe/Perfil tenta buscar de novo.
 - **Configurações** — taxa de entrega, valor do frete grátis, formas de
   pagamento em **três interruptores fixos (Pix, Dinheiro e Cartão)** — a
   configuração continua sendo a lista dos nomes habilitados — e WhatsApp
@@ -322,7 +364,9 @@ aberta, formulários e a aba aberta: o próximo lojista começa do zero.
   total** altera (lojista comum só vê os valores). Tudo é conferido antes
   de salvar: se um campo estiver errado, nada é gravado pela metade.
   WhatsApp da loja de outro país também gera link válido (o link usa
-  só os dígitos, nunca o sinal de +).
+  só os dígitos, nunca o sinal de +). Frete grátis a partir de
+  **R$ 0,00 é recusado** (deixaria toda entrega grátis sem querer;
+  para isso, taxa de entrega R$ 0,00).
 - **Preço sempre com vírgula** — nos campos de dinheiro o ponto não entra
   (vira vírgula na hora) e o valor formatado aparece para conferir antes de
   salvar, para nenhum preço sair 100 vezes maior por engano.
@@ -344,7 +388,11 @@ aberta, formulários e a aba aberta: o próximo lojista começa do zero.
   (nome, descrição, preço, estoque, opções, formas de pagamento) e
   tipo incoerente é recusado com erro, nunca convertido em silêncio.
   Parâmetro inválido na vitrine responde erro
-  claro, nunca o catálogo inteiro.
+  claro, nunca o catálogo inteiro. Limite por rede também vale no
+  **cadastro de cliente** e no **pedir acesso de lojista**; o tempo
+  de resposta do login não revela se o e-mail existe; resposta de
+  área logada vai com **sem-cache** e a chave interna do pedido
+  nunca aparece nas respostas.
 
 ## 🚀 Como rodar
 
@@ -433,7 +481,7 @@ de produtos.
 | --- | --- |
 | `scripts/criar-admin-total.js` | Criar o administrador total (terminal do servidor) |
 | `scripts/trocar-senha-admin.js` | Trocar a senha de um lojista pelo terminal |
-| `scripts/importar-produtos.js` | Prévia da importação/reimportação do catálogo do seed (sem `--confirmar` não grava nada); com `--confirmar` faz backup do banco antes e sincroniza preço, categoria, descrição e foto sem duplicar, preservando o estoque atual (`--sincronizar-estoque` sobrescreve) e encerrando promoção que ficaria acima do preço novo |
+| `scripts/importar-produtos.js` | Prévia da importação/reimportação do catálogo do seed (sem `--confirmar` não grava nada), **nomeando** os novos, os excluídos que não voltam, os renomeados e os inválidos; com `--confirmar` faz backup do banco antes e sincroniza preço, categoria, descrição e foto sem duplicar, preservando o estoque atual (`--sincronizar-estoque` sobrescreve) e encerrando promoção que ficaria acima do preço novo. Produto excluído no painel **não ressuscita** e renomeado não duplica (mapa do seed); seed defeituoso (nome repetido, estoque negativo, categoria com slug colidindo) é relatado e pulado item a item |
 | `scripts/atualizar-fotos.js` | Atualizar só as fotos no banco local a partir do seed, sem tocar em preço, estoque nem nas edições do lojista |
 | `scripts/pedido-teste-lembrete.js` | Criar um pedido de teste antigo para exercitar a aba Lembretes (`--apagar` remove o teste) |
 | `scripts/pedido-teste-som.js` | Criar um pedido de teste de entrega agora para ouvir o aviso sonoro de pedido novo e testar os andamentos, incluindo o A caminho, com o painel do lojista aberto ou ao abrir o painel depois (`--apagar` remove o teste) |
@@ -473,14 +521,14 @@ de outra pasta.
 | --- | --- |
 | `GET /api/config` | Configurações públicas da loja (entrega, frete grátis, pagamentos, WhatsApp) |
 | `GET /api/categorias` · `GET /api/produtos` | Categorias na ordem manual do banco, com ícone; vitrine paginada (`?pagina=&por_pagina=`, `?secoes=1` para a home — 8 promoções, 4 por categoria, esgotados por último; sem página, vem a primeira — nunca o catálogo inteiro), com `?busca=` (sem depender de acento, plural e apelidos valem), `?categoria=` e `?promocao=1`; produto e opção trazem preço vigente e desconto já calculados |
-| `POST /api/auth/registro` · `POST /api/auth/login` | Conta do cliente |
+| `POST /api/auth/registro` · `POST /api/auth/login` · `POST /api/auth/logout` | Conta do cliente; sair revoga a sessão no servidor |
 | `GET /api/auth/eu` · `PUT /api/auth/perfil` | Dados e perfil do cliente logado |
 | `PUT /api/auth/email` · `PUT /api/auth/senha` | Trocar e-mail/senha do cliente (exige a senha atual) |
 | `POST /api/pedidos` | Criar pedido (convidado ou cliente logado) |
 | `GET /api/pedidos` | Pedidos do cliente logado, paginados com `?busca=` e `?status=`; cada item traz o valor da linha e o pedido a data também em ISO (`criado_em_iso`) |
 | `GET /api/pedidos/andamento` | Consulta leve do aviso de andamento: id/status dos pedidos do cliente logado |
 | `POST /api/admin/solicitar-acesso` | Pedir acesso de lojista (fica pendente até a aprovação) |
-| `POST /api/admin/login` | Login do lojista |
+| `POST /api/admin/login` · `POST /api/admin/logout` | Login do lojista; sair revoga a sessão no servidor |
 | `GET/POST/PUT/DELETE /api/admin/produtos` · `GET .../:id` · `PATCH .../:id/campos` | Produtos paginados com busca/categoria/sem-foto e contadores (`?ids=1` para seleção em massa); atualização parcial (massa/categoria) — só lojista |
 | `GET/POST/PUT/DELETE /api/admin/categorias` · `PUT .../categorias/ordem` | Categorias com ícone e ordem manual (reordenar em lote aceita `{ids: [...]}` na ordem nova) — só lojista |
 | `GET /api/admin/pedidos` · `PATCH /api/admin/pedidos/:id` | Pedidos paginados com busca/status e contador de pendentes; mudança de status (cancelar devolve o estoque) — só lojista |
@@ -519,7 +567,9 @@ Regras da importação: só nome, preço e estoque foram aproveitados da
 planilha; estoque abaixo de 10 virou 10; produtos sem preço ficaram fora;
 os marcados como inativos entraram inativos. Depois da primeira execução, o
 banco é a fonte da verdade — o seed não reimporta sozinho por cima das
-edições do lojista.
+edições do lojista, e catálogo esvaziado de propósito **não
+ressuscita** ao reiniciar o servidor (seed e categorias padrão só
+nascem em banco novo).
 
 ---
 

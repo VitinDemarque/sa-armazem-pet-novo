@@ -136,12 +136,31 @@ db.exec(`
     chave_idempotencia TEXT,
     chave_resumo TEXT, -- resumo do pedido que gerou a chave: chave reusada com outro corpo não devolve este pedido
     itens TEXT NOT NULL, -- JSON: [{produto_id, nome, preco, quantidade}]
+    entregue_em TEXT, -- quando foi marcado entregue (lembrete conta daqui)
     criado_em TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
   );
 
   CREATE TABLE IF NOT EXISTS configuracoes (
     chave TEXT PRIMARY KEY,
     valor TEXT NOT NULL
+  );
+
+  -- Mapa do seed: liga cada produto do arquivo de importação ao produto
+  -- do banco. Produto excluído no painel fica com produto_id NULL e o
+  -- reimport NÃO o ressuscita; produto renomeado continua sendo o mesmo
+  -- (o reimport atualiza pelo mapa, sem duplicar com o nome antigo).
+  CREATE TABLE IF NOT EXISTS produtos_seed_mapa (
+    chave TEXT PRIMARY KEY, -- nome do seed normalizado (ou id:<n> se o seed trouxer id)
+    nome_seed TEXT NOT NULL,
+    produto_id INTEGER REFERENCES produtos(id) ON DELETE SET NULL
+  );
+
+  -- Sessões encerradas no servidor pelo botão Sair: o token daquela
+  -- sessão (jti) para de valer na hora, mesmo copiado. Outras sessões
+  -- da mesma conta (outro aparelho) continuam valendo.
+  CREATE TABLE IF NOT EXISTS sessoes_revogadas (
+    jti TEXT PRIMARY KEY,
+    expira_em INTEGER NOT NULL DEFAULT 0
   );
 
   -- Lembretes de retorno enviados pelo lojista (aba Lembretes): cliente
@@ -172,6 +191,12 @@ db.exec(`
 const colunasCategorias = db.prepare('PRAGMA table_info(categorias)').all().map((c) => c.name);
 if (!colunasCategorias.includes('slug')) {
   db.exec(`ALTER TABLE categorias ADD COLUMN slug TEXT`);
+}
+// Chave de identidade do produto do seed: nome sem acento/caixa/espaço
+// repetido. "RACAO  X", "Ração x" e "racao x" são o mesmo produto.
+function chaveNomeSeed(nome) {
+  return String(nome || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase().replace(/\s+/g, ' ').trim();
 }
 function slugCategoria(nome) {
   const base = String(nome || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
@@ -415,6 +440,9 @@ if (!colunasPedidos.includes('complemento')) {
 if (!colunasPedidos.includes('ponto_referencia')) {
   db.exec(`ALTER TABLE pedidos ADD COLUMN ponto_referencia TEXT DEFAULT ''`);
 }
+if (!colunasPedidos.includes('entregue_em')) {
+  db.exec(`ALTER TABLE pedidos ADD COLUMN entregue_em TEXT`);
+}
 // Uma chave só pode gerar um pedido, mesmo se dois envios chegarem juntos.
 db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_pedidos_chave_idempotencia
          ON pedidos (chave_idempotencia) WHERE chave_idempotencia IS NOT NULL`);
@@ -496,10 +524,29 @@ function setConfig(chave, valor) {
 const inserirCategoria = db.prepare(
   'INSERT OR IGNORE INTO categorias (nome, slug, icone, ordem) VALUES (?, ?, ?, ?)'
 );
-CATEGORIAS_INICIAIS.forEach((nome, ordem) => {
-  const slug = slugCategoria(nome);
-  inserirCategoria.run(nome, slug, iconePadraoCategoria(slug, nome), ordem);
-});
+// Categorias padrão e catálogo do seed só nascem em banco NOVO (todas as
+// tabelas vazias). Antes, categoria padrão excluída pelo lojista voltava
+// a cada reinício e catálogo esvaziado de propósito ressuscitava inteiro.
+// Banco que já tem qualquer dado ganha os marcadores sem semear nada:
+// o que o lojista apagou fica apagado. Os marcadores ficam em
+// configuracoes (categorias_semeadas / catalogo_semeado).
+const bancoNovo = ['clientes', 'admins', 'solicitacoes_acesso', 'categorias',
+  'produtos', 'pedidos', 'configuracoes'].every((tabela) =>
+  db.prepare(`SELECT COUNT(*) AS n FROM ${tabela}`).get().n === 0);
+function marcadorSemeadura(chave) {
+  return db.prepare('SELECT valor FROM configuracoes WHERE chave = ?').get(chave) != null;
+}
+function gravarMarcadorSemeadura(chave) {
+  db.prepare(`INSERT INTO configuracoes (chave, valor) VALUES (?, '1')
+              ON CONFLICT(chave) DO UPDATE SET valor = '1'`).run(chave);
+}
+if (bancoNovo && !marcadorSemeadura('categorias_semeadas')) {
+  CATEGORIAS_INICIAIS.forEach((nome, ordem) => {
+    const slug = slugCategoria(nome);
+    inserirCategoria.run(nome, slug, iconePadraoCategoria(slug, nome), ordem);
+  });
+}
+gravarMarcadorSemeadura('categorias_semeadas');
 preencherIconeOrdemCategorias();
 
 // Resolve o nome da categoria para o id, criando-a se não existir
@@ -542,8 +589,12 @@ for (const [chave, valor] of Object.entries(PADROES)) {
 // inválido, o servidor segue normalmente com o catálogo vazio.
 
 function importarSeedProdutos() {
+  // Só na primeira vez, em banco novo: catálogo esvaziado pelo lojista
+  // não ressuscita no reinício (marcador catalogo_semeado).
+  if (marcadorSemeadura('catalogo_semeado')) return 0;
+  if (!bancoNovo) { gravarMarcadorSemeadura('catalogo_semeado'); return 0; }
   const countProdutos = db.prepare('SELECT COUNT(*) AS n FROM produtos').get().n;
-  if (countProdutos > 0) return 0;
+  if (countProdutos > 0) { gravarMarcadorSemeadura('catalogo_semeado'); return 0; }
 
   const candidatos = [
     path.join(path.dirname(DB_PATH), 'produtos-seed.json'),
@@ -562,6 +613,10 @@ function importarSeedProdutos() {
   }
 
   const existe = db.prepare('SELECT 1 FROM produtos WHERE nome = ?');
+  const gravarMapa = db.prepare(
+    `INSERT INTO produtos_seed_mapa (chave, nome_seed, produto_id) VALUES (?, ?, ?)
+     ON CONFLICT(chave) DO UPDATE SET nome_seed = excluded.nome_seed,
+       produto_id = excluded.produto_id`);
   const inserir = db.prepare(
     `INSERT INTO produtos (nome, descricao, preco, preco_promocional,
        categoria_id, imagem, estoque, ativo)
@@ -570,22 +625,46 @@ function importarSeedProdutos() {
   let inseridos = 0;
   try {
     db.exec('BEGIN');
+    const chavesVistas = new Set();
+    const slugsCategoria = new Map(
+      db.prepare('SELECT nome, slug FROM categorias').all()
+        .map((c) => [c.slug, c.nome]));
     for (const p of produtos) {
-      if (typeof p.nome !== 'string' || !p.nome.trim()) continue;
-      if (typeof p.preco !== 'number' || !(p.preco > 0)) continue;
-      if (existe.get(p.nome)) continue;
-      const estoque = Number.isFinite(Number(p.estoque)) ? Math.trunc(Number(p.estoque)) : 0;
-      inserir.run(
+      // Seed validado item a item: nome/preço/estoque tortos ou nome
+      // repetido não entram (nem derrubam a importação inteira).
+      if (!p || typeof p !== 'object' || Array.isArray(p)) continue;
+      if (typeof p.nome !== 'string' || !p.nome.trim() || p.nome.trim().length > 160) continue;
+      if (typeof p.preco !== 'number' || !Number.isFinite(p.preco)
+          || !(p.preco > 0) || p.preco > 1000000) continue;
+      // Estoque fracionado é granel (kg) da planilha: trunca como
+      // sempre foi. Negativo ou absurdo é que não entra.
+      if (typeof p.estoque !== 'number' || !Number.isFinite(p.estoque)
+          || p.estoque < 0 || p.estoque > 1000000) continue;
+      const chave = chaveNomeSeed(p.nome);
+      if (!chave || chavesVistas.has(chave) || existe.get(p.nome.trim())) continue;
+      // Categoria do seed cujo slug colide com outra categoria
+      // ("Pet-Shop" x "Pet Shop") entra sem categoria, sem derrubar tudo.
+      let categoria = typeof p.categoria === 'string' ? p.categoria.trim() : '';
+      if (categoria) {
+        const slug = slugCategoria(categoria);
+        const dona = slugsCategoria.get(slug);
+        if (dona && chaveNomeSeed(dona) !== chaveNomeSeed(categoria)) categoria = '';
+        else slugsCategoria.set(slug, categoria);
+      }
+      chavesVistas.add(chave);
+      const r = inserir.run(
         p.nome.trim(),
-        typeof p.descricao === 'string' ? p.descricao : '',
-        Number(p.preco),
-        categoriaId(p.categoria),
+        typeof p.descricao === 'string' ? p.descricao.slice(0, 2000) : '',
+        Math.round(Number(p.preco) * 100) / 100,
+        categoriaId(categoria),
         typeof p.imagem === 'string' ? p.imagem : '',
-        estoque,
+        Math.trunc(p.estoque),
         p.ativo ? 1 : 0,
       );
+      gravarMapa.run(chave, p.nome.trim(), r.lastInsertRowid);
       inseridos++;
     }
+    gravarMarcadorSemeadura('catalogo_semeado');
     db.exec('COMMIT');
   } catch (err) {
     try { db.exec('ROLLBACK'); } catch { /* já sem transação */ }
@@ -604,7 +683,7 @@ importarSeedProdutos();
 // são os da loja e devem ser cadastrados na área do lojista.
 
 module.exports = {
-  db, DB_PATH, getConfig, getAllConfig, setConfig, categoriaId, slugCategoria,
+  db, DB_PATH, getConfig, getAllConfig, setConfig, categoriaId, slugCategoria, chaveNomeSeed,
   iconePadraoCategoria, ICONES_CATEGORIA_VALIDOS,
   FORMAS_PAGAMENTO_FIXAS, formaPagamentoCanonica, normalizarFormasPagamento,
 };
