@@ -964,7 +964,7 @@ function limparDadosAdminDOM() {
     'busca-admin', 'busca-pedidos-admin', 'status-pedidos-admin',
     'nova-categoria', 'nova-categoria-ordem', 'cfg-taxa', 'cfg-gratis',
     'cfg-pag-pix', 'cfg-pag-dinheiro', 'cfg-pag-cartao',
-    'cfg-whatsapp', 'cfg-endereco-loja', 'cfg-horario-loja', 'eq-nome', 'eq-email', 'eq-telefone', 'eq-senha', 'eq-confirmar-senha',
+    'cfg-whatsapp', 'cfg-endereco-loja', 'cfg-datas-fechadas', 'cfg-hor-entrega-semana-inicio', 'cfg-hor-entrega-semana-fim', 'cfg-hor-entrega-sabado-inicio', 'cfg-hor-entrega-sabado-fim', 'cfg-hor-retirada-semana-inicio', 'cfg-hor-retirada-semana-fim', 'cfg-hor-retirada-sabado-inicio', 'cfg-hor-retirada-sabado-fim', 'eq-nome', 'eq-email', 'eq-telefone', 'eq-senha', 'eq-confirmar-senha',
     'perfil-admin-nome', 'perfil-admin-telefone', 'perfil-admin-novo-email',
     'perfil-admin-confirmar-novo-email',
     'perfil-admin-email-senha', 'perfil-admin-senha-atual',
@@ -2219,6 +2219,226 @@ async function mostrarAdmin() {
   if (tokenAdmin()) { await entrarPainelAdmin(); }
 }
 
+
+// ---------------------------------------------------------------------------
+// Horários de entrega/retirada e previsão do pedido — mesma lógica do
+// servidor (src/horarios.js), copiada para o aviso do checkout nascer
+// sem esperar rede. Regra do dono: entrega seg–sex 8h–18h, sábado
+// 8h–12h; retirada seg–sex 8h–18h30, sábado 8h–13h; domingos e
+// feriados fechado. Depois do horário de entrega o motoboy não sai
+// mais: o pedido vai no próximo dia de entrega, com aviso claro
+// antes de confirmar e sem bloquear a compra. A conta é na hora de
+// Muriaé (America/Sao_Paulo), mesmo com o aparelho em outro fuso.
+// [horarios-loja:inicio-logica] Lógica pura (testável e conferida
+// contra o servidor).
+const HORARIOS_PADRAO_CLIENTE = {
+  entrega: { semana: ['08:00', '18:00'], sabado: ['08:00', '12:00'], domingo: null },
+  retirada: { semana: ['08:00', '18:30'], sabado: ['08:00', '13:00'], domingo: null },
+};
+const DIAS_SEMANA_CLIENTE = ['domingo', 'segunda-feira', 'terça-feira',
+  'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado'];
+// Datas fechadas além dos domingos (feriados/recessos), editáveis em
+// Configurações pelo administrador total; padrão Natal/Ano Novo.
+const DATAS_FECHADAS_PADRAO_CLIENTE = ['2026-12-25', '2027-01-01'];
+function dataFechadaISOCliente(valor) {
+  if (typeof valor !== 'string') return null;
+  const texto = valor.trim();
+  let ano; let mes; let dia;
+  let m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(texto);
+  if (m) { [, ano, mes, dia] = m.map(Number); } else {
+    m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(texto);
+    if (!m) return null;
+    [, dia, mes, ano] = m.map(Number);
+  }
+  const d = new Date(Date.UTC(ano, mes - 1, dia));
+  if (d.getUTCFullYear() !== ano || d.getUTCMonth() !== mes - 1
+      || d.getUTCDate() !== dia) return null;
+  const p2 = (n) => String(n).padStart(2, '0');
+  return `${ano}-${p2(mes)}-${p2(dia)}`;
+}
+function normalizarDatasFechadasCliente(valor) {
+  if (!Array.isArray(valor)) return [...DATAS_FECHADAS_PADRAO_CLIENTE];
+  const datas = new Set();
+  for (const item of valor) {
+    const iso = dataFechadaISOCliente(item);
+    if (iso) datas.add(iso);
+  }
+  return [...datas].sort().slice(0, 100);
+}
+function horaValidaCliente(valor) {
+  return typeof valor === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(valor.trim());
+}
+function minutosDaHoraCliente(valor) {
+  const [h, m] = String(valor).split(':').map(Number);
+  return h * 60 + m;
+}
+function periodoValidoCliente(valor) {
+  if (valor == null) return null;
+  if (!Array.isArray(valor) || valor.length !== 2
+      || !horaValidaCliente(valor[0]) || !horaValidaCliente(valor[1])) return undefined;
+  const inicio = valor[0].trim();
+  const fim = valor[1].trim();
+  if (minutosDaHoraCliente(inicio) >= minutosDaHoraCliente(fim)) return undefined;
+  return [inicio, fim];
+}
+function normalizarHorariosCliente(valor) {
+  const horarios = JSON.parse(JSON.stringify(HORARIOS_PADRAO_CLIENTE));
+  if (valor && typeof valor === 'object') {
+    for (const tipo of ['entrega', 'retirada']) {
+      for (const dia of ['semana', 'sabado', 'domingo']) {
+        const periodo = periodoValidoCliente(valor[tipo] && valor[tipo][dia]);
+        if (periodo !== undefined && (dia === 'domingo' || periodo !== null)) {
+          horarios[tipo][dia] = periodo;
+        }
+      }
+    }
+  }
+  return horarios;
+}
+function fmtHoraCliente(hora) {
+  const [h, m] = String(hora).split(':');
+  return m === '00' ? `${Number(h)}h` : `${Number(h)}h${m}`;
+}
+function textoPeriodoCliente(periodo) {
+  return `${fmtHoraCliente(periodo[0])} às ${fmtHoraCliente(periodo[1])}`;
+}
+function textoHorarioCliente(tipo, horarios) {
+  const h = normalizarHorariosCliente(horarios)[tipo];
+  const partes = [
+    `seg a sex, ${textoPeriodoCliente(h.semana)}`,
+    `sáb, ${textoPeriodoCliente(h.sabado)}`,
+  ];
+  if (h.domingo) partes.push(`dom, ${textoPeriodoCliente(h.domingo)}`, 'feriados fechado');
+  else partes.push('domingos e feriados fechado');
+  return partes.join('; ');
+}
+function partesSaoPauloCliente(agora = new Date()) {
+  const partes = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/Sao_Paulo',
+    year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit',
+    hourCycle: 'h23', weekday: 'short',
+  }).formatToParts(agora);
+  const pegar = (tipo) => partes.find((parte) => parte.type === tipo).value;
+  const dias = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
+  return {
+    ano: Number(pegar('year')),
+    mes: Number(pegar('month')),
+    dia: Number(pegar('day')),
+    diaSemana: dias[pegar('weekday')],
+    minutos: Number(pegar('hour')) * 60 + Number(pegar('minute'))
+      + Number(pegar('second')) / 60,
+  };
+}
+function periodoDoDiaCliente(horariosTipo, diaSemana) {
+  if (diaSemana === 0) return horariosTipo.domingo;
+  if (diaSemana === 6) return horariosTipo.sabado;
+  return horariosTipo.semana;
+}
+function previsaoRecebimentoCliente(tipo, horarios, agora = new Date(), datasFechadas) {
+  const h = normalizarHorariosCliente(horarios)[tipo === 'retirada' ? 'retirada' : 'entrega'];
+  const rotulo = tipo === 'retirada' ? 'retirada' : 'entrega';
+  const fechadas = new Set(normalizarDatasFechadasCliente(datasFechadas));
+  const agoraSP = partesSaoPauloCliente(agora);
+  const p2 = (n) => String(n).padStart(2, '0');
+  const dataDe = (deslocamento) => {
+    const d = new Date(Date.UTC(agoraSP.ano, agoraSP.mes - 1, agoraSP.dia + deslocamento));
+    const data = {
+      ano: d.getUTCFullYear(), mes: d.getUTCMonth() + 1, dia: d.getUTCDate(),
+      diaSemana: d.getUTCDay(),
+    };
+    return { ...data, iso: `${data.ano}-${p2(data.mes)}-${p2(data.dia)}` };
+  };
+  const periodoNaData = (data) => (fechadas.has(data.iso)
+    ? null : periodoDoDiaCliente(h, data.diaSemana));
+  const hoje = dataDe(0);
+  const periodoHoje = periodoNaData(hoje);
+  let deslocamento = 0;
+  let situacao;
+  if (periodoHoje && agoraSP.minutos < minutosDaHoraCliente(periodoHoje[0])) {
+    situacao = 'antes_abertura';
+  } else if (periodoHoje && agoraSP.minutos < minutosDaHoraCliente(periodoHoje[1])) {
+    situacao = 'dentro_horario';
+  } else {
+    situacao = periodoHoje ? 'depois_fechamento' : 'fechado_hoje';
+    do {
+      deslocamento += 1;
+    } while (!periodoNaData(dataDe(deslocamento)) && deslocamento < 400);
+  }
+  const data = dataDe(deslocamento);
+  const periodo = periodoNaData(data);
+  const dataISO = data.iso;
+  const diaTexto = `${DIAS_SEMANA_CLIENTE[data.diaSemana]}, ${p2(data.dia)}/${p2(data.mes)}`;
+  const quando = deslocamento === 0 ? `hoje (${diaTexto})`
+    : deslocamento === 1 ? `amanhã (${diaTexto})` : diaTexto;
+  const texto = situacao === 'dentro_horario'
+    ? `${quando}, dentro do horário de ${rotulo} (${textoPeriodoCliente(periodo)})`
+    : `${quando}, a partir das ${fmtHoraCliente(periodo[0])}`;
+  const fechamentos = [];
+  for (let d = situacao === 'fechado_hoje' ? 0 : 1; d < deslocamento; d += 1) {
+    const dia = dataDe(d);
+    if (fechadas.has(dia.iso)) {
+      fechamentos.push({ ...dia, motivo: 'data_fechada', deslocamento: d });
+    } else if (!periodoDoDiaCliente(h, dia.diaSemana)) {
+      fechamentos.push({ ...dia, motivo: 'domingo', deslocamento: d });
+    }
+  }
+  const rotuloFechamento = (f) => (f.motivo === 'data_fechada'
+    ? `${DIAS_SEMANA_CLIENTE[f.diaSemana]}, ${p2(f.dia)}/${p2(f.mes)} (feriado/loja fechada)`
+    : `${DIAS_SEMANA_CLIENTE[f.diaSemana]}, ${p2(f.dia)}/${p2(f.mes)} (domingo, loja fechada)`);
+  const fechamentosFuturos = fechamentos.filter((f) => f.deslocamento > 0);
+  const textoFechamentos = fechamentosFuturos.length
+    ? ` A loja estará fechada em ${fechamentosFuturos.map(rotuloFechamento).join(' e ')}, sem entrega nem retirada.`
+    : '';
+  let aviso;
+  if (situacao === 'dentro_horario') {
+    aviso = tipo === 'retirada'
+      ? `Horário de retirada: ${textoHorarioCliente(tipo, horarios)}. Pedindo agora, você retira hoje na loja.`
+      : `Horário de entrega: ${textoHorarioCliente(tipo, horarios)}. Pedindo agora, a entrega é hoje.`;
+  } else if (situacao === 'antes_abertura') {
+    aviso = tipo === 'retirada'
+      ? `A loja ainda não abriu para retirada (hoje, ${textoPeriodoCliente(periodo)}). Você pode confirmar agora e retirar ${texto}.`
+      : `As entregas de hoje começam às ${fmtHoraCliente(periodo[0])} (${textoPeriodoCliente(periodo)}). Você pode confirmar agora: seu pedido sai ${texto}.`;
+  } else if (situacao === 'fechado_hoje' && fechadas.has(hoje.iso)) {
+    aviso = tipo === 'retirada'
+      ? `Hoje (${DIAS_SEMANA_CLIENTE[hoje.diaSemana]}, ${p2(hoje.dia)}/${p2(hoje.mes)}) a loja está fechada por feriado/data fechada, sem retirada.${textoFechamentos} Você pode confirmar agora e retirar ${texto}.`
+      : `Hoje (${DIAS_SEMANA_CLIENTE[hoje.diaSemana]}, ${p2(hoje.dia)}/${p2(hoje.mes)}) a loja está fechada por feriado/data fechada, sem entrega nem retirada.${textoFechamentos} Você pode confirmar agora: seu pedido sai ${texto}.`;
+  } else if (agoraSP.diaSemana === 0 && !periodoHoje) {
+    aviso = tipo === 'retirada'
+      ? `Domingo a loja é fechada, sem retirada (domingos e feriados fechado).${textoFechamentos} Você pode confirmar agora e retirar ${texto}.`
+      : `Domingo a loja é fechada, sem entrega nem retirada (domingos e feriados fechado).${textoFechamentos} Você pode confirmar agora: seu pedido sai ${texto}.`;
+  } else {
+    aviso = tipo === 'retirada'
+      ? `Fora do horário de retirada de hoje (${textoPeriodoCliente(periodoHoje)}): a loja já fechou para retirada.${textoFechamentos} Você pode confirmar agora e retirar ${texto}.`
+      : `Fora do horário de entrega de hoje (${textoPeriodoCliente(periodoHoje)}): o motoboy não faz mais entregas hoje.${textoFechamentos} Você pode confirmar agora: seu pedido sai ${texto}.`;
+  }
+  return {
+    tipo: rotulo,
+    situacao,
+    dentro_horario: situacao === 'dentro_horario',
+    data: dataISO,
+    chave: `${rotulo}:${dataISO}`,
+    texto,
+    aviso,
+    fechamentos: fechamentos.map((f) => f.iso),
+  };
+}
+// [horarios-loja:fim-logica]
+function horariosDaConfig() {
+  return normalizarHorariosCliente(config && config.horarios);
+}
+function datasFechadasDaConfig() {
+  return normalizarDatasFechadasCliente(config && config.datas_fechadas);
+}
+function textoHorarioEntregaCliente() {
+  return String((config && config.horario_entrega) || '').trim()
+    || textoHorarioCliente('entrega', horariosDaConfig());
+}
+function textoHorarioRetiradaCliente() {
+  return String((config && (config.horario_retirada || config.horario_loja)) || '').trim()
+    || textoHorarioCliente('retirada', horariosDaConfig());
+}
+
 // ---------------------------------------------------------------------------
 // Carga inicial: configurações, categorias e produtos
 // ---------------------------------------------------------------------------
@@ -2245,9 +2465,11 @@ function aplicarConfig(cfg) {
     : `Entrega grátis em Muriaé para compras a partir de ${fmt(limiteFreteGratis())}`;
   const infoEntrega = document.getElementById('info-entrega');
   if (infoEntrega) {
-    infoEntrega.innerHTML = entregaSempreGratis()
+    infoEntrega.innerHTML = (entregaSempreGratis()
       ? 'Entrega <strong>grátis</strong> em Muriaé/MG.'
-      : `Taxa de <strong>${fmt(config.taxa_entrega)}</strong> — <strong>grátis a partir de ${fmt(limiteFreteGratis())}</strong> em Muriaé/MG.`;
+      : `Taxa de <strong>${fmt(config.taxa_entrega)}</strong> — <strong>grátis a partir de ${fmt(limiteFreteGratis())}</strong> em Muriaé/MG.`)
+      + `<br>Horário de entrega: ${esc(textoHorarioEntregaCliente())}.`
+      + ' Pedido depois do horário sai no próximo dia de entrega.';
   }
   const infoPagamentos = document.getElementById('info-pagamentos');
   if (infoPagamentos) {
@@ -2258,16 +2480,20 @@ function aplicarConfig(cfg) {
   // sem inventar endereço nem horário: o texto genérico de Muriaé/MG
   // é o que vale enquanto a config não trouxer esses campos.
   const enderecoLoja = String(config.endereco_loja || config.endereco || '').trim();
-  const horarioLoja = String(config.horario_loja || config.horario_funcionamento
-    || config.horario || '').trim();
   const textoLocal = enderecoLoja
-    ? `Retirada na loja: ${enderecoLoja}${horarioLoja ? ` · ${horarioLoja}` : ''}`
+    ? `Retirada na loja: ${enderecoLoja}`
     : 'Retirada na loja em Muriaé/MG';
   const footerLocal = document.getElementById('footer-local');
   if (footerLocal) footerLocal.textContent = textoLocal;
+  const footerHorarios = document.getElementById('footer-horarios');
+  if (footerHorarios) {
+    footerHorarios.textContent = `Entrega: ${textoHorarioEntregaCliente()} · `
+      + `Retirada: ${textoHorarioRetiradaCliente()}`;
+  }
   const infoRetirada = document.getElementById('info-retirada');
   if (infoRetirada) {
-    infoRetirada.innerHTML = `${esc(textoLocal)}: escolha <strong>retirada na loja</strong> no checkout, sem taxa de entrega.`;
+    infoRetirada.innerHTML = `${esc(textoLocal)}: escolha <strong>retirada na loja</strong> no checkout, sem taxa de entrega.`
+      + `<br>Horário de retirada: ${esc(textoHorarioRetiradaCliente())}.`;
   }
   const linkWhats = document.getElementById('link-whatsapp');
   // wa.me só aceita dígitos: estrangeiro guardado com "+" não pode
@@ -2284,7 +2510,7 @@ function aplicarConfig(cfg) {
     : '<option value="">Nenhuma forma de pagamento disponível</option>';
   if (habilitados.includes(escolhido)) sel.value = escolhido;
   atualizarCampoTroco();
-  atualizarInfoRetiradaCheckout();
+  atualizarInfoHorarioCheckout();
   atualizarCarrinho();
 }
 async function recarregarConfig() {
@@ -4202,27 +4428,39 @@ function atualizarResumoCheckout(tipo) {
   composicaoExibidaCheckout = composicaoCarrinho();
 }
 
-// Endereço/horário da loja na retirada: só o que a configuração
-// trouxer (endereco_loja/horario_loja) — sem inventar endereço nem
-// horário. Sem esses dados, fica o aviso genérico de Muriaé/MG.
+// Endereço da loja na retirada + horário de retirada: o que a
+// configuração trouxer (endereço e horários editáveis no painel).
 function textoLocalLojaCliente() {
   const endereco = String(config.endereco_loja || config.endereco || '').trim();
-  const horario = String(config.horario_loja || config.horario_funcionamento
-    || config.horario || '').trim();
-  if (!endereco && !horario) return '';
-  return [endereco, horario].filter(Boolean).join(' · ');
+  return [endereco, textoHorarioRetiradaCliente()].filter(Boolean).join(' · ');
 }
-function atualizarInfoRetiradaCheckout() {
-  const info = document.getElementById('ck-retirada-info');
-  if (!info) return;
-  const retirada = tipoEntregaCheckout() === 'retirada';
-  info.hidden = !retirada;
-  if (!retirada) return;
-  const local = textoLocalLojaCliente();
-  info.textContent = local
-    ? `Retirada na loja: ${local} — sem taxa de entrega.`
-    : 'Retirada na loja em Muriaé/MG — sem taxa de entrega.';
+// Aviso de horário do checkout, sempre visível para o tipo escolhido:
+// dentro do horário confirma o dia; fora dele (depois do fechamento
+// da entrega, sábado à tarde, domingo fechado) avisa ANTES de
+// confirmar que o pedido sai no próximo dia de atendimento — sem
+// bloquear a compra. A previsão exibida fica guardada: se o horário
+// virar durante a conferência, a confirmação para e pede de novo.
+let previsaoExibidaCheckout = null;
+function atualizarInfoHorarioCheckout() {
+  const info = document.getElementById('ck-horario-info');
+  if (!info) return null;
+  const tipo = tipoEntregaCheckout();
+  const previsao = previsaoRecebimentoCliente(tipo, horariosDaConfig(), new Date(), datasFechadasDaConfig());
+  previsaoExibidaCheckout = previsao;
+  info.hidden = false;
+  info.textContent = tipo === 'retirada'
+    ? `${previsao.aviso} Retirada na loja: ${textoLocalLojaCliente() || 'Muriaé/MG'} — sem taxa de entrega.`
+    : previsao.aviso;
+  return previsao;
 }
+// Checkout aberto atravessando o fechamento: o aviso acompanha o
+// relógio (a cada 30s), para ninguém confirmar vendo previsão velha.
+setInterval(() => {
+  const backdrop = document.getElementById('checkout-backdrop');
+  if (backdrop && !backdrop.hidden && !checkoutTravado) {
+    atualizarInfoHorarioCheckout();
+  }
+}, 30000);
 
 // Trava do checkout durante a conferência e o envio do pedido: o
 // formulário inteiro e o botão Fechar desabilitam, para trocar
@@ -4451,7 +4689,7 @@ function alternarEndereco() {
   }
   document.getElementById('ck-bairro').required = tipo === 'entrega';
   document.getElementById('ck-cep').required = tipo === 'entrega';
-  atualizarInfoRetiradaCheckout();
+  atualizarInfoHorarioCheckout();
   atualizarResumoCheckout(tipo);
   atualizarBotaoEnvioCep('ck');
 }
@@ -4590,6 +4828,18 @@ async function finalizarPedido(event) {
     toast('A forma de recebimento mudou durante a conferência. Confira o resumo e confirme de novo.', false, 7000);
     return;
   }
+  // O horário virou durante a conferência (ex.: passou das 18h e a
+  // entrega de hoje acabou): atualiza o aviso e para aqui, para a
+  // pessoa confirmar de novo sabendo que o pedido sai no próximo
+  // dia de entrega — nunca fecha com previsão diferente da exibida.
+  const previsaoAntes = previsaoExibidaCheckout;
+  const previsaoAgora = atualizarInfoHorarioCheckout();
+  if (previsaoAntes && previsaoAgora
+      && previsaoAntes.chave !== previsaoAgora.chave) {
+    toast(`${previsaoAgora.aviso} Confira e confirme de novo se estiver de acordo.`,
+      false, 9000);
+    return;
+  }
   const pagamentoAgora = document.getElementById('ck-pagamento').value;
   const composicaoMudou = composicaoCarrinho() !== composicaoExibida;
   atualizarResumoCheckout(tipo);
@@ -4625,6 +4875,10 @@ async function finalizarPedido(event) {
   }
   const corpo = {
     total_esperado: centavosDe(totalNovo) / 100,
+    // Previsão exibida: se o horário virar entre a conferência e o
+    // envio, o servidor recusa (409) em vez de gravar outra previsão
+    // em silêncio. Não entra na chave de idempotência.
+    previsao_esperada: previsaoAgora ? previsaoAgora.chave : undefined,
     cliente_nome: document.getElementById('ck-nome').value.trim(),
     telefone: telefoneDoCampo('ck-telefone'),
     tipo_entrega: tipo,
@@ -4674,6 +4928,11 @@ async function finalizarPedido(event) {
       chavePedidoAtual = null;
       assinaturaPedidoAtual = '';
       toast(e.message, false, 9000);
+    } else if (e && e.status === 409 && e.dados && e.dados.previsao_mudou) {
+      // Horário virou no envio: aviso novo na tela e confirmação de
+      // novo, sem pedido gravado nem estoque baixado.
+      atualizarInfoHorarioCheckout();
+      toast(e.message, false, 9000);
     } else if (e && e.status === 409 && e.dados && e.dados.preco_mudou) {
       // Mudou entre a conferência e o envio: mostra o total novo e
       // espera a pessoa confirmar de novo. Nada foi cobrado/gravado.
@@ -4692,7 +4951,7 @@ async function finalizarPedido(event) {
       atualizarBotaoConta();
       document.getElementById('checkout-aviso-conta').hidden = false;
       toast(e.message);
-    } else if (!(e && e.status === 409 && e.dados && (e.dados.preco_mudou || e.dados.pedido_cancelado))) {
+    } else if (!(e && e.status === 409 && e.dados && (e.dados.preco_mudou || e.dados.pedido_cancelado || e.dados.previsao_mudou))) {
       toast(e.message);
     }
   }
@@ -4737,6 +4996,11 @@ function mensagemWhatsApp(pedido) {
     if (referenciaPedido) {
       linhas.push(`Ponto de referência: ${referenciaPedido}`);
     }
+  }
+  if (textoUmaLinhaCliente(pedido.previsao_recebimento)) {
+    linhas.push(pedido.tipo_entrega === 'retirada'
+      ? `Previsão de retirada: ${textoUmaLinhaCliente(pedido.previsao_recebimento)}`
+      : `Previsão de entrega: ${textoUmaLinhaCliente(pedido.previsao_recebimento)}`);
   }
   if (pedido.observacoes) {
     // Observação indentada, sempre numa linha só sob o rótulo dela.
@@ -4843,6 +5107,7 @@ function mostrarConfirmacao(pedido) {
   document.getElementById('conf-resumo').innerHTML = `
     ${itensHtml}
     ${destinoHtml}
+    ${textoUmaLinhaCliente(pedido.previsao_recebimento) ? `<div class="linha"><span>${pedido.tipo_entrega === 'retirada' ? 'Previsão de retirada' : 'Previsão de entrega'}</span><strong>${esc(textoUmaLinhaCliente(pedido.previsao_recebimento))}</strong></div>` : ''}
     ${pedido.telefone ? `<div class="linha"><span>Telefone</span><strong>${esc(formatarTelefone(pedido.telefone))}</strong></div>` : ''}
     ${textoUmaLinhaCliente(pedido.observacoes) ? `<div class="linha"><span>Observações</span><strong>${esc(textoUmaLinhaCliente(pedido.observacoes))}</strong></div>` : ''}
     <div class="linha"><span>Subtotal</span><strong>${fmt(pedido.subtotal)}</strong></div>
@@ -5268,6 +5533,7 @@ function renderMeusPedidos() {
             ${p.tipo_entrega !== 'retirada' && p.complemento ? `<br><small>Complemento: ${esc(p.complemento)}</small>` : ''}
             ${p.tipo_entrega !== 'retirada' && (p.ponto_referencia || p.referencia) ? `<br><small>Ponto de referência: ${esc(p.ponto_referencia || p.referencia)}</small>` : ''}
             ${p.telefone ? `<br><small>Telefone: ${esc(formatarTelefone(p.telefone))}</small>` : ''}
+            ${p.previsao_recebimento ? `<br><small>${p.tipo_entrega === 'retirada' ? 'Previsão de retirada' : 'Previsão de entrega'}: ${esc(p.previsao_recebimento)}</small>` : ''}
             ${p.observacoes ? `<br><small>Observações: ${esc(p.observacoes)}</small>` : ''}
             <ul class="pedido-itens">${(p.itens || []).map((i) => `<li>${i.quantidade}x ${esc(nomeItemPedido(i))} — <strong>${fmt((Number(i.preco) || 0) * i.quantidade)}</strong>${i.quantidade > 1 && i.preco != null ? ` <small class="muted">(${fmt(i.preco)} cada)</small>` : ''}</li>`).join('')}</ul>
             <small class="muted">Subtotal: ${fmt(p.subtotal)} · ${p.tipo_entrega === 'retirada' ? 'Retirada na loja: Grátis' : `Taxa de entrega: ${p.taxa_entrega === 0 ? 'Grátis' : fmt(p.taxa_entrega)}`}</small><br>
@@ -7761,6 +8027,7 @@ function renderAdminPedidos() {
           <small>${p.tipo_entrega === 'retirada' ? 'Retirada na loja' : `Entrega: ${esc(p.endereco)}, ${esc(p.numero)} - ${esc(p.bairro)}, ${esc(p.cidade)}${p.cep ? ` - CEP ${esc(formatarCepCliente(p.cep))}` : ''}`}</small>
           ${p.tipo_entrega !== 'retirada' && p.complemento ? `<br><small>Complemento: ${esc(p.complemento)}</small>` : ''}
           ${p.tipo_entrega !== 'retirada' && (p.ponto_referencia || p.referencia) ? `<br><small>Ponto de referência: ${esc(p.ponto_referencia || p.referencia)}</small>` : ''}
+          ${p.previsao_recebimento ? `<br><small>${p.tipo_entrega === 'retirada' ? 'Previsão de retirada' : 'Previsão de entrega'}: ${esc(p.previsao_recebimento)}</small>` : ''}
           ${p.observacoes ? `<br><small>Observações: ${esc(p.observacoes)}</small>` : ''}
           <ul class="pedido-itens">${p.itens.map((i) => `<li>${i.quantidade}x ${esc(nomeItemPedido(i))} — ${fmt(i.preco * i.quantidade)}</li>`).join('')}</ul>
           <small>${p.tipo_entrega === 'retirada' ? 'Retirada na loja: Grátis' : `Taxa de entrega: ${p.taxa_entrega === 0 ? 'Grátis' : fmt(p.taxa_entrega)}`}</small>
@@ -8356,6 +8623,56 @@ let rascunhoPerfilAdmin = null;
 let abaAdminAtual = null;
 let solicitacoesAdmin = { itens: [], total: 0, temMais: false };
 
+// Campos de horário do painel: [tipo, dia, campo início, campo fim].
+const CAMPOS_HORARIO_CONFIG = [
+  ['entrega', 'semana', 'cfg-hor-entrega-semana-inicio', 'cfg-hor-entrega-semana-fim'],
+  ['entrega', 'sabado', 'cfg-hor-entrega-sabado-inicio', 'cfg-hor-entrega-sabado-fim'],
+  ['retirada', 'semana', 'cfg-hor-retirada-semana-inicio', 'cfg-hor-retirada-semana-fim'],
+  ['retirada', 'sabado', 'cfg-hor-retirada-sabado-inicio', 'cfg-hor-retirada-sabado-fim'],
+];
+function horariosConfigDaTela() {
+  const horarios = {
+    entrega: { semana: null, sabado: null, domingo: null },
+    retirada: { semana: null, sabado: null, domingo: null },
+  };
+  for (const [tipo, dia, idInicio, idFim] of CAMPOS_HORARIO_CONFIG) {
+    horarios[tipo][dia] = [
+      document.getElementById(idInicio).value,
+      document.getElementById(idFim).value,
+    ];
+  }
+  return horarios;
+}
+function preencherHorariosConfig(horarios) {
+  const h = normalizarHorariosCliente(horarios);
+  for (const [tipo, dia, idInicio, idFim] of CAMPOS_HORARIO_CONFIG) {
+    document.getElementById(idInicio).value = h[tipo][dia][0];
+    document.getElementById(idFim).value = h[tipo][dia][1];
+  }
+}
+// Datas fechadas no painel: uma por linha em DD/MM/AAAA (como o
+// dono lê); guardadas e enviadas em ISO, ordenadas, sem repetir.
+function textoDatasFechadasConfig(datas) {
+  return normalizarDatasFechadasCliente(datas)
+    .map((iso) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}`)
+    .join('\n');
+}
+function datasFechadasConfigDaTela() {
+  const linhas = document.getElementById('cfg-datas-fechadas').value
+    .split(/[\n,;]+/).map((l) => l.trim()).filter(Boolean);
+  if (linhas.length > 100) {
+    return { erro: 'São no máximo 100 datas fechadas. Apague as que já passaram e tente de novo.' };
+  }
+  const datas = new Set();
+  for (const linha of linhas) {
+    const iso = dataFechadaISOCliente(linha);
+    if (!iso) {
+      return { erro: `"${linha}" não é uma data válida. Use DD/MM/AAAA (ex.: 25/12/2026), uma data por linha.` };
+    }
+    datas.add(iso);
+  }
+  return { datas_fechadas: [...datas].sort() };
+}
 function snapshotConfigAdmin(cfg) {
   const habilitadas = new Set(((cfg && cfg.formas_pagamento) || []).map(chavePagamento));
   return {
@@ -8367,7 +8684,8 @@ function snapshotConfigAdmin(cfg) {
     ])),
     whatsapp: String((cfg && cfg.whatsapp) || ''),
     endereco_loja: String((cfg && cfg.endereco_loja) || ''),
-    horario_loja: String((cfg && cfg.horario_loja) || ''),
+    horarios: normalizarHorariosCliente(cfg && cfg.horarios),
+    datas_fechadas: normalizarDatasFechadasCliente(cfg && cfg.datas_fechadas),
   };
 }
 function valoresConfigAdminDaTela() {
@@ -8379,7 +8697,8 @@ function valoresConfigAdminDaTela() {
     ])),
     whatsapp: telefoneDoCampo('cfg-whatsapp'),
     endereco_loja: document.getElementById('cfg-endereco-loja').value,
-    horario_loja: document.getElementById('cfg-horario-loja').value,
+    horarios: horariosConfigDaTela(),
+    datas_fechadas_texto: document.getElementById('cfg-datas-fechadas').value,
   };
 }
 function aplicarValoresConfigAdmin(valores) {
@@ -8394,7 +8713,8 @@ function aplicarValoresConfigAdmin(valores) {
   }
   preencherTelefone('cfg-whatsapp', valores.whatsapp);
   document.getElementById('cfg-endereco-loja').value = valores.endereco_loja || '';
-  document.getElementById('cfg-horario-loja').value = valores.horario_loja || '';
+  preencherHorariosConfig(valores.horarios);
+  document.getElementById('cfg-datas-fechadas').value = valores.datas_fechadas_texto || '';
 }
 function capturarRascunhoConfigAdmin() {
   if (!configAdminLida) return;
@@ -8409,7 +8729,9 @@ function capturarRascunhoConfigAdmin() {
     || valores.whatsapp.replace(/\D/g, '')
       !== configAdminLida.whatsapp.replace(/\D/g, '')
     || valores.endereco_loja.trim() !== (configAdminLida.endereco_loja || '').trim()
-    || valores.horario_loja.trim() !== (configAdminLida.horario_loja || '').trim();
+    || JSON.stringify(valores.horarios) !== JSON.stringify(configAdminLida.horarios)
+    || valores.datas_fechadas_texto.trim()
+      !== textoDatasFechadasConfig(configAdminLida.datas_fechadas);
   rascunhoConfigAdmin = sujo
     ? { valores, esperado: configAdminLida } : null;
 }
@@ -8443,7 +8765,8 @@ async function carregarAdminConfig(forcar = false) {
   const ehTotal = (adminEuGuardado() || {}).papel === 'total';
   document.getElementById('cfg-somente-total').hidden = ehTotal;
   for (const id of ['cfg-taxa', 'cfg-gratis', 'cfg-whatsapp',
-    'cfg-endereco-loja', 'cfg-horario-loja', 'btn-salvar-config',
+    'cfg-endereco-loja', 'cfg-datas-fechadas', 'btn-salvar-config',
+    ...CAMPOS_HORARIO_CONFIG.flatMap((c) => [c[2], c[3]]),
     ...PAGAMENTOS_FIXOS.map((f) => f.campo)]) {
     document.getElementById(id).disabled = !ehTotal;
   }
@@ -8469,7 +8792,9 @@ async function carregarAdminConfig(forcar = false) {
   }
   preencherTelefone('cfg-whatsapp', cfg.whatsapp);
   document.getElementById('cfg-endereco-loja').value = cfg.endereco_loja || '';
-  document.getElementById('cfg-horario-loja').value = cfg.horario_loja || '';
+  preencherHorariosConfig(cfg.horarios);
+  document.getElementById('cfg-datas-fechadas').value =
+    textoDatasFechadasConfig(cfg.datas_fechadas);
 }
 
 async function salvarConfig(event) {
@@ -8519,6 +8844,12 @@ async function salvarConfig(event) {
     document.getElementById('cfg-taxa').focus();
     return;
   }
+  const datasFechadas = datasFechadasConfigDaTela();
+  if (datasFechadas.erro) {
+    toast(datasFechadas.erro, false, 9000);
+    document.getElementById('cfg-datas-fechadas').focus();
+    return;
+  }
   try {
     const cfg = await api('/api/admin/config', { metodo: 'PUT', corpo: {
       taxa_entrega: document.getElementById('cfg-taxa').value,
@@ -8531,7 +8862,8 @@ async function salvarConfig(event) {
       formas_pagamento: habilitados,
       whatsapp: whatsappLoja,
       endereco_loja: document.getElementById('cfg-endereco-loja').value,
-      horario_loja: document.getElementById('cfg-horario-loja').value,
+      horarios: horariosConfigDaTela(),
+      datas_fechadas: datasFechadas.datas_fechadas,
       esperado: configAdminLida,
       confirmar_troca_whatsapp: trocouWhatsapp,
       confirmar_whatsapp_estrangeiro: estrangeiro,

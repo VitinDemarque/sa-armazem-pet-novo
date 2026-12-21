@@ -148,8 +148,29 @@ WhatsApp da loja.
   A confirmação mostra itens, endereço (ou retirada) e telefone, e
   fechar sem enviar para o WhatsApp pede confirmação — o link fica
   guardado na sessão para enviar depois. Resumo de retirada diz
-  "Retirada: Grátis" e mostra endereço/horário da loja quando
-  configurados.
+  "Retirada: Grátis" e mostra endereço/horário da loja.
+  **Horários da loja** — entrega **seg a sex, 8h às 18h; sáb, 8h às
+  12h** e retirada **seg a sex, 8h às 18h30; sáb, 8h às 13h**, na
+  **Avenida Constantino Pinto 265, Centro, Muriaé/MG - CEP
+  36880-003**; **domingos e feriados fechado**, sem entrega nem
+  retirada. O checkout mostra o horário do tipo escolhido e a
+  **previsão**: pedido de entrega depois do horário daquele dia
+  (ex.: sexta depois das 18h sai sábado de manhã; sábado depois das
+  12h e domingo saem segunda) avisa com clareza **antes de
+  confirmar** que o motoboy não faz mais entregas naquele dia —
+  **sem bloquear** a compra. Se o horário virar com o checkout
+  aberto ou durante a conferência, a confirmação para e pede de
+  novo vendo o aviso certo. A previsão fica **gravada no pedido**,
+  aparece na confirmação, em Meus pedidos, no painel do lojista e
+  na mensagem de WhatsApp ("Previsão de entrega/retirada: ...").
+  **Datas fechadas** (feriados/recessos) são uma lista editável em
+  Configurações, só do administrador total, já preenchida com
+  **25/12/2026 e 01/01/2027**: a previsão pula essas datas igual
+  pula domingo (pedido dia 24/12 à noite sai **sábado 26/12**;
+  31/12 à noite sai **sábado 02/01**) e o aviso do checkout diz que
+  é feriado/loja fechada, nomeando o dia. A conta é sempre na hora
+  de Muriaé (America/Sao_Paulo), mesmo com o aparelho do cliente em
+  outro fuso.
 - **Endereço de casa x endereço de entrega** — no cadastro e no perfil a
   pessoa informa onde mora, com CEP e cidade dela (pode ser outra cidade,
   ex.: Belo Horizonte). Todos os campos do cadastro são obrigatórios
@@ -523,10 +544,15 @@ aberta, formulários e a aba aberta: o próximo lojista começa do zero.
 - **Configurações** — taxa de entrega, valor do frete grátis, formas de
   pagamento em **três interruptores fixos (Pix, Dinheiro e Cartão)** — a
   configuração continua sendo a lista dos nomes habilitados —, WhatsApp
-  da loja e **endereço e horário de funcionamento** (opcionais:
-  preenchidos, aparecem para o cliente na retirada — checkout, rodapé e
-  bloco da home; vazios, a loja mostra só "Retirada na loja em
-  Muriaé/MG", sem inventar dado), sem mexer no código. Só o
+  da loja, **endereço da loja** (Avenida Constantino Pinto 265,
+  Centro, Muriaé/MG - CEP 36880-003) e **horários de entrega e
+  retirada** (seg a sex e sábado, campos de hora; domingos e
+  feriados fechado) e **datas fechadas** (feriados/recessos, uma
+  por linha em DD/MM/AAAA, já com 25/12/2026 e 01/01/2027) —
+  aparecem para o cliente no checkout, no
+  rodapé e nos blocos da home, e é dos horários que sai a previsão
+  do pedido (depois do horário de entrega, o pedido sai no próximo
+  dia de entrega, com aviso no checkout), sem mexer no código. Só o
   **administrador total** altera (lojista comum só vê os valores). Tudo é conferido antes
   de salvar: se um campo estiver errado, nada é gravado pela metade.
   **Trocar o WhatsApp da loja sempre confirma antigo → novo**,
@@ -703,12 +729,12 @@ de outra pasta.
 
 | Rota | O que faz |
 | --- | --- |
-| `GET /api/config` | Configurações públicas da loja (entrega, frete grátis, pagamentos, WhatsApp, endereço/horário da retirada) |
+| `GET /api/config` | Configurações públicas da loja (entrega, frete grátis, pagamentos, WhatsApp, endereço da loja, horários estruturados de entrega/retirada, datas fechadas (`datas_fechadas`, ISO) e os textos derivados) |
 | `GET /api/categorias` · `GET /api/produtos` | Categorias na ordem manual do banco, com ícone; vitrine paginada (`?pagina=&por_pagina=`, `?secoes=1` para a home — 8 promoções, 4 por categoria, esgotados por último; sem página, vem a primeira — nunca o catálogo inteiro), com `?busca=` (sem depender de acento, plural e apelidos valem), `?categoria=` e `?promocao=1`; produto e opção trazem preço vigente e desconto já calculados |
 | `POST /api/auth/registro` · `POST /api/auth/login` · `POST /api/auth/logout` | Conta do cliente; sair revoga a sessão no servidor |
 | `GET /api/auth/eu` · `PUT /api/auth/perfil` | Dados e perfil do cliente logado |
 | `PUT /api/auth/email` · `PUT /api/auth/senha` | Trocar e-mail/senha do cliente (exige a senha atual) |
-| `POST /api/pedidos` | Criar pedido (convidado ou cliente logado) |
+| `POST /api/pedidos` | Criar pedido (convidado ou cliente logado); grava a `previsao_recebimento` pela regra de horários (fora do horário de entrega sai no próximo dia de entrega; domingo e data fechada/feriado são pulados) e recusa com `409 previsao_mudou` se a `previsao_esperada` da tela não for mais a previsão atual |
 | `GET /api/pedidos` | Pedidos do cliente logado, paginados e filtrados no banco com `?busca=` (número, item, endereço/bairro/CEP, pagamento, tipo, status, observações) e `?status=`; cada item traz o valor da linha e o pedido a data também em ISO (`criado_em_iso`) |
 | `GET /api/pedidos/andamento` | Consulta leve do aviso de andamento: id/status dos pedidos do cliente logado |
 | `POST /api/admin/solicitar-acesso` | Pedir acesso de lojista (fica pendente até a aprovação) |
@@ -718,7 +744,7 @@ de outra pasta.
 | `GET /api/admin/pedidos` · `PATCH /api/admin/pedidos/:id` | Pedidos paginados e filtrados no banco com busca/status e contador de pendentes; mudança de status (cancelar devolve o estoque) — só lojista |
 | `GET /api/admin/pedidos/novos?desde_id=&avisando=` | Consulta leve do aviso de pedido novo: pedidos pendentes depois do último marco visto/conferido naquele navegador (reaberto ganha marco novo e apita de novo), quais dos ids apitando (`avisando`) continuam pendentes e contador de pendentes — só lojista |
 | `GET/POST /api/admin/lembretes` | Clientes para lembrar após 30 dias da entrega, sem pedido em aberto (dias reais e mensagem sugerida); registrar exige a confirmação de envio (`confirmado: true`) e elegibilidade atual — lista velha recebe `409 lembrete_nao_elegivel` com o motivo, sem gravar — só lojista |
-| `GET/PUT /api/admin/config` | Taxa de entrega, frete grátis, interruptores Pix/Dinheiro/Cartão (`pagamentos: {pix, dinheiro, cartao}` — os três explícitos; lista antiga migra para os três) e WhatsApp — ver: lojista; alterar: só o administrador total. PUT vazio é recusado; `esperado` com os valores lidos recusa (409 `config_alterada`) se outro aparelho salvou no meio; trocar o WhatsApp pede `confirmar_troca_whatsapp` e taxa maior que o limite do frete grátis pede `confirmar_taxa_maior_que_frete_gratis` |
+| `GET/PUT /api/admin/config` | Taxa de entrega, frete grátis, interruptores Pix/Dinheiro/Cartão (`pagamentos: {pix, dinheiro, cartao}` — os três explícitos; lista antiga migra para os três), WhatsApp, endereço, horários e datas fechadas (`datas_fechadas`: lista ISO, padrão 2026-12-25 e 2027-01-01; vazia abre em todo feriado) — ver: lojista; alterar: só o administrador total. PUT vazio é recusado; `esperado` com os valores lidos recusa (409 `config_alterada`) se outro aparelho salvou no meio; trocar o WhatsApp pede `confirmar_troca_whatsapp` e taxa maior que o limite do frete grátis pede `confirmar_taxa_maior_que_frete_gratis` |
 | `PUT /api/admin/perfil` · `/email` · `/senha` | Perfil do lojista (e-mail/senha exigem a senha atual; nome/celular aceitam `esperado` e recusam 409 `perfil_alterado` se outro aparelho salvou no meio) |
 | `GET/POST/DELETE /api/admin/equipe` | Equipe da loja — e-mail/telefone e adicionar/remover só o administrador total; ao adicionar, celular é opcional |
 | `GET /api/admin/solicitacoes` · `POST .../aprovar` · `POST .../recusar` | Pedidos de acesso — só o administrador total; lista do mais antigo primeiro, paginada (`?limite=&deslocamento=`), com `{solicitacoes, total, limite, deslocamento, tem_mais}` e data de cada pedido |

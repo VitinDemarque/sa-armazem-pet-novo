@@ -8,6 +8,8 @@ const { DatabaseSync } = require('node:sqlite');
 // .env carregado aqui dentro: servidor e scripts de terminal abrem
 // o MESMO banco (DB_PATH do .env vale para os dois).
 const { caminhoDoProjeto } = require('./env');
+const { HORARIOS_PADRAO, normalizarHorarios, textoHorario,
+  DATAS_FECHADAS_PADRAO, normalizarDatasFechadas } = require('./horarios');
 
 const DB_PATH = caminhoDoProjeto(process.env.DB_PATH, path.join(__dirname, '..', 'data', 'loja.db'));
 fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
@@ -137,6 +139,7 @@ db.exec(`
     chave_resumo TEXT, -- resumo do pedido que gerou a chave: chave reusada com outro corpo não devolve este pedido
     itens TEXT NOT NULL, -- JSON: [{produto_id, nome, preco, quantidade}]
     entregue_em TEXT, -- quando foi marcado entregue (lembrete conta daqui)
+    previsao_recebimento TEXT DEFAULT '', -- previsão mostrada ao confirmar (ex.: entrega no próximo dia fora do horário)
     criado_em TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
   );
 
@@ -443,6 +446,12 @@ if (!colunasPedidos.includes('ponto_referencia')) {
 if (!colunasPedidos.includes('entregue_em')) {
   db.exec(`ALTER TABLE pedidos ADD COLUMN entregue_em TEXT`);
 }
+// Previsão de recebimento gravada no pedido (bancos antigos): o que
+// o checkout avisou ao confirmar — fora do horário de entrega, o
+// pedido sai no próximo dia de entrega, e isso fica registrado.
+if (!colunasPedidos.includes('previsao_recebimento')) {
+  db.exec(`ALTER TABLE pedidos ADD COLUMN previsao_recebimento TEXT DEFAULT ''`);
+}
 // Marco do aviso de pedido novo: quando o pedido VOLTA para pendente
 // (reaberto ou etapa voltada), ganha um marco novo maior que todos —
 // assim apita de novo até em aparelho que já tinha visto esse pedido,
@@ -518,9 +527,22 @@ function normalizarFormasPagamento(lista) {
 
 const PADROES = {
   nome_loja: 'S/A Armazém Pet',
-  // Endereço/horário da loja para a retirada: vazios até o dono
-  // preencher — a tela só mostra o que estiver aqui, sem inventar.
-  endereco_loja: '',
+  // Endereço e horários passados pelo dono (21/12/2026): entrega
+  // seg–sex 8h–18h e sáb 8h–12h; retirada seg–sex 8h–18h30 e sáb
+  // 8h–13h; domingos e feriados fechado. Editáveis em Configurações
+  // (só o administrador total); os textos que o cliente lê são
+  // derivados dos horários estruturados, nunca digitados à parte.
+  endereco_loja: 'Avenida Constantino Pinto 265, Centro, Muriaé/MG - CEP 36880-003',
+  horarios_funcionamento: JSON.stringify(HORARIOS_PADRAO),
+  // Feriados/datas fechadas além dos domingos (lista editável em
+  // Configurações, só o administrador total): já nasce com Natal e
+  // Ano Novo para a previsão nunca prometer entrega nesses dias.
+  // Banco antigo sem a chave ganha o padrão na subida; lista vazia
+  // gravada de propósito pelo dono fica vazia.
+  datas_fechadas: JSON.stringify(DATAS_FECHADAS_PADRAO),
+  // Texto antigo de horário (campo livre de antes): se o dono tiver
+  // preenchido, ele continua valendo como texto da retirada até
+  // salvar os horários novos no painel, que limpa este campo.
   horario_loja: '',
   whatsapp: process.env.WHATSAPP_NUMBER || '5532988532033',
   taxa_entrega: '7',
@@ -548,6 +570,22 @@ function getAllConfig() {
     dinheiro: out.formas_pagamento.includes('Dinheiro'),
     cartao: out.formas_pagamento.includes('Cartão'),
   };
+  // Horários estruturados (a regra do checkout) + textos derivados
+  // para a tela: horario_entrega, horario_retirada e o nome antigo
+  // horario_loja apontando para o texto da retirada.
+  let horariosBrutos = null;
+  try { horariosBrutos = JSON.parse(out.horarios_funcionamento); } catch { horariosBrutos = null; }
+  out.horarios = normalizarHorarios(horariosBrutos);
+  delete out.horarios_funcionamento;
+  out.horario_entrega = textoHorario('entrega', out.horarios);
+  out.horario_retirada = String(out.horario_loja || '').trim()
+    || textoHorario('retirada', out.horarios);
+  out.horario_loja = out.horario_retirada;
+  // Datas fechadas (feriados/recessos) como lista ISO ordenada: a
+  // previsão do checkout pula essas datas igual pula domingo.
+  let datasBrutas = null;
+  try { datasBrutas = JSON.parse(out.datas_fechadas); } catch { datasBrutas = null; }
+  out.datas_fechadas = normalizarDatasFechadas(datasBrutas);
   return out;
 }
 
@@ -611,6 +649,16 @@ for (const [chave, valor] of Object.entries(PADROES)) {
   if (db.prepare('SELECT 1 FROM configuracoes WHERE chave = ?').get(chave) == null) {
     setConfig(chave, valor);
   }
+}
+// Endereço da loja passado pelo dono: banco que já tinha o campo
+// vazio gravado (salvou configurações antes de preencher) ganha o
+// endereço uma única vez. O marcador garante que, se o administrador
+// total limpar o campo depois de propósito, ele fica limpo.
+if (!marcadorSemeadura('endereco_loja_preenchido')) {
+  if (!String(getConfig('endereco_loja') || '').trim()) {
+    setConfig('endereco_loja', PADROES.endereco_loja);
+  }
+  gravarMarcadorSemeadura('endereco_loja_preenchido');
 }
 // Lista livre antiga de pagamentos vira os três interruptores fixos
 // já gravada, para painel e checkout enxergarem a mesma coisa.

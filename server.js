@@ -24,6 +24,11 @@ const { hashSenha, confereSenha, gerarToken, exigirCliente, exigirAdmin, exigirA
 // de terminal (src/validacao.js), para nenhum dos dois aceitar o que
 // o outro recusa.
 const { emailValidoEntrada, senhaNovaValida, MENSAGEM_SENHA_NOVA, nomeEquipeValido, MENSAGEM_NOME_EQUIPE } = require('./src/validacao');
+// Horários de entrega/retirada e previsão do pedido (regra do dono:
+// depois do horário de entrega, o motoboy só sai no próximo dia de
+// entrega; domingo e feriado a loja é fechada).
+const { validarHorarios, normalizarHorarios, previsaoRecebimento,
+  validarDatasFechadas, normalizarDatasFechadas } = require('./src/horarios');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -2161,6 +2166,23 @@ app.post('/api/pedidos', (req, res) => {
     });
   }
 
+  // Previsão de recebimento pela regra de horários da loja, na hora
+  // de Muriaé: dentro do horário sai hoje; depois do fechamento da
+  // entrega (ou domingo fechado), sai no próximo dia de entrega —
+  // sem bloquear o pedido. Se a tela mostrou outra previsão (o
+  // horário virou com o checkout aberto), para e pede confirmação
+  // de novo vendo o aviso certo, igual à mudança de total.
+  const previsao = previsaoRecebimento(tipo_entrega, config.horarios, new Date(), config.datas_fechadas);
+  if (req.body.previsao_esperada != null
+      && req.body.previsao_esperada !== previsao.chave) {
+    return res.status(409).json({
+      erro: `${previsao.aviso} Confira e confirme de novo se estiver de acordo.`,
+      previsao_mudou: true,
+      previsao_recebimento: previsao.texto,
+      previsao_chave: previsao.chave,
+    });
+  }
+
   // Limite justo de pedidos: só pedido válido e pronto para gravar
   // conta (erro de formulário não pune ninguém). O teto principal é
   // por telefone; o por rede é alto, para Wi-Fi/rede móvel
@@ -2198,8 +2220,8 @@ app.post('/api/pedidos', (req, res) => {
       `INSERT INTO pedidos
        (cliente_id, cliente_nome, telefone, tipo_entrega, endereco, numero,
         complemento, ponto_referencia, bairro, cidade,
-        cep, observacoes, pagamento, troco_para, subtotal, taxa_entrega, total, chave_idempotencia, chave_resumo, itens, aviso_seq)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        cep, observacoes, pagamento, troco_para, subtotal, taxa_entrega, total, chave_idempotencia, chave_resumo, itens, aviso_seq, previsao_recebimento)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       clienteId, textoUmaLinha(cliente_nome), telefoneCanonico(telefone), tipo_entrega,
       // Retirada não pede endereço de entrega: não guarda endereço à
@@ -2215,7 +2237,7 @@ app.post('/api/pedidos', (req, res) => {
       textoUmaLinha(observacoes),
       pagamentoFinal, trocoPara, subtotal, taxaEntrega, total, chaveIdempotencia,
       chaveIdempotencia ? resumoCorpoPedido(req.body, clienteId) : null, JSON.stringify(itensPedido),
-      marcoAviso
+      marcoAviso, previsao.texto
     );
     db.exec('COMMIT');
   } catch (err) {
@@ -2258,6 +2280,7 @@ function pedidoCasaBusca(p, busca) {
       p.endereco, p.numero, p.complemento,
       p.ponto_referencia || p.referencia, p.bairro, p.cidade,
       p.pagamento, rotuloTipo, rotuloStatus, p.observacoes,
+      p.previsao_recebimento,
     ].filter(Boolean).join(' ')),
   ];
   const palavras = palavrasDaBusca(textoBruto);
@@ -2306,7 +2329,7 @@ function pedidoCasaBusca(p, busca) {
 const COLUNAS_BUSCA_PEDIDO = [
   'id', 'cliente_nome', 'telefone', 'tipo_entrega', 'endereco',
   'numero', 'complemento', 'ponto_referencia', 'bairro', 'cidade',
-  'cep', 'observacoes', 'pagamento', 'status', 'itens',
+  'cep', 'observacoes', 'pagamento', 'status', 'itens', 'previsao_recebimento',
 ];
 let buscaPedidoNoSql = false;
 try {
@@ -3819,7 +3842,7 @@ app.get('/api/admin/config', exigirAdmin, (_req, res) => {
 
 app.put('/api/admin/config', exigirAdminTotal, (req, res) => {
   const { taxa_entrega, frete_gratis_acima, formas_pagamento, whatsapp,
-    endereco_loja, horario_loja } = req.body;
+    endereco_loja, horario_loja, horarios, datas_fechadas } = req.body;
   // Valida TUDO antes de gravar qualquer campo: configuração pela
   // metade (taxa nova salva e WhatsApp recusado) não acontece mais.
   const novos = {};
@@ -3910,12 +3933,33 @@ app.put('/api/admin/config', exigirAdminTotal, (req, res) => {
     // dígitos de whatsapp_digitos, nunca o sinal.
     novos.whatsapp = canonico;
   }
-  // Endereço e horário da loja (retirada): texto livre de uma linha,
-  // opcionais — vazio limpa e a tela volta ao aviso genérico de
-  // Muriaé/MG, sem inventar dado. Igual ao protótipo.
+  // Horários de entrega e retirada estruturados (seg–sex, sábado;
+  // domingo fechado): é deles que saem os textos que o cliente lê e
+  // a previsão do checkout. Salvar os horários limpa o texto livre
+  // antigo da retirada, para não ficar texto velho mandando.
+  if (horarios != null) {
+    const validacao = validarHorarios(horarios);
+    if (validacao.erro) return erro(res, 400, validacao.erro);
+    novos.horarios_funcionamento = JSON.stringify(validacao.horarios);
+    novos.horario_loja = '';
+  }
+  // Datas fechadas (feriados/recessos além dos domingos): lista de
+  // datas que a previsão pula. Só o administrador total (a rota já
+  // é dele); lista vazia vale — a loja abre em todo feriado.
+  if (datas_fechadas != null) {
+    const validacaoDatas = validarDatasFechadas(datas_fechadas);
+    if (validacaoDatas.erro) return erro(res, 400, validacaoDatas.erro);
+    novos.datas_fechadas = JSON.stringify(validacaoDatas.datas_fechadas);
+  }
+  // Endereço da loja: texto livre de uma linha, opcional — vazio
+  // limpa e a tela volta ao aviso genérico de Muriaé/MG. O texto
+  // livre antigo de horário continua aceito pela API (compatibilidade),
+  // mas a tela usa os horários estruturados acima.
   for (const [campo, valor, limite, rotulo] of [
     ['endereco_loja', endereco_loja, LIMITES.enderecoLoja, 'O endereço da loja'],
-    ['horario_loja', horario_loja, LIMITES.horarioLoja, 'O horário de funcionamento'],
+    ...(horarios == null
+      ? [['horario_loja', horario_loja, LIMITES.horarioLoja, 'O horário de funcionamento']]
+      : []),
   ]) {
     if (valor == null) continue;
     if (!ehTexto(valor)) {
@@ -3930,7 +3974,7 @@ app.put('/api/admin/config', exigirAdminTotal, (req, res) => {
   // PUT vazio ou só com campos desconhecidos/flags não é sucesso:
   // nada válido para salvar é erro claro, nunca 200 fingindo salvou.
   if (Object.keys(novos).length === 0) {
-    return erro(res, 400, 'Nada para salvar: informe taxa de entrega, frete grátis, formas de pagamento, WhatsApp, endereço e/ou horário da loja.');
+    return erro(res, 400, 'Nada para salvar: informe taxa de entrega, frete grátis, formas de pagamento, WhatsApp, endereço, horários e/ou datas fechadas da loja.');
   }
   const atual = getAllConfig();
   // Tela velha não desfaz alteração de outro aparelho: a tela manda
@@ -3982,9 +4026,31 @@ app.put('/api/admin/config', exigirAdminTotal, (req, res) => {
         if (!ehTexto(esperado[campo])) {
           return erro(res, 400, 'Configurações em formato inválido. Recarregue a página e tente de novo.');
         }
+        // horario_loja no esperado é o texto DERIVADO da retirada que
+        // a tela leu; o gravado pode ser o texto livre antigo vazio.
+        const atualCampo = campo === 'horario_loja'
+          ? atual.horario_retirada : atual[campo];
         divergiu = divergiu
-          || textoUmaLinha(esperado[campo]) !== textoUmaLinha(atual[campo]);
+          || textoUmaLinha(esperado[campo]) !== textoUmaLinha(atualCampo);
       }
+    }
+    if (esperado.datas_fechadas != null) {
+      const validacaoDatasEsperado = validarDatasFechadas(esperado.datas_fechadas);
+      if (validacaoDatasEsperado.erro) {
+        return erro(res, 400, 'Configurações em formato inválido. Recarregue a página e tente de novo.');
+      }
+      divergiu = divergiu
+        || JSON.stringify(validacaoDatasEsperado.datas_fechadas)
+          !== JSON.stringify(normalizarDatasFechadas(atual.datas_fechadas));
+    }
+    if (esperado.horarios != null) {
+      const validacaoEsperado = validarHorarios(esperado.horarios);
+      if (validacaoEsperado.erro) {
+        return erro(res, 400, 'Configurações em formato inválido. Recarregue a página e tente de novo.');
+      }
+      divergiu = divergiu
+        || JSON.stringify(validacaoEsperado.horarios)
+          !== JSON.stringify(normalizarHorarios(atual.horarios));
     }
     if (divergiu) {
       return res.status(409).json({

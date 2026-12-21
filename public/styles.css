@@ -2087,11 +2087,11 @@ select:focus-visible, textarea:focus-visible, .produto:focus-visible {
 .campo-categoria-nova input[type="number"] { width: 110px; }
 
 /* Interruptores de pagamento (Pix/Dinheiro/Cartão). */
-.pagamentos-config {
+.pagamentos-config, .horarios-config {
   border: 1px solid var(--borda); border-radius: 16px;
   padding: 12px 16px; margin: 12px 0;
 }
-.pagamentos-config legend { font-weight: 800; padding: 0 6px; }
+.pagamentos-config legend, .horarios-config legend { font-weight: 800; padding: 0 6px; }
 .pagamentos-config .interruptor {
   display: flex; align-items: center; gap: 10px; min-height: 44px;
   margin: 4px 0; cursor: pointer; font-size: 16px;
