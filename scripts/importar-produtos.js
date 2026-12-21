@@ -22,7 +22,18 @@
 // Se o preço novo ficar menor ou igual ao preço promocional atual, a
 // promoção é encerrada (preço promocional e datas apagados) em vez de
 // ficar "promoção" acima do preço — a prévia avisa quantas.
-// Variações não estão no seed e não são tocadas pelo reimport.
+// A prévia lista, por produto, cada campo que muda (de -> para):
+// preço, ativo/inativo, estoque, categoria, descrição, foto e
+// promoção encerrada, com teto de linhas e "e mais N". Sem
+// --sincronizar-estoque, estoque do seed diferente do atual aparece
+// como preservado. Prévia e aplicação usam o mesmo plano.
+// Variações não estão no seed e não são tocadas pelo reimport. Em
+// produto com opções, quem vale na venda é o preço/estoque de cada
+// opção: preço/estoque (e promoção) do seed gravam só a base, sem
+// efeito na venda — a prévia marca isso por produto e separa nos
+// contadores quem só muda a base de quem muda o que vale na venda
+// (ativo, categoria, descrição, foto; e preço/estoque/promoção de
+// produto sem opções).
 // Respeita DB_PATH do .env como o servidor (ver src/env.js).
 //
 // Produto excluído no painel NÃO volta no reimport e produto
@@ -78,8 +89,28 @@ const bancoPorId = new Map(produtosBanco.map((prod) => [prod.id, prod]));
 const mapaSeed = new Map(db.prepare(
   'SELECT chave, nome_seed, produto_id FROM produtos_seed_mapa').all()
   .map((m) => [m.chave, m]));
-const slugsCategoria = new Map(db.prepare('SELECT nome, slug FROM categorias').all()
-  .map((c) => [c.slug, c.nome]));
+const categoriasBanco = db.prepare('SELECT id, nome, slug FROM categorias').all();
+const slugsCategoria = new Map(categoriasBanco.map((c) => [c.slug, c.nome]));
+const nomeCategoriaPorId = new Map(categoriasBanco.map((c) => [c.id, c.nome]));
+// Quantas opções cada produto tem: produto com opções vende pelo
+// preço/estoque das opções, não pelos da base que o seed grava.
+const opcoesPorProduto = new Map(db.prepare(
+  'SELECT produto_id, COUNT(*) AS n FROM variantes GROUP BY produto_id').all()
+  .map((v) => [v.produto_id, v.n]));
+
+// Formatação da prévia (de -> para), sempre em uma linha por campo.
+function fmtReais(valor) {
+  return `R$ ${Number(valor).toLocaleString('pt-BR', {
+    minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+function trecho(valor, maximo = 60) {
+  const texto = String(valor || '').replace(/\s+/g, ' ').trim();
+  return texto.length > maximo ? `${texto.slice(0, maximo - 3)}...` : texto;
+}
+function fmtTexto(valor, vazio) {
+  const texto = trecho(valor);
+  return texto ? `"${texto}"` : vazio;
+}
 
 // Monta o plano inteiro antes de gravar: a prévia e a aplicação usam
 // exatamente o mesmo plano, então o que a prévia mostra é o que o
@@ -146,16 +177,64 @@ for (const p of produtos) {
     ? p.imagem : (atual.imagem || '');
   const estoque = sincronizarEstoque ? estoqueSeed : atual.estoque;
   const encerrarPromocao = atual.preco_promocional != null && atual.preco_promocional >= preco;
-  const mudou = atual.preco !== preco || atual.estoque !== estoque || atual.ativo !== ativo
-    || atual.categoria_id !== catId || categoriaNova
-    || (atual.descricao || '') !== desc || (atual.imagem || '') !== img || encerrarPromocao;
+  const opcoes = opcoesPorProduto.get(atual.id) || 0;
+  const temOpcoes = opcoes > 0;
+  const precoMudou = atual.preco !== preco;
+  const estoqueSeedDifere = estoqueSeed !== atual.estoque;
+  const estoqueMudou = sincronizarEstoque && estoqueSeedDifere;
+  const ativoMudou = atual.ativo !== ativo;
+  const categoriaMudou = categoriaNova || atual.categoria_id !== catId;
+  const descricaoMudou = (atual.descricao || '') !== desc;
+  const fotoMudou = (atual.imagem || '') !== img;
+  const mudou = precoMudou || estoqueMudou || ativoMudou || categoriaMudou
+    || descricaoMudou || fotoMudou || encerrarPromocao;
+  // O que vale na venda x o que só grava a base: com opções, preço,
+  // estoque e promoção da base não mandam na venda (as opções ficam
+  // intactas); ativo/categoria/descrição/foto valem sempre.
+  const mudaBaseSemEfeito = temOpcoes && (precoMudou || estoqueMudou || encerrarPromocao);
+  const mudaQueVale = ativoMudou || categoriaMudou || descricaoMudou || fotoMudou
+    || (!temOpcoes && (precoMudou || estoqueMudou || encerrarPromocao));
+  // Linhas do detalhe da prévia, montadas do mesmo plano que grava.
+  const linhas = [];
+  if (temOpcoes && (precoMudou || estoqueSeedDifere || encerrarPromocao)) {
+    linhas.push(`tem opções: preço/estoque do seed NÃO valem na venda (opções intactas; ${opcoes} ${opcoes === 1 ? 'opção' : 'opções'})`);
+  }
+  if (precoMudou) {
+    linhas.push(`preço: ${fmtReais(atual.preco)} -> ${fmtReais(preco)}${temOpcoes ? ' (só a base)' : ''}`);
+  }
+  if (ativoMudou) {
+    linhas.push(`ativo: ${atual.ativo ? 'ativo' : 'inativo'} -> ${ativo ? 'ativo' : 'inativo'}`);
+  }
+  if (estoqueMudou) {
+    linhas.push(`estoque: ${atual.estoque} -> ${estoqueSeed}${temOpcoes ? ' (só a base)' : ''}`);
+  } else if (!sincronizarEstoque && estoqueSeedDifere) {
+    linhas.push(`estoque: ${atual.estoque} preservado (seed traz ${estoqueSeed}; sem --sincronizar-estoque não sobrescreve)`);
+  }
+  if (categoriaMudou) {
+    const de = atual.categoria_id != null
+      ? (nomeCategoriaPorId.get(atual.categoria_id) || `categoria #${atual.categoria_id}`)
+      : 'sem categoria';
+    const para = categoriaNova ? `${categoria} (nova)`
+      : (categoriaColidiu ? `sem categoria (categoria do seed colide com "${categoriaColidiu}")`
+        : (categoria || 'sem categoria'));
+    linhas.push(`categoria: ${de} -> ${para}`);
+  }
+  if (descricaoMudou) {
+    linhas.push(`descrição: muda (${(atual.descricao || '').length} -> ${desc.length} caracteres): ${fmtTexto(atual.descricao, '(vazia)')} -> ${fmtTexto(desc, '(vazia)')}`);
+  }
+  if (fotoMudou) {
+    linhas.push(`foto: ${fmtTexto(atual.imagem, '(sem foto)')} -> ${fmtTexto(img, '(sem foto)')}`);
+  }
+  if (encerrarPromocao) {
+    linhas.push(`promoção encerrada: preço promocional ${fmtReais(atual.preco_promocional)} apagado (fica maior ou igual ao preço novo ${fmtReais(preco)})${temOpcoes ? ' (só a base; opções intactas)' : ''}`);
+  }
   plano.push({
     tipo: mudou ? 'atualizar' : 'igual', p, chave, atual, preco, ativo, catId,
     categoria, categoriaNova, categoriaColidiu,
     renomeado: chaveNomeSeed(atual.nome) !== chave ? atual.nome : null,
     desc, img, estoque, estoqueSeed, encerrarPromocao,
-    precoMudou: atual.preco !== preco,
-    estoqueRessuscitaria: !sincronizarEstoque && estoqueSeed > atual.estoque,
+    precoMudou, estoqueSeedDifere, opcoes, temOpcoes,
+    mudaBaseSemEfeito, mudaQueVale, linhas,
   });
 }
 
@@ -166,8 +245,18 @@ const colisoes = plano.filter((i) => i.categoriaColidiu);
 const atualizar = plano.filter((i) => i.tipo === 'atualizar');
 const iguais = plano.filter((i) => i.tipo === 'igual');
 const promocoesEncerradas = atualizar.filter((i) => i.encerrarPromocao);
+const promocoesBaseSemEfeito = promocoesEncerradas.filter((i) => i.temOpcoes);
 const precosMudando = atualizar.filter((i) => i.precoMudou);
-const estoquePreservado = plano.filter((i) => i.estoqueRessuscitaria);
+const precosBaseSemEfeito = precosMudando.filter((i) => i.temOpcoes);
+// Contadores que não enganam: "atualizar" separa quem muda o que vale
+// na venda de quem só grava a base de produto com opções.
+const atualizarQueVale = atualizar.filter((i) => i.mudaQueVale);
+const atualizarSoBase = atualizar.filter((i) => !i.mudaQueVale);
+const estoquePreservado = sincronizarEstoque ? []
+  : plano.filter((i) => (i.tipo === 'atualizar' || i.tipo === 'igual') && i.estoqueSeedDifere);
+// Detalhe: quem atualiza + quem está igual mas tem aviso (estoque do
+// seed diferente, preservado sem --sincronizar-estoque).
+const detalhe = plano.filter((i) => i.linhas && i.linhas.length > 0);
 
 console.log(`Seed: ${produtos.length} produtos (${invalidosLista.length} inválidos ignorados).`);
 for (const linha of invalidosLista.slice(0, 20)) console.log(`  inválido: ${linha}`);
@@ -185,29 +274,59 @@ if (renomeados.length) {
   for (const i of renomeados.slice(0, 20)) {
     console.log(`  seed "${i.p.nome.trim()}" = painel "${i.renomeado}" (nome do painel fica)`);
   }
+  if (renomeados.length > 20) console.log(`  ... e mais ${renomeados.length - 20} renomeados.`);
 }
 if (colisoes.length) {
   console.log(`Categoria com nome parecido demais (produto entra sem categoria): ${colisoes.length}.`);
   for (const i of colisoes.slice(0, 10)) {
     console.log(`  ${i.p.nome.trim()}: categoria do seed colide com "${i.categoriaColidiu}"`);
   }
+  if (colisoes.length > 10) console.log(`  ... e mais ${colisoes.length - 10} colisões de categoria.`);
 }
-console.log(`Existentes a atualizar: ${atualizar.length} (preço mudando: ${precosMudando.length}).`);
+console.log(`Existentes a atualizar: ${atualizar.length} (${atualizarQueVale.length} com mudança que vale na venda; ${atualizarSoBase.length} só ${atualizarSoBase.length === 1 ? 'muda' : 'mudam'} a base de produto com opções, sem efeito na venda).`);
+console.log(`Preço mudando: ${precosMudando.length}${precosBaseSemEfeito.length ? ` (${precosBaseSemEfeito.length} só na base de produto com opções, sem efeito na venda)` : ''}.`);
 console.log(`Existentes sem mudança: ${iguais.length}.`);
 if (promocoesEncerradas.length) {
-  console.log(`Promoções que seriam encerradas por ficar acima do preço novo: ${promocoesEncerradas.length}.`);
-  for (const i of promocoesEncerradas.slice(0, 10)) {
-    console.log(`  - ${i.p.nome}: promoção R$ ${i.atual.preco_promocional} com preço novo R$ ${i.preco}`);
-  }
+  console.log(`Promoções que seriam encerradas por ficar maior ou igual ao preço novo: ${promocoesEncerradas.length}${promocoesBaseSemEfeito.length ? ` (${promocoesBaseSemEfeito.length} só na base de produto com opções, sem efeito na venda)` : ''}.`);
 }
 if (estoquePreservado.length) {
-  console.log(`Estoque atual preservado em ${estoquePreservado.length} produtos (o seed traria estoque maior).`);
+  console.log(`Estoque atual preservado em ${estoquePreservado.length} produtos (estoque do seed difere do atual).`);
   console.log('Para sobrescrever o estoque também: --confirmar --sincronizar-estoque');
 }
-for (const i of precosMudando.slice(0, 10)) {
-  console.log(`  preço: ${i.p.nome}: R$ ${i.atual.preco} -> R$ ${i.preco}`);
+if (detalhe.length) {
+  // Teto de linhas do detalhe (cabeçalho do produto + cada campo):
+  // catálogo grande não despeja milhares de linhas no terminal.
+  const TETO_LINHAS_DETALHE = 100;
+  const totalCampos = detalhe.reduce((soma, i) => soma + i.linhas.length, 0);
+  console.log(`Detalhe por produto (de -> para), ${detalhe.length} produtos, ${totalCampos} campos/avisos:`);
+  let linhasImpressas = 0;
+  let camposImpressos = 0;
+  let produtosCompletos = 0;
+  for (const i of detalhe) {
+    if (linhasImpressas >= TETO_LINHAS_DETALHE) break;
+    const nomePainel = i.atual.nome;
+    const nomeSeed = i.p.nome.trim();
+    const rotulo = nomePainel === nomeSeed ? nomePainel : `${nomePainel} (seed: "${nomeSeed}")`;
+    const sufixo = i.tipo === 'igual' ? ' (sem gravação; só aviso)'
+      : (!i.mudaQueVale ? ' (só base, sem efeito na venda)' : '');
+    console.log(`  ${rotulo}:${sufixo}`);
+    linhasImpressas += 1;
+    let completo = true;
+    for (const linha of i.linhas) {
+      if (linhasImpressas >= TETO_LINHAS_DETALHE) { completo = false; break; }
+      console.log(`    ${linha}`);
+      linhasImpressas += 1;
+      camposImpressos += 1;
+    }
+    if (completo) produtosCompletos += 1;
+    else break;
+  }
+  const produtosRestantes = detalhe.length - produtosCompletos;
+  const camposRestantes = totalCampos - camposImpressos;
+  if (produtosRestantes > 0 || camposRestantes > 0) {
+    console.log(`  ... e mais ${produtosRestantes} produtos / ${camposRestantes} campos (teto de ${TETO_LINHAS_DETALHE} linhas do detalhe; confira o seed antes de confirmar).`);
+  }
 }
-if (precosMudando.length > 10) console.log(`  ... e mais ${precosMudando.length - 10} preços.`);
 
 if (!confirmar) {
   console.log('Prévia encerrada: nada foi gravado.');
@@ -277,6 +396,6 @@ const atualizarStmt = db.prepare(
 }
 
 const total = db.prepare('SELECT COUNT(*) AS n FROM produtos').get().n;
-console.log(`Inseridos: ${inserir.length}. Atualizados: ${atualizar.length}. Excluídos mantidos fora: ${excluidos.length}. Inválidos pulados: ${invalidosLista.length}.`);
-console.log(`Promoções encerradas: ${promocoesEncerradas.length}.`);
+console.log(`Inseridos: ${inserir.length}. Atualizados: ${atualizar.length} (${atualizarQueVale.length} com mudança que vale na venda; ${atualizarSoBase.length} só base de produto com opções, sem efeito na venda). Excluídos mantidos fora: ${excluidos.length}. Inválidos pulados: ${invalidosLista.length}.`);
+console.log(`Promoções encerradas: ${promocoesEncerradas.length}${promocoesBaseSemEfeito.length ? ` (${promocoesBaseSemEfeito.length} só na base de produto com opções, sem efeito na venda)` : ''}.`);
 console.log(`Total de produtos no banco: ${total}.`);

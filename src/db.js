@@ -443,6 +443,46 @@ if (!colunasPedidos.includes('ponto_referencia')) {
 if (!colunasPedidos.includes('entregue_em')) {
   db.exec(`ALTER TABLE pedidos ADD COLUMN entregue_em TEXT`);
 }
+// Marco do aviso de pedido novo: quando o pedido VOLTA para pendente
+// (reaberto ou etapa voltada), ganha um marco novo maior que todos —
+// assim apita de novo até em aparelho que já tinha visto esse pedido,
+// e sobe para o topo da lista. O marco vem de uma sequência própria
+// persistente (configuracoes.pedidos_aviso_seq_contador), nunca do id
+// nem de MAX(aviso_seq)+1: voltar a pendente consumia o id do PRÓXIMO
+// pedido e sair de pendente rebaixava o marco para o id, então o
+// pedido seguinte nascia com marco já visto e nunca apitava. Agora
+// cada pedido novo e cada retorno a pendente consome o próximo valor
+// do contador (dentro da transação de quem chama: se ela desfizer, o
+// consumo desfaz junto e nenhum marco observado é reusado), sair de
+// pendente não mexe no marco, e o contador nunca rebaixa — nem se o
+// pedido de maior marco for apagado.
+if (!colunasPedidos.includes('aviso_seq')) {
+  db.exec(`ALTER TABLE pedidos ADD COLUMN aviso_seq INTEGER`);
+}
+db.exec(`UPDATE pedidos SET aviso_seq = id WHERE aviso_seq IS NULL`);
+const CHAVE_CONTADOR_AVISO = 'pedidos_aviso_seq_contador';
+// Garante o contador em pelo menos o maior marco/id que já existe
+// (banco antigo sem contador, ou pedido gravado por fora do servidor
+// com marco maior): o próximo valor consumido nunca colide com um
+// marco já usado nem com um id já existente.
+function garantirContadorAviso() {
+  const maior = db.prepare(
+    `SELECT MAX(COALESCE(MAX(aviso_seq), 0), COALESCE(MAX(id), 0)) AS maior
+     FROM pedidos`).get().maior;
+  db.prepare(
+    `INSERT INTO configuracoes (chave, valor) VALUES (?, ?)
+     ON CONFLICT(chave) DO UPDATE SET valor =
+       CAST(MAX(CAST(valor AS INTEGER), CAST(excluded.valor AS INTEGER)) AS TEXT)`
+  ).run(CHAVE_CONTADOR_AVISO, String(maior));
+}
+function proximoMarcoAvisoPedido() {
+  garantirContadorAviso();
+  db.prepare(
+    `UPDATE configuracoes SET valor = CAST(CAST(valor AS INTEGER) + 1 AS TEXT)
+     WHERE chave = ?`).run(CHAVE_CONTADOR_AVISO);
+  return Number(db.prepare(
+    'SELECT valor FROM configuracoes WHERE chave = ?').get(CHAVE_CONTADOR_AVISO).valor);
+}
 // Uma chave só pode gerar um pedido, mesmo se dois envios chegarem juntos.
 db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_pedidos_chave_idempotencia
          ON pedidos (chave_idempotencia) WHERE chave_idempotencia IS NOT NULL`);
@@ -679,11 +719,18 @@ function importarSeedProdutos() {
 
 importarSeedProdutos();
 
+// Contador do marco de aviso já nasce inicializado (>= maior
+// aviso_seq/id). Fica DEPOIS da semeadura de propósito: gravar em
+// configuracoes antes faria o banco novo deixar de ser "novo" e o
+// catálogo/categorias não semearem.
+garantirContadorAviso();
+
 // O catálogo começa vazio de propósito quando não há seed: os produtos
 // são os da loja e devem ser cadastrados na área do lojista.
 
 module.exports = {
   db, DB_PATH, getConfig, getAllConfig, setConfig, categoriaId, slugCategoria, chaveNomeSeed,
+  proximoMarcoAvisoPedido,
   iconePadraoCategoria, ICONES_CATEGORIA_VALIDOS,
   FORMAS_PAGAMENTO_FIXAS, formaPagamentoCanonica, normalizarFormasPagamento,
 };

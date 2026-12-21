@@ -2089,6 +2089,6 @@ select:focus-visible, textarea:focus-visible, .produto:focus-visible {
 }
 
 /* Ofertas de WhatsApp de andamento empilhadas + link no card do pedido. */
-#aviso-whats-status { display: flex; flex-direction: column; gap: 8px; }
+#aviso-whats-status { display: flex; flex-direction: column; gap: 8px; max-height: 60vh; overflow-y: auto; }
 #aviso-whats-status[hidden] { display: none; }
 .btn-whats-cliente { text-decoration: none; text-align: center; }

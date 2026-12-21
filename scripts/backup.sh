@@ -27,6 +27,11 @@
 # se o servidor for perdido.
 set -euo pipefail
 
+# O backup leva o banco inteiro (clientes, pedidos e senhas): tudo que
+# este script cria nasce só para o dono ler (pasta 700, arquivo 600),
+# mesmo se a pasta backups/ já existia com permissão aberta.
+umask 077
+
 # Horário da loja, mesmo se o servidor estiver em UTC: o nome do
 # arquivo sai com a data/hora de Muriaé, não a do servidor.
 export TZ=America/Sao_Paulo
@@ -90,6 +95,7 @@ echo "Fotos:  $FOTOS"
 
 DATA=$(date +%Y-%m-%d-%H%M%S)
 mkdir -p backups
+chmod 700 backups
 DESTINO="backups/armazem-pet-${DATA}.tar.gz"
 # Dois backups no mesmo segundo não se sobrescrevem.
 NUMERO=1
@@ -144,6 +150,7 @@ Para restaurar:
 EOF
 
 tar -czf "$DESTINO" -C "$TEMPORARIA" data uploads LEIA-ME.txt
+chmod 600 "$DESTINO"
 
 # Confere que o arquivo abre e lista o conteúdo antes de dizer
 # que deu certo.

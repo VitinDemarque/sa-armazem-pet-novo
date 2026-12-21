@@ -151,10 +151,18 @@ function mascaraTelefoneBrasil(digitos) {
 function aplicarMascaraTelefone(campo) {
   const seletor = seletorPaisDoCampo(campo.id);
   const codigo = seletor ? seletor.value : '55';
+  const bruto = campo.value.trim();
   let digitos = campo.value.replace(/\D/g, '');
-  // Colou o número inteiro com o código do país: tira o código, que já
-  // está no seletor, para não duplicar.
-  if (digitos.startsWith(codigo) && digitos.length > 11) digitos = digitos.slice(codigo.length);
+  // "0055 32..." é +55: o 00 sai antes de qualquer máscara, senão
+  // virava DDD (00). Com "+" ou 00, o código do país colado também
+  // sai — ele já está no seletor e não pode duplicar (EUA, Espanha,
+  // Chile: número completo tem 11 dígitos e escapava do corte antigo).
+  const internacionalColado = bruto.startsWith('+') || bruto.startsWith('00');
+  if (digitos.startsWith('00')) digitos = digitos.slice(2);
+  if (digitos.startsWith(codigo)
+      && (internacionalColado || digitos.length > 11)) {
+    digitos = digitos.slice(codigo.length);
+  }
   if (codigo === '55') {
     campo.value = mascaraTelefoneBrasil(digitos);
     campo.placeholder = '(32) 98853-2033';
@@ -171,8 +179,30 @@ function montarSeletoresTelefone() {
     seletor.value = '55'; // Brasil é o padrão
     const campo = document.getElementById(seletor.dataset.telefonePara);
     if (campo) {
-      seletor.addEventListener('change', () => { aplicarMascaraTelefone(campo); campo.focus(); });
+      seletor.addEventListener('change', () => {
+        // Trocar o país limpa o número: dígitos do país anterior
+        // validados como se fossem do novo gravavam telefone errado.
+        campo.value = '';
+        aplicarMascaraTelefone(campo);
+        campo.focus();
+        campo.dispatchEvent(new Event('input', { bubbles: true }));
+      });
       campo.addEventListener('input', () => aplicarMascaraTelefone(campo));
+      campo.addEventListener('paste', (e) => {
+        const colado = (e.clipboardData || window.clipboardData)?.getData('text') || '';
+        const texto = colado.trim();
+        if (!texto.startsWith('+') && !texto.startsWith('00')) return;
+        let digitos = texto.replace(/\D/g, '');
+        if (digitos.startsWith('00')) digitos = digitos.slice(2);
+        const pais = [...PAISES_TELEFONE].sort((a, b) => b[0].length - a[0].length)
+          .find(([codigo]) => digitos.startsWith(codigo) && digitos.length > codigo.length + 5);
+        if (!pais) return;
+        e.preventDefault();
+        seletor.value = pais[0];
+        campo.value = digitos.slice(pais[0].length);
+        aplicarMascaraTelefone(campo);
+        campo.dispatchEvent(new Event('input', { bubbles: true }));
+      });
     }
   });
 }
@@ -251,6 +281,17 @@ document.addEventListener('input', (e) => {
   if (e.target.classList && e.target.classList.contains('campo-cep')) {
     e.target.value = formatarCepCliente(e.target.value);
   }
+});
+// Colar "CEP: 36880-000" inteiro: extrai os 8 dígitos em vez de o
+// campo cortar o texto colado e sobrar um CEP incompleto.
+document.addEventListener('paste', (e) => {
+  if (!(e.target.classList && e.target.classList.contains('campo-cep'))) return;
+  const colado = (e.clipboardData || window.clipboardData)?.getData('text') || '';
+  const digitos = colado.replace(/\D/g, '');
+  if (digitos.length < 8) return;
+  e.preventDefault();
+  e.target.value = formatarCepCliente(digitos.slice(-8));
+  e.target.dispatchEvent(new Event('input', { bubbles: true }));
 });
 
 // ---------------------------------------------------------------------------
@@ -616,6 +657,10 @@ let totalGrade = 0; // total do filtro atual da grade (contador)
 let paginaGrade = 1;
 let categoriaFiltro = '';
 let somenteOfertas = false; // vitrine filtrada: só os produtos em promoção agora
+// Grade já carregada por endereço: voltar do produto devolve as
+// páginas do "Mostrar mais" e a posição, em vez de recarregar só a
+// primeira página e perder onde a pessoa estava.
+const gradeGuardadaPorRota = new Map();
 // Carrinho salvo no navegador: conteúdo corrompido ou de formato
 // antigo não pode quebrar a loja inteira. Só entra item válido —
 // produto com id inteiro, quantidade inteira de 1 em diante (fração
@@ -937,8 +982,19 @@ function resolverLoginDuplicadoAntigo() {
 }
 // Trocar de login numa aba vale nas outras abas abertas da loja: o
 // painel/conta abertos nelas não ficam com a sessão antiga na tela.
+function mesmoAdminToken(a, b) {
+  try {
+    const pa = JSON.parse(atob(String(a).split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
+    const pb = JSON.parse(atob(String(b).split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
+    return pa.id != null && pa.id === pb.id;
+  } catch { return false; }
+}
 window.addEventListener('storage', (e) => {
   if (e.key === 'token_admin' && e.oldValue && e.newValue !== e.oldValue) {
+    // Token novo da MESMA conta (troca de senha/e-mail em outra aba)
+    // não fecha o painel daqui: esta aba segue com a sessão nova.
+    // Só sai/troca de lojista limpa a tela.
+    if (e.newValue && mesmoAdminToken(e.oldValue, e.newValue)) return;
     // Saiu ou trocou de lojista em outra aba: nada do anterior fica
     // na tela desta aba (listas, perfil, banner de WhatsApp).
     pararAvisoPedidos();
@@ -956,7 +1012,8 @@ window.addEventListener('storage', (e) => {
       estadoAvisoPedidos.ultimoId =
         Math.max(estadoAvisoPedidos.ultimoId, vistoAte);
       estadoAvisoPedidos.pendentesAviso =
-        estadoAvisoPedidos.pendentesAviso.filter((p) => p.id > vistoAte);
+        estadoAvisoPedidos.pendentesAviso.filter(
+        (p) => (Number(p.aviso_seq ?? p.id) || 0) > vistoAte);
       if (estadoAvisoPedidos.pendentesAviso.length) mostrarAvisoPedidoNovo();
       else fecharAvisoPedidoNovo(false);
     }
@@ -1032,10 +1089,17 @@ window.addEventListener('storage', (e) => {
 // ---------------------------------------------------------------------------
 function toast(msg, ok = false, duracao = 3500) {
   const el = document.getElementById('toast');
-  el.textContent = msg;
+  // Erro é anunciado na hora (role=alert); confirmação espera a vez
+  // (role=status). Limpar antes faz o leitor de tela anunciar até
+  // mensagem repetida, em vez de engolir por ser igual à anterior.
+  el.setAttribute('role', ok ? 'status' : 'alert');
+  el.setAttribute('aria-live', ok ? 'polite' : 'assertive');
+  el.textContent = '';
   el.classList.toggle('ok', !!ok);
   el.hidden = false;
   clearTimeout(toast._t);
+  clearTimeout(toast._anuncio);
+  toast._anuncio = setTimeout(() => { el.textContent = msg; }, 40);
   toast._t = setTimeout(() => { el.hidden = true; }, duracao);
 }
 
@@ -1134,17 +1198,28 @@ function mostrarCarregandoLista(id, texto = 'Carregando…') {
   const el = document.getElementById(id);
   if (!el) return;
   el.setAttribute('aria-busy', 'true');
-  if (!el.dataset.carregadoUmaVez) {
+  // Aba com formulário (Configurações, Meu perfil) nunca é apagada
+  // pelo indicador: trocar o innerHTML destruía os campos e a aba
+  // quebrava ao abrir, sem voltar. Só lista de verdade é substituída.
+  const temFormulario = !!el.querySelector('form, input, select, textarea');
+  if (!el.dataset.carregadoUmaVez && !temFormulario) {
     el.innerHTML = `<p class="carregando-lista"><span class="spinner" aria-hidden="true"></span>${esc(texto)}</p>`;
   } else {
     el.classList.add('recarregando-lista');
   }
 }
 
-function esconderCarregandoLista(id) {
+function esconderCarregandoLista(id, sucesso = true) {
   const el = document.getElementById(id);
   if (!el) return;
-  el.dataset.carregadoUmaVez = '1';
+  // Só marca "já carregou" quando carregou de verdade: falha de rede
+  // não pode deixar "Carregando…" preso nem lista vazia fingindo ok.
+  if (sucesso) el.dataset.carregadoUmaVez = '1';
+  else if (!el.dataset.carregadoUmaVez
+      && !el.querySelector('form, input, select, textarea')) {
+    el.innerHTML = '<p class="empty empty-compact">Não consegui carregar agora. '
+      + 'Confira a internet e toque na aba de novo para tentar outra vez.</p>';
+  }
   el.removeAttribute('aria-busy');
   el.classList.remove('recarregando-lista');
 }
@@ -1153,9 +1228,12 @@ async function comCarregandoLista(ids, acao) {
   const lista = Array.isArray(ids) ? ids : [ids];
   lista.forEach((id) => mostrarCarregandoLista(id));
   try {
-    return await acao();
-  } finally {
-    lista.forEach(esconderCarregandoLista);
+    const r = await acao();
+    lista.forEach((id) => esconderCarregandoLista(id, true));
+    return r;
+  } catch (e) {
+    lista.forEach((id) => esconderCarregandoLista(id, false));
+    throw e;
   }
 }
 
@@ -1293,9 +1371,20 @@ function rotaDaVitrineAtual() {
   return '#/';
 }
 
+function guardarGradeAtual() {
+  const rota = location.hash || '#/';
+  if (rota.startsWith('#/produto/') || !produtos.length) return;
+  gradeGuardadaPorRota.set(rota, {
+    produtos: [...produtos], totalGrade, paginaGrade, categoriaFiltro,
+    somenteOfertas, secoesHomeDados,
+    busca: document.getElementById('busca')?.value || '',
+    titulo: document.getElementById('titulo-produtos')?.textContent || '',
+  });
+}
 function registrarRota(rota, substituir = false) {
   if (aplicandoRota || !rota) return;
   const atual = location.hash || '#/';
+  if (atual !== rota) guardarGradeAtual();
   if (atual === rota && !substituir) return;
   try {
     // Guarda onde a pessoa estava rolada nesta lista, para o voltar
@@ -1377,7 +1466,29 @@ async function aplicarRotaAtual(opcoes = {}) {
     detalheProduto = null;
     mostrar(true, false, false);
     renderCategorias();
-    await carregarProdutos();
+    // Voltando para uma lista já carregada (ex.: do produto depois de
+    // "Mostrar mais"), restaura páginas e posição em vez de buscar
+    // só a primeira página de novo.
+    const guardada = !opcoes.prepararVitrine
+      ? gradeGuardadaPorRota.get(location.hash || '#/') : null;
+    if (guardada && guardada.produtos.length) {
+      produtos = guardada.produtos;
+      totalGrade = guardada.totalGrade;
+      paginaGrade = guardada.paginaGrade;
+      categoriaFiltro = guardada.categoriaFiltro;
+      somenteOfertas = guardada.somenteOfertas;
+      secoesHomeDados = guardada.secoesHomeDados;
+      document.getElementById('busca').value = guardada.busca;
+      if (guardada.titulo) {
+        document.getElementById('titulo-produtos').textContent = guardada.titulo;
+      }
+      carregandoProdutos = false;
+      erroCarregarProdutos = false;
+      renderCategorias();
+      renderProdutos();
+    } else {
+      await carregarProdutos();
+    }
     window.scrollTo(0, rolagemSalva);
   } finally {
     aplicandoRota = false;
@@ -1388,31 +1499,63 @@ window.addEventListener('hashchange', () => { aplicarRotaAtual(); });
 // Promoção própria: produto sem opções usa a promoção do produto;
 // produto com opções usa a promoção DE CADA opção (preço promocional
 // e janela próprios — só o saco de 15kg em oferta, sem baixar o de
-// 1kg junto). O servidor pode mandar `em_promocao` já calculado; sem
-// ele, a janela (promo_inicio/promo_fim) é conferida aqui. Preço
-// promocional maior ou igual ao normal nunca vira "promoção".
+// 1kg junto). `em_promocao` do servidor é a foto do momento da carga:
+// com janela agendada (promo_inicio/promo_fim), quem manda é a janela
+// conferida aqui, na hora de desenhar — promoção que começa ou
+// termina com a página aberta entra/sai sem depender de recarregar.
+// Sem datas, vale o `em_promocao` da carga. Esgotado nunca está em
+// promoção para o cliente (igual ao servidor). Preço promocional
+// maior ou igual ao normal nunca vira "promoção".
 function dataPromoCliente(valor) {
   if (!valor) return null;
   const texto = String(valor).trim().replace(' ', 'T');
   const d = new Date(texto.length === 16 ? `${texto}:00` : texto);
   return Number.isNaN(d.getTime()) ? null : d;
 }
+// Data da janela no formato do servidor, "AAAA-MM-DDTHH:MM" (aceita
+// espaço no lugar do T e segundos sobrando, que são cortados: a
+// comparação é por minuto, igual à do servidor — o minuto do fim
+// inteiro ainda vale). Valor fora do formato não é janela válida.
+function normalizarDataPromoCliente(valor) {
+  const m = String(valor || '').trim()
+    .match(/^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})/);
+  return m ? `${m[1]}T${m[2]}` : null;
+}
+// "Agora" local no mesmo formato da janela, para comparar por texto
+// sem converter fuso (o relógio do aparelho do cliente, na hora da
+// loja — igual ao campo datetime-local que o lojista preencheu).
+function agoraLocalCliente(agora = new Date()) {
+  if (typeof agora === 'string') return normalizarDataPromoCliente(agora);
+  const d = agora instanceof Date ? agora : new Date(agora);
+  if (Number.isNaN(d.getTime())) return null;
+  const p2 = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`
+    + `T${p2(d.getHours())}:${p2(d.getMinutes())}`;
+}
 function janelaPromoAtivaCliente(inicio, fim, agora = new Date()) {
-  const ini = dataPromoCliente(inicio);
-  const f = dataPromoCliente(fim);
-  if (ini && agora < ini) return false;
-  if (f && agora > f) return false;
+  const a = agoraLocalCliente(agora);
+  if (!a) return false;
+  const ini = normalizarDataPromoCliente(inicio);
+  const f = normalizarDataPromoCliente(fim);
+  if (ini && a < ini) return false;
+  if (f && a > f) return false;
   return true;
 }
-function promoDoItemCliente(item) {
+function promoDoItemCliente(item, agora = new Date()) {
   // item = produto ou opção, cada um com os próprios campos de promoção.
   if (!item || item.preco_promocional == null) return null;
   const base = Number(item.preco);
   const promo = Number(item.preco_promocional);
   if (!Number.isFinite(base) || !Number.isFinite(promo) || promo <= 0 || promo >= base) return null;
-  const ativa = item.em_promocao != null
-    ? !!item.em_promocao
-    : janelaPromoAtivaCliente(item.promo_inicio, item.promo_fim);
+  const temJanela = !!(normalizarDataPromoCliente(item.promo_inicio)
+    || normalizarDataPromoCliente(item.promo_fim));
+  // Estoque conhecido e zerado: fora da promoção, mesmo dentro da
+  // janela. Sem campo de estoque (objeto montado na tela), não trava.
+  const estoque = Number(item.estoque);
+  const temEstoque = item.estoque == null || !Number.isFinite(estoque) || estoque > 0;
+  const ativa = temEstoque && (temJanela
+    ? janelaPromoAtivaCliente(item.promo_inicio, item.promo_fim, agora)
+    : item.em_promocao != null ? !!item.em_promocao : true);
   return {
     ativa, base, preco: promo,
     desconto: Math.round((1 - promo / base) * 100),
@@ -1678,9 +1821,18 @@ function limiteFreteGratis() {
   const limite = Number(config.frete_gratis_acima);
   return Number.isFinite(limite) && limite > 0 ? limite : 0;
 }
+// Entrega sempre grátis: taxa R$ 0,00 (o modo que a própria tela de
+// configurações sugere) OU limite R$ 0,00 em config antiga. Nesse
+// modo nenhum texto pode dizer "a partir de R$ X" nem "faltam R$ X":
+// é só "frete grátis", sem barra de progresso.
+function entregaSempreGratis() {
+  const taxa = Number(config.taxa_entrega);
+  return !(Number.isFinite(taxa) && taxa > 0) || limiteFreteGratis() <= 0;
+}
 function fraseFreteGratis() {
-  const limite = limiteFreteGratis();
-  return limite > 0 ? `frete grátis a partir de ${fmt(limite)}` : 'frete grátis';
+  return entregaSempreGratis()
+    ? 'frete grátis'
+    : `frete grátis a partir de ${fmt(limiteFreteGratis())}`;
 }
 function textoBanner(texto) {
   const frase = fraseFreteGratis();
@@ -1882,14 +2034,16 @@ function aplicarConfig(cfg) {
     config.formas_pagamento = String(config.formas_pagamento || '')
       .split(',').map((f) => f.trim()).filter(Boolean);
   }
-  document.getElementById('topbar').textContent = limiteFreteGratis() > 0
-    ? `Entrega grátis em Muriaé para compras a partir de ${fmt(limiteFreteGratis())}`
-    : 'Entrega grátis em Muriaé';
+  // Taxa R$ 0,00 (ou limite R$ 0,00): a faixa só diz que é grátis,
+  // sem "a partir de" — não há valor mínimo para ganhar o frete.
+  document.getElementById('topbar').textContent = entregaSempreGratis()
+    ? 'Entrega grátis em Muriaé'
+    : `Entrega grátis em Muriaé para compras a partir de ${fmt(limiteFreteGratis())}`;
   const infoEntrega = document.getElementById('info-entrega');
   if (infoEntrega) {
-    infoEntrega.innerHTML = config.taxa_entrega > 0 && limiteFreteGratis() > 0
-      ? `Taxa de <strong>${fmt(config.taxa_entrega)}</strong> — <strong>grátis a partir de ${fmt(limiteFreteGratis())}</strong> em Muriaé/MG.`
-      : 'Entrega <strong>grátis</strong> em Muriaé/MG.';
+    infoEntrega.innerHTML = entregaSempreGratis()
+      ? 'Entrega <strong>grátis</strong> em Muriaé/MG.'
+      : `Taxa de <strong>${fmt(config.taxa_entrega)}</strong> — <strong>grátis a partir de ${fmt(limiteFreteGratis())}</strong> em Muriaé/MG.`;
   }
   const infoPagamentos = document.getElementById('info-pagamentos');
   if (infoPagamentos) {
@@ -1955,6 +2109,10 @@ async function carregarTudo() {
 let carregandoProdutos = false;
 let erroCarregarProdutos = false;
 let seqCarregar = 0;
+// Assinatura das promoções como foram desenhadas por último: o
+// relógio local confere de tempos em tempos se alguma janela virou
+// (começou/terminou) com a página aberta.
+let assinaturaPromoConhecida = null;
 // Grade grande (categoria/busca/ofertas): desenha em lotes para o
 // celular não travar com centenas de cartões de uma vez. A busca
 // continua valendo para o conjunto inteiro — o lote é só desenho.
@@ -1991,39 +2149,82 @@ async function mostrarMaisGrade(botao) {
   }
 }
 
-async function carregarProdutos() {
+// Recarga comum mostra "Carregando a loja…" e volta para a página 1.
+// A recarga silenciosa (voltar à aba, virada de promoção) NÃO apaga a
+// vitrine nem recolhe a altura da página: mantém o que está na tela
+// até a resposta chegar, busca de novo todas as páginas do "Mostrar
+// mais" já abertas e, se a rede falhar, fica com a lista atual (a
+// janela local da promoção continua valendo no desenho).
+async function carregarProdutos(opcoes = {}) {
+  const silencioso = !!opcoes.silencioso;
   const busca = document.getElementById('busca').value.trim();
   const modoSecoes = !categoriaFiltro && !somenteOfertas && !busca;
-  const params = new URLSearchParams();
-  if (modoSecoes) {
-    // Home: seções prontas do servidor (4 por categoria + totais),
-    // sem baixar o catálogo inteiro.
-    params.set('secoes', '1');
-  } else {
-    params.set('pagina', '1');
-    params.set('por_pagina', String(LOTE_GRADE));
-    if (busca) params.set('busca', busca);
-    if (categoriaFiltro) params.set('categoria', categoriaFiltro);
-    // No modo ofertas, o servidor devolve só quem está em promoção agora.
-    if (somenteOfertas) params.set('promocao', '1');
-  }
+  const paginasPreservar = silencioso && opcoes.preservarPaginas && !modoSecoes
+    ? Math.max(1, paginaGrade || 1) : 1;
+  const paramsDaPagina = (pagina) => {
+    const params = new URLSearchParams();
+    if (modoSecoes) {
+      // Home: seções prontas do servidor (4 por categoria + totais),
+      // sem baixar o catálogo inteiro.
+      params.set('secoes', '1');
+    } else {
+      params.set('pagina', String(pagina));
+      params.set('por_pagina', String(LOTE_GRADE));
+      if (busca) params.set('busca', busca);
+      if (categoriaFiltro) params.set('categoria', categoriaFiltro);
+      // No modo ofertas, o servidor devolve só quem está em promoção agora.
+      if (somenteOfertas) params.set('promocao', '1');
+    }
+    return params;
+  };
   const seq = ++seqCarregar;
-  carregandoProdutos = true;
-  erroCarregarProdutos = false;
-  renderProdutos();
+  if (!silencioso) {
+    carregandoProdutos = true;
+    erroCarregarProdutos = false;
+    renderProdutos();
+  }
   let resposta;
   try {
-    resposta = await api('/api/produtos?' + params.toString());
+    if (paginasPreservar > 1) {
+      const paginas = await Promise.all(
+        Array.from({ length: paginasPreservar }, (_, i) =>
+          api('/api/produtos?' + paramsDaPagina(i + 1).toString())));
+      const vistos = new Set();
+      const juntos = [];
+      for (const pagina of paginas) {
+        for (const p of pagina.produtos || []) {
+          if (vistos.has(p.id)) continue;
+          vistos.add(p.id);
+          juntos.push(p);
+        }
+      }
+      resposta = {
+        produtos: juntos,
+        total: paginas[0].total ?? juntos.length,
+        pagina: Math.min(paginasPreservar,
+          paginas[0].total_paginas || paginasPreservar),
+      };
+    } else {
+      resposta = await api('/api/produtos?' + paramsDaPagina(1).toString());
+    }
   } catch (e) {
-    if (seq !== seqCarregar) return;
+    if (seq !== seqCarregar) return false;
+    carregandoProdutos = false;
+    if (silencioso && (produtos.length || secoesHomeDados)) {
+      // Recarga de fundo falhou: a vitrine atual fica, sem caixa de
+      // erro por cima de uma lista que estava boa.
+      erroCarregarProdutos = false;
+      renderProdutos();
+      assinaturaPromoConhecida = assinaturaPromoLocal();
+      return false;
+    }
     // Falha de rede/servidor não é "nenhum produto": mostra o erro
     // com botão de tentar de novo e mantém o que já estava na tela.
-    carregandoProdutos = false;
     erroCarregarProdutos = true;
     renderProdutos();
-    return;
+    return false;
   }
-  if (seq !== seqCarregar) return; // uma busca mais recente já começou
+  if (seq !== seqCarregar) return false; // uma busca mais recente já começou
   if (modoSecoes) {
     secoesHomeDados = resposta;
     produtos = [
@@ -2040,8 +2241,199 @@ async function carregarProdutos() {
     paginaGrade = resposta.pagina ?? 1;
   }
   carregandoProdutos = false;
+  erroCarregarProdutos = false;
   renderProdutos();
+  assinaturaPromoConhecida = assinaturaPromoLocal();
+  return true;
 }
+
+// ---------------------------------------------------------------------------
+// Promoção que começa/termina com a página aberta. A janela local
+// (promoDoItemCliente) faz sair/entrar no desenho quando os dados já
+// trazem a janela; mas a API pública só manda preço promocional
+// dentro da janela, então promoção futura é invisível para esta
+// página até buscar de novo. Por isso, ao voltar à aba (ou a janela
+// ganhar foco), a vitrine e a configuração recarregam de leve — com
+// trava de tempo para não martelar o servidor a cada alt-tab, sem
+// recarregar com checkout/modal aberto nem no painel do lojista, e
+// preservando carrinho, filtro/busca, páginas do "Mostrar mais",
+// rolagem e foco. Um relógio local também confere a virada da janela
+// conhecida (terminar sai na hora, mesmo sem sair da aba).
+// ---------------------------------------------------------------------------
+const INTERVALO_RECARGA_VITRINE_MS = 15000;
+let ultimaRecargaVitrineMs = Date.now(); // a carga inicial acabou de buscar
+let recarregandoVitrine = false;
+
+function assinaturaPromoLocal() {
+  const vistos = new Set();
+  const partes = [];
+  for (const p of [...produtos, detalheProduto]) {
+    if (!p || vistos.has(p.id)) continue;
+    vistos.add(p.id);
+    const opcoes = (p.variantes || []).map((v) => (opcaoEmPromocao(v) ? '1' : '0')).join('');
+    partes.push(`${p.id}:${produtoEmPromocao(p) ? '1' : '0'}:${opcoes}`);
+  }
+  return partes.join('|');
+}
+// Checkout, confirmação, carrinho aberto, menu, sugestões ou painel
+// do lojista na tela: a recarga de fundo espera — nada pode trocar
+// preço/total debaixo de uma compra em andamento nem do lojista.
+function telaOcupadaParaRecarga() {
+  return ['checkout-backdrop', 'confirmacao-backdrop', 'carrinho',
+    'drawer-backdrop', 'menu', 'sugestoes-busca', 'view-admin']
+    .some((id) => {
+      const el = document.getElementById(id);
+      return !!el && !el.hidden;
+    });
+}
+function capturarFocoVitrine() {
+  const ativo = document.activeElement;
+  if (!ativo || ativo === document.body || !ativo.getAttribute) return null;
+  const cartao = ativo.closest ? ativo.closest('[data-produto-id]') : null;
+  return {
+    produtoId: cartao ? cartao.dataset.produtoId : '',
+    rotulo: ativo.getAttribute('aria-label') || '',
+    // O onclick identifica o botão mesmo se o texto/preço mudou com
+    // a promoção (opção do detalhe, banner, adicionar do cartão).
+    acao: ativo.getAttribute('onclick') || '',
+    texto: String(ativo.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 80),
+  };
+}
+function restaurarFocoVitrine(foco) {
+  if (!foco) return;
+  const atual = document.activeElement;
+  if (atual && atual !== document.body && atual.isConnected) return; // foco não se perdeu
+  const candidatos = [...document.querySelectorAll(
+    '#produtos article, #produtos button, #secoes-categorias article, '
+    + '#secoes-categorias button, #produtos-mais button, '
+    + '#banner-carrossel button, #detalhe-conteudo button')]
+    .filter((el) => el.offsetParent !== null);
+  const textoDe = (el) => String(el.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 80);
+  const doProduto = (el) => {
+    const cartao = el.closest ? el.closest('[data-produto-id]') : null;
+    return foco.produtoId && cartao && cartao.dataset.produtoId === foco.produtoId;
+  };
+  const alvo = candidatos.find((el) => foco.acao
+      && el.getAttribute('onclick') === foco.acao
+      && (!foco.produtoId || doProduto(el)))
+    || candidatos.find((el) => doProduto(el)
+      && foco.rotulo && el.getAttribute('aria-label') === foco.rotulo)
+    || candidatos.find((el) => foco.rotulo
+      && el.getAttribute('aria-label') === foco.rotulo)
+    || candidatos.find((el) => doProduto(el) && foco.texto && textoDe(el) === foco.texto)
+    || candidatos.find((el) => doProduto(el))
+    || candidatos.find((el) => foco.texto && textoDe(el) === foco.texto);
+  if (alvo) alvo.focus({ preventScroll: true });
+}
+// Detalhe aberto acompanha a recarga: produto fresco da lista nova
+// ou busca só dele (promoção que começou entra; a que terminou sai),
+// mantendo opção escolhida e quantidade.
+async function atualizarDetalheAposRecarga() {
+  const view = document.getElementById('view-detalhe');
+  if (!view || view.hidden || !detalheProduto) return;
+  const seq = seqDetalhe;
+  const id = detalheProduto.id;
+  let fresco = produtos.find((p) => p.id === id) || null;
+  if (!fresco) {
+    fresco = await api(`/api/produtos/${id}`).catch(() => null);
+    if (seq !== seqDetalhe || view.hidden || !detalheProduto
+        || detalheProduto.id !== id) return;
+  }
+  if (fresco) {
+    detalheProduto = fresco;
+    const variantes = fresco.variantes || [];
+    if (variantes.length
+        && !variantes.some((v) => v.id === detalheVarianteId)) {
+      detalheVarianteId = (variantes.find((v) => v.estoque > 0) || variantes[0]).id;
+    }
+    if (!variantes.length) detalheVarianteId = null;
+  }
+  renderDetalhe(); // mesmo sem rede, a janela local já corrige o preço
+}
+// Grades guardadas para o "voltar" recebem os produtos frescos, para
+// a promoção encerrada não reaparecer ao voltar do detalhe.
+function atualizarGradesGuardadas() {
+  const frescos = new Map(produtos.map((p) => [p.id, p]));
+  if (detalheProduto) frescos.set(detalheProduto.id, detalheProduto);
+  if (!frescos.size) return;
+  const trocar = (lista) => (lista || []).map((p) => frescos.get(p.id) || p);
+  for (const guardada of gradeGuardadaPorRota.values()) {
+    guardada.produtos = trocar(guardada.produtos);
+    // Lista de ofertas guardada: quem saiu da promoção sai da lista,
+    // não só perde o selo. (Quem entrou só aparece na recarga da
+    // própria lista — aqui não dá para saber a ordem do servidor.)
+    if (guardada.somenteOfertas) {
+      guardada.produtos = guardada.produtos.filter(produtoEmPromocao);
+    }
+    const secoes = guardada.secoesHomeDados;
+    if (secoes) {
+      if (secoes.promocoes) {
+        secoes.promocoes.produtos = trocar(secoes.promocoes.produtos)
+          .filter(produtoEmPromocao);
+      }
+      for (const c of secoes.categorias || []) c.produtos = trocar(c.produtos);
+      if (secoes.sem_categoria) {
+        secoes.sem_categoria.produtos = trocar(secoes.sem_categoria.produtos);
+      }
+    }
+  }
+}
+async function recarregarVitrinePreservandoEstado(opcoes = {}) {
+  if (recarregandoVitrine || document.hidden || carregandoProdutos
+      || carregandoMaisGrade || telaOcupadaParaRecarga()) return false;
+  const agoraMs = Date.now();
+  if (!opcoes.forcar && !erroCarregarProdutos
+      && agoraMs - ultimaRecargaVitrineMs < INTERVALO_RECARGA_VITRINE_MS) {
+    return false;
+  }
+  recarregandoVitrine = true;
+  ultimaRecargaVitrineMs = agoraMs;
+  const rolagem = window.scrollY;
+  const foco = capturarFocoVitrine();
+  const seqAntes = seqCarregar;
+  try {
+    // Configuração (banner de promoção, taxa, pagamentos) e vitrine
+    // juntas; o carrinho não é tocado além de redesenhar os preços.
+    await Promise.all([recarregarConfig(),
+      carregarProdutos({ silencioso: true, preservarPaginas: true })]);
+    // A pessoa trocou de filtro/busca no meio: a carga dela manda,
+    // esta recarga não restaura rolagem/foco por cima.
+    if (seqCarregar !== seqAntes + 1) return true;
+    if (!telaOcupadaParaRecarga()) {
+      await atualizarDetalheAposRecarga();
+      // Abriu checkout/carrinho enquanto o detalhe buscava: para aqui.
+      if (telaOcupadaParaRecarga()) return true;
+      atualizarGradesGuardadas();
+      atualizarCarrinho();
+      assinaturaPromoConhecida = assinaturaPromoLocal();
+      restaurarFocoVitrine(foco);
+      const naLoja = !document.getElementById('view-loja').hidden
+        || !document.getElementById('view-detalhe').hidden;
+      if (naLoja && window.scrollY !== rolagem) window.scrollTo(0, rolagem);
+    }
+    return true;
+  } finally {
+    recarregandoVitrine = false;
+  }
+}
+// Janela conhecida virou com a página aberta e visível (promoção
+// terminou, ou começou com os dados já na página): recarrega na hora
+// para seção/banner/ofertas acompanharem, sem esperar sair da aba.
+// Com modal/painel aberto, a assinatura velha fica e a conferência
+// tenta de novo no próximo ciclo, depois que fechar.
+function conferirViradaPromocaoLocal() {
+  if (document.hidden || assinaturaPromoConhecida == null) return;
+  if (assinaturaPromoLocal() === assinaturaPromoConhecida) return;
+  recarregarVitrinePreservandoEstado({ forcar: true });
+}
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) recarregarVitrinePreservandoEstado();
+});
+window.addEventListener('focus', () => {
+  recarregarVitrinePreservandoEstado();
+});
+setInterval(conferirViradaPromocaoLocal, INTERVALO_RECARGA_VITRINE_MS);
+
 function buscar() {
   fecharSugestoes();
   sairModoOfertas();
@@ -2071,6 +2463,11 @@ let seqSugestoes = 0;
 let timerSugestoes = null;
 
 function fecharSugestoes() {
+  // Cancela a busca agendada e invalida a que já saiu: sem isso, Esc,
+  // clique fora ou Enter antes dos 250ms fechavam e a lista reabria
+  // sozinha logo depois.
+  clearTimeout(timerSugestoes);
+  seqSugestoes++;
   caixaSugestoes.hidden = true;
   caixaSugestoes.innerHTML = '';
   sugestoesAtuais = [];
@@ -2433,7 +2830,8 @@ function secoesHome() {
     <section class="secao-categoria">
       <h2 class="section-title">Melhores Promoções</h2>
       <div class="produtos">${previa.map(cartaoProduto).join('')}</div>
-      <button type="button" class="btn-ver-mais" onclick="mostrarOfertas()">Ver mais (${dados.promocoes.total} produtos)</button>
+      ${dados.promocoes.total > previa.length
+        ? `<button type="button" class="btn-ver-mais" onclick="mostrarOfertas()">Ver mais (${dados.promocoes.total} produtos)</button>` : ''}
     </section>`);
   }
   const ordemPorId = new Map(categorias.map((c) => [String(c.id), c.ordem]));
@@ -2445,7 +2843,8 @@ function secoesHome() {
     <section class="secao-categoria">
       <h2 class="section-title">${esc(c.nome)}</h2>
       <div class="produtos">${ordenarSemEsgotadosPrimeiro(c.produtos).map(cartaoProduto).join('')}</div>
-      <button type="button" class="btn-ver-mais" onclick="filtrarCategoria('${c.id}')">Ver mais (${c.total} produtos)</button>
+      ${c.total > c.produtos.length
+        ? `<button type="button" class="btn-ver-mais" onclick="filtrarCategoria('${c.id}')">Ver mais (${c.total} produtos)</button>` : ''}
     </section>`);
   }
   if (dados.sem_categoria && dados.sem_categoria.total > 0) {
@@ -2453,7 +2852,8 @@ function secoesHome() {
     <section class="secao-categoria">
       <h2 class="section-title">Outros produtos</h2>
       <div class="produtos">${ordenarSemEsgotadosPrimeiro(dados.sem_categoria.produtos).map(cartaoProduto).join('')}</div>
-      <button type="button" class="btn-ver-mais" onclick="verSemCategoria()">Ver mais (${dados.sem_categoria.total} produtos)</button>
+      ${dados.sem_categoria.total > dados.sem_categoria.produtos.length
+        ? `<button type="button" class="btn-ver-mais" onclick="verSemCategoria()">Ver mais (${dados.sem_categoria.total} produtos)</button>` : ''}
     </section>`);
   }
   return partes.join('');
@@ -2615,7 +3015,17 @@ function escolherVariante(id) {
 function restanteEstoque(produtoId, varianteId = null) {
   const p = produtos.find((x) => x.id === produtoId)
     || (detalheProduto && detalheProduto.id === produtoId ? detalheProduto : null);
-  if (!p) return null;
+  if (!p) {
+    // Produto fora da grade carregada: vale o estoque que a última
+    // conferência do carrinho viu, para o "+" não subir sem teto.
+    const item = carrinho.find((i) => i.produto_id === produtoId
+      && (i.variante_id || null) === (varianteId || null));
+    if (item && Number.isFinite(Number(item.estoque_conhecido))) {
+      const estoque = Number(item.estoque_conhecido);
+      return { estoque, noCarrinho: item.quantidade, restante: estoque - item.quantidade };
+    }
+    return null;
+  }
   const v = varianteId ? (p.variantes || []).find((x) => x.id === varianteId) : null;
   if (varianteId && !v) return null;
   const estoque = v ? v.estoque : p.estoque;
@@ -2900,6 +3310,7 @@ function adicionarAoCarrinho(id) {
     atualizaAcaoCard(id);
     return;
   }
+  if (item && item.quantidade >= 999) { toast('Quantidade máxima por item: 999.'); return; }
   if (item) item.quantidade += 1;
   else carrinho.push({
     produto_id: id, variante_id: null, variante_rotulo: '',
@@ -2915,7 +3326,11 @@ function alterarQtd(id, delta, varianteId = null) {
   const item = carrinho.find(
     (i) => i.produto_id === id && (i.variante_id || null) === (varianteId || null));
   if (!item) return;
+  // Foco do +/- não se perde na redesenho do carrinho: guarda qual
+  // botão estava focado e devolve o foco para o mesmo depois.
+  const rotuloFoco = document.activeElement?.getAttribute?.('aria-label');
   if (delta > 0) {
+    if (item.quantidade >= 999) { toast('Quantidade máxima por item: 999.'); return; }
     const r = restanteEstoque(id, varianteId);
     if (r && r.restante <= 0) {
       toast(`Só temos ${r.estoque} em estoque.`);
@@ -2930,6 +3345,14 @@ function alterarQtd(id, delta, varianteId = null) {
   salvarCarrinho();
   // Sem variação, o cartão da grade também mostra a quantidade.
   if (!varianteId) atualizaAcaoCard(id);
+  if (rotuloFoco) {
+    const botoes = document.querySelectorAll('#carrinho-itens button[aria-label]');
+    const mesmo = [...botoes].find((b) => b.getAttribute('aria-label') === rotuloFoco && !b.disabled);
+    if (mesmo) mesmo.focus({ preventScroll: true });
+    else if (!document.getElementById('carrinho').hidden) {
+      document.getElementById('btn-fechar-carrinho')?.focus({ preventScroll: true });
+    }
+  }
 }
 
 // Preço de um item do carrinho: o da variação escolhida (com o desconto
@@ -2958,8 +3381,8 @@ function subtotalCarrinho() {
 
 function taxaEntrega(subtotal, tipo = 'entrega') {
   if (tipo === 'retirada') return 0;
+  if (entregaSempreGratis()) return 0; // taxa R$ 0 ou limite R$ 0
   const limite = limiteFreteGratis();
-  if (limite <= 0) return 0; // config antiga com limite 0: grátis sempre
   return centavosDe(subtotal) >= centavosDe(limite) ? 0 : config.taxa_entrega;
 }
 function totalComEntrega(subtotal, tipo = 'entrega') {
@@ -2980,18 +3403,23 @@ function atualizarCarrinho() {
   if (btnFinalizar) btnFinalizar.disabled = vazio;
   const limiteFrete = limiteFreteGratis();
   const subtotalSeguro = Number.isFinite(Number(subtotal)) ? Math.max(0, Number(subtotal)) : 0;
-  const falta = limiteFrete > 0
+  // Taxa R$ 0,00 (ou limite R$ 0,00): entrega sempre grátis — nada de
+  // "Faltam R$ X" nem barra de progresso, só o aviso de frete grátis.
+  const sempreGratis = entregaSempreGratis();
+  const falta = !sempreGratis && limiteFrete > 0
     ? Math.max(0, centavosDe(limiteFrete) - centavosDe(subtotalSeguro)) / 100 : 0;
   document.getElementById('frete-msg').textContent = falta > 0
     ? `Faltam ${fmt(falta)} para o frete grátis em Muriaé.`
     : 'Você ganhou frete grátis em Muriaé!';
-  // Limite R$ 0,00 (ou config torta): barra cheia, nunca NaN%.
   const progressoFrete = limiteFrete > 0
     ? Math.min(100, Math.max(0, (subtotalSeguro / limiteFrete) * 100))
     : 100;
   document.getElementById('frete-barra').style.width = `${progressoFrete}%`;
   const fundoBarra = document.getElementById('frete-barra-fundo');
-  if (fundoBarra) fundoBarra.setAttribute('aria-valuenow', String(Math.round(progressoFrete)));
+  if (fundoBarra) {
+    fundoBarra.hidden = sempreGratis;
+    fundoBarra.setAttribute('aria-valuenow', String(Math.round(progressoFrete)));
+  }
 
   const el = document.getElementById('carrinho-itens');
   el.innerHTML = carrinho.length === 0
@@ -3092,7 +3520,7 @@ function itemCarrinhoSemOpcao() {
 let conferindoCarrinho = false;
 async function conferirCarrinho(avisar = true) {
   sincronizarCarrinhoOutraAba();
-  if (!carrinho.length || conferindoCarrinho) return;
+  if (!carrinho.length || conferindoCarrinho) return [];
   conferindoCarrinho = true;
   const conhecidoAoConferir = carrinhoConhecido;
   try {
@@ -3161,8 +3589,10 @@ async function conferirCarrinho(avisar = true) {
       // O produto conferido substitui o da lista carregada na página:
       // sem isso, o subtotal continuava usando o preço velho da lista
       // mesmo depois de a conferência achar o preço novo.
+      item.estoque_conhecido = estoque;
       const idxCache = produtos.findIndex((x) => x.id === p.id);
       if (idxCache >= 0) produtos[idxCache] = p;
+      else produtos.push(p); // fora da grade: entra no cache p/ teto/preço
       const precoAtual = precoVarianteVigente(p, v);
       if (Math.abs(precoAtual - (Number(item.preco) || 0)) > 0.004) {
         avisos.push(`O preço de "${nome}" mudou para ${fmt(precoAtual)}.`);
@@ -3174,7 +3604,7 @@ async function conferirCarrinho(avisar = true) {
     }
     // Outra aba mexeu no carrinho durante a conferência: o dela vale,
     // esta conferência velha não salva por cima apagando item novo.
-    if (carrinhoConhecido !== conhecidoAoConferir || sincronizarCarrinhoOutraAba()) return;
+    if (carrinhoConhecido !== conhecidoAoConferir || sincronizarCarrinhoOutraAba()) return [];
     const mudou = avisos.length > 0 || novoCarrinho.length !== carrinho.length;
     carrinho = novoCarrinho;
     if (mudou) salvarCarrinho();
@@ -3183,10 +3613,12 @@ async function conferirCarrinho(avisar = true) {
       toast(avisos.length === 1 ? avisos[0]
         : `Seu carrinho foi atualizado: ${avisos.join(' ')}`);
     }
+    return avisos;
   } catch (e) {
     // Sem rede, mantém o carrinho como está; o servidor confere de
     // novo na hora de fechar o pedido.
     console.error(e);
+    return [];
   } finally {
     conferindoCarrinho = false;
   }
@@ -3359,12 +3791,44 @@ function manterEnderecoDigitado() {
   if (aviso) aviso.hidden = true;
 }
 
+// Composição do pedido exibida no checkout: itens, opções,
+// quantidades e preços. Se qualquer coisa mudar com o checkout
+// aberto (outra aba, preço, estoque), a pessoa reconfirma vendo a
+// lista nova — mesmo quando o total por acaso fica igual.
+let composicaoExibidaCheckout = '';
+function composicaoCarrinho() {
+  return JSON.stringify(carrinho.map((i) => [
+    i.produto_id, i.variante_id || null, i.quantidade, centavosDe(precoItemCarrinho(i)),
+  ]));
+}
+function atualizarResumoCheckout(tipo) {
+  const subtotal = subtotalCarrinho();
+  const frete = taxaEntrega(subtotal, tipo);
+  const elItens = document.getElementById('ck-itens');
+  if (elItens) {
+    elItens.innerHTML = carrinho.map((item) => {
+      const p = produtos.find((x) => x.id === item.produto_id);
+      const nome = p ? p.nome : (item.nome || 'Produto');
+      const rotulo = item.variante_rotulo ? ` — ${esc(item.variante_rotulo)}` : '';
+      return `<div class="linha"><span>${item.quantidade}x ${esc(nome)}${rotulo}</span>`
+        + `<strong>${fmt(precoItemCarrinho(item) * item.quantidade)}</strong></div>`;
+    }).join('');
+  }
+  document.getElementById('ck-subtotal').textContent = fmt(subtotal);
+  document.getElementById('ck-frete').textContent = frete === 0 ? 'Grátis' : fmt(frete);
+  document.getElementById('ck-total').textContent = fmt(totalComEntrega(subtotal, tipo));
+  composicaoExibidaCheckout = composicaoCarrinho();
+}
 async function abrirCheckout() {
   sincronizarCarrinhoOutraAba();
   if (carrinho.length === 0) { toast('Seu carrinho está vazio.'); return; }
   // Preços conferidos e configuração fresca ao abrir: o total que o
   // cliente vê é o que o servidor vai cobrar.
-  await Promise.all([conferirCarrinho(false), recarregarConfig()]);
+  const [avisosAbertura] = await Promise.all([conferirCarrinho(false), recarregarConfig()]);
+  if (avisosAbertura && avisosAbertura.length) {
+    toast(avisosAbertura.length === 1 ? avisosAbertura[0]
+      : `Seu carrinho foi atualizado: ${avisosAbertura.join(' ')}`, false, 7000);
+  }
   if (carrinho.length === 0) { toast('Seu carrinho está vazio.'); abrirCarrinho(); return; }
   const semOpcao = itemCarrinhoSemOpcao();
   if (semOpcao) {
@@ -3373,12 +3837,8 @@ async function abrirCheckout() {
     return;
   }
   fecharCarrinho();
-  const subtotal = subtotalCarrinho();
   const tipo = document.querySelector('input[name="tipo_entrega"]:checked').value;
-  const frete = taxaEntrega(subtotal, tipo);
-  document.getElementById('ck-subtotal').textContent = fmt(subtotal);
-  document.getElementById('ck-frete').textContent = frete === 0 ? 'Grátis' : fmt(frete);
-  document.getElementById('ck-total').textContent = fmt(totalComEntrega(subtotal, tipo));
+  atualizarResumoCheckout(tipo);
   document.getElementById('checkout-aviso-conta').hidden = !!tokenCliente();
   alternarEndereco();
   guardarFocoAnterior();
@@ -3496,21 +3956,25 @@ function alternarEndereco() {
   document.getElementById('ck-numero').required = tipo === 'entrega' && !semNumeroMarcado('ck');
   document.getElementById('ck-bairro').required = tipo === 'entrega';
   document.getElementById('ck-cep').required = tipo === 'entrega';
-  const subtotal = subtotalCarrinho();
-  const frete = taxaEntrega(subtotal, tipo);
-  document.getElementById('ck-frete').textContent = frete === 0 ? 'Grátis' : fmt(frete);
-  document.getElementById('ck-total').textContent = fmt(totalComEntrega(subtotal, tipo));
+  atualizarResumoCheckout(tipo);
   atualizarBotaoEnvioCep('ck');
 }
 
 // Chave única da tentativa de compra: se a resposta se perder e a
 // pessoa tentar de novo com os mesmos dados, o servidor reconhece a
-// chave e devolve o pedido já criado, sem duplicar. Mudou qualquer
-// dado do pedido, nasce uma chave nova (é outra compra).
+// chave e devolve o pedido já criado, sem duplicar. Mudou item ou
+// dado do pedido, nasce uma chave nova (é outra compra). O
+// total_esperado NÃO entra na assinatura: ele é só a conferência do
+// preço exibido — se preço/taxa mudou entre a resposta perdida e a
+// nova tentativa, o total recalculado difere, mas a compra é a
+// mesma e a chave precisa ser a mesma (senão nasce um 2º pedido com
+// 2ª baixa de estoque). O total continua indo no corpo enviado,
+// para o servidor recusar divergência com preco_mudou.
 let chavePedidoAtual = null;
 let assinaturaPedidoAtual = '';
 function chaveParaPedido(corpo) {
-  const assinatura = JSON.stringify(corpo);
+  const { total_esperado, chave_idempotencia, ...dadosDaCompra } = corpo || {};
+  const assinatura = JSON.stringify(dadosDaCompra);
   if (!chavePedidoAtual || assinatura !== assinaturaPedidoAtual) {
     chavePedidoAtual = (window.crypto && crypto.randomUUID)
       ? crypto.randomUUID()
@@ -3537,6 +4001,11 @@ async function finalizarPedido(event) {
   btn.disabled = true;
   btn.textContent = 'Enviando pedido…';
   const tipo = document.querySelector('input[name="tipo_entrega"]:checked').value;
+  if (!telefoneClienteValido('ck-telefone')) {
+    toast('Informe um celular válido: escolha o país e digite o número completo, com DDD e 9 dígitos (ex.: (32) 98853-2033). Telefone fixo não recebe WhatsApp.');
+    document.getElementById('ck-telefone').focus();
+    return;
+  }
   const semOpcao = itemCarrinhoSemOpcao();
   if (semOpcao) {
     fecharCheckout();
@@ -3569,8 +4038,9 @@ async function finalizarPedido(event) {
     ? centavosDe(totalEscritoNaTela) / 100
     : totalComEntrega(subtotalExibido, tipo);
   const pagamentoExibido = document.getElementById('ck-pagamento').value;
+  const composicaoExibida = composicaoExibidaCheckout;
   btn.textContent = 'Conferindo preços…';
-  await Promise.all([conferirCarrinho(false), recarregarConfig()]);
+  const [avisosConferencia] = await Promise.all([conferirCarrinho(false), recarregarConfig()]);
   btn.textContent = 'Enviando pedido…';
   if (carrinho.length === 0 || itemCarrinhoSemOpcao()) {
     fecharCheckout();
@@ -3579,14 +4049,27 @@ async function finalizarPedido(event) {
     return;
   }
   const subtotalNovo = subtotalCarrinho();
-  const freteNovo = taxaEntrega(subtotalNovo, tipo);
   const totalNovo = totalComEntrega(subtotalNovo, tipo);
-  document.getElementById('ck-subtotal').textContent = fmt(subtotalNovo);
-  document.getElementById('ck-frete').textContent = freteNovo === 0 ? 'Grátis' : fmt(freteNovo);
-  document.getElementById('ck-total').textContent = fmt(totalNovo);
-  if (centavosDe(totalNovo) !== centavosDe(totalExibido)
-      || document.getElementById('ck-pagamento').value !== pagamentoExibido) {
-    toast(`O total mudou para ${fmt(totalNovo)} (preço, taxa ou carrinho alterado em outra aba). Confira e confirme de novo.`);
+  const pagamentoAgora = document.getElementById('ck-pagamento').value;
+  const composicaoMudou = composicaoCarrinho() !== composicaoExibida;
+  atualizarResumoCheckout(tipo);
+  if (pagamentoAgora !== pagamentoExibido) {
+    // Lojista desligou a forma escolhida com o checkout aberto: aviso
+    // próprio (não "total mudou" com o mesmo valor) e foco na escolha.
+    atualizarCampoTroco();
+    toast(`A forma de pagamento ${pagamentoExibido} não está mais disponível. Escolha outra forma de pagamento e confirme de novo.`, false, 7000);
+    document.getElementById('ck-pagamento').focus();
+    return;
+  }
+  if (composicaoMudou || (avisosConferencia && avisosConferencia.length)) {
+    toast(avisosConferencia && avisosConferencia.length
+      ? `${avisosConferencia.join(' ')} Confira os itens e o total ${fmt(totalNovo)} e confirme de novo.`
+      : `Os itens do pedido mudaram (carrinho alterado em outra aba). Confira a lista e o total ${fmt(totalNovo)} e confirme de novo.`,
+    false, 8000);
+    return;
+  }
+  if (centavosDe(totalNovo) !== centavosDe(totalExibido)) {
+    toast(`O total mudou para ${fmt(totalNovo)} (preço ou taxa alterados). Confira e confirme de novo.`);
     return;
   }
   // Troco (só em dinheiro, opcional): se a pessoa preencheu, precisa
@@ -3837,10 +4320,11 @@ function telefoneClienteValido(idCampo) {
     // DDD válido + 9 dígitos começando com 9; fixo não é celular.
     return telefoneBrasileiroValidoCliente(nacional);
   }
-  // Outro país: a tela manda código + número (só dígitos) e o servidor
-  // aceita de 11 a 15 dígitos no total nesse formato.
+  // Outro país: mesma regra do servidor (código + número de 10 a 15
+  // dígitos, número nacional com pelo menos 7) — checkout convidado
+  // e cadastro aceitam e recusam exatamente os mesmos números.
   const canonico = codigo + nacional;
-  return canonico.length >= 11 && canonico.length <= 15;
+  return nacional.length >= 7 && canonico.length >= 10 && canonico.length <= 15;
 }
 // Casa sem número: a caixinha "Sem número" dispensa o campo número
 // no cadastro, no perfil e na entrega do checkout. Marcada, o campo
@@ -3865,12 +4349,31 @@ function alternarSemNumero(prefixo) {
   if (prefixo === 'perfil') atualizarFaltandoCliente('perfil', false);
   if (prefixo === 'ck') alternarEndereco();
 }
+// Mesma validação estrita do servidor: e-mail que o cadastro aceita
+// é e-mail que o login aceita; senha com espaço nas pontas é barrada
+// na criação, não descoberta na hora de entrar.
+function emailClienteValido(email) {
+  const e = String(email || '').trim();
+  if (e.length > 254 || !/^[\x21-\x7e]+$/.test(e)) return false;
+  const partes = e.split('@');
+  if (partes.length !== 2) return false;
+  const [local, dominio] = partes;
+  if (!local || local.length > 64 || local.startsWith('.') || local.endsWith('.')
+      || local.includes('..') || !/^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+$/.test(local)) return false;
+  const rotulos = dominio.split('.');
+  if (rotulos.length < 2 || !/^[A-Za-z]{2,}$/.test(rotulos[rotulos.length - 1])) return false;
+  return rotulos.every((r) => /^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$/.test(r));
+}
+function senhaClienteValida(senha) {
+  const s = String(senha || '');
+  return s.length >= 6 && s.length <= 256 && s === s.trim() && s.trim().length >= 6;
+}
 function camposObrigatoriosCliente(prefixo, incluirConta) {
   const valor = (sufixo) => document.getElementById(`${prefixo}-${sufixo}`)?.value || '';
   const campos = [
     { id: `${prefixo}-nome`, rotulo: 'nome completo', valido: () => textoClientePreenchido(valor('nome')) },
     ...(incluirConta ? [
-      { id: `${prefixo}-email`, rotulo: 'e-mail válido', valido: () => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(valor('email').trim()) },
+      { id: `${prefixo}-email`, rotulo: 'e-mail válido', valido: () => emailClienteValido(valor('email')) },
     ] : []),
     { id: `${prefixo}-telefone`, rotulo: 'celular válido com DDD', valido: () => telefoneClienteValido(`${prefixo}-telefone`) },
     { id: `${prefixo}-cep`, rotulo: 'CEP com 8 dígitos', valido: () => cepDigitosCliente(valor('cep')).length === 8 },
@@ -3879,7 +4382,7 @@ function camposObrigatoriosCliente(prefixo, incluirConta) {
     { id: `${prefixo}-bairro`, rotulo: 'bairro', valido: () => textoClientePreenchido(valor('bairro')) },
     { id: `${prefixo}-cidade`, rotulo: 'cidade', valido: () => textoClientePreenchido(valor('cidade')) },
     ...(incluirConta ? [
-      { id: `${prefixo}-senha`, rotulo: 'senha com pelo menos 6 caracteres', valido: () => valor('senha').length >= 6 && valor('senha').length <= 256 },
+      { id: `${prefixo}-senha`, rotulo: 'senha com pelo menos 6 caracteres, sem espaço no começo ou no fim', valido: () => senhaClienteValida(valor('senha')) },
       { id: `${prefixo}-confirmar-senha`, rotulo: 'confirmação da senha igual à senha', valido: () => valor('senha').length >= 6 && document.getElementById(`${prefixo}-confirmar-senha`)?.value === valor('senha') },
     ] : []),
   ];
@@ -4387,6 +4890,7 @@ async function loginAdmin(event) {
 }
 
 function sairAdmin() {
+  if (!confirm('Sair da área do lojista? A sessão deste aparelho é encerrada.')) return;
   encerrarSessaoAdmin(true);
   mostrarAdmin();
 }
@@ -4456,8 +4960,10 @@ async function entrarPainelAdmin() {
 }
 
 async function abaAdmin(aba) {
-  document.querySelectorAll('.tab[data-tab]').forEach((b) =>
-    b.classList.toggle('active', b.dataset.tab === aba));
+  document.querySelectorAll('.tab[data-tab]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.tab === aba);
+    b.setAttribute('aria-selected', b.dataset.tab === aba ? 'true' : 'false');
+  });
   // No celular as abas rolam de lado: a ativa entra na vista sozinha
   // (Equipe/Perfil/Sair nasciam fora da tela sem pista nenhuma).
   document.querySelector(`.tab[data-tab="${aba}"]`)
@@ -4468,7 +4974,11 @@ async function abaAdmin(aba) {
   for (const nome of ['produtos', 'categorias', 'pedidos', 'lembretes', 'config', 'equipe', 'perfil']) {
     document.getElementById(`aba-${nome}`).hidden = nome !== aba;
   }
-  if (aba === 'produtos') await carregarAdminProdutos();
+  try {
+  if (aba === 'produtos') {
+    if (produtosAdminCarregados.length) await recarregarAdminProdutosAbertos();
+    else await carregarAdminProdutos();
+  }
   if (aba === 'categorias') await carregarAdminCategorias();
   // Abrir a aba Pedidos é "ver" o aviso — mas só marca como visto
   // DEPOIS que a lista carrega: se a rede falhar, o pop-up e o
@@ -4488,6 +4998,14 @@ async function abaAdmin(aba) {
   if (aba === 'config') await carregarAdminConfig();
   if (aba === 'equipe') await carregarEquipe();
   if (aba === 'perfil') await carregarPerfilAdmin();
+  } catch (e) {
+    // Falha de rede ao abrir aba não é silenciosa: avisa e a aba
+    // tenta de novo na próxima abertura (nada fica "Carregando…").
+    if (aba !== 'pedidos') {
+      toast('Não consegui carregar esta aba agora. Confira a internet e toque nela de novo.');
+    }
+    throw e;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -4553,12 +5071,18 @@ function processarRespostaAvisoPedidos(estado, resposta, avisandoEnviados = null
         (p) => !removidosIds.has(Number(p.id)));
     }
   }
+  // Marco do aviso (aviso_seq): pedido reaberto/voltado a pendente
+  // ganha marco novo e apita de novo, mesmo já tendo sido visto.
+  const marco = (p) => Number(p.aviso_seq ?? p.id) || 0;
   const alertar = novos.filter((p) =>
-    p.id > estado.ultimoId
-    && !estado.pendentesAviso.some((x) => x.id === p.id));
-  estado.pendentesAviso.push(...alertar);
+    marco(p) > estado.ultimoId
+    && !estado.pendentesAviso.some((x) => x.id === p.id && marco(x) >= marco(p)));
+  for (const p of alertar) {
+    estado.pendentesAviso = estado.pendentesAviso.filter((x) => x.id !== p.id);
+    estado.pendentesAviso.push(p);
+  }
   const maiorRetornado = novos.reduce(
-    (maior, p) => Math.max(maior, Number(p.id) || 0), estado.ultimoId);
+    (maior, p) => Math.max(maior, marco(p)), estado.ultimoId);
   const totalNovos = Number(resposta && resposta.novos_total);
   const buscouTodos = !Number.isFinite(totalNovos) || novos.length >= totalNovos;
   estado.ultimoId = buscouTodos
@@ -4583,7 +5107,7 @@ function marcarAvisosPedidosVistos(estado) {
   estado.vistoAte = Math.max(
     estado.vistoAte || 0,
     estado.ultimoId || 0,
-    ...estado.pendentesAviso.map((p) => Number(p.id) || 0));
+    ...estado.pendentesAviso.map((p) => Number(p.aviso_seq ?? p.id) || 0));
   estado.pendentesAviso = [];
   return estado.vistoAte;
 }
@@ -4661,6 +5185,28 @@ async function verificarPedidosNovos() {
     }
     const { alertar, removidos, restantes, tocarSom, primeiraVerificacao } =
       processarRespostaAvisoPedidos(estadoAvisoPedidos, r, avisandoIds);
+    // Contador da Equipe acompanha com o painel aberto (a cada ~1min).
+    verificarPedidosNovos._ciclos = (verificarPedidosNovos._ciclos || 0) + 1;
+    if (verificarPedidosNovos._ciclos % 6 === 0) {
+      atualizarContadorEquipe().catch(() => {});
+    }
+    // Lista de Pedidos aberta acompanha o que outro aparelho faz:
+    // sem isso o notebook mostrava Pendente com o contador em zero.
+    const abaPedidosAberta = document.getElementById('aba-pedidos');
+    if (!alertar.length && abaPedidosAberta && !abaPedidosAberta.hidden
+        && document.visibilityState === 'visible' && listaPedidosAdmin.length) {
+      const rolagem = window.scrollY;
+      const foco = document.activeElement;
+      const focoPedido = foco && foco.dataset ? foco.dataset.pedidoId : null;
+      const focoStatus = foco && foco.dataset ? foco.dataset.novoStatus : null;
+      await recarregarAdminPedidosAbertos().catch(() => {});
+      window.scrollTo(0, rolagem);
+      if (focoPedido && focoStatus) {
+        document.querySelector(
+          `.btn-status-pedido[data-pedido-id="${focoPedido}"][data-novo-status="${focoStatus}"]`)
+          ?.focus({ preventScroll: true });
+      }
+    }
     if (!alertar.length) {
       if (removidos.length && !restantes) {
         // Todos os pedidos do aviso já foram atendidos (em outro
@@ -4985,6 +5531,21 @@ let selecionadosAdmin = new Set();
 // filtro e seleção em massa continuam valendo para o conjunto
 // filtrado inteiro — o lote é só o desenho na tela.
 const LOTE_ADMIN = 60;
+// Recarrega até a página já aberta, sem perder o lugar: salvar,
+// excluir, editar em massa e voltar à aba não jogam a lista para o
+// começo nem perdem as páginas do "Mostrar mais".
+async function recarregarAdminProdutosAbertos() {
+  const paginasAbertas = paginaAdminProdutos;
+  const rolagem = window.scrollY;
+  await carregarAdminProdutos(true);
+  while (paginaAdminProdutos < paginasAbertas
+      && produtosAdminCarregados.length < totalAdminProdutos) {
+    paginaAdminProdutos++;
+    await carregarAdminProdutos(false);
+  }
+  window.scrollTo(0, rolagem);
+}
+
 async function mostrarMaisAdminProdutos(botao) {
   const seq = seqAdminProdutos;
   paginaAdminProdutos++;
@@ -5081,6 +5642,53 @@ function filtrarAdminProdutos() {
   clearTimeout(timerBuscaAdmin);
   timerBuscaAdmin = setTimeout(() => carregarAdminProdutos(true).catch(() => {}), 300);
 }
+let verificandoFotosAdmin = false;
+async function verificarTodasFotosAdmin(botao) {
+  if (verificandoFotosAdmin) return;
+  verificandoFotosAdmin = true;
+  const textoOriginal = botao ? botao.textContent : '';
+  try {
+    const r = await api('/api/admin/produtos/fotos-externas', { token: tokenAdmin() });
+    const fotos = r.fotos || [];
+    let conferidas = 0;
+    let quebradas = 0;
+    const fila = [...fotos];
+    const conferirUma = (foto) => new Promise((resolve) => {
+      const img = new Image();
+      const timer = setTimeout(() => { img.src = ''; resolve(false); }, 10000);
+      img.onload = () => { clearTimeout(timer); resolve(true); };
+      img.onerror = () => { clearTimeout(timer); resolve(false); };
+      img.src = foto.imagem;
+    });
+    const trabalhador = async () => {
+      while (fila.length) {
+        const foto = fila.shift();
+        const ok = await conferirUma(foto);
+        conferidas++;
+        if (!ok) {
+          quebradas++;
+          fotosQuebradasAdmin.set(foto.id, foto.imagem);
+          fotosQuebradasQuando.set(foto.id, Date.now());
+        } else if (fotosQuebradasAdmin.get(foto.id) === foto.imagem) {
+          fotosQuebradasAdmin.delete(foto.id);
+          fotosQuebradasQuando.delete(foto.id);
+        }
+        if (botao) botao.textContent = `Verificando fotos… ${conferidas}/${fotos.length}`;
+      }
+    };
+    await Promise.all(Array.from({ length: 8 }, trabalhador));
+    toast(quebradas
+      ? `${quebradas} foto(s) quebrada(s) encontrada(s) em ${fotos.length} links. Elas entram no filtro "Sem foto".`
+      : `Todas as ${fotos.length} fotos externas estão abrindo.`, !quebradas, 7000);
+    await recarregarAdminProdutosAbertos();
+  } catch (e) {
+    toast('Não consegui verificar as fotos agora. Confira a internet e tente de novo.');
+  } finally {
+    verificandoFotosAdmin = false;
+    if (botao) botao.textContent = textoOriginal || 'Verificar todas as fotos';
+  }
+}
+
 function alternarFiltroSemFotoAdmin() {
   filtroSemFotoAdmin = !filtroSemFotoAdmin;
   carregarAdminProdutos(true).catch(() => {});
@@ -5165,12 +5773,12 @@ async function excluirSelecionados() {
     } catch (e) { falhas.push(id); }
   }
   const excluidos = ids.length - falhas.length;
-  for (const id of ids) if (!falhas.includes(id)) selecionadosAdmin.delete(id);
+  for (const id of ids) if (!falhas.some((f) => f.id === id)) selecionadosAdmin.delete(id);
   restaurarBotao();
   toast(falhas.length === 0
     ? `${excluidos} produto(s) excluído(s).`
     : `${excluidos} excluído(s), ${falhas.length} falharam. Tente de novo os que ficaram.`);
-  await carregarAdminProdutos();
+  await recarregarAdminProdutosAbertos();
   await carregarProdutos();
 }
 
@@ -5295,14 +5903,25 @@ async function aplicarEdicaoMassa() {
       const r = await aplicarCamposProduto(id, campos);
       if (r.alterado) alterados++;
       if (r.ignorados && r.ignorados.length) puladosOpcoes++;
-    } catch (e) { falhas.push(id); }
+      if (r.recusados && r.recusados.length) {
+        falhas.push({ id, nome: produtosAdminCache.get(id)?.nome || `#${id}`,
+          motivo: r.recusados.map((x) => x.motivo).join('; ') });
+      }
+    } catch (e) {
+      falhas.push({ id, nome: produtosAdminCache.get(id)?.nome || `#${id}`,
+        motivo: e.message || 'erro ao salvar' });
+    }
   }
   toast(`${alterados} produto(s) atualizado(s).`
     + (puladosOpcoes ? ` ${puladosOpcoes} com opções: preço/estoque em massa pulados (vale cada opção).` : '')
-    + (falhas.length ? ` ${falhas.length} falharam e continuam selecionados para tentar de novo.` : ''));
+    + (falhas.length
+      ? ` Não aplicado em: ${falhas.slice(0, 5).map((f) => `${f.nome} (${f.motivo})`).join(' · ')}`
+        + (falhas.length > 5 ? ` e mais ${falhas.length - 5}` : '')
+        + '. Continuam selecionados para tentar de novo.'
+      : ''), false, falhas.length ? 12000 : 3500);
   // Quem falhou continua selecionado (e o painel aberto com os
   // campos) para tentar de novo sem remarcar tudo; quem deu certo sai.
-  for (const id of ids) if (!falhas.includes(id)) selecionadosAdmin.delete(id);
+  for (const id of ids) if (!falhas.some((f) => f.id === id)) selecionadosAdmin.delete(id);
   if (falhas.length) {
     document.getElementById('edicao-massa-titulo').textContent =
       `Editar ${falhas.length} produto(s) selecionado(s)`;
@@ -5310,7 +5929,7 @@ async function aplicarEdicaoMassa() {
     fecharEdicaoMassa();
   }
   restaurarBotao();
-  await carregarAdminProdutos();
+  await recarregarAdminProdutosAbertos();
   await carregarProdutos();
 }
 
@@ -5427,8 +6046,18 @@ function marcarRemoverFotoProduto() {
     'Foto será removida ao salvar. Envie outra foto se quiser trocar em vez de remover.';
 }
 
+let salvandoProdutoAdmin = false;
 async function salvarProduto(event) {
   event.preventDefault();
+  if (salvandoProdutoAdmin) return; // duplo clique/Enter não duplica
+  salvandoProdutoAdmin = true;
+  try {
+    await salvarProdutoInterno(event);
+  } finally {
+    salvandoProdutoAdmin = false;
+  }
+}
+async function salvarProdutoInterno(event) {
   const id = document.getElementById('prod-id').value;
   const form = new FormData();
   form.append('nome', document.getElementById('prod-nome').value);
@@ -5494,7 +6123,7 @@ async function salvarProduto(event) {
       { metodo: id ? 'PUT' : 'POST', form, token: tokenAdmin() });
     toast('Produto salvo!');
     limparFormProduto();
-    await carregarAdminProdutos();
+    await recarregarAdminProdutosAbertos();
     await carregarProdutos();
   } catch (e) { toast(e.message); }
 }
@@ -5559,7 +6188,12 @@ async function reduzirFoto(arquivo) {
     const canvas = document.createElement('canvas');
     canvas.width = Math.max(1, Math.round(largura * escala));
     canvas.height = Math.max(1, Math.round(altura * escala));
-    canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    const ctxFoto = canvas.getContext('2d');
+    // Fundo branco antes de desenhar: PNG transparente virando JPEG
+    // sem fundo ficava com fundo preto.
+    ctxFoto.fillStyle = '#ffffff';
+    ctxFoto.fillRect(0, 0, canvas.width, canvas.height);
+    ctxFoto.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
     // Qualidade descendo até caber: foto pesada em MB vira JPEG leve
     // sem o lojista precisar de outro aplicativo para comprimir.
     for (const qualidade of [0.8, 0.65, 0.5, 0.35]) {
@@ -5582,7 +6216,7 @@ async function excluirProduto(id, botao) {
     try {
       await api(`/api/admin/produtos/${id}`, { metodo: 'DELETE', token: tokenAdmin() });
       toast('Produto excluído.');
-      await carregarAdminProdutos();
+      await recarregarAdminProdutosAbertos();
       await carregarProdutos();
     } catch (e) { toast(e.message); }
   });
@@ -5814,7 +6448,19 @@ async function carregarAdminCategorias() {
   semCategoriaTotalAdmin = r.sem_categoria_total ?? 0;
   totalGeralAdmin = r.total_geral ?? totalGeralAdmin;
   semFotoTotalAdmin = r.sem_foto_total ?? semFotoTotalAdmin;
-  if (categoriaAbertaAdmin) await carregarProdutosCategoriaAberta(true);
+  if (categoriaAbertaAdmin) {
+    const paginasAbertas = paginaCategoriaAberta;
+    const rolagem = window.scrollY;
+    await carregarProdutosCategoriaAberta(true);
+    while (paginaCategoriaAberta < paginasAbertas
+        && produtosCategoriaAberta.length < totalCategoriaAberta) {
+      paginaCategoriaAberta++;
+      await carregarProdutosCategoriaAberta(false);
+    }
+    renderAdminCategorias();
+    window.scrollTo(0, rolagem);
+    return;
+  }
   renderAdminCategorias();
 }
 
@@ -5948,13 +6594,24 @@ async function aplicarEdicaoMassaCategoriaAdmin() {
       const r = await aplicarCamposProduto(id, campos);
       if (r.alterado) alterados++;
       if (r.ignorados && r.ignorados.length) puladosOpcoes++;
-    } catch (e) { falhas.push(id); }
+      if (r.recusados && r.recusados.length) {
+        falhas.push({ id, nome: produtosAdminCache.get(id)?.nome || `#${id}`,
+          motivo: r.recusados.map((x) => x.motivo).join('; ') });
+      }
+    } catch (e) {
+      falhas.push({ id, nome: produtosAdminCache.get(id)?.nome || `#${id}`,
+        motivo: e.message || 'erro ao salvar' });
+    }
   }
   toast(`${alterados} produto(s) atualizado(s).`
     + (puladosOpcoes ? ` ${puladosOpcoes} com opções: preço/estoque em massa pulados (vale cada opção).` : '')
-    + (falhas.length ? ` ${falhas.length} falharam e continuam selecionados para tentar de novo.` : ''));
+    + (falhas.length
+      ? ` Não aplicado em: ${falhas.slice(0, 5).map((f) => `${f.nome} (${f.motivo})`).join(' · ')}`
+        + (falhas.length > 5 ? ` e mais ${falhas.length - 5}` : '')
+        + '. Continuam selecionados para tentar de novo.'
+      : ''), false, falhas.length ? 12000 : 3500);
   for (const id of ids) {
-    if (!falhas.includes(id)) selecionadosCategoriaAdmin.delete(id);
+    if (!falhas.some((f) => f.id === id)) selecionadosCategoriaAdmin.delete(id);
   }
   if (!falhas.length) fecharEdicaoMassaCategoriaAdmin();
   restaurarBotao();
@@ -6011,8 +6668,18 @@ async function recarregarCategoriasTela() {
   await carregarProdutos();
 }
 
+let criandoCategoriaAdmin = false;
 async function criarCategoria(event) {
   event.preventDefault();
+  if (criandoCategoriaAdmin) return;
+  criandoCategoriaAdmin = true;
+  try {
+    await criarCategoriaInterno(event);
+  } finally {
+    criandoCategoriaAdmin = false;
+  }
+}
+async function criarCategoriaInterno(event) {
   const nome = document.getElementById('nova-categoria').value;
   const icone = document.getElementById('nova-categoria-icone')?.value || 'paw';
   const ordemTexto = document.getElementById('nova-categoria-ordem')?.value.trim();
@@ -6028,20 +6695,12 @@ async function criarCategoria(event) {
   } catch (e) { toast(e.message); }
 }
 
-// Salva nome/ícone/ordem juntos: mandar só um campo não pode apagar
-// os outros se o servidor gravar a categoria inteira.
+// Manda SÓ o campo mudado: o servidor aceita parcial, e mandar
+// nome/ícone/ordem do cache desfazia o renomear que outro lojista
+// acabou de salvar com esta tela desatualizada.
 async function salvarCategoriaAdmin(id, mudancas) {
-  const atual = categoriasAdmin.find((c) => String(c.id) === String(id));
-  if (!atual) return;
-  const corpo = {
-    nome: atual.nome,
-    icone: atual.icone && ICONES_CATEGORIA[atual.icone]
-      ? atual.icone : chaveIconeCategoria(atual),
-    ordem: Number.isFinite(Number(atual.ordem)) ? Number(atual.ordem) : null,
-    ...mudancas,
-  };
-  if (corpo.ordem == null) delete corpo.ordem;
-  await api(`/api/admin/categorias/${id}`, { metodo: 'PUT', corpo, token: tokenAdmin() });
+  await api(`/api/admin/categorias/${id}`,
+    { metodo: 'PUT', corpo: { ...mudancas }, token: tokenAdmin() });
 }
 
 async function alterarIconeCategoria(id, select) {
@@ -6138,12 +6797,37 @@ function filtrarAdminPedidos() {
   clearTimeout(timerBuscaPedidosAdmin);
   timerBuscaPedidosAdmin = setTimeout(() => carregarAdminPedidos(true).catch(() => {}), 300);
 }
+// Cursor da página seguinte no formato "marco:id" (o servidor aceita
+// esse formato e também o legado só com o marco). Marco é o
+// aviso_seq; pedido antigo sem aviso_seq usa o próprio id.
+function cursorAntesDePedidosAdmin(lista) {
+  let ultimo = null;
+  for (const p of lista || []) {
+    const marco = Number(p && (p.aviso_seq ?? p.id));
+    const id = Number(p && p.id);
+    if (!Number.isFinite(marco) || !Number.isFinite(id) || marco <= 0 || id <= 0) continue;
+    if (!ultimo || marco < ultimo.marco
+        || (marco === ultimo.marco && id < ultimo.id)) {
+      ultimo = { marco, id };
+    }
+  }
+  return ultimo ? `${ultimo.marco}:${ultimo.id}` : '';
+}
 async function carregarAdminPedidos(reiniciar = false, botao = null) {
   if (reiniciar) { paginaPedidosAdmin = 1; listaPedidosAdmin = []; seqPedidosAdmin++; }
   const seq = seqPedidosAdmin;
   const params = new URLSearchParams({
     pagina: String(paginaPedidosAdmin), por_pagina: String(LOTE_PEDIDOS_ADMIN),
   });
+  // Página seguinte pelo cursor "marco:id" do último pedido
+  // mostrado (o menor marco; no empate, o menor id — a lista vem do
+  // maior marco/id para o menor), não pelo deslocamento: andamento
+  // mudado em outro aparelho não pula pedido, e dois pedidos com o
+  // mesmo marco não se escondem um atrás do outro na virada.
+  if (!reiniciar && listaPedidosAdmin.length) {
+    const cursor = cursorAntesDePedidosAdmin(listaPedidosAdmin);
+    if (cursor) params.set('antes_de', cursor);
+  }
   const busca = document.getElementById('busca-pedidos-admin')?.value.trim();
   const status = document.getElementById('status-pedidos-admin')?.value;
   if (busca) params.set('busca', busca);
@@ -6279,6 +6963,7 @@ function botoesStatusPedido(pedido) {
           ? 'Pedido entregue não pode ser cancelado nem voltar de etapa'
           : `Não dá para mudar um pedido ${rotuloStatusPedido(pedido.status).toLowerCase()} direto para ${rotuloStatusPedido(st).toLowerCase()}`;
     return `<button type="button" class="btn-status-pedido ${st}${atual ? ' atual' : ''}"
+      data-pedido-id="${pedido.id}"
       data-status-atual="${esc(pedido.status)}" data-novo-status="${st}"
       data-tipo-entrega="${esc(pedido.tipo_entrega || 'entrega')}"
       ${atual ? 'aria-current="true"' : ''}
@@ -6325,7 +7010,13 @@ function renderOfertasWhatsStatus() {
   const caixa = document.getElementById('aviso-whats-status');
   if (!caixa) return;
   caixa.hidden = ofertasWhatsStatus.length === 0;
-  caixa.innerHTML = ofertasWhatsStatus.map((oferta) => `
+  // Pilha com teto: no máximo 3 ofertas na tela (as mais recentes);
+  // as anteriores continuam guardadas e voltam ao fechar uma.
+  const visiveis = ofertasWhatsStatus.slice(-3);
+  const escondidas = ofertasWhatsStatus.length - visiveis.length;
+  caixa.innerHTML = (escondidas > 0
+    ? `<div class="aviso-pedido aviso-whats-status" role="status"><span class="aviso-pedido-texto"><small>+${escondidas} aviso(s) de WhatsApp aguardando abaixo</small></span></div>`
+    : '') + visiveis.map((oferta) => `
     <div class="aviso-pedido aviso-whats-status" role="alert">
       <a class="aviso-pedido-corpo" href="${esc(oferta.link)}" target="_blank" rel="noopener"
          onclick="fecharAvisoWhatsStatus(${oferta.pedidoId})">
@@ -6396,7 +7087,13 @@ async function mudarStatusPedido(id, status, botao) {
       metodo: 'PATCH', corpo: { status, status_esperado: anterior }, token: tokenAdmin(),
     });
     toast(status === 'cancelado' ? 'Pedido cancelado e estoque devolvido!' : 'Status atualizado!');
-    oferecerWhatsAppStatus(pedido, status);
+    // Só oferece a mensagem ao AVANÇAR (ou cancelar): voltar uma
+    // etapa é correção de clique, não notícia para o cliente.
+    const ordemEtapas = ['pendente', 'confirmado', 'preparando', 'pronto', 'a_caminho', 'entregue'];
+    if (status === 'cancelado'
+        || ordemEtapas.indexOf(status) > ordemEtapas.indexOf(anterior)) {
+      oferecerWhatsAppStatus(pedido, status);
+    }
     await recarregarAdminPedidosAbertos();
   } catch (e) {
     toast(e.message);
@@ -6462,7 +7159,13 @@ async function lembrarCliente(indice, botao) {
   // bloquear a aba nova). Registrar só depois que o lojista confirmar
   // que enviou: abrir a conversa não é ter lembrado o cliente, e
   // quem não enviou continua na lista.
-  window.open(`https://wa.me/${digitos}?text=${encodeURIComponent(mensagem)}`, '_blank', 'noopener');
+  const janela = window.open(
+    `https://wa.me/${digitos}?text=${encodeURIComponent(mensagem)}`, '_blank', 'noopener');
+  if (!janela) {
+    // Pop-up bloqueado: não afirma que abriu nem pergunta se enviou.
+    toast('O navegador bloqueou a janela do WhatsApp. Libere pop-ups para este site e toque em Lembrar de novo — o cliente continua na lista.', false, 9000);
+    return;
+  }
   const enviou = confirm(
     `O WhatsApp abriu com a mensagem pronta para ${primeiroNome || 'o cliente'}.\n\n`
     + 'Envie a mensagem por lá e depois confirme aqui: você enviou o lembrete?\n'
@@ -6525,6 +7228,15 @@ async function salvarConfig(event) {
     toast('Ligue pelo menos uma forma de pagamento (Pix, Dinheiro ou Cartão).');
     return;
   }
+  const whatsappLoja = telefoneDoCampo('cfg-whatsapp');
+  const digitosWhats = String(whatsappLoja || '').replace(/\D/g, '');
+  const confirmarEstrangeiro = !digitosWhats.startsWith('55');
+  if (confirmarEstrangeiro && !confirm(
+    `O WhatsApp da loja não é brasileiro (${whatsappLoja}). `
+    + 'Todos os pedidos vão para esse número. É isso mesmo?')) {
+    document.getElementById('cfg-whatsapp').focus();
+    return;
+  }
   try {
     const cfg = await api('/api/admin/config', { metodo: 'PUT', corpo: {
       taxa_entrega: document.getElementById('cfg-taxa').value,
@@ -6535,11 +7247,13 @@ async function salvarConfig(event) {
         f.chave, document.getElementById(f.campo).checked,
       ])),
       formas_pagamento: habilitados,
-      whatsapp: telefoneDoCampo('cfg-whatsapp'),
+      whatsapp: whatsappLoja,
+      confirmar_whatsapp_estrangeiro: confirmarEstrangeiro,
     }, token: tokenAdmin() });
     aplicarConfig(cfg);
-    toast('Configurações salvas!');
-    await carregarTudo();
+    toast('Configurações salvas!', true);
+    // Fica no painel: recarregar tudo reaplicava a rota e jogava o
+    // lojista para a vitrine ao salvar as configurações.
   } catch (e) { toast(e.message); }
 }
 
@@ -6581,20 +7295,38 @@ async function carregarEquipe() {
     const pendentes = solicitacoes.filter((s) => s.status === 'pendente');
     const contadorEquipe = document.getElementById('contador-tab-equipe');
     if (contadorEquipe) contadorEquipe.textContent = pendentes.length ? `(${pendentes.length})` : '';
-    document.getElementById('lista-solicitacoes').innerHTML = pendentes.length === 0
+    document.getElementById('lista-solicitacoes').innerHTML = (pendentes.length > 1
+      ? `<div class="item-lista"><div class="item-info"><strong>${pendentes.length} pedidos pendentes</strong></div>`
+        + '<div class="acoes"><button class="btn-small perigo" type="button" '
+        + 'onclick="recusarTodasSolicitacoes(this)">Recusar todos</button></div></div>'
+      : '') + (pendentes.length === 0
       ? '<p class="empty empty-compact">Nenhum pedido de acesso pendente.<br><span class="small">Novos pedidos aparecem aqui para o administrador total aprovar ou recusar.</span></p>'
       : pendentes.map((s) => `
         <div class="item-lista">
           <div class="item-info"><strong>${esc(s.nome)}</strong><br><small class="muted">${esc(s.email)}${s.telefone ? ` · ${esc(formatarTelefone(s.telefone))}` : ''}</small></div>
           <div class="acoes">
-            <button class="btn-small" type="button" onclick="aprovarSolicitacao(${s.id}, this)">Aprovar</button>
-            <button class="btn-small perigo" type="button" onclick="recusarSolicitacao(${s.id}, this)">Recusar</button>
+            <button class="btn-small" type="button" data-nome="${esc(s.nome)}" onclick="aprovarSolicitacao(${s.id}, this)">Aprovar</button>
+            <button class="btn-small perigo" type="button" data-nome="${esc(s.nome)}" onclick="recusarSolicitacao(${s.id}, this)">Recusar</button>
           </div>
-        </div>`).join('');
+        </div>`).join(''));
   }
 }
 
+async function recusarTodasSolicitacoes(botao) {
+  if (!confirm('Recusar TODOS os pedidos de acesso pendentes? Quem quiser entrar precisa pedir de novo.')) return;
+  await comBotaoCarregando(botao, 'Recusando…', async () => {
+    try {
+      const r = await api('/api/admin/solicitacoes/recusar-pendentes',
+        { metodo: 'POST', token: tokenAdmin() });
+      toast(`${r.recusados} pedido(s) recusado(s).`, true);
+      await carregarEquipe();
+    } catch (e) { toast(e.message); }
+  });
+}
+
 async function aprovarSolicitacao(id, botao) {
+  const nome = (botao && botao.dataset.nome) || 'esta pessoa';
+  if (!confirm(`Aprovar o acesso de ${nome}? A pessoa passa a entrar como lojista.`)) return;
   await comBotaoCarregando(botao, 'Aprovando…', async () => {
     try {
       await api(`/api/admin/solicitacoes/${id}/aprovar`, { metodo: 'POST', token: tokenAdmin() });
@@ -6605,7 +7337,8 @@ async function aprovarSolicitacao(id, botao) {
 }
 
 async function recusarSolicitacao(id, botao) {
-  if (!confirm('Recusar este pedido de acesso?')) return;
+  const nome = (botao && botao.dataset.nome) || 'esta pessoa';
+  if (!confirm(`Recusar o pedido de acesso de ${nome}?`)) return;
   await comBotaoCarregando(botao, 'Recusando…', async () => {
     try {
       await api(`/api/admin/solicitacoes/${id}/recusar`, { metodo: 'POST', token: tokenAdmin() });
