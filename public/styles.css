@@ -705,6 +705,10 @@ legend { font-weight: 700; color: var(--azul); }
 }
 .header-simples .brand { grid-column: 2; grid-row: 1; align-items: center; min-width: 0; }
 .header-simples .btn-ghost { grid-column: 1; grid-row: 1; justify-self: start; white-space: nowrap; }
+/* Carrinho no detalhe do produto: canto superior direito, com o
+   mesmo contador da vitrine — adicionar e já ir ao carrinho sem
+   precisar voltar à loja. */
+.header-simples .btn-cart { grid-column: 3; grid-row: 1; justify-self: end; white-space: nowrap; }
 /* Sair da conta: canto superior direito, vermelho sobre branco para
    destacar no laranja do tema claro e no azul-marinho do escuro
    (vermelho #b00020 sobre branco = 7,3:1 nos dois temas). */
@@ -985,6 +989,11 @@ legend { font-weight: 700; color: var(--azul); }
 /* Confirmação: centralizada, com o check verde no topo, como no protótipo. */
 .modal-confirmacao { text-align: center; }
 .modal-confirmacao .linha { text-align: left; }
+/* Itens e endereço na confirmação: nome/endereço longo quebra de
+   linha em vez de esticar o painel no celular. */
+#conf-resumo .linha { gap: 12px; }
+#conf-resumo .linha span { min-width: 0; overflow-wrap: anywhere; }
+#conf-resumo .linha strong { text-align: right; overflow-wrap: anywhere; }
 .conf-check {
   width: 56px; height: 56px; border-radius: 50%;
   background: var(--verde); color: #fff;
@@ -1053,9 +1062,24 @@ legend { font-weight: 700; color: var(--azul); }
   position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
   background: var(--azul); color: #fff; padding: 12px 20px; border-radius: 999px;
   z-index: 100; font-weight: 600; box-shadow: 0 4px 16px rgba(0,0,0,.3);
+  display: flex; align-items: center; gap: 12px;
+  /* O aviso não bloqueia os botões de baixo: o toque atravessa o
+     aviso e chega na tela; só o botão do aviso ("Ver carrinho")
+     continua clicável, com o pointer-events próprio dele. */
+  pointer-events: none;
 }
 /* Confirmação de ação (ex.: produto adicionado): verde, como no protótipo. */
 .toast.ok { background: var(--verde); }
+/* Botão do aviso ("Ver carrinho"): branco com letra azul-marinho,
+   legível sobre o verde e o azul do aviso nos dois temas. O
+   pointer-events próprio garante o toque mesmo se o aviso em si
+   um dia deixar o clique passar para a tela de baixo. */
+.toast-acao {
+  background: #fff; color: #070766; border: none; border-radius: 999px;
+  padding: 6px 14px; font-weight: 800; white-space: nowrap; flex: 0 0 auto;
+  pointer-events: auto;
+}
+.toast-acao:hover { background: #fff3e8; }
 
 /* Aviso de pedido novo do lojista: pop-up fixo no canto, acima de
    tudo, com sino balançando até o lojista clicar. Azul-marinho com

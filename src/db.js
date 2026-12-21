@@ -518,6 +518,10 @@ function normalizarFormasPagamento(lista) {
 
 const PADROES = {
   nome_loja: 'S/A Armazém Pet',
+  // Endereço/horário da loja para a retirada: vazios até o dono
+  // preencher — a tela só mostra o que estiver aqui, sem inventar.
+  endereco_loja: '',
+  horario_loja: '',
   whatsapp: process.env.WHATSAPP_NUMBER || '5532988532033',
   taxa_entrega: '7',
   frete_gratis_acima: '100',

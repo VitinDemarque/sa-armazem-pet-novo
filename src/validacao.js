@@ -1,0 +1,58 @@
+// Validações de pessoa compartilhadas entre o site (server.js) e os
+// scripts de terminal (criar-admin-total, trocar-senha-admin): a regra
+// é uma só — e-mail que o site recusa não entra pelo terminal, e senha
+// com espaço nas pontas não é criada em nenhum dos dois (depois a
+// pessoa digita sem o espaço, não entra e não há recuperação).
+
+const LIMITE_EMAIL = 254;
+const LIMITE_SENHA_NOVA = 256;
+
+function ehTexto(valor) { return typeof valor === 'string'; }
+
+function emailValidoEntrada(email) {
+  // Validação estrita, igual no cadastro e no login: a frouxa aceitava
+  // a@exemplo..com, a@.exemplo.com e josé@... no cadastro, mas o campo
+  // de login do navegador barrava — conta criada e inacessível, sem
+  // recuperação de senha para salvar. Só ASCII, sem ponto dobrado nem
+  // ponto/hífen nas pontas de cada parte do domínio.
+  if (!ehTexto(email)) return false;
+  const e = email.trim();
+  if (e.length > LIMITE_EMAIL || !/^[\x21-\x7e]+$/.test(e)) return false;
+  const partes = e.split('@');
+  if (partes.length !== 2) return false;
+  const [local, dominio] = partes;
+  if (!local || local.length > 64 || local.startsWith('.') || local.endsWith('.')
+      || local.includes('..') || !/^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+$/.test(local)) return false;
+  const rotulos = dominio.split('.');
+  if (rotulos.length < 2) return false;
+  if (!/^[A-Za-z]{2,}$/.test(rotulos[rotulos.length - 1])) return false;
+  return rotulos.every((r) => /^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$/.test(r));
+}
+
+function senhaNovaValida(senha) {
+  // Espaço no começo/fim (ou senha só de espaços) é recusado: a pessoa
+  // cadastra " senha1 " sem perceber e depois não entra digitando
+  // "senha1" — sem recuperação de senha, a conta ficaria trancada.
+  return ehTexto(senha) && senha.length >= 6 && senha.length <= LIMITE_SENHA_NOVA
+    && senha === senha.trim() && senha.trim().length >= 6;
+}
+const MENSAGEM_SENHA_NOVA = `A senha precisa ter de 6 a ${LIMITE_SENHA_NOVA} caracteres, sem espaço no começo ou no fim.`;
+
+// Nome de verdade para a equipe (solicitar acesso, adicionar lojista,
+// perfil do lojista e administrador total no terminal): pelo menos
+// duas letras — "A", "1", "!!!" e as palavras "null"/"undefined"
+// (valor vazio disfarçado de texto) não são nome de ninguém.
+function nomeEquipeValido(nome) {
+  if (!ehTexto(nome)) return false;
+  const limpo = nome.replace(/[\u0000-\u001f\u007f]+/g, ' ')
+    .replace(/\s+/g, ' ').trim();
+  if (/^(null|undefined)$/i.test(limpo)) return false;
+  const letras = limpo.match(/\p{L}/gu) || [];
+  return letras.length >= 2;
+}
+const MENSAGEM_NOME_EQUIPE = 'Informe o nome de verdade (pelo menos duas letras).';
+
+module.exports = {
+  emailValidoEntrada, senhaNovaValida, MENSAGEM_SENHA_NOVA,
+  nomeEquipeValido, MENSAGEM_NOME_EQUIPE,
+};

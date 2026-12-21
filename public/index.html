@@ -154,6 +154,10 @@
           <img src="/logo.svg" alt="S/A Armazém Pet" class="logo">
         </a>
         <button type="button" class="btn-ghost" onclick="fecharDetalhe()">← Voltar à loja</button>
+        <button type="button" class="btn-cart" onclick="abrirCarrinho()" aria-label="Carrinho" title="Carrinho">
+          <svg class="icone-carrinho" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="21" r="1"/><circle cx="19" cy="21" r="1"/><path d="M2.05 2.05h2l2.66 12.42a2 2 0 0 0 2 1.58h9.78a2 2 0 0 0 1.95-1.57l1.65-7.43H5.12"/></svg>
+          <span class="cart-count" id="cart-count-detalhe">0</span>
+        </button>
       </div>
     </header>
     <main class="container narrow">
@@ -284,6 +288,7 @@
             <p class="muted">Seu e-mail atual é <strong id="perfil-email-atual"></strong>. Para trocar o e-mail ou a senha, confirme com a sua senha atual.</p>
             <form onsubmit="trocarEmailCliente(event)">
               <label>Novo e-mail <input type="email" id="perfil-novo-email" autocomplete="email" maxlength="254" required></label>
+              <label>Confirmar novo e-mail <input type="email" id="perfil-confirmar-novo-email" autocomplete="email" maxlength="254" required></label>
               <label>Senha atual <input type="password" id="perfil-email-senha" autocomplete="current-password" maxlength="1024" required></label>
               <button class="btn-primary btn-block" type="submit">Trocar e-mail</button>
             </form>
@@ -387,7 +392,7 @@
             <h3 id="form-produto-titulo">Adicionar produto</h3>
             <form id="form-produto" onsubmit="salvarProduto(event)">
               <input type="hidden" id="prod-id">
-              <label>Nome <input type="text" id="prod-nome" maxlength="160" required></label>
+              <label>Nome <input type="text" id="prod-nome" maxlength="120" required></label>
               <label>Descrição <textarea id="prod-descricao" rows="2" maxlength="2000"></textarea></label>
               <div class="grid-2">
                 <label>Preço (R$, com vírgula) <input type="text" inputmode="decimal" autocomplete="off" class="campo-dinheiro" id="prod-preco" placeholder="0,00" required><small class="previa-dinheiro" data-previa-para="prod-preco"></small></label>
@@ -456,7 +461,7 @@
           <div class="card">
             <h3>Nova categoria</h3>
             <form onsubmit="criarCategoria(event)" class="inline-form form-nova-categoria">
-              <input type="text" id="nova-categoria" placeholder="Ex.: Brinquedos" maxlength="80" required aria-label="Nome da nova categoria">
+              <input type="text" id="nova-categoria" placeholder="Ex.: Brinquedos" maxlength="60" required aria-label="Nome da nova categoria">
               <label class="campo-categoria-nova">Ícone <select id="nova-categoria-icone" aria-label="Ícone da nova categoria"></select></label>
               <label class="campo-categoria-nova">Ordem <input type="number" id="nova-categoria-ordem" min="0" max="9999" step="1" placeholder="Automática" aria-label="Ordem da nova categoria na vitrine (opcional)"></label>
               <button class="btn-primary" type="submit">Adicionar</button>
@@ -472,7 +477,7 @@
             <p class="muted">Pedidos dos clientes, os mais recentes primeiro. Toque no andamento de cada um conforme for preparando e entregando.</p>
           </div>
           <div class="busca-admin busca-pedidos">
-            <input type="search" id="busca-pedidos-admin" placeholder="Buscar por número, cliente, telefone ou produto..." aria-label="Buscar pedidos" oninput="filtrarAdminPedidos()">
+            <input type="search" id="busca-pedidos-admin" placeholder="Buscar por número, cliente, telefone, produto, bairro, CEP, pagamento..." aria-label="Buscar pedidos" oninput="filtrarAdminPedidos()">
             <select id="status-pedidos-admin" aria-label="Filtrar pedidos por status" onchange="filtrarAdminPedidos()">
               <option value="">Todos os status</option>
             <option value="pendente">Pendente</option>
@@ -519,6 +524,9 @@
               </fieldset>
               <label>WhatsApp da loja <span class="campo-telefone"><select class="pais-telefone" data-telefone-para="cfg-whatsapp" aria-label="País do telefone"></select><input type="tel" inputmode="tel" autocomplete="tel-national" id="cfg-whatsapp" placeholder="(32) 98853-2033" required></span></label>
               <p class="muted small">Confira o WhatsApp com calma: é para esse número que o cliente envia o pedido ao finalizar a compra.</p>
+              <label>Endereço da loja (retirada) <input type="text" autocomplete="street-address" id="cfg-endereco-loja" maxlength="200" placeholder="Ex.: Rua ..., nº ... - Centro, Muriaé/MG"></label>
+              <label>Horário de funcionamento <input type="text" autocomplete="off" id="cfg-horario-loja" maxlength="120" placeholder="Ex.: seg a sex, 8h às 18h; sáb, 8h às 12h"></label>
+              <p class="muted small">Endereço e horário são opcionais: preenchidos, aparecem para o cliente na retirada (checkout, rodapé e bloco da home); vazios, a loja mostra só "Retirada na loja em Muriaé/MG".</p>
               <button class="btn-primary btn-block" type="submit" id="btn-salvar-config">Salvar configurações</button>
             </form>
           </div>
@@ -540,7 +548,7 @@
             <form onsubmit="adicionarLojista(event)">
               <label>Nome <input type="text" id="eq-nome" autocomplete="off" maxlength="120" required></label>
               <label>E-mail <input type="email" id="eq-email" autocomplete="off" maxlength="254" required></label>
-              <label>Celular (WhatsApp) <span class="campo-telefone"><select class="pais-telefone" data-telefone-para="eq-telefone" aria-label="País do telefone"></select><input type="tel" inputmode="tel" autocomplete="tel-national" id="eq-telefone" placeholder="(32) 98853-2033" required></span></label>
+              <label>Celular (WhatsApp, opcional) <span class="campo-telefone"><select class="pais-telefone" data-telefone-para="eq-telefone" aria-label="País do telefone"></select><input type="tel" inputmode="tel" autocomplete="tel-national" id="eq-telefone" placeholder="(32) 98853-2033"></span></label>
               <label>Senha (mín. 6 caracteres) <input type="password" id="eq-senha" autocomplete="new-password" minlength="6" maxlength="256" required></label>
               <label>Confirmar senha <input type="password" id="eq-confirmar-senha" autocomplete="new-password" minlength="6" maxlength="256" required></label>
               <button class="btn-primary btn-block" type="submit">Adicionar lojista</button>
@@ -577,6 +585,7 @@
               <p class="muted">Para trocar o e-mail ou a senha, confirme com a sua senha atual. Você continua logado depois da troca; na próxima entrada, use os dados novos.</p>
               <form onsubmit="trocarEmailAdmin(event)">
                 <label>Novo e-mail <input type="email" id="perfil-admin-novo-email" autocomplete="email" maxlength="254" required></label>
+                <label>Confirmar novo e-mail <input type="email" id="perfil-admin-confirmar-novo-email" autocomplete="email" maxlength="254" required></label>
                 <label>Senha atual <input type="password" id="perfil-admin-email-senha" autocomplete="current-password" maxlength="1024" required></label>
                 <button class="btn-primary btn-block" type="submit">Trocar e-mail</button>
               </form>
@@ -634,6 +643,7 @@
           <label class="check"><input type="radio" name="tipo_entrega" value="entrega" checked onchange="alternarEndereco()"> Entrega</label>
           <label class="check"><input type="radio" name="tipo_entrega" value="retirada" onchange="alternarEndereco()"> Retirada na loja (grátis)</label>
         </fieldset>
+        <p class="aviso" id="ck-retirada-info" hidden></p>
         <label>Nome completo <input type="text" id="ck-nome" autocomplete="name" maxlength="120" required></label>
         <label>Telefone (WhatsApp) <span class="campo-telefone"><select class="pais-telefone" data-telefone-para="ck-telefone" aria-label="País do telefone"></select><input type="tel" inputmode="tel" autocomplete="tel-national" id="ck-telefone" placeholder="(32) 98853-2033" required></span></label>
         <div id="ck-endereco-campos">
@@ -663,7 +673,7 @@
         <div class="totais-card">
           <div id="ck-itens" aria-label="Itens do pedido"></div>
           <div class="linha"><span>Subtotal</span><strong id="ck-subtotal"></strong></div>
-          <div class="linha"><span>Entrega</span><strong id="ck-frete"></strong></div>
+          <div class="linha"><span id="ck-frete-rotulo">Entrega</span><strong id="ck-frete"></strong></div>
           <div class="linha total"><span>Total</span><strong id="ck-total"></strong></div>
         </div>
         <button class="btn-primary btn-block" type="submit" id="btn-confirmar-pedido">Confirmar pedido</button>

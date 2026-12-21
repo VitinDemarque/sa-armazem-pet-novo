@@ -9,6 +9,9 @@
 const { db, DB_PATH } = require('../src/db');
 console.log(`Banco: ${DB_PATH}`);
 const { hashSenha } = require('../src/auth');
+// Mesma validação do site (src/validacao.js): e-mail inválido e
+// senha nova com espaço nas pontas são recusados igual à página.
+const { emailValidoEntrada, senhaNovaValida, MENSAGEM_SENHA_NOVA } = require('../src/validacao');
 
 function arg(nome) {
   const i = process.argv.indexOf(`--${nome}`);
@@ -22,8 +25,12 @@ if (!email || !novaSenha) {
   console.error('Uso: node scripts/trocar-senha-admin.js --email ... --nova-senha ...');
   process.exit(1);
 }
-if (novaSenha.length < 6) {
-  console.error('A senha nova precisa ter pelo menos 6 caracteres.');
+if (!emailValidoEntrada(email)) {
+  console.error('Informe um e-mail válido.');
+  process.exit(1);
+}
+if (!senhaNovaValida(novaSenha)) {
+  console.error(MENSAGEM_SENHA_NOVA.replace('A senha', 'A senha nova'));
   process.exit(1);
 }
 

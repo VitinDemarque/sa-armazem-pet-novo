@@ -125,7 +125,7 @@ for (const p of produtos) {
   const invalido = (motivo) => invalidosLista.push(`${rotulo}: ${motivo}`);
   if (!p || typeof p !== 'object' || Array.isArray(p)) { invalido('item não é um produto'); continue; }
   if (typeof p.nome !== 'string' || !p.nome.trim()) { invalido('nome vazio'); continue; }
-  if (p.nome.trim().length > 160) { invalido('nome com mais de 160 caracteres'); continue; }
+  if (p.nome.trim().length > 120) { invalido('nome com mais de 120 caracteres'); continue; }
   if (typeof p.preco !== 'number' || !Number.isFinite(p.preco)
       || !(p.preco > 0) || p.preco > 1000000) { invalido(`preço inválido (${p.preco})`); continue; }
   // Fracionado é granel (kg): trunca. Negativo/absurdo não entra.
@@ -133,7 +133,7 @@ for (const p of produtos) {
       || p.estoque < 0 || p.estoque > 1000000) {
     invalido(`estoque inválido (${p.estoque}) — precisa ser de 0 a 1.000.000`); continue;
   }
-  if (p.categoria != null && (typeof p.categoria !== 'string' || p.categoria.trim().length > 80)) {
+  if (p.categoria != null && (typeof p.categoria !== 'string' || p.categoria.trim().length > 60)) {
     invalido('categoria inválida'); continue;
   }
   const chave = chaveNomeSeed(p.nome);

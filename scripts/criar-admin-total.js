@@ -11,6 +11,10 @@
 const { db, DB_PATH } = require('../src/db');
 console.log(`Banco: ${DB_PATH}`);
 const { hashSenha } = require('../src/auth');
+// Mesma validação do site (src/validacao.js): e-mail inválido, nome
+// que não é nome e senha com espaço nas pontas não entram pelo
+// terminal — conta criada assim não conseguiria entrar na página.
+const { emailValidoEntrada, senhaNovaValida, MENSAGEM_SENHA_NOVA, nomeEquipeValido, MENSAGEM_NOME_EQUIPE } = require('../src/validacao');
 
 function arg(nome) {
   const i = process.argv.indexOf(`--${nome}`);
@@ -25,8 +29,20 @@ if (!nome || !email || !senha) {
   console.error('Uso: node scripts/criar-admin-total.js --nome "..." --email ... --senha ...');
   process.exit(1);
 }
-if (senha.length < 6) {
-  console.error('A senha precisa ter pelo menos 6 caracteres.');
+if (!nomeEquipeValido(nome)) {
+  console.error(MENSAGEM_NOME_EQUIPE);
+  process.exit(1);
+}
+if (nome.trim().length > 120) {
+  console.error('O nome precisa ter no máximo 120 caracteres.');
+  process.exit(1);
+}
+if (!emailValidoEntrada(email)) {
+  console.error('Informe um e-mail válido (o mesmo que a pessoa vai usar para entrar na página).');
+  process.exit(1);
+}
+if (!senhaNovaValida(senha)) {
+  console.error(MENSAGEM_SENHA_NOVA);
   process.exit(1);
 }
 

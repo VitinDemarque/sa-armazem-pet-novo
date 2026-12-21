@@ -35,18 +35,28 @@ WhatsApp da loja.
   "Amarela 37"), sinônimo natural vale ("ração cachorro", "xampu",
   "ração pra gato", "antipulgas"), palavra de ligação não atrapalha,
   medida casa exata ("1kg" não traz saco de 10,1kg; "85 g" não traz
-  855ml) e pedaço no meio de palavra não casa. Fechar as sugestões
+  855ml, mas acha os sachês cadastrados como "85GR"), quilo/litro por
+  extenso vale ("15 quilos", "1 litro"), "comida" acha ração, marca
+  escrita junta acha ("royalcanin", "specialcat"), "cor"/"tamanho" não
+  atrapalham e pedaço no meio de palavra não casa. Busca só com
+  palavra de ligação, símbolo ou uma letra não despeja o catálogo:
+  nenhum resultado, com aviso do que digitar (uma letra só vale como
+  tamanho exato). Fechar as sugestões
   (Esc, clique fora, Enter) fecha de verdade, sem reabrir sozinha. Quem tem o termo no começo do nome vem
-  primeiro, depois quem tem no nome, e só então quem casou pela
-  descrição ou categoria — o produto procurado não fica enterrado
+  primeiro, depois quem tem no nome, depois quem casou pela
+  descrição ou opção, e só então quem casou só pela categoria — o produto procurado não fica enterrado
   atrás de quem só cita o termo na descrição. As categorias aparecem sempre na ordem definida
   da loja (rações para cães e gatos primeiro) e os produtos em ordem
   alfabética, igual ao protótipo. Cada lugar da vitrine tem seu endereço
   (produto, categoria, ofertas e busca): o **voltar do navegador** devolve
   a lista de onde a pessoa veio — com as páginas do "Mostrar mais" e a
   posição — em vez de sair da loja, e atualizar a página mantém o
-  produto, a categoria ou a busca abertos. "Ver mais" de seção da home
-  só aparece quando há mais produto além do mostrado.
+  produto, a categoria ou a busca abertos — inclusive produto aberto
+  pela sugestão de busca, que volta para a grade da busca. "Ver mais" de seção da home
+  só aparece quando há mais produto além do mostrado. A faixa de
+  categorias marca o que está aberto de verdade (busca e ofertas não
+  marcam "Todas", tema de banner marca as categorias do tema) e rola
+  até a categoria selecionada no celular.
 - **Promoções relâmpago agendadas** — o lojista marca preço promocional com
   data e hora de início e fim; a promoção entra e sai sozinha, com selo de
   desconto — inclusive com a página já aberta ou ao voltar à aba, sem
@@ -61,7 +71,9 @@ WhatsApp da loja.
   protótipo, sem travar a edição), e preço "a partir de"/selo
   nunca vêm de opção esgotada (o detalhe já abre numa opção com estoque e
   foto quebrada mostra "Sem foto", no cartão da vitrine, no detalhe e no
-  carrinho). Catálogo vazio não mostra convite de cadastro ao visitante —
+  carrinho). A página do produto tem **botão de carrinho com contador**
+  no cabeçalho, e o aviso ao adicionar traz **"Ver carrinho"**.
+  Catálogo vazio não mostra convite de cadastro ao visitante —
   só o lojista logado vê o botão **Cadastrar produtos**.
   Produto **esgotado não acende oferta**: sem estoque, nada de banner,
   seção de promoções, selo ou preço promocional no cartão/detalhe —
@@ -83,7 +95,10 @@ WhatsApp da loja.
   outros animais, "Ver remédios" a saúde e veterinária e "Ver produtos"
   todos os produtos — e nenhum clique herda o filtro do anterior. O
   destino é pela identidade da categoria: excluir e recriar a categoria
-  ou renomear não quebra o banner.
+  ou renomear não quebra o banner. Renomear uma categoria de tema
+  ("Rações para Cães", "Saúde e Veterinária"...) avisa antes: o botão
+  do banner passa a abrir o **nome novo**, e o nome antigo fica livre
+  para recriar como categoria separada, fora do banner.
 - **Variações do produto** — o mesmo produto em tamanhos, pesos, numerações
   ou cores, cada opção com seu preço, seu estoque e sua própria promoção
   (ex.: ração de 1 kg e 15 kg). No detalhe, cada botão de opção já mostra
@@ -103,7 +118,11 @@ WhatsApp da loja.
   troco para exatamente o total é aceito.
   Falha passageira de rede não tira item do
   carrinho, e item antigo de produto que ganhou opções ganha um seletor
-  de opção dentro do próprio carrinho. O **"+" respeita o estoque**
+  de opção dentro do próprio carrinho — o seletor sobrevive a
+  recarregar e à sincronização entre abas, e escolher uma opção com
+  menos estoque avisa quando a quantidade é ajustada. A conferência
+  de preço/estoque do carrinho é feita **em lote** (uma chamada para
+  todos os itens, reaproveitada por alguns segundos se nada mudou). O **"+" respeita o estoque**
   mesmo de produto fora da grade carregada (e o teto de 999 por item),
   e o foco do teclado fica no botão +/- depois de ajustar. Avisos da
   tela são anunciados ao leitor de tela (erro na hora, confirmação na
@@ -120,6 +139,17 @@ WhatsApp da loja.
   pelo nome e leva o foco para a escolha. Reenviar a mesma compra
   depois de uma resposta perdida não duplica o pedido, mesmo se o
   total tiver sido recalculado no meio (preço ou taxa mudaram).
+  Abrir o checkout mostra **"Conferindo…"** e só abre com o resumo
+  fresco; ao confirmar, o formulário inteiro trava durante a
+  conferência e o envio — trocar Entrega/Retirada, editar campos,
+  entrar na conta ou fechar nessa janela não fecha o pedido no tipo
+  antigo. Depois do pedido, observação e troco são limpos e os dados
+  do convidado não ficam expostos no aparelho para a próxima pessoa.
+  A confirmação mostra itens, endereço (ou retirada) e telefone, e
+  fechar sem enviar para o WhatsApp pede confirmação — o link fica
+  guardado na sessão para enviar depois. Resumo de retirada diz
+  "Retirada: Grátis" e mostra endereço/horário da loja quando
+  configurados.
 - **Endereço de casa x endereço de entrega** — no cadastro e no perfil a
   pessoa informa onde mora, com CEP e cidade dela (pode ser outra cidade,
   ex.: Belo Horizonte). Todos os campos do cadastro são obrigatórios
@@ -169,14 +199,25 @@ WhatsApp da loja.
 - **Minha conta em abas** — abre já em **Meus pedidos** (busca com a
   mesma esperteza da vitrine — plural vale e "pedido 2" acha o nº 2 —,
   filtro por
-  status e "mostrar mais", sem ficar escondido lá embaixo; a data de
+  status e "mostrar mais" por cursor — pedido novo entrando entre uma
+  página e outra não repete nem esconde nenhum —, sem ficar escondido
+  lá embaixo; a data de
   cada pedido aparece legível com ano, ex.: 19/12/2026 às 13:17, cada
-  item mostra o seu valor e há botão para **reenviar o pedido no
+  item mostra o seu valor, o cartão mostra **endereço completo,
+  telefone e observações** e há botão para **reenviar o pedido no
   WhatsApp** da loja); a aba
   **Meus dados** reúne editar nome, telefone e endereço de onde mora, e a
   aba **Troca de senha** concentra trocar e-mail e senha (sempre
-  confirmando com a senha atual; trocar qualquer um dos dois encerra
-  as sessões dos outros aparelhos). No menu, quem não entrou vê
+  confirmando com a senha atual, e o novo e-mail é digitado duas
+  vezes para erro de digitação não custar a conta; trocar qualquer um
+  dos dois encerra as sessões dos outros aparelhos — sem apagar o
+  checkout nem a confirmação de outra aba da mesma conta, e resposta
+  atrasada de conta trocada em outra aba é descartada, nunca repovoa
+  dados antigos). A senha some do campo depois de entrar e o olho de
+  mostrar senha fecha ao sair. Sessão vencida é conferida na abertura:
+  o nome sai do menu e a tela avisa que expirou, em vez de parecer
+  logada. Quem desiste de entrar pelo checkout e entra depois pela
+  conta abre a conta normalmente, sem ser jogado de volta no checkout. No menu, quem não entrou vê
   **Entrar / Criar conta**; cliente conectado vê só o **nome** no mesmo
   lugar (nome grande corta com três pontinhos, sem esticar o menu), e
   clicar ali abre a Minha conta.
@@ -273,11 +314,23 @@ aberta, formulários e a aba aberta: o próximo lojista começa do zero.
   (vale o preço e o estoque de cada opção). Quem falhar na edição em
   massa continua selecionado, com o painel aberto, para tentar de novo
   sem remarcar tudo — e o aviso diz **quais produtos e o motivo**;
-  campo inválido não bloqueia os outros campos do mesmo produto.
+  campo inválido não bloqueia os outros campos do mesmo produto. Na
+  exclusão em massa vale o mesmo: quem não excluiu continua
+  selecionado, com nome e motivo no aviso. **Excluir produto com
+  pedido em aberto é recusado** nomeando o pedido (a devolução de
+  estoque do cancelamento depende do produto existir; para tirar da
+  vitrine na hora, desative).
   Salvar, excluir, editar em massa e voltar à aba **preservam as
   páginas já abertas e a rolagem**. Foto PNG transparente ganha
   **fundo branco** ao virar JPG (não fundo preto), e salvar produto /
-  criar categoria têm trava contra duplo clique e Enter repetido. Recarregar a lista não reseta a categoria do
+  criar categoria têm trava contra duplo clique. No formulário de
+  produto, **Enter só avança de campo** (salvar é só no botão
+  **Salvar produto**); durante o salvamento o formulário fica
+  desabilitado e, ao terminar, só limpa se ainda for o mesmo cadastro
+  — salvamento lento não apaga o próximo já começado. Tetos de nome
+  iguais aos do protótipo: produto **120**, opção **60** e categoria
+  **60** caracteres, na tela e no servidor (nome antigo acima do teto,
+  sem alteração, não trava a edição). Recarregar a lista não reseta a categoria do
   formulário nem da edição em massa, a edição em massa da aba
   Produtos também tem **Sem categoria**, foto escolhida para um
   produto não vaza para outro ao abrir a edição e dá para **remover
@@ -308,12 +361,23 @@ aberta, formulários e a aba aberta: o próximo lojista começa do zero.
   celular as abas do painel têm pista de rolagem e a aba ativa entra
   na vista sozinha. Renomear categoria **libera o nome antigo** (o
   endereço acompanha o nome novo; só as categorias dos botões dos
-  banners mantêm o endereço), e trocar ícone/ordem manda só o campo
-  mudado, sem desfazer renomear de outro lojista.
-- **Pedidos** — lista paginada com busca (número, cliente, produto ou
-  telefone do jeito que se lê: "(32) 98853-2033", com ou sem +55), filtro
-  por status e "Mostrar mais": pedido antigo nunca some da
-  vista e o contador de pendentes enxerga todos. A data aparece
+  banners mantêm o endereço, com aviso antes de renomear, e o nome
+  antigo pode ser recriado como categoria separada, fora do banner),
+  trocar ícone/ordem manda só o campo mudado e **Subir/Descer** manda
+  só "subir/descer esta categoria" — o servidor troca com a vizinha
+  na ordem atual do banco, sem desfazer a ordem de outro lojista com
+  tela velha.
+- **Pedidos** — lista paginada com busca (número, cliente, produto,
+  telefone do jeito que se lê: "(32) 98853-2033", com ou sem +55,
+  endereço completo com bairro e CEP — "36880-000", "36880000" ou só
+  o começo —, forma de pagamento, entrega/retirada, status e
+  observações, sem acento e com plural: "cartoes", "retiradas",
+  "entregues"), filtro por status e "Mostrar mais": pedido antigo
+  nunca some da vista e o contador de pendentes enxerga todos. A
+  busca, o filtro e a página são resolvidos **no banco** (a
+  normalização sem acento/plural vira função registrada no SQLite e
+  o `LIMIT` pega só a página pedida), sem o servidor ler todos os
+  pedidos a cada página. A data aparece
   legível (19/12/2026 às 13:17) e pedido em dinheiro mostra o troco
   para quanto, quando o cliente informou. O andamento de cada
   pedido é uma fileira de **botõezinhos coloridos, um embaixo do
@@ -333,8 +397,12 @@ aberta, formulários e a aba aberta: o próximo lojista começa do zero.
   (conferência leve de tempos em tempos, sem avisar andamento antigo
   ao abrir, sem repetir o mesmo andamento e sem aviso falso ao trocar
   de conta em outra aba), além de ver em Meus
-  pedidos. Cancelar pede confirmação, **devolve o estoque** e reabrir
-  desconta de novo, sempre conferindo o estoque antes; tela aberta há
+  Cancelar pede confirmação, **devolve o estoque** e reabrir um
+  cancelado **pede confirmação nomeando o pedido** (volta a pendente,
+  desconta o estoque de novo e apita como pedido novo), sempre
+  conferindo o estoque antes; se o andamento **salvou** e só a
+  recarga da lista falhou, o aviso diz que salvou e não convida a
+  clicar de novo. tela aberta há
   muito tempo não ressuscita pedido já atualizado em outro aparelho
   (o servidor recusa o andamento velho e a lista recarrega), e pedido
   cancelado de produto excluído não reabre. Promoção extrema nunca
@@ -345,8 +413,12 @@ aberta, formulários e a aba aberta: o próximo lojista começa do zero.
   avisa o cancelamento em vez de mostrar "confirmado" e o carrinho
   fica para a pessoa decidir. **Entregue pede confirmação** (é
   irreversível, ainda mais pulando etapas), as ofertas de WhatsApp de
-  andamento **empilham** sem uma apagar a outra e cada card de pedido
-  tem o **WhatsApp do cliente**. **Pedido novo avisa com som**: pop-up clicável (leva à aba
+  andamento **empilham** sem uma apagar a outra, **expiram em 30
+  minutos**, saem da tela se o pedido mudar de andamento e, ao tocar,
+  **conferem o status atual no servidor** antes de abrir — só fecham
+  depois que a janela abriu de verdade (janela bloqueada avisa e
+  mantém a oferta) — e cada card de pedido tem o **WhatsApp do
+  cliente**. **Pedido novo avisa com som**: pop-up clicável (leva à aba
   Pedidos) e um toque sonoro gerado no navegador, repetindo até o
   lojista ver — estilo aplicativo de delivery, sem arquivo de som e
   sem custo. Vale com o painel aberto e também ao abrir a área do
@@ -367,16 +439,25 @@ aberta, formulários e a aba aberta: o próximo lojista começa do zero.
   que aguardam), e fila grande de pendentes não para de apitar
   sozinha. Pedido **reaberto ou voltado para pendente apita de novo**
   e sobe para o topo da lista, mesmo em aparelho que já tinha visto.
-  A lista de Pedidos aberta **acompanha o que outro aparelho faz**
-  (sem perder rolagem nem foco) e o "Mostrar mais" usa cursor, sem
-  pular pedido quando um andamento muda entre páginas.
+  A lista de Pedidos aberta **acompanha o que outro aparelho faz** e
+  o "Mostrar mais" usa cursor, sem pular pedido quando um andamento
+  muda entre páginas. A conferência de 10 em 10 segundos **só
+  redesenha se algo mudou** (assinatura da lista): sem mudança, foco,
+  seleção de texto, rolagem e clique ficam intactos; com mudança, os
+  três são preservados no redesenho.
   Com a aba Pedidos **filtrada/buscada** ou a página em segundo
   plano, o apito não é engolido; sem filtro e com a página visível, a
-  lista se atualiza preservando as páginas abertas. Sessão vencida
+  lista se atualiza preservando as páginas abertas — e **voltar para
+  a aba do navegador** com Pedidos aberta e sem filtro fecha o pop-up
+  e marca como visto, igual a quem já estava olhando (com
+  filtro/busca, continua apitando). Sessão vencida
   **avisa e encerra o painel** em vez de matar o apito em silêncio.
   O botão **"Som de pedido novo"** no topo
-  do painel silencia ou reativa o toque (o pop-up continua) e a
-  escolha fica guardada naquele navegador. Como o navegador só libera
+  do painel silencia ou reativa o toque (o pop-up continua), a
+  escolha fica guardada naquele navegador e **vale nas outras abas**
+  abertas dele; no iPhone, áudio **interrompido** (ligação, outro
+  aplicativo) retoma igual ao suspenso, no próximo toque ou ao
+  voltar para a aba. Como o navegador só libera
   som depois de um toque na página, o pop-up aparece já na abertura e
   o toque começa no primeiro clique, com esse aviso escrito nele.
 - **Lembretes de 30 dias** — lista de clientes que compraram há 30 dias ou
@@ -385,14 +466,30 @@ aberta, formulários e a aba aberta: o próximo lojista começa do zero.
   só é registrado depois que o lojista **confirma que enviou** — abrir a
   conversa e não enviar mantém o cliente na lista (nada é enviado
   automaticamente); se o navegador **bloquear a janela** do WhatsApp,
-  o site avisa e não pergunta se enviou. Compra de verdade
+  o site avisa e não pergunta se enviou — e se registrou mas só a
+  recarga da lista falhou, o aviso diz que registrou, sem convidar a
+  registrar de novo. Compra de verdade
   é pedido **entregue**: pendente antigo que nunca foi atendido não
-  conta como última compra, e pedido recente em andamento segura o
+  conta como última compra, e **qualquer pedido ainda em aberto**
+  (pendente esquecido há 35 dias, preparando, a caminho…) segura o
   lembrete até resolver. Os 30 dias contam da **entrega**
-  (`entregue_em`), não da criação do pedido.
+  (`entregue_em`), não da criação do pedido. Registrar com **lista
+  velha** não some o cliente: o servidor só registra quem ainda está
+  elegível na hora (última entrega há 30+ dias, nenhum pedido em
+  aberto, não lembrado depois dessa compra) e, senão, recusa com o
+  motivo e a tela recarrega a lista; já lembrado em outro aparelho
+  volta como duplicado, sem linha nova. Contador e lista acompanham
+  o painel aberto **de minuto em minuto** (só redesenha se mudou),
+  para dois aparelhos não mandarem a mesma mensagem.
 - **Equipe da loja** — ninguém vira lojista sozinho: quem quer acesso pede
-  pela página, com **celular obrigatório** (igual ao adicionar direto na
-  equipe), e o **administrador total** aprova ou recusa. Só ele adiciona,
+  pela página, com **celular obrigatório** na solicitação (ao adicionar
+  direto na equipe o celular é **opcional**, igual ao protótipo e ao
+  perfil), e o **administrador total** aprova ou recusa. Nome de verdade
+  é exigido na equipe inteira (solicitar, adicionar, perfil e terminal):
+  "A", "null" e afins são recusados. Quem pediu acesso e tenta entrar
+  com a **senha certa** ouve que o pedido **aguarda aprovação do
+  administrador total** (senha errada continua no genérico "e-mail ou
+  senha incorretos", sem revelar o pedido). Só ele adiciona,
   aprova e remove lojistas, e só ele vê e-mail e telefone da equipe
   (lojista comum vê nome e papel de quem tem acesso). Quem foi removido
   pode pedir acesso de novo com o mesmo e-mail, voltando para a aprovação.
@@ -405,25 +502,42 @@ aberta, formulários e a aba aberta: o próximo lojista começa do zero.
   esquecido há mais de 90 dias expira sozinho, aprovar/recusar pede
   confirmação **com o nome**, o contador da aba atualiza com o
   painel aberto e o formulário de adicionar não é preenchido
-  automaticamente com os dados de quem está logado.
+  automaticamente com os dados de quem está logado. Com **mais de 100
+  pedidos pendentes** ninguém some: a lista vem do **mais antigo
+  primeiro**, com a **data de cada pedido**, contador com o **total
+  real** e botão **"Mostrar mais"** para paginar até o fim. A senha do
+  formulário de adicionar **limpa ao sair da aba** Equipe.
 - **Meu perfil** — trocar nome, celular (**opcional**, igual ao
   protótipo: total criado sem telefone salva o nome normalmente),
   e-mail e senha com
   confirmação da senha atual; trocar e-mail ou senha encerra as
-  sessões dos outros aparelhos. Se a consulta de quem está logado
+  sessões dos outros aparelhos. Edição **não salva** de Meu perfil (e
+  de Configurações) **não some ao trocar de aba**: o digitado volta ao
+  retornar (senha nunca fica guardada). E tela velha não desfaz outro
+  aparelho: salvar manda os valores lidos ao abrir (`esperado`) e, se
+  perfil ou configurações mudaram no meio, o servidor **recusa (409)**,
+  a tela avisa e recarrega com os valores atuais, sem sobrescrever. Se a consulta de quem está logado
   falhar ao abrir o painel, o administrador total não vira lojista
   comum na tela: o login fica guardado e abrir
   Configurações/Equipe/Perfil tenta buscar de novo.
 - **Configurações** — taxa de entrega, valor do frete grátis, formas de
   pagamento em **três interruptores fixos (Pix, Dinheiro e Cartão)** — a
-  configuração continua sendo a lista dos nomes habilitados — e WhatsApp
-  da loja, sem mexer no código. Só o **administrador
-  total** altera (lojista comum só vê os valores). Tudo é conferido antes
+  configuração continua sendo a lista dos nomes habilitados —, WhatsApp
+  da loja e **endereço e horário de funcionamento** (opcionais:
+  preenchidos, aparecem para o cliente na retirada — checkout, rodapé e
+  bloco da home; vazios, a loja mostra só "Retirada na loja em
+  Muriaé/MG", sem inventar dado), sem mexer no código. Só o
+  **administrador total** altera (lojista comum só vê os valores). Tudo é conferido antes
   de salvar: se um campo estiver errado, nada é gravado pela metade.
-  WhatsApp da loja de outro país também gera link válido (o link usa
-  só os dígitos, nunca o sinal de +), mas só salva com **confirmação
-  explícita** — erro de digitação no país não manda os pedidos para
-  número errado. Salvar **fica no painel** (não joga para a vitrine),
+  **Trocar o WhatsApp da loja sempre confirma antigo → novo**,
+  brasileiro ou não (número de outro país também gera link válido, só
+  com os dígitos, nunca o sinal de +) — um dígito errado não manda os
+  pedidos para outra pessoa. **Taxa de entrega maior que o limite do
+  frete grátis** (ex.: taxa R$ 200,00 e grátis a partir de R$ 100,00)
+  pede confirmação explicando o efeito. Pela API, os **três
+  interruptores de pagamento são explícitos** (objeto parcial não
+  desliga forma em silêncio) e **PUT vazio/sem campo válido é recusado**,
+  nunca 200 fingindo que salvou. Salvar **fica no painel** (não joga para a vitrine),
   e as abas Configurações e Meu perfil abrem normalmente, sem apagar
   o formulário ao carregar; falha de rede ao abrir uma aba avisa em
   vez de ficar "Carregando…" preso. Frete grátis a partir de
@@ -496,7 +610,9 @@ node scripts/criar-admin-total.js --nome "Seu Nome" --email voce@exemplo.com --s
 ```
 
 > ⚠️ Troque o e-mail e a senha do exemplo pelos seus. O script recusa se já
-> existir um administrador total.
+> existir um administrador total. Os scripts de terminal usam a **mesma
+> validação do site** (`src/validacao.js`): e-mail inválido, nome que não
+> é nome e senha com espaço no começo/fim são recusados igual à página.
 
 Quem mais for lojista usa **"Solicitar acesso de lojista"** na página de
 login da área do lojista e espera a aprovação do administrador total na aba
@@ -587,25 +703,25 @@ de outra pasta.
 
 | Rota | O que faz |
 | --- | --- |
-| `GET /api/config` | Configurações públicas da loja (entrega, frete grátis, pagamentos, WhatsApp) |
+| `GET /api/config` | Configurações públicas da loja (entrega, frete grátis, pagamentos, WhatsApp, endereço/horário da retirada) |
 | `GET /api/categorias` · `GET /api/produtos` | Categorias na ordem manual do banco, com ícone; vitrine paginada (`?pagina=&por_pagina=`, `?secoes=1` para a home — 8 promoções, 4 por categoria, esgotados por último; sem página, vem a primeira — nunca o catálogo inteiro), com `?busca=` (sem depender de acento, plural e apelidos valem), `?categoria=` e `?promocao=1`; produto e opção trazem preço vigente e desconto já calculados |
 | `POST /api/auth/registro` · `POST /api/auth/login` · `POST /api/auth/logout` | Conta do cliente; sair revoga a sessão no servidor |
 | `GET /api/auth/eu` · `PUT /api/auth/perfil` | Dados e perfil do cliente logado |
 | `PUT /api/auth/email` · `PUT /api/auth/senha` | Trocar e-mail/senha do cliente (exige a senha atual) |
 | `POST /api/pedidos` | Criar pedido (convidado ou cliente logado) |
-| `GET /api/pedidos` | Pedidos do cliente logado, paginados com `?busca=` e `?status=`; cada item traz o valor da linha e o pedido a data também em ISO (`criado_em_iso`) |
+| `GET /api/pedidos` | Pedidos do cliente logado, paginados e filtrados no banco com `?busca=` (número, item, endereço/bairro/CEP, pagamento, tipo, status, observações) e `?status=`; cada item traz o valor da linha e o pedido a data também em ISO (`criado_em_iso`) |
 | `GET /api/pedidos/andamento` | Consulta leve do aviso de andamento: id/status dos pedidos do cliente logado |
 | `POST /api/admin/solicitar-acesso` | Pedir acesso de lojista (fica pendente até a aprovação) |
-| `POST /api/admin/login` · `POST /api/admin/logout` | Login do lojista; sair revoga a sessão no servidor |
+| `POST /api/admin/login` · `POST /api/admin/logout` | Login do lojista (pedido pendente com a senha certa responde 403 `aguardando_aprovacao`); sair revoga a sessão no servidor |
 | `GET/POST/PUT/DELETE /api/admin/produtos` · `GET .../:id` · `PATCH .../:id/campos` | Produtos paginados com busca/categoria/sem-foto e contadores (`?ids=1` para seleção em massa); atualização parcial (massa/categoria) — só lojista |
-| `GET/POST/PUT/DELETE /api/admin/categorias` · `PUT .../categorias/ordem` | Categorias com ícone e ordem manual (reordenar em lote aceita `{ids: [...]}` na ordem nova) — só lojista |
-| `GET /api/admin/pedidos` · `PATCH /api/admin/pedidos/:id` | Pedidos paginados com busca/status e contador de pendentes; mudança de status (cancelar devolve o estoque) — só lojista |
+| `GET/POST/PUT/DELETE /api/admin/categorias` · `PUT .../categorias/:id/mover` · `PUT .../categorias/ordem` | Categorias com ícone e ordem manual (mover um passo aceita `{direcao: -1\|1}` e troca com a vizinha na ordem atual do banco; reordenar em lote aceita `{ids: [...]}` na ordem nova) — só lojista |
+| `GET /api/admin/pedidos` · `PATCH /api/admin/pedidos/:id` | Pedidos paginados e filtrados no banco com busca/status e contador de pendentes; mudança de status (cancelar devolve o estoque) — só lojista |
 | `GET /api/admin/pedidos/novos?desde_id=&avisando=` | Consulta leve do aviso de pedido novo: pedidos pendentes depois do último marco visto/conferido naquele navegador (reaberto ganha marco novo e apita de novo), quais dos ids apitando (`avisando`) continuam pendentes e contador de pendentes — só lojista |
-| `GET/POST /api/admin/lembretes` | Clientes para lembrar após 30 dias (dias reais e mensagem sugerida); registrar exige a confirmação de envio (`confirmado: true`) — só lojista |
-| `GET/PUT /api/admin/config` | Taxa de entrega, frete grátis, interruptores Pix/Dinheiro/Cartão (`pagamentos: {pix, dinheiro, cartao}`, lista antiga migra para os três) e WhatsApp — ver: lojista; alterar: só o administrador total |
-| `PUT /api/admin/perfil` · `/email` · `/senha` | Perfil do lojista (exige a senha atual) |
-| `GET/POST/DELETE /api/admin/equipe` | Equipe da loja — e-mail/telefone e adicionar/remover só o administrador total |
-| `GET /api/admin/solicitacoes` · `POST .../aprovar` · `POST .../recusar` | Pedidos de acesso — só o administrador total |
+| `GET/POST /api/admin/lembretes` | Clientes para lembrar após 30 dias da entrega, sem pedido em aberto (dias reais e mensagem sugerida); registrar exige a confirmação de envio (`confirmado: true`) e elegibilidade atual — lista velha recebe `409 lembrete_nao_elegivel` com o motivo, sem gravar — só lojista |
+| `GET/PUT /api/admin/config` | Taxa de entrega, frete grátis, interruptores Pix/Dinheiro/Cartão (`pagamentos: {pix, dinheiro, cartao}` — os três explícitos; lista antiga migra para os três) e WhatsApp — ver: lojista; alterar: só o administrador total. PUT vazio é recusado; `esperado` com os valores lidos recusa (409 `config_alterada`) se outro aparelho salvou no meio; trocar o WhatsApp pede `confirmar_troca_whatsapp` e taxa maior que o limite do frete grátis pede `confirmar_taxa_maior_que_frete_gratis` |
+| `PUT /api/admin/perfil` · `/email` · `/senha` | Perfil do lojista (e-mail/senha exigem a senha atual; nome/celular aceitam `esperado` e recusam 409 `perfil_alterado` se outro aparelho salvou no meio) |
+| `GET/POST/DELETE /api/admin/equipe` | Equipe da loja — e-mail/telefone e adicionar/remover só o administrador total; ao adicionar, celular é opcional |
+| `GET /api/admin/solicitacoes` · `POST .../aprovar` · `POST .../recusar` | Pedidos de acesso — só o administrador total; lista do mais antigo primeiro, paginada (`?limite=&deslocamento=`), com `{solicitacoes, total, limite, deslocamento, tem_mais}` e data de cada pedido |
 
 Os valores de cada pedido (subtotal, entrega e total) são calculados **no
 servidor**, a partir dos preços do banco — o navegador nunca define o valor.
