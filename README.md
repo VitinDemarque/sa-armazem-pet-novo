@@ -225,9 +225,16 @@ WhatsApp da loja.
   no painel do lojista e na mensagem de WhatsApp ("Previsão de
   entrega/retirada: ..."). Na **entrega**, o checkout e a confirmação
   mostram também o **prazo de 1 a 2 horas** estilo iFood (pediu 9h,
-  entrega **entre 10h e 11h**); fora do horário, a conta começa na
-  **abertura do próximo dia de entrega** (pedido à noite ou no
-  domingo sai no dia seguinte **entre 9h e 10h**). Retirada não tem
+  entrega **entre 10h e 11h**; pediu 9h07, entre 10h07 e 11h07 —
+  o minuto é o do pedido, sem arredondar para cima); fora do
+  horário, a conta começa na **abertura do próximo dia de
+  entrega** (pedido à noite ou no domingo sai no dia seguinte
+  **entre 9h e 10h**). A janela faz parte da conferência do
+  checkout: aberta por muito tempo, a janela anda na tela, mas
+  confirmar com a janela **15 minutos ou mais** diferente da que
+  estava ao abrir para e pede reconfirmação uma vez (andar poucos
+  minutos não para, para não virar loop a cada minuto), e o
+  servidor recusa janela velha com `409 previsao_mudou`. Retirada não tem
   janela — e quando o andamento vira **Pronto** num pedido de
   retirada, o WhatsApp pronto e o aviso na tela do cliente logado
   dizem claramente que está **pronto para retirada na loja** (com o
@@ -260,7 +267,18 @@ WhatsApp da loja.
   31/12/2026, das 8h às 14h") e ele some depois que a data passa.
   A mesma data não pode estar nas datas fechadas e nos horários
   especiais ao mesmo tempo — salvar assim é recusado nomeando a
-  data, nada gravado pela metade. Banco que já existia ganha o
+  data, nada gravado pela metade. Dá para **fechar só um tipo num
+  dia**: sábado sem entrega (só retirada), deixando os campos de
+  entrega de sábado vazios, ou especial sem um tipo
+  (`31/12/2026 entrega fechado retirada 08:00-14:00`) — fechar
+  semana/sábado ou um tipo no especial **pede confirmação nomeando
+  cada fechamento** ao salvar, o texto que o cliente lê diz
+  "sábado sem entrega"/"horário especial em ..., sem entrega" e a
+  previsão pula o dia para esse tipo sem dizer que a loja fechou
+  inteira; cada tipo precisa de pelo menos um dia aberto, e dia
+  todo fechado continua sendo data fechada. Horário especial em
+  **data que já passou não entra novo** (o que já estava gravado e
+  passou pode ficar ou sair, sem travar salvar outra coisa). Banco que já existia ganha o
   31/12/2026 na subida; lista esvaziada de propósito fica vazia. A
   conta é sempre na hora de Muriaé (America/Sao_Paulo), mesmo com
   o aparelho do cliente em outro fuso.
@@ -460,17 +478,27 @@ aberta, formulários e a aba aberta: o próximo lojista começa do zero.
   tela viu quebrada ao carregar, com nova tentativa, soma na mesma
   definição nos dois; o botão **"Verificar todas as fotos"** confere
   todos os links externos de uma vez e marca os quebrados, igual ao
-  protótipo), edição e
+  protótipo; os ids das fotos quebradas e a busca vão no corpo da
+  consulta, nunca na URL — milhares de quebradas ou busca colada
+  longa não estouram a consulta nem são cortadas, e se a lista não
+  atualizar a tela avisa em vez de manter a lista velha calada),
+  edição e
   exclusão **em massa**, ativar/inativar e sanfona de categorias com troca de
   categoria direto na lista. Edição em massa e troca de categoria mudam só o
   campo escolhido, sem restaurar estoque/preço de uma tela aberta há muito
   tempo; em produto com opções, preço/estoque em massa são pulados com aviso
-  (vale o preço e o estoque de cada opção). Quem falhar na edição em
+  (vale o preço e o estoque de cada opção). Edição e exclusão em massa
+  vão em **lote** (uma requisição por lote de 500, transação no
+  servidor, progresso no botão e relatório por item com id e nome —
+  inclusive de quem está fora da página carregada). Quem falhar na edição em
   massa continua selecionado, com o painel aberto, para tentar de novo
   sem remarcar tudo — e o aviso diz **quais produtos e o motivo**;
   campo inválido não bloqueia os outros campos do mesmo produto. Na
   exclusão em massa vale o mesmo: quem não excluiu continua
-  selecionado, com nome e motivo no aviso. **Excluir produto com
+  selecionado, com nome e motivo no aviso. Produto selecionado que
+  foi **excluído em outro aparelho sai da seleção** com aviso (não
+  fica fantasma contando para sempre) e o botão **Limpar seleção**
+  desmarca tudo de uma vez, inclusive fora do filtro. **Excluir produto com
   pedido em aberto é recusado** nomeando o pedido (a devolução de
   estoque do cancelamento depende do produto existir; para tirar da
   vitrine na hora, desative). **Inativar produto com pedido em
@@ -506,20 +534,33 @@ aberta, formulários e a aba aberta: o próximo lojista começa do zero.
   produto e na opção — mudar para outro valor acima do teto é que
   continua recusado. Preço zero em massa é barrado na
   tela e estoque fracionado é recusado sem arredondar. Categoria, produto ou
-  opção repetidos só mudando caixa/acento são recusados, sem duplicar na
-  vitrine.
+  opção repetidos só mudando caixa/acento/espaço/pontuação são
+  recusados ("Produto!" ao lado de "Produto" e opção "15 kg" ao lado
+  de "15kg" são o mesmo), sem duplicar na vitrine, e nome/rótulo só
+  de símbolos ("!!!") não vira produto, categoria nem opção. O
+  formulário de produto **pergunta antes de descartar rascunho** não
+  salvo (abrir outro produto ou cancelar), e se o produto aberto no
+  formulário for excluído, a tela oferece manter os dados como
+  produto novo ou limpar — nunca trava salvando num id que não
+  existe mais.
 - **Promoções** — preço promocional com agendamento de início e fim: no
   produto sem opções vale a promoção do produto; com opções, cada opção
   tem a sua (preço e janela próprios no formulário da opção), sem
-  percentual do produto. Na migração, a promoção antiga do produto com
+  percentual do produto. A janela segue sempre a **hora da loja
+  (America/Sao_Paulo)**, no servidor e na tela — servidor em outro
+  fuso (UTC na hospedagem) ou aparelho do cliente/lojista em outro
+  fuso não adianta nem atrasa a promoção. Na migração, a promoção antiga do produto com
   opções virou promoção de cada opção pelo preço que o cliente já via;
   promoção vencida ao salvar some em silêncio. Data de promoção sem
   preço promocional, ou promoção do produto junto de opções, é
   recusada explicando onde pôr — nada some em silêncio.
 - **Categorias com ícone e ordem** — cada categoria tem ícone próprio
   (lista conhecida: cachorro, gato, brinquedo, saúde etc.) e ordem manual
-  na vitrine, ajustável pelas setas **Subir/Descer** ou pelo número na
-  aba Categorias; a vitrine usa ícone e ordem da API, com o desenho
+  na vitrine, ajustável pelas setas **Subir/Descer** ou pela
+  **posição** na aba Categorias (1 é a primeira; trocar a posição
+  empurra as outras e renumera sem empate — nada de ordem 0 ou
+  repetida; categoria nova também pode nascer numa posição); a
+  vitrine usa ícone e ordem da API, com o desenho
   atual de reserva para categoria sem ícone salvo. Categoria padrão
   excluída **não ressuscita** ao reiniciar o servidor (as padrão só
   nascem em banco novo), nome parecido demais com outra categoria
@@ -529,8 +570,11 @@ aberta, formulários e a aba aberta: o próximo lojista começa do zero.
   endereço acompanha o nome novo; só as categorias dos botões dos
   banners mantêm o endereço, com aviso antes de renomear, e o nome
   antigo pode ser recriado como categoria separada, fora do banner),
-  trocar ícone/ordem manda só o campo mudado e **Subir/Descer** manda
-  só "subir/descer esta categoria" — o servidor troca com a vizinha
+  trocar nome/ícone/posição manda só o campo mudado junto do que a
+  tela leu (`esperado`, igual ao protótipo): se outro aparelho salvou
+  no meio, o servidor recusa com 409 e a tela recarrega, sem desfazer
+  o outro em silêncio; **Subir/Descer** manda só "subir/descer esta
+  categoria" com a posição lida — o servidor troca com a vizinha
   na ordem atual do banco, sem desfazer a ordem de outro lojista com
   tela velha.
 - **Pedidos** — lista paginada com busca (número, cliente, produto,
@@ -666,32 +710,52 @@ aberta, formulários e a aba aberta: o próximo lojista começa do zero.
   no carrinho ou mudar a composição **reinicia a contagem** e tira da
   lista quem já tinha entrado. Voltar num aparelho com o carrinho
   local vazio também reinicia, sem apagar o espelho montado em outro
-  aparelho. O botão abre o WhatsApp com
+  aparelho. Ao **entrar na conta** (ou abrir a loja já logado), o
+  carrinho do servidor é **restaurado/mesclado** com o deste
+  aparelho — item de outro aparelho volta, item nos dois fica com
+  a maior quantidade — em vez de o carrinho local sobrescrever o
+  espelho. Esvaziar o carrinho e **sair da conta ou fechar a
+  página** em seguida manda a sincronização na hora (keepalive),
+  sem carrinho fantasma, e falha de rede na sincronização
+  **reagenda sozinha** com espera crescente. Voltar para a
+  aba/janela renova a atividade com a mesma trava de 30 minutos do
+  toque/tecla, e no servidor o limite de sinais de atividade é
+  **separado** do limite de composição, para enxurrada de foco não
+  bloquear a sincronização de verdade. O botão abre o WhatsApp com
   a mensagem pronta (itens e total) e o lembrete **só registra
   depois que o lojista confirma que enviou**; carrinho lembrado não
   reaparece até o cliente **mudar a composição** (preço mudando
-  sozinho não conta), e some sozinho quando ele **compra** (pedido
-  fechado logado) ou **esvazia** o carrinho. Visitante sem login não
-  entra (sem telefone garantido), cliente sem celular válido no
-  cadastro também não, e item que saiu do ar/esgotou fica marcado
-  como indisponível e fora do total. Registrar com lista velha
+  sozinho não conta), e some sozinho quando ele **compra** (logado
+  ou como convidado com o **mesmo telefone do cadastro**) ou
+  **esvazia** o carrinho. Visitante sem login não entra (sem
+  telefone garantido), cliente sem celular válido no cadastro
+  também não, e item que saiu do ar/esgotou fica marcado como
+  indisponível e fora do total; quantidade acima do estoque é
+  **limitada ao estoque** na lista, no total e na mensagem, com o
+  aviso do corte (carrinho de 10x com estoque 1 promete 1).
+  Carrinho **só com item indisponível** sai da lista e do contador
+  (se o item voltar ao estoque, ele reaparece) e o servidor recusa
+  registrar lembrete dele. Registrar com lista velha
   (cliente mudou o carrinho, comprou ou esvaziou) é recusado com o
   motivo e a lista recarrega; já lembrado em outro aparelho volta
-  como duplicado. O carrinho local do navegador continua igual —
-  o espelho é só para o lojista ver; abrir a loja logado num
-  aparelho novo com o carrinho local vazio não apaga o carrinho
-  montado no outro. Contador e lista acompanham o painel aberto
-  **de minuto em minuto**, igual aos Lembretes.
+  como duplicado. Contador e lista acompanham o painel aberto
+  **de minuto em minuto**, igual aos Lembretes, redesenhando só se
+  a lista mudar de verdade.
 - **Clientes cadastrados** — aba **Clientes** do lojista lista todo
   mundo que criou conta (nome, telefone, e-mail, cidade, desde quando,
   quantos pedidos e quanto já gastou — o total **não conta pedido
   cancelado**), em ordem alfabética, paginada de 30 em 30 com
-  **"Mostrar mais"** e busca por **nome, telefone ou e-mail** (sem
-  depender de acento; telefone casa pelos dígitos). Clicar num cliente
-  abre, na própria lista, o **endereço completo** do cadastro e os
-  **pedidos que ele fez com a conta** (número, data, andamento, itens
-  com as opções escolhidas e total, do mais recente para o mais
-  antigo, 50 por vez) — para achar, por exemplo, qual ração a pessoa
+  **"Mostrar mais" por cursor** (nome+id do último mostrado:
+  cadastro novo entre páginas não repete nem esconde ninguém) e
+  busca por **nome, telefone ou e-mail** (sem depender de acento;
+  telefone casa pelos dígitos). O contador da aba acompanha o
+  painel aberto de minuto em minuto, igual a Lembretes/Carrinhos.
+  Clicar num cliente abre, na própria lista, o **endereço
+  completo** do cadastro e os **pedidos que ele fez com a conta**
+  (número, data, andamento, itens com as opções escolhidas e
+  total, do mais recente para o mais antigo, 50 por vez, também
+  por cursor de id, com o foco devolvido ao "Mostrar mais pedidos")
+  — para achar, por exemplo, qual ração a pessoa
   costuma levar. Pedido de convidado não entra no histórico (sem
   conta, não dá para afirmar que é a mesma pessoa só pelo telefone).
   É só leitura e **só lojista logado vê**: cliente e convidado recebem
@@ -722,8 +786,18 @@ aberta, formulários e a aba aberta: o próximo lojista começa do zero.
   automaticamente com os dados de quem está logado. Com **mais de 100
   pedidos pendentes** ninguém some: a lista vem do **mais antigo
   primeiro**, com a **data de cada pedido**, contador com o **total
-  real** e botão **"Mostrar mais"** para paginar até o fim. A senha do
-  formulário de adicionar **limpa ao sair da aba** Equipe.
+  real** e botão **"Mostrar mais"** para paginar até o fim — pelo
+  **cursor** (data do pedido + id), então aprovar um pedido em
+  outro aparelho entre páginas não pula o próximo pendente. Com a
+  aba Equipe **aberta**, a lista acompanha o outro aparelho em
+  ~1 minuto (solicitação nova aparece sem reabrir a aba; sem
+  mudança nada redesenha nem engole clique), erro ao
+  aprovar/recusar/remover **recarrega a lista** para mostrar o
+  atual, e sucesso com recarga falhando **avisa que salvou** em
+  vez de virar erro. A senha do formulário de adicionar **limpa
+  ao sair da aba** Equipe, e o celular de adicionar lojista e o
+  WhatsApp da loja têm **autocomplete desligado** (o navegador
+  não preenche com o celular pessoal de quem está logado).
 - **Meu perfil** — trocar nome, celular (**opcional**, igual ao
   protótipo: total criado sem telefone salva o nome normalmente),
   e-mail e senha com
@@ -736,16 +810,26 @@ aberta, formulários e a aba aberta: o próximo lojista começa do zero.
   a tela avisa e recarrega com os valores atuais, sem sobrescrever. Se a consulta de quem está logado
   falhar ao abrir o painel, o administrador total não vira lojista
   comum na tela: o login fica guardado e abrir
-  Configurações/Equipe/Perfil tenta buscar de novo.
+  Configurações/Equipe/Perfil tenta buscar de novo. Abrir
+  Configurações/Equipe/Perfil **troca de aba na hora com
+  "Carregando…"** (não espera a rede com a aba velha na tela), e
+  **sessão vencida pede login de novo** em vez de mandar conferir
+  a internet; resposta atrasada depois do **Sair** não repovoa
+  Config/Equipe/Perfil da conta anterior no DOM oculto (a limpeza
+  do Sair cobre também domingo, horários especiais e o aviso das
+  datas fechadas).
 - **Configurações** — taxa de entrega, valor do frete grátis, formas de
   pagamento em **três interruptores fixos (Pix, Dinheiro e Cartão)** — a
   configuração continua sendo a lista dos nomes habilitados —, WhatsApp
   da loja, **endereço da loja** (Avenida Constantino Pinto 265,
   Centro, Muriaé/MG, CEP 36880-003) e **horários de entrega e
   retirada** (segunda a sexta, sábado **e domingo**, campos de
-  hora — domingo com os campos vazios é fechado, preencher os dois
-  abre; salvar outra configuração nunca fecha um domingo aberto em
-  silêncio), **datas fechadas** (feriados/recessos, uma por linha
+  hora — os dois campos de um dia vazios fecham **só aquele tipo**
+  naquele dia, ex.: sábado sem entrega, só retirada, com
+  confirmação ao salvar; domingo vazio é o fechado de sempre e
+  salvar outra configuração nunca fecha um domingo aberto em
+  silêncio; endereço da loja precisa ser **de verdade** — "null"
+  e só símbolos são recusados, vazio limpa), **datas fechadas** (feriados/recessos, uma por linha
   em DD/MM/AAAA, já com o Natal de 2026 e os feriados nacionais de
   2027, com aviso quando a lista esvazia ou falta o ano seguinte) e
   **horários especiais por data** (um por linha, ex.:
@@ -868,8 +952,10 @@ iniciar; variável já definida no ambiente tem prioridade sobre a do arquivo.
 Atrás de proxy reverso (Nginx), defina também `TRUST_PROXY=1` para o limite
 de tentativas de login enxergar o IP real de cada visitante. O arquivo
 `.env` nunca vai para o Git.
-Em produção, rode também com `TZ=America/Sao_Paulo` para as promoções
-agendadas seguirem o horário da loja.
+As promoções agendadas seguem sempre a hora da loja
+(America/Sao_Paulo) por conta própria, mesmo com o servidor em outro
+fuso; `TZ=America/Sao_Paulo` continua recomendado para os registros
+do servidor saírem na hora da loja.
 
 ## 📸 As fotos não somem ao atualizar
 
@@ -939,28 +1025,28 @@ de outra pasta.
 
 | Rota | O que faz |
 | --- | --- |
-| `GET /api/config` | Configurações públicas da loja (entrega, frete grátis, pagamentos, WhatsApp, endereço da loja, horários estruturados de entrega/retirada, datas fechadas (`datas_fechadas`, ISO), horários especiais por data (`horarios_especiais`: lista `{data, entrega: [início, fim], retirada: [início, fim]}`, padrão 31/12/2026 até as 14h nos dois) e os textos derivados, já anunciando o especial próximo) |
+| `GET /api/config` | Configurações públicas da loja (entrega, frete grátis, pagamentos, WhatsApp, endereço da loja, horários estruturados de entrega/retirada, datas fechadas (`datas_fechadas`, ISO), horários especiais por data (`horarios_especiais`: lista `{data, entrega, retirada}`, cada tipo `[início, fim]` ou `null` fechando só aquele tipo na data, padrão 31/12/2026 até as 14h nos dois; horário com dia/tipo fechado vem `null` em `horarios`) e os textos derivados, já anunciando o especial próximo) |
 | `GET /api/categorias` · `GET /api/produtos` | Categorias na ordem manual do banco, com ícone; vitrine paginada (`?pagina=&por_pagina=`, `?secoes=1` para a home — 8 promoções, 4 por categoria, esgotados por último; sem página, vem a primeira — nunca o catálogo inteiro), com `?busca=` (sem depender de acento, plural e apelidos valem), `?categoria=` e `?promocao=1`; produto e opção trazem preço vigente e desconto já calculados |
 | `POST /api/auth/registro` · `POST /api/auth/login` · `POST /api/auth/logout` | Conta do cliente; sair revoga a sessão no servidor |
 | `GET /api/auth/eu` · `PUT /api/auth/perfil` | Dados e perfil do cliente logado |
 | `PUT /api/auth/email` · `PUT /api/auth/senha` | Trocar e-mail/senha do cliente (exige a senha atual) |
-| `POST /api/pedidos` | Criar pedido (convidado ou cliente logado); grava a `previsao_recebimento` pela regra de horários, com a janela de entrega de 1 a 2 horas (pediu 9h, entre 10h e 11h; fora do horário conta da abertura do próximo dia de entrega; domingo e data fechada/feriado são pulados; em data de horário especial vale o período especial — 31/12 depois das 14h sai sábado 02/01/2027) e recusa com `409 previsao_mudou` se a `previsao_esperada` da tela não for mais a previsão atual (a chave cobre também entrar/sair horário especial) |
+| `POST /api/pedidos` | Criar pedido (convidado ou cliente logado); grava a `previsao_recebimento` pela regra de horários, com a janela de entrega de 1 a 2 horas (pediu 9h, entre 10h e 11h; fora do horário conta da abertura do próximo dia de entrega; domingo e data fechada/feriado são pulados; em data de horário especial vale o período especial — 31/12 depois das 14h sai sábado 02/01/2027) e recusa com `409 previsao_mudou` se a `previsao_esperada` da tela não for mais a previsão atual (a chave cobre também entrar/sair horário especial **e a janela de 1 a 2 horas**; só a janela andando até 2 minutos, com o resto igual, ainda confere, para o minuto virando não virar loop de 409); compra de convidado com o mesmo telefone de um cadastro apaga o carrinho espelhado dessa conta |
 | `GET /api/pedidos` | Pedidos do cliente logado, paginados e filtrados no banco com `?busca=` (número, item, endereço/bairro/CEP, pagamento, tipo, status, observações) e `?status=`; cada item traz o valor da linha e o pedido a data também em ISO (`criado_em_iso`) |
 | `GET /api/pedidos/andamento` | Consulta leve do aviso de andamento: id/status dos pedidos do cliente logado |
 | `POST /api/admin/solicitar-acesso` | Pedir acesso de lojista (fica pendente até a aprovação) |
 | `POST /api/admin/login` · `POST /api/admin/logout` | Login do lojista (pedido pendente com a senha certa responde 403 `aguardando_aprovacao`); sair revoga a sessão no servidor |
-| `GET/POST/PUT/DELETE /api/admin/produtos` · `GET .../:id` · `PATCH .../:id/campos` | Produtos paginados com busca/categoria/sem-foto e contadores (`?ids=1` para seleção em massa); atualização parcial (massa/categoria) — só lojista |
-| `GET/POST/PUT/DELETE /api/admin/categorias` · `PUT .../categorias/:id/mover` · `PUT .../categorias/ordem` | Categorias com ícone e ordem manual (mover um passo aceita `{direcao: -1\|1}` e troca com a vizinha na ordem atual do banco; reordenar em lote aceita `{ids: [...]}` na ordem nova) — só lojista |
+| `GET/POST/PUT/DELETE /api/admin/produtos` · `GET .../:id` · `PATCH .../:id/campos` · `POST .../consulta` · `POST .../resumos` · `POST .../massa` · `POST .../excluir-massa` | Produtos paginados com busca/categoria/sem-foto e contadores (`?ids=1` para seleção em massa); a tela consulta pelo `POST .../consulta` com os filtros no corpo (ids de foto quebrada e busca longa fora da URL, sem corte); `resumos` devolve id+nome e quem não existe mais; edição/exclusão em massa em lote com transação e relatório por item (inativar com pedido em aberto pede confirmação uma vez para o lote; `apenas_conferir` só confere os avisos); atualização parcial (massa/categoria) — só lojista |
+| `GET/POST/PUT/DELETE /api/admin/categorias` · `PUT .../categorias/:id/mover` · `PUT .../categorias/ordem` | Categorias com ícone e posição manual 1..N na vitrine (criar/editar aceita `posicao`, empurrando as outras e renumerando sem empate; o `ordem` antigo 0-based continua aceito e vira posição; editar aceita `esperado: {nome, icone, posicao}` e recusa 409 `categoria_alterada` se outro aparelho salvou no meio; mover um passo aceita `{direcao: -1\|1, esperado_posicao}` e troca com a vizinha na ordem atual do banco; reordenar em lote aceita `{ids: [...]}` na ordem nova) — só lojista |
 | `GET /api/admin/pedidos` · `PATCH /api/admin/pedidos/:id` | Pedidos paginados e filtrados no banco com busca/status e contador de pendentes; mudança de status (cancelar devolve o estoque) — só lojista |
 | `GET /api/admin/pedidos/novos?desde_id=&avisando=` | Consulta leve do aviso de pedido novo: pedidos pendentes depois do último marco visto/conferido naquele navegador (reaberto ganha marco novo e apita de novo), quais dos ids apitando (`avisando`) continuam pendentes e contador de pendentes — só lojista |
-| `PUT /api/carrinho` | Espelho do carrinho do cliente **logado** (produto/opção/quantidade; nome/preço do banco) para a aba Carrinhos — vazio mexido nesta sessão apaga o espelho, mesma composição não anda o "atualizado em" nem desfaz o já lembrado, composição nova volta para a lista; toda sincronização do cliente renova a **última atividade** (voltar/mexer reinicia as 2 horas) e `{itens: [], atividade: true}` só renova a atividade do espelho de outro aparelho, sem apagar; convidado/lojista recebem 401 — só cliente |
-| `GET /api/admin/carrinhos-esquecidos` · `POST .../lembrar` | Carrinhos esquecidos de clientes logados com celular válido **e 2 horas ou mais sem voltar/mexer** (itens, total dos itens sem entrega, montado/última atividade, mensagem sugerida), do mais tempo sem atividade para o mais recente; registrar o lembrete exige a confirmação de envio (`confirmado: true`) e a assinatura do carrinho visto — lista velha recebe `409 carrinho_nao_elegivel` com o motivo (`carrinho_mudou`, `carrinho_sumiu`, `sem_telefone`, `carrinho_recente` quando o cliente voltou há menos de 2 horas), sem gravar — só lojista |
-| `GET /api/admin/clientes` · `GET /api/admin/clientes/:id` | Clientes cadastrados paginados (30 por página; `?busca=` por nome/telefone/e-mail sem depender de acento, telefone pelos dígitos) com total de pedidos, total gasto sem cancelados, último pedido e `total_geral`; detalhe com endereço completo e pedidos da conta (itens com variantes, 50 por vez via `?pagina_pedidos=`) — senha/hash nunca entram na resposta; cliente/convidado recebem 401 — só lojista |
+| `GET/PUT /api/carrinho` | Espelho do carrinho do cliente **logado** (produto/opção/quantidade; nome/preço do banco) para a aba Carrinhos — o `GET` devolve o espelho da própria conta para a tela restaurar/mesclar ao entrar; no `PUT`, vazio mexido nesta sessão apaga o espelho, mesma composição não anda o "atualizado em" nem desfaz o já lembrado, composição nova volta para a lista; toda sincronização do cliente renova a **última atividade** (voltar/mexer reinicia as 2 horas) e `{itens: [], atividade: true}` só renova a atividade do espelho de outro aparelho, sem apagar; os limites por minuto de **atividade** e de **composição** são separados; convidado/lojista recebem 401 — só cliente |
+| `GET /api/admin/carrinhos-esquecidos` · `POST .../lembrar` | Carrinhos esquecidos de clientes logados com celular válido **e 2 horas ou mais sem voltar/mexer** (itens, total dos itens sem entrega, montado/última atividade, mensagem sugerida), do mais tempo sem atividade para o mais recente; quantidade acima do estoque vem limitada (`quantidade_disponivel`, `estoque`, `limitado_ao_estoque`) na lista, no total e na mensagem, e carrinho só com item indisponível fica fora da lista/contador; registrar o lembrete exige a confirmação de envio (`confirmado: true`) e a assinatura do carrinho visto — lista velha recebe `409 carrinho_nao_elegivel` com o motivo (`carrinho_mudou`, `carrinho_sumiu`, `sem_telefone`, `sem_item_disponivel`, `carrinho_recente` quando o cliente voltou há menos de 2 horas), sem gravar — só lojista |
+| `GET /api/admin/clientes` · `GET /api/admin/clientes/:id` | Clientes cadastrados paginados (30 por página; `?busca=` por nome/telefone/e-mail sem depender de acento, telefone pelos dígitos) com total de pedidos, total gasto sem cancelados, último pedido e `total_geral`; "Mostrar mais" pelo cursor `?depois_de=` (nome+id, devolvido em `proximo_cursor`) sem repetir/esconder com cadastro novo entre páginas; detalhe com endereço completo e pedidos da conta (itens com variantes, 50 por vez pelo cursor `?pedidos_antes_de=<id>`, devolvido em `pedidos_proximo_cursor`; `?pagina_pedidos=` antigo continua aceito) — senha/hash nunca entram na resposta; cliente/convidado recebem 401 — só lojista |
 | `GET/POST /api/admin/lembretes` | Clientes para lembrar após 30 dias da entrega, sem pedido em aberto (dias reais e mensagem sugerida); registrar exige a confirmação de envio (`confirmado: true`) e elegibilidade atual — lista velha recebe `409 lembrete_nao_elegivel` com o motivo, sem gravar — só lojista |
-| `GET/PUT /api/admin/config` | Taxa de entrega, frete grátis, interruptores Pix/Dinheiro/Cartão (`pagamentos: {pix, dinheiro, cartao}` — os três explícitos; lista antiga migra para os três), WhatsApp, endereço, horários, datas fechadas (`datas_fechadas`: lista ISO, padrão Natal de 2026 + feriados nacionais de 2027; vazia abre em todo feriado e o texto de horário perde o "feriados fechado") e horários especiais por data (`horarios_especiais`: lista `{data, entrega, retirada}` com abertura/fechamento, padrão 31/12/2026 das 8h às 14h nos dois e 24/12 normal; vazia é sem especial; data também fechada é recusada nomeando a data) — ver: lojista; alterar: só o administrador total. PUT vazio é recusado; `esperado` com os valores lidos recusa (409 `config_alterada`) se outro aparelho salvou no meio; trocar o WhatsApp pede `confirmar_troca_whatsapp` e taxa maior que o limite do frete grátis pede `confirmar_taxa_maior_que_frete_gratis` |
+| `GET/PUT /api/admin/config` | Taxa de entrega, frete grátis, interruptores Pix/Dinheiro/Cartão (`pagamentos: {pix, dinheiro, cartao}` — os três explícitos; lista antiga migra para os três), WhatsApp, endereço, horários, datas fechadas (`datas_fechadas`: lista ISO, padrão Natal de 2026 + feriados nacionais de 2027; vazia abre em todo feriado e o texto de horário perde o "feriados fechado") e horários especiais por data (`horarios_especiais`: lista `{data, entrega, retirada}` com abertura/fechamento, padrão 31/12/2026 das 8h às 14h nos dois e 24/12 normal; vazia é sem especial; data também fechada é recusada nomeando a data) — ver: lojista; alterar: só o administrador total. PUT vazio é recusado; `esperado` com os valores lidos recusa (409 `config_alterada`) se outro aparelho salvou no meio; trocar o WhatsApp pede `confirmar_troca_whatsapp`, taxa maior que o limite do frete grátis pede `confirmar_taxa_maior_que_frete_gratis` e fechar só um tipo num dia (sábado/especial sem entrega) pede `confirmar_fechamento_parcial`; horário especial em data passada nova e endereço "null"/só símbolos são recusados |
 | `PUT /api/admin/perfil` · `/email` · `/senha` | Perfil do lojista (e-mail/senha exigem a senha atual; nome/celular aceitam `esperado` e recusam 409 `perfil_alterado` se outro aparelho salvou no meio) |
 | `GET/POST/DELETE /api/admin/equipe` | Equipe da loja — e-mail/telefone e adicionar/remover só o administrador total; ao adicionar, celular é opcional |
-| `GET /api/admin/solicitacoes` · `POST .../aprovar` · `POST .../recusar` | Pedidos de acesso — só o administrador total; lista do mais antigo primeiro, paginada (`?limite=&deslocamento=`), com `{solicitacoes, total, limite, deslocamento, tem_mais}` e data de cada pedido |
+| `GET /api/admin/solicitacoes` · `POST .../aprovar` · `POST .../recusar` | Pedidos de acesso — só o administrador total; lista do mais antigo primeiro, paginada pelo cursor `?depois_de=` (criado_em+id, devolvido em `proximo_cursor`; `?limite=&deslocamento=` antigo continua aceito), com `{solicitacoes, total, limite, tem_mais, proximo_cursor}` e data de cada pedido; `?status=` aceita `pendente` (padrão), `aprovado`, `recusado` ou `todas` — outro valor é 400, nunca pendentes disfarçado |
 
 Os valores de cada pedido (subtotal, entrega e total) são calculados **no
 servidor**, a partir dos preços do banco — o navegador nunca define o valor.

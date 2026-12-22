@@ -21,7 +21,13 @@ function arg(nome) {
   return i >= 0 && process.argv[i + 1] ? process.argv[i + 1] : null;
 }
 
-const nome = arg('nome');
+// Nome normalizado numa linha só, igual ao site: quebra de linha,
+// tab e espaços repetidos viram um espaço — nome gravado com
+// "\n" no meio quebrava lista, saudação e mensagem.
+const nomeBruto = arg('nome');
+const nome = nomeBruto == null ? null
+  : nomeBruto.replace(/[\u0000-\u001f\u007f]+/g, ' ')
+    .replace(/\s+/g, ' ').trim();
 const email = arg('email');
 const senha = arg('senha');
 
@@ -33,7 +39,7 @@ if (!nomeEquipeValido(nome)) {
   console.error(MENSAGEM_NOME_EQUIPE);
   process.exit(1);
 }
-if (nome.trim().length > 120) {
+if (nome.length > 120) {
   console.error('O nome precisa ter no máximo 120 caracteres.');
   process.exit(1);
 }
@@ -61,7 +67,7 @@ if (db.prepare('SELECT 1 FROM admins WHERE email = ?').get(emailNormalizado)) {
 
 const r = db.prepare(
   `INSERT INTO admins (nome, email, senha_hash, papel) VALUES (?, ?, ?, 'total')`
-).run(nome.trim(), emailNormalizado, hashSenha(senha));
+).run(nome, emailNormalizado, hashSenha(senha));
 
-console.log(`Administrador total criado: ${nome.trim()} <${emailNormalizado}> (id ${r.lastInsertRowid}).`);
+console.log(`Administrador total criado: ${nome} <${emailNormalizado}> (id ${r.lastInsertRowid}).`);
 console.log('Guarde bem a senha. Novos lojistas só entram após a sua aprovação na aba "Equipe da loja".');

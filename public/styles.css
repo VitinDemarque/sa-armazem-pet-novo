@@ -1475,6 +1475,12 @@ legend { padding: 0 6px; font-family: 'Baloo 2', 'Nunito', system-ui, sans-serif
   .footer-inner { gap: 16px; }
   .tabs { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 6px; scrollbar-width: none; }
   .tabs::-webkit-scrollbar { display: none; }
+  /* Abas do lojista são 9 + Sair: a pista de rolagem continua
+     visível no celular, senão ninguém sabe que rola de lado. */
+  .tabs.tabs-admin { scrollbar-width: thin; }
+  .tabs.tabs-admin::-webkit-scrollbar { display: block; height: 5px; }
+  .tabs.tabs-admin::-webkit-scrollbar-thumb { background: rgba(11, 11, 143, .35); border-radius: 999px; }
+  .tabs.tabs-admin::-webkit-scrollbar-track { background: transparent; }
   .tab { flex: 0 0 auto; white-space: nowrap; }
   .admin-hero { align-items: flex-start; padding: 16px; }
   .admin-hero-icone { width: 48px; height: 48px; }
@@ -2027,6 +2033,9 @@ button:disabled.btn-carregando { cursor: wait; }
   box-shadow: 0 4px 12px rgba(0, 0, 0, .2);
 }
 [data-tema="escuro"] .recarregando-lista::before { background: #2528a8; }
+/* Primeira carga de aba com formulário (Configurações/Meu perfil):
+   a pílula diz "Carregando…" em vez de "Atualizando…". */
+.recarregando-lista.carregando-primeira::before { content: 'Carregando…'; }
 .sugestao-buscando { display: flex; align-items: center; }
 .produto.abrindo-produto, .sugestao.abrindo-produto { opacity: .65; pointer-events: none; }
 
