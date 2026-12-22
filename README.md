@@ -117,10 +117,13 @@ WhatsApp da loja.
   no dia) e nos **feriados nacionais** (só no dia: Sexta-feira Santa,
   Tiradentes, Dia do Trabalho, Independência do Brasil, Nossa Senhora
   Aparecida, Finados, Proclamação da República e Consciência Negra),
-  aparece uma **faixa fininha no topo do site inteiro**, só com a saudação
-  da data — meio-termo, nem invisível nem chamativa demais, nos temas claro
-  e escuro e no celular, sem botão, sem pop-up e sem cobrir carrinho nem
-  checkout; no dia seguinte ela some sozinha. E ao **finalizar a compra**
+  aparece uma **faixa fininha no topo das páginas do cliente** (vitrine,
+  detalhe do produto e Minha conta), só com a saudação da data —
+  meio-termo, nem invisível nem chamativa demais, nos temas claro e
+  escuro e no celular, sem botão, sem pop-up e sem cobrir carrinho nem
+  checkout; no dia seguinte ela some sozinha. **Na área do lojista a
+  faixa não aparece** — saudação é só para o cliente — e ela volta ao
+  sair do painel para a loja. E ao **finalizar a compra**
   dentro dessas janelas, a tela de confirmação mostra a saudação **maior**
   ("Feliz Natal!", "Feliz Ano Novo!", "Feliz Páscoa!", "Viva o Brasil!"...),
   depois que a venda fechou — nada dela aparece no carrinho nem no
@@ -366,8 +369,15 @@ WhatsApp da loja.
   pagamento, itens e total — a linha **Taxa de entrega** só existe em
   pedido de entrega; retirada mostra **Retirada na loja: Grátis**.
   Pagando em **dinheiro**, o checkout pergunta "Precisa de troco para
-  quanto?" (opcional): o valor vai no pedido gravado, na mensagem do
-  WhatsApp (com o troco calculado) e na lista de pedidos do lojista —
+  quanto?" (opcional) e **calcula o troco na tela na hora** (total
+  R$ 135,00, troco para R$ 200,00 → "Troco calculado: R$ 65,00"),
+  recalculando se o total mudar com o checkout aberto (trocar
+  entrega/retirada, item, preço ou taxa); valor abaixo do total avisa
+  quanto falta e valor exato mostra "sem troco". O valor vai no pedido
+  gravado e o **troco calculado** acompanha na confirmação, em Meus
+  pedidos, na mensagem do WhatsApp ("Troco para: R$ 200,00 (troco de
+  R$ 65,00)") e no painel do lojista (lista de pedidos e histórico do
+  cliente) —
   com **teto de R$ 500 acima do total** (troco para R$ 100 mil num
   pedido pequeno é erro de digitação e é recusado na tela e no
   servidor). Nome e endereço do pedido precisam ser **de verdade**:
@@ -527,7 +537,8 @@ aberta, formulários e a aba aberta: o próximo lojista começa do zero.
   o `LIMIT` pega só a página pedida), sem o servidor ler todos os
   pedidos a cada página. A data aparece
   legível (19/12/2026 às 13:17) e pedido em dinheiro mostra o troco
-  para quanto, quando o cliente informou. O andamento de cada
+  para quanto **e o troco calculado** (ex.: "troco para R$ 200,00
+  (troco de R$ 65,00)"), quando o cliente informou. O andamento de cada
   pedido é uma fileira de **botõezinhos coloridos, um embaixo do
   outro** (pendente → confirmado → preparando → pronto → a caminho →
   entregue, e cancelado): o atual fica preenchido e é só clicar no
@@ -639,9 +650,15 @@ aberta, formulários e a aba aberta: o próximo lojista começa do zero.
   cliente **logado** é espelhado no servidor a cada mudança
   (produto/opção/quantidade; nome e preço resolvidos do banco) e a
   aba lista cliente, telefone, itens, **total dos itens** (sem a
-  entrega) e **há quanto tempo** montou/atualizou, do que está há
-  mais tempo sem mexer para o mais recente — sem tempo mínimo, para
-  o lojista decidir se já vale lembrar. O botão abre o WhatsApp com
+  entrega) e **há quanto tempo** montou/ficou sem voltar, do que está
+  há mais tempo sem atividade para o mais recente. Carrinho só entra
+  na aba depois de **2 horas sem o cliente voltar ao site nem mexer
+  no carrinho**: recém-montado não aparece, e voltar (abrir a loja
+  logado, entrar na conta, voltar para a aba ou usar a loja), mexer
+  no carrinho ou mudar a composição **reinicia a contagem** e tira da
+  lista quem já tinha entrado. Voltar num aparelho com o carrinho
+  local vazio também reinicia, sem apagar o espelho montado em outro
+  aparelho. O botão abre o WhatsApp com
   a mensagem pronta (itens e total) e o lembrete **só registra
   depois que o lojista confirma que enviou**; carrinho lembrado não
   reaparece até o cliente **mudar a composição** (preço mudando
@@ -928,8 +945,8 @@ de outra pasta.
 | `GET/POST/PUT/DELETE /api/admin/categorias` · `PUT .../categorias/:id/mover` · `PUT .../categorias/ordem` | Categorias com ícone e ordem manual (mover um passo aceita `{direcao: -1\|1}` e troca com a vizinha na ordem atual do banco; reordenar em lote aceita `{ids: [...]}` na ordem nova) — só lojista |
 | `GET /api/admin/pedidos` · `PATCH /api/admin/pedidos/:id` | Pedidos paginados e filtrados no banco com busca/status e contador de pendentes; mudança de status (cancelar devolve o estoque) — só lojista |
 | `GET /api/admin/pedidos/novos?desde_id=&avisando=` | Consulta leve do aviso de pedido novo: pedidos pendentes depois do último marco visto/conferido naquele navegador (reaberto ganha marco novo e apita de novo), quais dos ids apitando (`avisando`) continuam pendentes e contador de pendentes — só lojista |
-| `PUT /api/carrinho` | Espelho do carrinho do cliente **logado** (produto/opção/quantidade; nome/preço do banco) para a aba Carrinhos — vazio apaga o espelho, mesma composição não anda o "atualizado em" nem desfaz o já lembrado, composição nova volta para a lista; convidado/lojista recebem 401 — só cliente |
-| `GET /api/admin/carrinhos-esquecidos` · `POST .../lembrar` | Carrinhos esquecidos de clientes logados com celular válido (itens, total dos itens sem entrega, montado/atualizado, mensagem sugerida), do mais antigo para o mais recente; registrar o lembrete exige a confirmação de envio (`confirmado: true`) e a assinatura do carrinho visto — lista velha recebe `409 carrinho_nao_elegivel` com o motivo (`carrinho_mudou`, `carrinho_sumiu`, `sem_telefone`), sem gravar — só lojista |
+| `PUT /api/carrinho` | Espelho do carrinho do cliente **logado** (produto/opção/quantidade; nome/preço do banco) para a aba Carrinhos — vazio mexido nesta sessão apaga o espelho, mesma composição não anda o "atualizado em" nem desfaz o já lembrado, composição nova volta para a lista; toda sincronização do cliente renova a **última atividade** (voltar/mexer reinicia as 2 horas) e `{itens: [], atividade: true}` só renova a atividade do espelho de outro aparelho, sem apagar; convidado/lojista recebem 401 — só cliente |
+| `GET /api/admin/carrinhos-esquecidos` · `POST .../lembrar` | Carrinhos esquecidos de clientes logados com celular válido **e 2 horas ou mais sem voltar/mexer** (itens, total dos itens sem entrega, montado/última atividade, mensagem sugerida), do mais tempo sem atividade para o mais recente; registrar o lembrete exige a confirmação de envio (`confirmado: true`) e a assinatura do carrinho visto — lista velha recebe `409 carrinho_nao_elegivel` com o motivo (`carrinho_mudou`, `carrinho_sumiu`, `sem_telefone`, `carrinho_recente` quando o cliente voltou há menos de 2 horas), sem gravar — só lojista |
 | `GET /api/admin/clientes` · `GET /api/admin/clientes/:id` | Clientes cadastrados paginados (30 por página; `?busca=` por nome/telefone/e-mail sem depender de acento, telefone pelos dígitos) com total de pedidos, total gasto sem cancelados, último pedido e `total_geral`; detalhe com endereço completo e pedidos da conta (itens com variantes, 50 por vez via `?pagina_pedidos=`) — senha/hash nunca entram na resposta; cliente/convidado recebem 401 — só lojista |
 | `GET/POST /api/admin/lembretes` | Clientes para lembrar após 30 dias da entrega, sem pedido em aberto (dias reais e mensagem sugerida); registrar exige a confirmação de envio (`confirmado: true`) e elegibilidade atual — lista velha recebe `409 lembrete_nao_elegivel` com o motivo, sem gravar — só lojista |
 | `GET/PUT /api/admin/config` | Taxa de entrega, frete grátis, interruptores Pix/Dinheiro/Cartão (`pagamentos: {pix, dinheiro, cartao}` — os três explícitos; lista antiga migra para os três), WhatsApp, endereço, horários, datas fechadas (`datas_fechadas`: lista ISO, padrão Natal de 2026 + feriados nacionais de 2027; vazia abre em todo feriado e o texto de horário perde o "feriados fechado") e horários especiais por data (`horarios_especiais`: lista `{data, entrega, retirada}` com abertura/fechamento, padrão 31/12/2026 das 8h às 14h nos dois e 24/12 normal; vazia é sem especial; data também fechada é recusada nomeando a data) — ver: lojista; alterar: só o administrador total. PUT vazio é recusado; `esperado` com os valores lidos recusa (409 `config_alterada`) se outro aparelho salvou no meio; trocar o WhatsApp pede `confirmar_troca_whatsapp` e taxa maior que o limite do frete grátis pede `confirmar_taxa_maior_que_frete_gratis` |

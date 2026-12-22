@@ -84,6 +84,7 @@ function definirCampoDinheiro(id, valor) {
 document.addEventListener('input', (e) => {
   if (e.target.classList && e.target.classList.contains('campo-dinheiro')) {
     limparCampoDinheiro(e.target);
+    if (e.target.id === 'ck-troco') atualizarTrocoCalculado();
   }
 });
 
@@ -1098,6 +1099,8 @@ function encerrarSessaoCliente(revogar = false) {
   carrinhoMexidoNestaSessao = false;
   ultimaAssinaturaCarrinhoSincronizada = null;
   tokenUltimaSyncCarrinho = '';
+  syncCarrinhoPendenteAtividade = false;
+  ultimaAtividadeCarrinhoAgendadaEm = 0;
   if (revogar) revogarSessaoNoServidor('/api/auth/logout', tokenCliente());
   pararAvisoAndamentoCliente();
   localStorage.removeItem('token_cliente');
@@ -1122,6 +1125,8 @@ function encerrarSessaoClientePreservandoCheckout() {
   carrinhoMexidoNestaSessao = false;
   ultimaAssinaturaCarrinhoSincronizada = null;
   tokenUltimaSyncCarrinho = '';
+  syncCarrinhoPendenteAtividade = false;
+  ultimaAtividadeCarrinhoAgendadaEm = 0;
   pararAvisoAndamentoCliente();
   localStorage.removeItem('token_cliente');
   limparNomeCliente();
@@ -1148,7 +1153,14 @@ function entrarComoCliente(token, nome = '') {
   carrinhoMexidoNestaSessao = false;
   ultimaAssinaturaCarrinhoSincronizada = null;
   tokenUltimaSyncCarrinho = '';
+  syncCarrinhoPendenteAtividade = false;
+  ultimaAtividadeCarrinhoAgendadaEm = 0;
+  // Entrar é voltar ao site: com carrinho local sincroniza a
+  // composição; sem carrinho local, só registra atividade para o
+  // espelho de outro aparelho não virar "esquecido" com a pessoa
+  // de volta — sem apagar esse espelho.
   if (carrinho.length) agendarSincronizacaoCarrinhoServidor();
+  else registrarAtividadeCarrinhoServidor();
   tokenNomeClienteBuscado = '';
   const limpo = String(nome || '').trim();
   if (limpo) localStorage.setItem('nome_cliente', limpo);
@@ -1493,6 +1505,9 @@ function mostrar(idLoja, idConta, idAdmin) {
   // A faixa de frete grátis é um lembrete para o cliente: aparece nas
   // páginas dele (loja, conta, detalhe) e some na área do lojista.
   document.getElementById('topbar').hidden = idAdmin;
+  // Idem a faixa festiva (regra do dono): saudação é para o cliente;
+  // na área do lojista ela não aparece, e volta ao sair para a loja.
+  atualizarFaixaFestiva();
   window.scrollTo(0, 0);
 }
 
@@ -2713,7 +2728,7 @@ function previsaoRecebimentoCliente(tipo, horarios, agora = new Date(), datasFec
 
 // ---------------------------------------------------------------------------
 // Mensagens de datas festivas (pedido do dono, 22/12/2026): uma faixa
-// fininha no topo do site inteiro — meio-termo, nem invisível nem
+// fininha no topo das páginas do cliente — meio-termo, nem invisível nem
 // chamativa demais — e, ao finalizar a compra perto da data, a
 // saudação maior na tela de confirmação, depois que a venda fechou.
 // Janelas: Natal, Ano Novo e Páscoa na véspera e no dia (a véspera
@@ -2725,8 +2740,10 @@ function previsaoRecebimentoCliente(tipo, horarios, agora = new Date(), datasFec
 // "feliz". Carnaval e Corpus Christi ficam fora — são ponto
 // facultativo, não feriado nacional, mesmo critério da lista de
 // datas fechadas. A faixa é só texto, sem botão nem pop-up, fica
-// atrás do carrinho e do checkout (não atrapalha a compra) e some
-// sozinha no dia seguinte. A conta é na data de Muriaé
+// atrás do carrinho e do checkout (não atrapalha a compra), some
+// sozinha no dia seguinte e NÃO aparece na área do lojista (ajuste
+// do dono no mesmo dia: saudação é só para o cliente). A conta é na
+// data de Muriaé
 // (America/Sao_Paulo), igual aos horários, mesmo com o aparelho em
 // outro fuso. A Páscoa é calculada (computus gregoriano), então
 // vale para qualquer ano, sem lista para atualizar.
@@ -2895,7 +2912,13 @@ function mensagemFestivaAgoraCliente(agora = new Date()) {
 function atualizarFaixaFestiva() {
   const faixa = document.getElementById('faixa-festiva');
   if (!faixa) return;
-  const mensagem = mensagemFestivaAgoraCliente();
+  const areaLojista = document.getElementById('view-admin');
+  // Área do lojista aberta (login ou painel): sem faixa festiva,
+  // mesmo com a conferência de minuto em minuto rodando. Ao voltar
+  // para loja/conta/detalhe, mostrar()/abrirDetalhe() chamam daqui
+  // e a faixa do cliente reaparece na hora, se for data festiva.
+  const mensagem = areaLojista && !areaLojista.hidden
+    ? null : mensagemFestivaAgoraCliente();
   if (!mensagem) {
     faixa.hidden = true;
     faixa.textContent = '';
@@ -3064,9 +3087,12 @@ async function carregarTudo() {
   await aplicarRotaAtual({ prepararVitrine: true });
   atualizarCarrinho();
   // Já logado e com carrinho montado (de antes desta aba existir, ou
-  // sincronização que falhou): o espelho acompanha. Vazio não manda
-  // nada — aparelho novo não apaga o carrinho do outro.
+  // sincronização que falhou): o espelho acompanha. Abrir a loja
+  // logado também é voltar: sem carrinho local, registra só a
+  // atividade — aparelho novo não apaga o carrinho do outro, mas a
+  // contagem das 2 horas do carrinho esquecido recomeça.
   if (tokenCliente() && carrinho.length) agendarSincronizacaoCarrinhoServidor();
+  else if (tokenCliente()) registrarAtividadeCarrinhoServidor();
   conferirCarrinho();
   atualizarBotaoConta();
 }
@@ -4107,6 +4133,7 @@ async function abrirDetalhe(id, elemento) {
   document.getElementById('view-conta').hidden = true;
   document.getElementById('view-admin').hidden = true;
   document.getElementById('view-detalhe').hidden = false;
+  atualizarFaixaFestiva();
   window.scrollTo(0, 0);
   try {
     const p = await api(`/api/produtos/${id}`);
@@ -4484,16 +4511,20 @@ function salvarCarrinho() {
 // Falha de rede aqui é silenciosa de propósito: não pode travar nem
 // avisar erro em cima da compra — a próxima mudança (ou a próxima
 // abertura da loja logado, com carrinho montado) sincroniza de novo.
-// Carrinho VAZIO só sincroniza se foi mexido nesta sessão: abrir a
-// loja logado num aparelho novo, com o carrinho local vazio, não
-// apaga o carrinho montado no outro aparelho.
+// Carrinho VAZIO só sincroniza como vazio se foi mexido nesta
+// sessão: abrir a loja logado num aparelho novo, com o carrinho
+// local vazio, não apaga o carrinho montado no outro aparelho —
+// manda só o sinal de atividade (atividade: true), que reinicia a
+// contagem das 2 horas sem tocar na composição guardada.
 // ---------------------------------------------------------------------------
 let carrinhoMexidoNestaSessao = false;
 let timerSyncCarrinhoServidor = null;
 let syncCarrinhoEmAndamento = false;
 let syncCarrinhoPendente = false;
+let syncCarrinhoPendenteAtividade = false;
 let ultimaAssinaturaCarrinhoSincronizada = null;
 let tokenUltimaSyncCarrinho = '';
+let ultimaAtividadeCarrinhoAgendadaEm = 0;
 function itensCarrinhoParaServidor() {
   return carrinho.map((i) => ({
     produto_id: i.produto_id,
@@ -4506,32 +4537,62 @@ function assinaturaComposicaoCarrinhoLocal() {
     .map((i) => [i.produto_id, i.variante_id, i.quantidade])
     .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))));
 }
-function agendarSincronizacaoCarrinhoServidor() {
+function agendarSincronizacaoCarrinhoServidor(opcoes = {}) {
   if (!tokenCliente()) return;
-  if (syncCarrinhoEmAndamento) { syncCarrinhoPendente = true; return; }
+  const forcarAtividade = !!opcoes.forcarAtividade;
+  if (syncCarrinhoEmAndamento) {
+    syncCarrinhoPendente = true;
+    syncCarrinhoPendenteAtividade =
+      syncCarrinhoPendenteAtividade || forcarAtividade;
+    return;
+  }
   clearTimeout(timerSyncCarrinhoServidor);
   timerSyncCarrinhoServidor = setTimeout(() => {
     timerSyncCarrinhoServidor = null;
-    sincronizarCarrinhoServidor();
+    sincronizarCarrinhoServidor({ forcarAtividade });
   }, 800);
 }
-async function sincronizarCarrinhoServidor() {
+// Voltar ao site (abrir, entrar, voltar para a aba) conta como
+// atividade mesmo sem mexer no carrinho: a aba Carrinhos só recebe
+// quem ficou 2 horas sem voltar nem mexer.
+function registrarAtividadeCarrinhoServidor() {
+  if (!tokenCliente()) return;
+  ultimaAtividadeCarrinhoAgendadaEm = Date.now();
+  agendarSincronizacaoCarrinhoServidor({ forcarAtividade: true });
+}
+async function sincronizarCarrinhoServidor(opcoes = {}) {
   const token = tokenCliente();
   if (!token) return;
-  if (syncCarrinhoEmAndamento) { syncCarrinhoPendente = true; return; }
+  const forcarAtividade = !!opcoes.forcarAtividade;
+  if (syncCarrinhoEmAndamento) {
+    syncCarrinhoPendente = true;
+    syncCarrinhoPendenteAtividade =
+      syncCarrinhoPendenteAtividade || forcarAtividade;
+    return;
+  }
   const itens = itensCarrinhoParaServidor();
-  if (!itens.length && !carrinhoMexidoNestaSessao) return;
+  if (!itens.length && !carrinhoMexidoNestaSessao && !forcarAtividade) return;
   const assinatura = assinaturaComposicaoCarrinhoLocal();
-  if (assinatura === ultimaAssinaturaCarrinhoSincronizada
+  if (!forcarAtividade
+      && assinatura === ultimaAssinaturaCarrinhoSincronizada
       && token === tokenUltimaSyncCarrinho) return;
+  // Sinal de atividade só quando o carrinho local está vazio SEM ter
+  // sido esvaziado nesta sessão: aí o servidor só reinicia a
+  // contagem do espelho de outro aparelho, sem apagar. Vazio mexido
+  // nesta sessão continua apagando o espelho, como sempre.
+  const corpo = { itens };
+  if (forcarAtividade && !itens.length && !carrinhoMexidoNestaSessao) {
+    corpo.atividade = true;
+  }
   syncCarrinhoEmAndamento = true;
   try {
-    await api('/api/carrinho', { metodo: 'PUT', corpo: { itens }, token });
+    await api('/api/carrinho', { metodo: 'PUT', corpo, token });
     // Só marca como sincronizado se a conta não trocou no caminho:
     // resposta da conta anterior não vale para a nova.
     if (tokenCliente() === token) {
       ultimaAssinaturaCarrinhoSincronizada = assinatura;
       tokenUltimaSyncCarrinho = token;
+      ultimaAtividadeCarrinhoAgendadaEm = Date.now();
     }
   } catch (e) {
     // Silencioso (ver comentário acima), inclusive sessão vencida:
@@ -4542,11 +4603,33 @@ async function sincronizarCarrinhoServidor() {
     // esvaziou): sincroniza a composição atual, para o espelho não
     // ficar com o carrinho de antes da compra.
     if (syncCarrinhoPendente) {
+      const forcarPendente = syncCarrinhoPendenteAtividade;
       syncCarrinhoPendente = false;
-      sincronizarCarrinhoServidor();
+      syncCarrinhoPendenteAtividade = false;
+      sincronizarCarrinhoServidor({ forcarAtividade: forcarPendente });
     }
   }
 }
+// Página aberta e pessoa usando a loja sem mexer no carrinho também
+// é presença: interação de verdade (toque/clique/tecla) renova a
+// atividade no máximo a cada 30 minutos. Página esquecida aberta,
+// sem ninguém tocar, não renova sozinha — depois de 2 horas o
+// carrinho entra na aba do lojista, como o dono pediu. Voltar para
+// a aba/janela renova na hora.
+const INTERVALO_ATIVIDADE_CARRINHO_MS = 30 * 60 * 1000;
+function renovarAtividadeCarrinhoSePreciso() {
+  if (!tokenCliente()) return;
+  if (Date.now() - ultimaAtividadeCarrinhoAgendadaEm
+      < INTERVALO_ATIVIDADE_CARRINHO_MS) return;
+  registrarAtividadeCarrinhoServidor();
+}
+document.addEventListener('pointerdown', renovarAtividadeCarrinhoSePreciso,
+  { passive: true });
+document.addEventListener('keydown', renovarAtividadeCarrinhoSePreciso);
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) registrarAtividadeCarrinhoServidor();
+});
+window.addEventListener('focus', registrarAtividadeCarrinhoServidor);
 // Fechar/sair da página com sincronização esperando a esperinha: manda
 // na hora com keepalive, para esvaziar o carrinho e fechar a aba não
 // deixar carrinho fantasma na lista do lojista.
@@ -4556,7 +4639,9 @@ window.addEventListener('pagehide', () => {
   timerSyncCarrinhoServidor = null;
   const token = tokenCliente();
   const itens = itensCarrinhoParaServidor();
-  if (!token || (!itens.length && !carrinhoMexidoNestaSessao)) return;
+  if (!token) return;
+  const corpo = { itens };
+  if (!itens.length && !carrinhoMexidoNestaSessao) corpo.atividade = true;
   try {
     fetch('/api/carrinho', {
       method: 'PUT', keepalive: true,
@@ -4564,7 +4649,7 @@ window.addEventListener('pagehide', () => {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
       },
-      body: JSON.stringify({ itens }),
+      body: JSON.stringify(corpo),
     }).catch(() => {});
   } catch { /* página fechando: nada a fazer */ }
 });
@@ -5330,6 +5415,7 @@ function numeroPedidoValidoCliente(valor) {
 // aberto (outra aba, preço, estoque), a pessoa reconfirma vendo a
 // lista nova — mesmo quando o total por acaso fica igual.
 let composicaoExibidaCheckout = '';
+let totalExibidoCheckoutCentavos = null;
 function composicaoCarrinho() {
   return JSON.stringify(carrinho.map((i) => [
     i.produto_id, i.variante_id || null, i.quantidade, centavosDe(precoItemCarrinho(i)),
@@ -5354,8 +5440,11 @@ function atualizarResumoCheckout(tipo) {
   const rotuloFrete = document.getElementById('ck-frete-rotulo');
   if (rotuloFrete) rotuloFrete.textContent = tipo === 'retirada' ? 'Retirada' : 'Entrega';
   document.getElementById('ck-frete').textContent = frete === 0 ? 'Grátis' : fmt(frete);
-  document.getElementById('ck-total').textContent = fmt(totalComEntrega(subtotal, tipo));
+  const total = totalComEntrega(subtotal, tipo);
+  document.getElementById('ck-total').textContent = fmt(total);
+  totalExibidoCheckoutCentavos = centavosDe(total);
   composicaoExibidaCheckout = composicaoCarrinho();
+  atualizarTrocoCalculado();
 }
 
 // Endereço da loja na retirada + horário de retirada: o que a
@@ -5603,6 +5692,60 @@ function fecharCheckout(forcar = false) {
 function pagamentoEhDinheiroCliente(pagamento) {
   return normalizarBusca(pagamento).includes('dinheiro');
 }
+// Troco calculado em centavos, sem erro de arredondamento: total
+// R$ 135,00 e troco para R$ 200,00 => troco de R$ 65,00. A mesma
+// conta vale na tela ao digitar, na confirmação, em Meus pedidos,
+// no painel do lojista e na mensagem de WhatsApp.
+function trocoCalculadoCentavos(trocoPara, total) {
+  if (trocoPara == null || total == null) return null;
+  const para = Number(trocoPara);
+  const tot = Number(total);
+  if (!Number.isFinite(para) || !Number.isFinite(tot)) return null;
+  return centavosDe(para) - centavosDe(tot);
+}
+function textoTrocoPedido(pedido) {
+  if (!pedido || pedido.troco_para == null) return '';
+  const trocoCentavos = trocoCalculadoCentavos(
+    pedido.troco_para, pedido.total);
+  if (trocoCentavos == null) return `troco para ${fmt(pedido.troco_para)}`;
+  if (trocoCentavos > 0) {
+    return `troco para ${fmt(pedido.troco_para)} (troco de ${fmt(trocoCentavos / 100)})`;
+  }
+  if (trocoCentavos === 0) {
+    return `troco para ${fmt(pedido.troco_para)} (sem troco)`;
+  }
+  return `troco para ${fmt(pedido.troco_para)}`;
+}
+// Linha viva embaixo do campo: aparece na hora em que a pessoa
+// informa o troco para quanto e acompanha o total exibido — trocar
+// Entrega/Retirada, mudar item/preço ou o servidor corrigir o total
+// recalcula sem a pessoa redigitar.
+function atualizarTrocoCalculado() {
+  const linha = document.getElementById('ck-troco-calculado');
+  const campo = document.getElementById('ck-troco');
+  const select = document.getElementById('ck-pagamento');
+  if (!linha || !campo || !select) return;
+  const esconder = () => { linha.hidden = true; linha.textContent = ''; };
+  if (!pagamentoEhDinheiroCliente(select.value)) { esconder(); return; }
+  const texto = campo.value.trim();
+  if (!texto) { esconder(); return; }
+  const trocoPara = parseDinheiroCliente(texto);
+  if (trocoPara == null) { esconder(); return; }
+  const totalCentavos = totalExibidoCheckoutCentavos != null
+    ? totalExibidoCheckoutCentavos
+    : centavosDe(totalComEntrega(subtotalCarrinho(), tipoEntregaCheckout()));
+  const trocoCentavos = centavosDe(trocoPara) - totalCentavos;
+  if (trocoCentavos < 0) {
+    linha.textContent = `Faltam ${fmt(Math.abs(trocoCentavos) / 100)} para cobrir o total de ${fmt(totalCentavos / 100)}.`;
+  } else if (trocoCentavos === 0) {
+    linha.textContent = 'Sem troco: o valor cobre exatamente o total.';
+  } else if (trocoCentavos > 50000) {
+    linha.textContent = `Troco calculado: ${fmt(trocoCentavos / 100)}. O valor para o troco pode ser no máximo ${fmt((totalCentavos + 50000) / 100)}.`;
+  } else {
+    linha.textContent = `Troco calculado: ${fmt(trocoCentavos / 100)}`;
+  }
+  linha.hidden = false;
+}
 function atualizarCampoTroco() {
   const campo = document.getElementById('ck-troco-campo');
   const select = document.getElementById('ck-pagamento');
@@ -5614,6 +5757,7 @@ function atualizarCampoTroco() {
     if (troco) troco.value = '';
     atualizarPreviasDinheiro();
   }
+  atualizarTrocoCalculado();
 }
 
 function alternarEndereco() {
@@ -5950,6 +6094,8 @@ async function finalizarPedido(event) {
       document.getElementById('ck-subtotal').textContent = fmt(e.dados.subtotal);
       document.getElementById('ck-frete').textContent = e.dados.taxa_entrega === 0 ? 'Grátis' : fmt(e.dados.taxa_entrega);
       document.getElementById('ck-total').textContent = fmt(e.dados.total);
+      totalExibidoCheckoutCentavos = centavosDe(e.dados.total);
+      atualizarTrocoCalculado();
       const [avisos409, config409Ok] = await Promise.all(
         [conferirCarrinho(false), recarregarConfig()]);
       if (config409Ok && !(avisos409 && avisos409.falhaPassageira)
@@ -5966,6 +6112,8 @@ async function finalizarPedido(event) {
         document.getElementById('ck-subtotal').textContent = fmt(e.dados.subtotal);
         document.getElementById('ck-frete').textContent = e.dados.taxa_entrega === 0 ? 'Grátis' : fmt(e.dados.taxa_entrega);
         document.getElementById('ck-total').textContent = fmt(e.dados.total);
+      totalExibidoCheckoutCentavos = centavosDe(e.dados.total);
+      atualizarTrocoCalculado();
         ultimaConferenciaCarrinho = null;
       }
       toast(`${e.message} Novo total: ${fmt(e.dados.total)}. Confira e confirme de novo.`,
@@ -6059,10 +6207,8 @@ function mensagemWhatsApp(pedido) {
   }
   linhas.push(`Pagamento: ${textoUmaLinhaCliente(pedido.pagamento)}`);
   if (pedido.troco_para != null) {
-    const troco = Math.round((Number(pedido.troco_para) - Number(pedido.total)) * 100) / 100;
-    linhas.push(troco > 0
-      ? `Troco para: ${fmt(pedido.troco_para)} (troco de ${fmt(troco)})`
-      : `Troco para: ${fmt(pedido.troco_para)} (sem troco)`);
+    const textoTroco = textoTrocoPedido(pedido);
+    linhas.push(textoTroco.replace(/^troco para/, 'Troco para:'));
   }
   linhas.push('', 'Itens:');
   for (const item of pedido.itens) {
@@ -6232,7 +6378,7 @@ function mostrarConfirmacao(pedido) {
     <div class="linha"><span>${pedido.tipo_entrega === 'retirada' ? 'Retirada na loja' : 'Entrega'}</span><strong>${pedido.tipo_entrega === 'retirada' || pedido.taxa_entrega === 0 ? 'Grátis' : fmt(pedido.taxa_entrega)}</strong></div>
     <div class="linha total"><span>Total</span><strong>${fmt(pedido.total)}</strong></div>
     <div class="linha"><span>Pagamento</span><strong>${esc(pedido.pagamento)}</strong></div>
-    ${pedido.troco_para != null ? `<div class="linha"><span>Troco para</span><strong>${fmt(pedido.troco_para)}</strong></div>` : ''}`;
+    ${pedido.troco_para != null ? `<div class="linha"><span>Troco para</span><strong>${fmt(pedido.troco_para)}${trocoCalculadoCentavos(pedido.troco_para, pedido.total) > 0 ? ` (troco de ${fmt(trocoCalculadoCentavos(pedido.troco_para, pedido.total) / 100)})` : trocoCalculadoCentavos(pedido.troco_para, pedido.total) === 0 ? ' (sem troco)' : ''}</strong></div>` : ''}`;
   const digitosWhats = config.whatsapp_digitos || telefoneCanonicoCliente(config.whatsapp);
   const url = `https://wa.me/${digitosWhats}?text=${encodeURIComponent(mensagemWhatsApp(pedido))}`;
   const btnWhats = document.getElementById('btn-whatsapp');
@@ -6722,7 +6868,7 @@ function renderMeusPedidos() {
         <div class="item-lista">
           <div class="item-info">
             <strong>Pedido #${p.id}</strong> — <span class="status ${esc(p.status)}">${esc(rotuloStatusPedido(p.status))}</span><br>
-            <small class="muted">${esc(fmtDataHora(p.criado_em))} · ${esc(p.pagamento)}${p.troco_para != null ? ` · troco para ${fmt(p.troco_para)}` : ''} · ${p.tipo_entrega === 'retirada' ? 'Retirada na loja' : 'Entrega'}</small><br>
+            <small class="muted">${esc(fmtDataHora(p.criado_em))} · ${esc(p.pagamento)}${p.troco_para != null ? ` · ${esc(textoTrocoPedido(p))}` : ''} · ${p.tipo_entrega === 'retirada' ? 'Retirada na loja' : 'Entrega'}</small><br>
             <small>${p.tipo_entrega === 'retirada' ? 'Retirada na loja' : `Entrega: ${esc(p.endereco)}, ${esc(p.numero)} - ${esc(p.bairro)}, ${esc(p.cidade || 'Muriaé')}${p.cep ? ` - CEP ${esc(formatarCepCliente(p.cep))}` : ''}`}</small>
             ${p.tipo_entrega !== 'retirada' && p.complemento ? `<br><small>Complemento: ${esc(p.complemento)}</small>` : ''}
             ${p.tipo_entrega !== 'retirada' && (p.ponto_referencia || p.referencia) ? `<br><small>Ponto de referência: ${esc(p.ponto_referencia || p.referencia)}</small>` : ''}
@@ -9299,7 +9445,7 @@ function renderAdminPedidos() {
       <div class="item-lista">
         <div class="item-info">
           <strong>Pedido #${p.id}</strong> — <span class="status ${esc(p.status)}">${esc(rotuloStatusPedido(p.status))}</span><br>
-          <small class="muted">${esc(fmtDataHora(p.criado_em))} · ${esc(p.cliente_nome)} · ${esc(formatarTelefone(p.telefone))} · ${esc(p.pagamento)}${p.troco_para != null ? ` · troco para ${fmt(p.troco_para)}` : ''}</small><br>
+          <small class="muted">${esc(fmtDataHora(p.criado_em))} · ${esc(p.cliente_nome)} · ${esc(formatarTelefone(p.telefone))} · ${esc(p.pagamento)}${p.troco_para != null ? ` · ${esc(textoTrocoPedido(p))}` : ''}</small><br>
           <small>${p.tipo_entrega === 'retirada' ? 'Retirada na loja' : `Entrega: ${esc(p.endereco)}, ${esc(p.numero)} - ${esc(p.bairro)}, ${esc(p.cidade)}${p.cep ? ` - CEP ${esc(formatarCepCliente(p.cep))}` : ''}`}</small>
           ${p.tipo_entrega !== 'retirada' && p.complemento ? `<br><small>Complemento: ${esc(p.complemento)}</small>` : ''}
           ${p.tipo_entrega !== 'retirada' && (p.ponto_referencia || p.referencia) ? `<br><small>Ponto de referência: ${esc(p.ponto_referencia || p.referencia)}</small>` : ''}
@@ -9901,8 +10047,9 @@ async function lembrarCliente(chave, botao) {
 // mensagem pronta (itens e total dos itens), o lojista envia por lá
 // e confirma aqui — só então o carrinho sai da lista, e só volta se
 // o cliente mudar o carrinho. Comprou ou esvaziou, some sozinho.
-// Sem tempo mínimo: o "há quanto tempo" na linha é para o lojista
-// decidir se já vale lembrar ou se a pessoa ainda está comprando.
+// Só entra depois de 2 horas sem o cliente voltar ao site ou mexer
+// no carrinho (regra do dono): carrinho recém-montado não aparece, e
+// voltar/mexer tira da lista e reinicia a contagem.
 let assinaturaCarrinhosAdmin = '';
 // "há 5 minutos", "há 3 horas", "há 2 dias" a partir do ISO do servidor.
 function tempoDesdeTexto(iso) {
@@ -9933,19 +10080,20 @@ async function carregarAdminCarrinhos() {
   if (assinatura === assinaturaCarrinhosAdmin) return lista;
   assinaturaCarrinhosAdmin = assinatura;
   document.getElementById('lista-carrinhos-admin').innerHTML = lista.length === 0
-    ? '<p class="empty empty-compact">Nenhum carrinho esquecido agora.<br><span class="small">Cliente logado que montar carrinho e não fechar aparece aqui.</span></p>'
+    ? '<p class="empty empty-compact">Nenhum carrinho esquecido agora.<br><span class="small">Cliente logado que montar carrinho, não fechar e ficar 2 horas sem voltar aparece aqui.</span></p>'
     : lista.map((c) => {
       const montado = tempoDesdeTexto(c.criado_em_iso);
-      const atualizado = tempoDesdeTexto(c.atualizado_em_iso);
-      const tempos = montado && atualizado && montado !== atualizado
-        ? `Montado ${montado} · atualizado ${atualizado}`
-        : `Montado ${atualizado || montado}`;
+      const semAtividade = tempoDesdeTexto(
+        c.ultima_atividade_em_iso || c.atualizado_em_iso);
+      const tempos = montado && semAtividade && montado !== semAtividade
+        ? `Montado ${montado} · sem voltar/mexer ${semAtividade}`
+        : `Sem voltar/mexer ${semAtividade || montado}`;
       const temDisponivel = (c.itens || []).some((i) => i.disponivel);
       return `
       <div class="item-lista">
         <div class="item-info">
           <strong>${esc(c.nome)}</strong> · ${esc(formatarTelefone(c.telefone))}<br>
-          <small class="muted">${esc(tempos)} (${fmtData(c.atualizado_em)}) · Total dos itens: ${fmt(c.total)} <span class="small">(sem a entrega)</span></small>
+          <small class="muted">${esc(tempos)} (${fmtData(c.ultima_atividade_em || c.atualizado_em)}) · Total dos itens: ${fmt(c.total)} <span class="small">(sem a entrega)</span></small>
           ${c.itens && c.itens.length ? `<br><small>${c.itens.map((item) => `${item.quantidade}x ${esc(item.nome)}${item.variante_rotulo ? ` — ${esc(item.variante_rotulo)}` : ''}${item.precisa_opcao ? ' (opção a escolher)' : ''}${item.disponivel ? '' : ' (indisponível agora)'}`).join(' · ')}</small>` : ''}
         </div>
         <div class="acoes">
@@ -10144,7 +10292,7 @@ function renderDetalheClienteAdmin() {
   const listaPedidos = pedidos.map((p) => `
     <div class="pedido-cliente-admin">
       <strong>Pedido #${p.id}</strong> — <span class="status ${esc(p.status)}">${esc(rotuloStatusPedido(p.status))}</span>
-      <small class="muted"> · ${esc(fmtDataHora(p.criado_em))} · ${p.tipo_entrega === 'retirada' ? 'Retirada na loja' : 'Entrega'} · ${esc(p.pagamento)}</small>
+      <small class="muted"> · ${esc(fmtDataHora(p.criado_em))} · ${p.tipo_entrega === 'retirada' ? 'Retirada na loja' : 'Entrega'} · ${esc(p.pagamento)}${p.troco_para != null ? ` · ${esc(textoTrocoPedido(p))}` : ''}</small>
       <ul class="pedido-itens">${(p.itens || []).map((i) => `<li>${i.quantidade}x ${esc(nomeItemPedido(i))} — ${fmt(i.preco * i.quantidade)}</li>`).join('')}</ul>
       <small>Total do pedido: <strong>${fmt(p.total)}</strong></small>
     </div>`).join('');
