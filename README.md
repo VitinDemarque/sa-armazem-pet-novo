@@ -223,7 +223,15 @@ WhatsApp da loja.
   mentindo ao reler dias depois; pedido entregue/cancelado não
   mostra mais previsão), aparece na confirmação, em Meus pedidos,
   no painel do lojista e na mensagem de WhatsApp ("Previsão de
-  entrega/retirada: ..."). **Datas fechadas** (feriados/recessos)
+  entrega/retirada: ..."). Na **entrega**, o checkout e a confirmação
+  mostram também o **prazo de 1 a 2 horas** estilo iFood (pediu 9h,
+  entrega **entre 10h e 11h**); fora do horário, a conta começa na
+  **abertura do próximo dia de entrega** (pedido à noite ou no
+  domingo sai no dia seguinte **entre 9h e 10h**). Retirada não tem
+  janela — e quando o andamento vira **Pronto** num pedido de
+  retirada, o WhatsApp pronto e o aviso na tela do cliente logado
+  dizem claramente que está **pronto para retirada na loja** (com o
+  endereço da loja na mensagem). **Datas fechadas** (feriados/recessos)
   são uma lista editável em Configurações, só do administrador
   total, já preenchida com o **Natal de 2026 e os feriados
   nacionais de 2027** (01/01, 26/03 Sexta-feira Santa, 21/04,
@@ -936,7 +944,7 @@ de outra pasta.
 | `POST /api/auth/registro` · `POST /api/auth/login` · `POST /api/auth/logout` | Conta do cliente; sair revoga a sessão no servidor |
 | `GET /api/auth/eu` · `PUT /api/auth/perfil` | Dados e perfil do cliente logado |
 | `PUT /api/auth/email` · `PUT /api/auth/senha` | Trocar e-mail/senha do cliente (exige a senha atual) |
-| `POST /api/pedidos` | Criar pedido (convidado ou cliente logado); grava a `previsao_recebimento` pela regra de horários (fora do horário de entrega sai no próximo dia de entrega; domingo e data fechada/feriado são pulados; em data de horário especial vale o período especial — 31/12 depois das 14h sai sábado 02/01/2027) e recusa com `409 previsao_mudou` se a `previsao_esperada` da tela não for mais a previsão atual (a chave cobre também entrar/sair horário especial) |
+| `POST /api/pedidos` | Criar pedido (convidado ou cliente logado); grava a `previsao_recebimento` pela regra de horários, com a janela de entrega de 1 a 2 horas (pediu 9h, entre 10h e 11h; fora do horário conta da abertura do próximo dia de entrega; domingo e data fechada/feriado são pulados; em data de horário especial vale o período especial — 31/12 depois das 14h sai sábado 02/01/2027) e recusa com `409 previsao_mudou` se a `previsao_esperada` da tela não for mais a previsão atual (a chave cobre também entrar/sair horário especial) |
 | `GET /api/pedidos` | Pedidos do cliente logado, paginados e filtrados no banco com `?busca=` (número, item, endereço/bairro/CEP, pagamento, tipo, status, observações) e `?status=`; cada item traz o valor da linha e o pedido a data também em ISO (`criado_em_iso`) |
 | `GET /api/pedidos/andamento` | Consulta leve do aviso de andamento: id/status dos pedidos do cliente logado |
 | `POST /api/admin/solicitar-acesso` | Pedir acesso de lojista (fica pendente até a aprovação) |

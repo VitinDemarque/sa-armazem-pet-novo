@@ -272,6 +272,14 @@ function fmtHora(hora) {
   const [h, m] = String(hora).split(':');
   return m === '00' ? `${Number(h)}h` : `${Number(h)}h${m}`;
 }
+// Minutos do dia -> "10h" / "10h37" (janela do prazo de entrega).
+// Passando da meia-noite (horário de entrega configurado até tarde),
+// volta para a madrugada do dia seguinte.
+function fmtMinutosDia(minutos) {
+  const m = ((Math.round(minutos) % 1440) + 1440) % 1440;
+  return m % 60 === 0 ? `${Math.floor(m / 60)}h`
+    : `${Math.floor(m / 60)}h${p2(m % 60)}`;
+}
 function textoPeriodo(periodo) {
   return `${fmtHora(periodo[0])} às ${fmtHora(periodo[1])}`;
 }
@@ -408,11 +416,32 @@ function previsaoRecebimento(tipo, horarios, agora = new Date(), datasFechadas,
   const especialHoje = !!periodoHoje && especiais.has(hoje.iso)
     && !fechadas.has(hoje.iso);
   const especialPrevisao = especiais.has(dataISO) && !fechadas.has(dataISO);
-  const texto = situacao === 'dentro_horario'
+  // Prazo de entrega de 1 a 2 horas (só entrega): dentro do
+  // horário conta do pedido (9h -> entre 10h e 11h); antes da
+  // abertura ou fora do horário, conta da abertura do dia da
+  // previsão (próximo dia de entrega, 8h -> entre 9h e 10h).
+  const prazoEntrega = rotulo === 'entrega' ? (() => {
+    const base = situacao === 'dentro_horario'
+      ? Math.ceil(agoraSP.minutos) : minutosDaHora(periodo[0]);
+    const inicio = base + 60;
+    const fim = base + 120;
+    return {
+      inicio_minutos: inicio,
+      fim_minutos: fim,
+      janela: `entre ${fmtMinutosDia(inicio)} e ${fmtMinutosDia(fim)}`
+        + (fim >= 1440 ? ' do dia seguinte' : ''),
+      a_partir_da_abertura: situacao !== 'dentro_horario',
+    };
+  })() : null;
+  const textoPrazo = prazoEntrega
+    ? `, entrega ${prazoEntrega.janela} (prazo de 1 a 2 horas`
+      + `${prazoEntrega.a_partir_da_abertura ? ' a partir da abertura' : ' após o pedido'})`
+    : '';
+  const texto = (situacao === 'dentro_horario'
     ? `${diaTexto}, dentro do horário ${especialPrevisao ? 'especial ' : ''}de ${rotulo} (${textoPeriodo(periodo)})`
     : `${diaTexto}, a partir das ${fmtHora(periodo[0])}`
       + (especialPrevisao
-        ? ` (horário especial, das ${textoPeriodo(periodo)})` : '');
+        ? ` (horário especial, das ${textoPeriodo(periodo)})` : '')) + textoPrazo;
   // Dias fechados entre hoje e a previsão (hoje incluído quando a
   // loja já está fechada): o aviso nomeia o feriado em vez de só
   // dizer "próximo dia", para ninguém esperar entrega no Natal.
@@ -479,9 +508,16 @@ function previsaoRecebimento(tipo, horarios, agora = new Date(), datasFechadas,
       ? `Fora do horário de retirada de hoje (${textoPeriodo(periodoHoje)}): a loja já fechou para retirada.${textoFechamentos}${textoEspecialPrevisao} Você pode confirmar agora e retirar ${texto}.`
       : `Fora do horário de entrega de hoje (${textoPeriodo(periodoHoje)}): o motoboy não faz mais entregas hoje.${textoFechamentos}${textoEspecialPrevisao} Você pode confirmar agora: seu pedido sai ${texto}.`;
   }
+  // Dentro do horário o aviso não traz o texto da previsão, então a
+  // janela entra como frase própria; fora dele ela já vai dentro do
+  // texto ("sai quarta-feira, ..., entrega entre 9h e 10h ...").
+  if (prazoEntrega && situacao === 'dentro_horario') {
+    aviso += ` Prazo de entrega: ${prazoEntrega.janela} (1 a 2 horas após o pedido).`;
+  }
   return {
     tipo: rotulo,
     situacao,
+    prazo_entrega: prazoEntrega,
     dentro_horario: situacao === 'dentro_horario',
     data: dataISO,
     // Chave de conferência da previsão exibida: cobre tipo, data,
