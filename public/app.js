@@ -2528,6 +2528,12 @@ function fmtHoraCliente(hora) {
   const [h, m] = String(hora).split(':');
   return m === '00' ? `${Number(h)}h` : `${Number(h)}h${m}`;
 }
+function fmtMinutosDiaCliente(minutos) {
+  const p2 = (n) => String(n).padStart(2, '0');
+  const m = ((Math.round(minutos) % 1440) + 1440) % 1440;
+  return m % 60 === 0 ? `${Math.floor(m / 60)}h`
+    : `${Math.floor(m / 60)}h${p2(m % 60)}`;
+}
 function textoPeriodoCliente(periodo) {
   return `${fmtHoraCliente(periodo[0])} às ${fmtHoraCliente(periodo[1])}`;
 }
@@ -2642,11 +2648,32 @@ function previsaoRecebimentoCliente(tipo, horarios, agora = new Date(), datasFec
   const especialHoje = !!periodoHoje && especiais.has(hoje.iso)
     && !fechadas.has(hoje.iso);
   const especialPrevisao = especiais.has(dataISO) && !fechadas.has(dataISO);
-  const texto = situacao === 'dentro_horario'
+  // Prazo de entrega de 1 a 2 horas (só entrega, igual ao
+  // servidor): dentro do horário conta do pedido (9h -> entre 10h
+  // e 11h); antes da abertura ou fora do horário, conta da
+  // abertura do dia da previsão (8h -> entre 9h e 10h).
+  const prazoEntrega = rotulo === 'entrega' ? (() => {
+    const base = situacao === 'dentro_horario'
+      ? Math.ceil(agoraSP.minutos) : minutosDaHoraCliente(periodo[0]);
+    const inicio = base + 60;
+    const fim = base + 120;
+    return {
+      inicio_minutos: inicio,
+      fim_minutos: fim,
+      janela: `entre ${fmtMinutosDiaCliente(inicio)} e ${fmtMinutosDiaCliente(fim)}`
+        + (fim >= 1440 ? ' do dia seguinte' : ''),
+      a_partir_da_abertura: situacao !== 'dentro_horario',
+    };
+  })() : null;
+  const textoPrazo = prazoEntrega
+    ? `, entrega ${prazoEntrega.janela} (prazo de 1 a 2 horas`
+      + `${prazoEntrega.a_partir_da_abertura ? ' a partir da abertura' : ' após o pedido'})`
+    : '';
+  const texto = (situacao === 'dentro_horario'
     ? `${diaTexto}, dentro do horário ${especialPrevisao ? 'especial ' : ''}de ${rotulo} (${textoPeriodoCliente(periodo)})`
     : `${diaTexto}, a partir das ${fmtHoraCliente(periodo[0])}`
       + (especialPrevisao
-        ? ` (horário especial, das ${textoPeriodoCliente(periodo)})` : '');
+        ? ` (horário especial, das ${textoPeriodoCliente(periodo)})` : '')) + textoPrazo;
   const fechamentos = [];
   for (let d = situacao === 'fechado_hoje' ? 0 : 1; d < deslocamento; d += 1) {
     const dia = dataDe(d);
@@ -2702,9 +2729,13 @@ function previsaoRecebimentoCliente(tipo, horarios, agora = new Date(), datasFec
       ? `Fora do horário de retirada de hoje (${textoPeriodoCliente(periodoHoje)}): a loja já fechou para retirada.${textoFechamentos}${textoEspecialPrevisao} Você pode confirmar agora e retirar ${texto}.`
       : `Fora do horário de entrega de hoje (${textoPeriodoCliente(periodoHoje)}): o motoboy não faz mais entregas hoje.${textoFechamentos}${textoEspecialPrevisao} Você pode confirmar agora: seu pedido sai ${texto}.`;
   }
+  if (prazoEntrega && situacao === 'dentro_horario') {
+    aviso += ` Prazo de entrega: ${prazoEntrega.janela} (1 a 2 horas após o pedido).`;
+  }
   return {
     tipo: rotulo,
     situacao,
+    prazo_entrega: prazoEntrega,
     dentro_horario: situacao === 'dentro_horario',
     data: dataISO,
     // Chave de conferência: tipo, data, situação, período da
@@ -9672,6 +9703,8 @@ function mensagemWhatsAppStatus(pedido, status) {
     preparando: `${ola} Aqui é da S/A Armazém Pet 🐾 Seu pedido #${id} está sendo preparado.`,
     pronto: pedido && pedido.tipo_entrega === 'retirada'
       ? `${ola} Aqui é da S/A Armazém Pet 🐾 Seu pedido #${id} está pronto para retirada na loja!`
+        + (enderecoLojaCliente()
+          ? ` Endereço da loja: ${enderecoLojaCliente()}.` : '')
       : `${ola} Aqui é da S/A Armazém Pet 🐾 Seu pedido #${id} está pronto e já já sai para entrega.`,
     a_caminho: `${ola} Aqui é da S/A Armazém Pet 🐾 Seu pedido #${id} saiu para entrega e está a caminho 🛵`,
     entregue: `${ola} Aqui é da S/A Armazém Pet 🐾 Seu pedido #${id} foi entregue. Obrigado pela preferência!`,
