@@ -2064,6 +2064,13 @@ app.put('/api/auth/senha', exigirCliente, (req, res) => {
 // carrinho já lembrado só volta para a lista se o cliente mudar a
 // composição (produto/opção/quantidade — preço mudando sozinho, por
 // promoção vencendo ou conferência, não é mudança do cliente).
+// Regra do dono (22/12/2026): carrinho recém-montado NÃO é esquecido.
+// Ele só entra na aba depois de 2 horas sem o cliente voltar ao site
+// ou mexer no carrinho; voltar/mexer reinicia a contagem. Por isso
+// ultima_atividade_em anda em toda sincronização do cliente logado,
+// mesmo sem mudar a composição, enquanto atualizado_em continua
+// marcando só a última mudança de composição.
+const MINUTOS_PARA_CARRINHO_ESQUECIDO = 120;
 function assinaturaCarrinho(itens) {
   const composicao = itens
     .map((i) => [i.produto_id, i.variante_id || null, i.quantidade])
@@ -2106,6 +2113,10 @@ app.put('/api/carrinho', exigirCliente, (req, res) => {
   if (!Array.isArray(itensBrutos)) {
     return erro(res, 400, 'Carrinho em formato inválido. Recarregue a página e tente de novo.');
   }
+  if (req.body.atividade != null && typeof req.body.atividade !== 'boolean') {
+    return erro(res, 400, 'Carrinho em formato inválido. Recarregue a página e tente de novo.');
+  }
+  const soAtividade = req.body.atividade === true && itensBrutos.length === 0;
   if (itensBrutos.length > LIMITES.itensPorPedido) {
     return erro(res, 400, `O carrinho pode ter no máximo ${LIMITES.itensPorPedido} itens diferentes.`);
   }
@@ -2165,6 +2176,16 @@ app.put('/api/carrinho', exigirCliente, (req, res) => {
     });
   }
   if (!itens.length) {
+    if (soAtividade) {
+      // Cliente voltou num aparelho com o carrinho local vazio: não
+      // apaga o espelho montado em outro aparelho, só reinicia a
+      // contagem das 2 horas dele. Sem espelho, não cria linha.
+      db.prepare(
+        `UPDATE carrinhos_clientes
+            SET ultima_atividade_em = datetime('now', 'localtime')
+          WHERE cliente_id = ?`).run(req.cliente.id);
+      return res.json({ ok: true, atividade: true });
+    }
     db.prepare('DELETE FROM carrinhos_clientes WHERE cliente_id = ?')
       .run(req.cliente.id);
     return res.json({ ok: true, vazio: true });
@@ -2174,11 +2195,17 @@ app.put('/api/carrinho', exigirCliente, (req, res) => {
     'SELECT * FROM carrinhos_clientes WHERE cliente_id = ?')
     .get(req.cliente.id);
   if (atual && atual.assinatura === assinatura) {
-    // Mesma composição (recarregar a página, conferência de preço):
-    // só refresca nome/preço do espelho. criado_em/atualizado_em NÃO
-    // andam — senão carrinho esquecido pareceria sempre recém-mexido —
-    // e carrinho já lembrado continua fora da lista.
-    db.prepare('UPDATE carrinhos_clientes SET itens = ? WHERE cliente_id = ?')
+    // Mesma composição (voltar ao site, recarregar a página,
+    // conferência de preço): refresca nome/preço e a ÚLTIMA
+    // ATIVIDADE — a pessoa voltou, então a contagem das 2 horas
+    // recomeça. criado_em/atualizado_em NÃO andam, porque a
+    // composição não mudou, e carrinho já lembrado continua fora
+    // da lista.
+    db.prepare(
+      `UPDATE carrinhos_clientes
+          SET itens = ?,
+              ultima_atividade_em = datetime('now', 'localtime')
+        WHERE cliente_id = ?`)
       .run(JSON.stringify(itens), req.cliente.id);
     return res.json({ ok: true, inalterado: true });
   }
@@ -2188,14 +2215,16 @@ app.put('/api/carrinho', exigirCliente, (req, res) => {
   // esvaziar ou comprar, quando a linha some).
   db.prepare(
     `INSERT INTO carrinhos_clientes
-       (cliente_id, itens, assinatura, lembrado_em, lembrado_assinatura)
-     VALUES (?, ?, ?, NULL, NULL)
+       (cliente_id, itens, assinatura, lembrado_em, lembrado_assinatura,
+        ultima_atividade_em)
+     VALUES (?, ?, ?, NULL, NULL, datetime('now', 'localtime'))
      ON CONFLICT(cliente_id) DO UPDATE SET
        itens = excluded.itens,
        assinatura = excluded.assinatura,
        lembrado_em = NULL,
        lembrado_assinatura = NULL,
-       atualizado_em = datetime('now', 'localtime')`)
+       atualizado_em = datetime('now', 'localtime'),
+       ultima_atividade_em = datetime('now', 'localtime')`)
     .run(req.cliente.id, JSON.stringify(itens), assinatura);
   return res.json({ ok: true });
 });
@@ -4394,10 +4423,11 @@ app.post('/api/admin/lembretes', exigirAdmin, (req, res) => {
 });
 
 // Carrinhos esquecidos (admin): cliente logado que montou carrinho e
-// não fechou, do que está há mais tempo sem mexer para o mais
-// recente. Sem tempo mínimo: quem acabou de montar também aparece,
-// com o "há quanto tempo" na tela para o lojista decidir se já vale
-// lembrar. Só entra quem tem celular válido no cadastro (sem
+// não fechou, do que está há mais tempo sem voltar/mexer para o mais
+// recente. Só entra depois de 2 horas sem atividade do cliente
+// (regra do dono): quem acabou de montar, voltou ao site ou mexeu
+// no carrinho fica fora e a contagem recomeça. Só entra quem tem
+// celular válido no cadastro (sem
 // telefone não há WhatsApp para lembrar) e carrinho ainda não
 // lembrado nesta composição. Nome/preço são resolvidos na hora, do
 // banco: promoção que acabou ou produto que saiu do ar aparece como
@@ -4466,6 +4496,9 @@ function prepararCarrinhoEsquecido(linha) {
   const criado = new Date(String(linha.criado_em || '').replace(' ', 'T'));
   const atualizado = new Date(
     String(linha.atualizado_em || '').replace(' ', 'T'));
+  const ultimaAtividade = new Date(String(
+    linha.ultima_atividade_em || linha.atualizado_em || '')
+    .replace(' ', 'T'));
   return {
     cliente_id: linha.cliente_id,
     nome: linha.nome,
@@ -4479,6 +4512,9 @@ function prepararCarrinhoEsquecido(linha) {
     atualizado_em: linha.atualizado_em,
     atualizado_em_iso: Number.isNaN(atualizado.getTime())
       ? null : atualizado.toISOString(),
+    ultima_atividade_em: linha.ultima_atividade_em || linha.atualizado_em,
+    ultima_atividade_em_iso: Number.isNaN(ultimaAtividade.getTime())
+      ? null : ultimaAtividade.toISOString(),
     mensagem_sugerida: `Olá, ${primeiroNome}! Aqui é da S/A Armazém Pet 🐾 Vi que você montou um carrinho na nossa loja e não finalizou:\n${linhasItens.join('\n')}\nTotal dos itens: ${formatarReais(total)} (sem a entrega). Quer que eu separe para você ou prefere finalizar pelo site? É só chamar por aqui!`,
   };
 }
@@ -4490,7 +4526,11 @@ app.get('/api/admin/carrinhos-esquecidos', exigirAdmin, (_req, res) => {
        FROM carrinhos_clientes cc
        JOIN clientes c ON c.id = cc.cliente_id
       WHERE cc.lembrado_em IS NULL
-      ORDER BY cc.atualizado_em ASC, cc.cliente_id ASC`).all();
+        AND COALESCE(cc.ultima_atividade_em, cc.atualizado_em)
+            <= datetime('now', 'localtime', ?)
+      ORDER BY COALESCE(cc.ultima_atividade_em, cc.atualizado_em) ASC,
+               cc.cliente_id ASC`)
+    .all(`-${MINUTOS_PARA_CARRINHO_ESQUECIDO} minutes`);
   // Sem celular válido não entra: não há WhatsApp para lembrar.
   const lista = linhas
     .filter((linha) => telefoneCanonico(linha.telefone))
@@ -4553,6 +4593,19 @@ app.post('/api/admin/carrinhos-esquecidos/lembrar', exigirAdmin, (req, res) => {
       erro: 'Não registrei o lembrete: o cliente mudou o carrinho depois que a lista carregou. Confira o carrinho novo na lista recarregada antes de lembrar.',
       carrinho_nao_elegivel: true,
       motivo: 'carrinho_mudou',
+    });
+  }
+  const aindaRecente = db.prepare(
+    `SELECT 1 AS recente FROM carrinhos_clientes
+      WHERE cliente_id = ?
+        AND COALESCE(ultima_atividade_em, atualizado_em)
+            > datetime('now', 'localtime', ?)`).get(
+    clienteId, `-${MINUTOS_PARA_CARRINHO_ESQUECIDO} minutes`);
+  if (aindaRecente) {
+    return res.status(409).json({
+      erro: 'Não registrei o lembrete: o cliente voltou ao site ou mexeu no carrinho há menos de 2 horas, então ele ainda não conta como esquecido. A lista foi recarregada.',
+      carrinho_nao_elegivel: true,
+      motivo: 'carrinho_recente',
     });
   }
   db.prepare(

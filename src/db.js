@@ -196,7 +196,8 @@ db.exec(`
     lembrado_em TEXT, -- quando o lojista confirmou que lembrou ESTE carrinho
     lembrado_assinatura TEXT, -- composição que foi lembrada
     criado_em TEXT NOT NULL DEFAULT (datetime('now', 'localtime')), -- quando o carrinho foi montado
-    atualizado_em TEXT NOT NULL DEFAULT (datetime('now', 'localtime')) -- última mudança de composição
+    atualizado_em TEXT NOT NULL DEFAULT (datetime('now', 'localtime')), -- última mudança de composição
+    ultima_atividade_em TEXT NOT NULL DEFAULT (datetime('now', 'localtime')) -- última volta/mexida do cliente; aba só depois de 2h sem atividade
   );
 
   -- Índices das listas paginadas (etapa 3): pedidos por status/cliente
@@ -440,6 +441,23 @@ if (!colunasClientes.includes('token_versao')) {
 if (!colunasAdmins.includes('token_versao')) {
   db.exec(`ALTER TABLE admins ADD COLUMN token_versao INTEGER NOT NULL DEFAULT 0`);
 }
+
+// ---- Migração: última atividade do carrinho esquecido ----
+// A aba Carrinhos só mostra o carrinho depois de 2 horas sem o
+// cliente voltar ou mexer nele. Banco antigo não tinha esse marco:
+// nasce valendo a última mudança de composição, para carrinho recém-
+// mexido não entrar na lista só por atualizar o site — e carrinho
+// parado há mais de 2 horas continua elegível.
+const colunasCarrinhosClientes = db.prepare(
+  'PRAGMA table_info(carrinhos_clientes)').all().map((c) => c.name);
+if (!colunasCarrinhosClientes.includes('ultima_atividade_em')) {
+  db.exec(`ALTER TABLE carrinhos_clientes
+           ADD COLUMN ultima_atividade_em TEXT`);
+}
+db.exec(`UPDATE carrinhos_clientes
+            SET ultima_atividade_em = atualizado_em
+          WHERE ultima_atividade_em IS NULL
+             OR ultima_atividade_em = ''`);
 
 // ---- Migração: chave de idempotência do pedido (bancos antigos) ----
 const colunasPedidos = db.prepare('PRAGMA table_info(pedidos)').all().map((c) => c.name);
