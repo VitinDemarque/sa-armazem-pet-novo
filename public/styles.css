@@ -94,8 +94,9 @@ a { color: var(--azul); }
 /* Sem emoji como ícone: a faixa é só texto, no padrão visual do site. */
 
 /* Faixa de data festiva (Natal, Ano Novo, Páscoa, feriados
-   nacionais): fininha, só texto, logo abaixo da faixa de frete e no
-   site inteiro. Meio-termo de propósito — cor própria da data para
+   nacionais): fininha, só texto, logo abaixo da faixa de frete e
+   só nas páginas do cliente (nunca na área do lojista).
+   Meio-termo de propósito — cor própria da data para
    ser notada, sem tamanho nem movimento para não atrapalhar a
    compra; carrinho e checkout abrem por cima dela. A cor vem da
    classe festa-* que o app.js põe conforme a data; no tema escuro
@@ -1977,6 +1978,13 @@ body { overflow-x: clip; }
   font-size: 12.5px;
   font-weight: 600;
   color: var(--muted);
+}
+.troco-calculado {
+  display: block;
+  margin-top: 2px;
+  font-size: 13.5px;
+  font-weight: 800;
+  color: var(--verde);
 }
 .campo-dinheiro-wrap { display: block; min-width: 0; }
 .campo-dinheiro-wrap input { width: 100%; }

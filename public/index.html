@@ -38,9 +38,10 @@
   <div class="topbar" id="topbar">Entrega grátis em Muriaé para compras a partir de R$ 100</div>
 
   <!-- Faixa de data festiva (Natal, Ano Novo, Páscoa e feriados
-       nacionais): fininha, só texto, no site inteiro e sem cobrir
-       carrinho nem checkout. Quem preenche e esconde é o app.js
-       (mensagemFestivaCliente); fora da janela da data, some. -->
+       nacionais): fininha, só texto, nas páginas do cliente e sem
+       cobrir carrinho nem checkout. Não aparece na área do lojista.
+       Quem preenche e esconde é o app.js (mensagemFestivaCliente);
+       fora da janela da data, some. -->
   <div class="faixa-festiva" id="faixa-festiva" hidden></div>
 
   <!-- ============================ VITRINE ============================ -->
@@ -513,7 +514,7 @@
         <div id="aba-carrinhos" class="aba" hidden>
           <div class="aba-cabecalho">
             <h3>Carrinhos esquecidos</h3>
-            <p class="muted">Cliente <strong>logado</strong> que montou carrinho e não fechou aparece aqui, do que está há mais tempo sem mexer para o mais recente — com os itens, o total dos itens (sem a entrega) e há quanto tempo montou/atualizou. Clique em "Lembrar no WhatsApp": abre a conversa com a mensagem pronta. Envie por lá e confirme aqui que enviou — só depois da confirmação o carrinho sai da lista, e só volta se o cliente mudar o carrinho. Se ele comprar ou esvaziar o carrinho, some daqui sozinho. Carrinho de visitante sem login não aparece: sem cadastro, não há telefone garantido para lembrar. Nada é enviado automaticamente.</p>
+            <p class="muted">Cliente <strong>logado</strong> que montou carrinho, não fechou e ficou <strong>2 horas sem voltar ao site nem mexer no carrinho</strong> aparece aqui, do que está há mais tempo sem atividade para o mais recente — com os itens, o total dos itens (sem a entrega) e há quanto tempo montou/ficou sem voltar. Carrinho recém-montado não aparece; se o cliente voltar ou mexer, sai da lista e a contagem recomeça. Clique em "Lembrar no WhatsApp": abre a conversa com a mensagem pronta. Envie por lá e confirme aqui que enviou — só depois da confirmação o carrinho sai da lista, e só volta se o cliente mudar o carrinho e ficar outras 2 horas sem voltar. Se ele comprar ou esvaziar o carrinho, some daqui sozinho. Carrinho de visitante sem login não aparece: sem cadastro, não há telefone garantido para lembrar. Nada é enviado automaticamente.</p>
           </div>
           <div id="lista-carrinhos-admin"></div>
         </div>
@@ -723,6 +724,7 @@
           <label>Precisa de troco para quanto? (opcional)
             <input type="text" inputmode="decimal" autocomplete="off" class="campo-dinheiro" id="ck-troco" placeholder="Ex.: 100,00">
             <small class="previa-dinheiro" data-previa-para="ck-troco"></small>
+            <small class="troco-calculado" id="ck-troco-calculado" role="status" aria-live="polite" hidden></small>
           </label>
         </div>
         <div class="totais-card">
