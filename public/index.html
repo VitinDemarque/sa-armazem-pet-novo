@@ -412,7 +412,7 @@
                 <label>Início da promoção <input type="datetime-local" id="prod-promo-inicio"></label>
                 <label>Fim da promoção <input type="datetime-local" id="prod-promo-fim"></label>
               </div>
-              <p class="muted small">Sem datas, a promoção vale na hora que você salvar. Com datas, ela entra e sai sozinha: dá para agendar hoje uma promoção que começa amanhã e termina depois de amanhã, sem precisar ligar nem desligar.</p>
+              <p class="muted small">Sem datas, a promoção vale na hora que você salvar. Com datas, ela entra e sai sozinha na hora da loja (Muriaé): dá para agendar hoje uma promoção que começa amanhã e termina depois de amanhã, sem precisar ligar nem desligar.</p>
               <fieldset class="variacoes-fieldset">
                 <legend>Opções do produto (opcional)</legend>
                 <p class="muted small">Ex.: 1kg, 15kg, 37, Amarela — cada opção com seu preço, seu estoque e, se quiser, sua própria promoção (preço promocional e janela só daquela opção: dá para pôr só o saco de 15kg em oferta). O cliente escolhe uma na página do produto. Sem opções, vale o preço, a promoção e o estoque do produto.</p>
@@ -428,7 +428,7 @@
               <label class="check"><input type="checkbox" id="prod-ativo" checked> Produto ativo (visível na loja)</label>
               <div class="form-actions">
                 <button class="btn-primary" type="submit">Salvar produto</button>
-                <button class="btn-ghost" type="button" onclick="limparFormProduto()">Cancelar edição</button>
+                <button class="btn-ghost" type="button" onclick="cancelarEdicaoProduto()">Cancelar edição</button>
               </div>
             </form>
           </div>
@@ -443,6 +443,7 @@
             <span id="contador-selecionados" class="muted"></span>
             <button class="btn-small" type="button" id="btn-editar-selecionados" onclick="abrirEdicaoMassa()" disabled>Editar selecionados</button>
             <button class="btn-small perigo" type="button" id="btn-excluir-selecionados" onclick="excluirSelecionados()" disabled>Excluir selecionados</button>
+            <button class="btn-small" type="button" id="btn-limpar-selecao" onclick="limparSelecaoAdmin()" disabled>Limpar seleção</button>
           </div>
           <div class="card" id="edicao-massa" hidden>
             <h3 id="edicao-massa-titulo">Editar produtos selecionados</h3>
@@ -466,17 +467,17 @@
         <div id="aba-categorias" class="aba" hidden>
           <div class="aba-cabecalho">
             <h3>Categorias</h3>
-            <p class="muted">As categorias organizam a vitrine da loja, na ordem daqui (menor primeiro). O ícone de cada uma é o mesmo que o cliente vê no carrossel da página inicial — troque no seletor de cada categoria, e use as setas ou o número para mudar a ordem. Clique na setinha de uma categoria para ver os produtos dela, trocar produtos de categoria e editar vários de uma vez.</p>
+            <p class="muted">As categorias organizam a vitrine da loja, na ordem daqui (a posição 1 é a primeira). O ícone de cada uma é o mesmo que o cliente vê no carrossel da página inicial — troque no seletor de cada categoria, e use as setas ou a posição para mudar a ordem. Clique na setinha de uma categoria para ver os produtos dela, trocar produtos de categoria e editar vários de uma vez.</p>
           </div>
           <div class="card">
             <h3>Nova categoria</h3>
             <form onsubmit="criarCategoria(event)" class="inline-form form-nova-categoria">
               <input type="text" id="nova-categoria" placeholder="Ex.: Brinquedos" maxlength="60" required aria-label="Nome da nova categoria">
               <label class="campo-categoria-nova">Ícone <select id="nova-categoria-icone" aria-label="Ícone da nova categoria"></select></label>
-              <label class="campo-categoria-nova">Ordem <input type="number" id="nova-categoria-ordem" min="0" max="9999" step="1" placeholder="Automática" aria-label="Ordem da nova categoria na vitrine (opcional)"></label>
+              <label class="campo-categoria-nova">Posição <input type="number" id="nova-categoria-ordem" min="1" max="9999" step="1" placeholder="Automática" aria-label="Posição da nova categoria na vitrine, 1 é a primeira (opcional)"></label>
               <button class="btn-primary" type="submit">Adicionar</button>
             </form>
-            <p class="muted small">A ordem define a posição na vitrine (menor primeiro). Sem ordem, a categoria entra no fim; depois dá para subir, descer ou trocar o número em cada categoria abaixo.</p>
+            <p class="muted small">A posição define onde a categoria entra na vitrine (1 é a primeira; as outras são empurradas). Sem posição, ela entra no fim; depois dá para subir, descer ou trocar a posição em cada categoria abaixo.</p>
           </div>
           <div id="lista-categorias-admin"></div>
         </div>
@@ -552,23 +553,23 @@
                 <label class="check interruptor"><input type="checkbox" id="cfg-pag-dinheiro"> Dinheiro</label>
                 <label class="check interruptor"><input type="checkbox" id="cfg-pag-cartao"> Cartão</label>
               </fieldset>
-              <label>WhatsApp da loja <span class="campo-telefone"><select class="pais-telefone" data-telefone-para="cfg-whatsapp" aria-label="País do telefone"></select><input type="tel" inputmode="tel" autocomplete="tel-national" id="cfg-whatsapp" placeholder="(32) 98853-2033" required></span></label>
+              <label>WhatsApp da loja <span class="campo-telefone"><select class="pais-telefone" data-telefone-para="cfg-whatsapp" aria-label="País do telefone"></select><input type="tel" inputmode="tel" autocomplete="off" id="cfg-whatsapp" placeholder="(32) 98853-2033" required></span></label>
               <p class="muted small">Confira o WhatsApp com calma: é para esse número que o cliente envia o pedido ao finalizar a compra.</p>
               <label>Endereço da loja (retirada) <input type="text" autocomplete="street-address" id="cfg-endereco-loja" maxlength="200" placeholder="Ex.: Avenida Constantino Pinto 265, Centro, Muriaé/MG, CEP 36880-003"></label>
               <fieldset class="horarios-config">
                 <legend>Horários de entrega e retirada</legend>
-                <p class="muted small">Domingo fechado é deixar os campos de domingo vazios (preencher os dois abre a loja no domingo). Pedido de entrega depois do horário sai no próximo dia de entrega — o checkout avisa o cliente antes de confirmar, sem bloquear a compra. Nas datas fechadas abaixo a previsão pula o dia igual domingo (ex.: pedido dia 24/12 à noite sai sábado 26/12, nunca no Natal). Nos horários especiais abaixo, naquela data vale o horário especial (ex.: 31/12 só até as 14h; 24/12 é normal). Feriado fora da lista é dia de loja aberta: a lista já veio com os feriados nacionais de 2027 — confira todo ano e adicione os do ano seguinte.</p>
+                <p class="muted small">Deixar os dois campos de um dia vazios fecha só aquele tipo naquele dia (ex.: sábado sem entrega, só retirada; domingo vazio é o fechado de sempre, preencher os dois abre no domingo) — fechar semana ou sábado pede confirmação ao salvar, e cada tipo precisa de pelo menos um dia aberto. Pedido de entrega depois do horário sai no próximo dia de entrega — o checkout avisa o cliente antes de confirmar, sem bloquear a compra. Nas datas fechadas abaixo a previsão pula o dia igual domingo (ex.: pedido dia 24/12 à noite sai sábado 26/12, nunca no Natal). Nos horários especiais abaixo, naquela data vale o horário especial (ex.: 31/12 só até as 14h; 24/12 é normal). Feriado fora da lista é dia de loja aberta: a lista já veio com os feriados nacionais de 2027 — confira todo ano e adicione os do ano seguinte.</p>
                 <div class="grid-2">
-                  <label>Entrega seg a sex, das <input type="time" id="cfg-hor-entrega-semana-inicio" required></label>
-                  <label>Entrega seg a sex, até <input type="time" id="cfg-hor-entrega-semana-fim" required></label>
-                  <label>Entrega sábado, das <input type="time" id="cfg-hor-entrega-sabado-inicio" required></label>
-                  <label>Entrega sábado, até <input type="time" id="cfg-hor-entrega-sabado-fim" required></label>
+                  <label>Entrega seg a sex, das (vazio = sem entrega) <input type="time" id="cfg-hor-entrega-semana-inicio"></label>
+                  <label>Entrega seg a sex, até (vazio = sem entrega) <input type="time" id="cfg-hor-entrega-semana-fim"></label>
+                  <label>Entrega sábado, das (vazio = sem entrega) <input type="time" id="cfg-hor-entrega-sabado-inicio"></label>
+                  <label>Entrega sábado, até (vazio = sem entrega) <input type="time" id="cfg-hor-entrega-sabado-fim"></label>
                   <label>Entrega domingo, das (vazio = fechado) <input type="time" id="cfg-hor-entrega-domingo-inicio"></label>
                   <label>Entrega domingo, até (vazio = fechado) <input type="time" id="cfg-hor-entrega-domingo-fim"></label>
-                  <label>Retirada seg a sex, das <input type="time" id="cfg-hor-retirada-semana-inicio" required></label>
-                  <label>Retirada seg a sex, até <input type="time" id="cfg-hor-retirada-semana-fim" required></label>
-                  <label>Retirada sábado, das <input type="time" id="cfg-hor-retirada-sabado-inicio" required></label>
-                  <label>Retirada sábado, até <input type="time" id="cfg-hor-retirada-sabado-fim" required></label>
+                  <label>Retirada seg a sex, das (vazio = sem retirada) <input type="time" id="cfg-hor-retirada-semana-inicio"></label>
+                  <label>Retirada seg a sex, até (vazio = sem retirada) <input type="time" id="cfg-hor-retirada-semana-fim"></label>
+                  <label>Retirada sábado, das (vazio = sem retirada) <input type="time" id="cfg-hor-retirada-sabado-inicio"></label>
+                  <label>Retirada sábado, até (vazio = sem retirada) <input type="time" id="cfg-hor-retirada-sabado-fim"></label>
                   <label>Retirada domingo, das (vazio = fechado) <input type="time" id="cfg-hor-retirada-domingo-inicio"></label>
                   <label>Retirada domingo, até (vazio = fechado) <input type="time" id="cfg-hor-retirada-domingo-fim"></label>
                 </div>
@@ -579,7 +580,7 @@
                 </label>
                 <label>Horários especiais por data (um por linha)
                   <textarea id="cfg-horarios-especiais" rows="3" autocomplete="off" placeholder="31/12/2026 entrega 08:00-14:00 retirada 08:00-14:00"></textarea>
-                  <small class="muted">Formato: data, entrega e retirada com abertura e fechamento — ex.: 31/12/2026 entrega 08:00-14:00 retirada 08:00-14:00. Naquela data vale o horário especial no lugar do horário de sempre: pedido antes do fechamento especial sai no dia, depois sai no próximo dia de atendimento (31/12 depois das 14h sai sábado 02/01/2027, pulando 01/01 fechado), e o checkout e os textos de horário avisam o cliente nomeando a data. Já veio preenchido com 31/12/2026 até as 14h nos dois; 24/12 é dia normal (entrega até as 18h), sem horário especial. A mesma data não pode estar também nas datas fechadas. Apague as datas que já passaram; lista vazia é sem horário especial nenhum.</small>
+                  <small class="muted">Formato: data, entrega e retirada com abertura e fechamento — ex.: 31/12/2026 entrega 08:00-14:00 retirada 08:00-14:00. Para fechar só um tipo na data, escreva "entrega fechado" ou "retirada fechado" no lugar do horário (ex.: 31/12/2026 entrega fechado retirada 08:00-14:00), com confirmação ao salvar; dia todo fechado vai nas datas fechadas. Data que já passou não entra nova. Naquela data vale o horário especial no lugar do horário de sempre: pedido antes do fechamento especial sai no dia, depois sai no próximo dia de atendimento (31/12 depois das 14h sai sábado 02/01/2027, pulando 01/01 fechado), e o checkout e os textos de horário avisam o cliente nomeando a data. Já veio preenchido com 31/12/2026 até as 14h nos dois; 24/12 é dia normal (entrega até as 18h), sem horário especial. A mesma data não pode estar também nas datas fechadas. Apague as datas que já passaram; lista vazia é sem horário especial nenhum.</small>
                 </label>
               </fieldset>
               <p class="muted small">Endereço, horários, datas fechadas e horários especiais aparecem para o cliente no checkout, no rodapé e nos blocos da home. Só o administrador total altera.</p>
@@ -604,7 +605,7 @@
             <form onsubmit="adicionarLojista(event)">
               <label>Nome <input type="text" id="eq-nome" autocomplete="off" maxlength="120" required></label>
               <label>E-mail <input type="email" id="eq-email" autocomplete="off" maxlength="254" required></label>
-              <label>Celular (WhatsApp, opcional) <span class="campo-telefone"><select class="pais-telefone" data-telefone-para="eq-telefone" aria-label="País do telefone"></select><input type="tel" inputmode="tel" autocomplete="tel-national" id="eq-telefone" placeholder="(32) 98853-2033"></span></label>
+              <label>Celular (WhatsApp, opcional) <span class="campo-telefone"><select class="pais-telefone" data-telefone-para="eq-telefone" aria-label="País do telefone"></select><input type="tel" inputmode="tel" autocomplete="off" id="eq-telefone" placeholder="(32) 98853-2033"></span></label>
               <label>Senha (mín. 6 caracteres) <input type="password" id="eq-senha" autocomplete="new-password" minlength="6" maxlength="256" required></label>
               <label>Confirmar senha <input type="password" id="eq-confirmar-senha" autocomplete="new-password" minlength="6" maxlength="256" required></label>
               <button class="btn-primary btn-block" type="submit">Adicionar lojista</button>
