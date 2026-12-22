@@ -9,16 +9,21 @@
 // o checkout avisa antes de confirmar e a previsão fica gravada no
 // pedido e na mensagem de WhatsApp. Feriado/data fechada é uma
 // lista editável em Configurações (só o administrador total), já
-// preenchida com 25/12/2026 e 01/01/2027: a previsão pula essas
-// datas igual pula domingo, e o aviso do checkout nomeia o
-// fechamento (24/12 à noite sai sábado 26/12, nunca no Natal).
+// preenchida com o Natal de 2026 e os feriados nacionais de 2027:
+// a previsão pula essas datas igual pula domingo, e o aviso do
+// checkout nomeia o fechamento (24/12 à noite sai sábado 26/12,
+// nunca no Natal). O texto "feriados fechado" acompanha a lista:
+// sem data fechada futura na lista, ele some (feriado fora da
+// lista é dia de loja aberta) e Configurações avisa o dono.
 //
 // Os horários ficam na configuração (Configurações, só o
 // administrador total altera) neste formato:
 //   { entrega:  { semana: ['08:00','18:00'], sabado: ['08:00','12:00'], domingo: null },
 //     retirada: { semana: ['08:00','18:30'], sabado: ['08:00','13:00'], domingo: null } }
 // domingo null = fechado; para abrir domingo um dia, basta gravar
-// ['08:00','12:00'] aqui (o texto e a previsão acompanham).
+// ['08:00','12:00'] aqui (o texto e a previsão acompanham) — a tela
+// de Configurações tem os campos de domingo (vazios = fechado),
+// para salvar outra coisa nunca fechar um domingo aberto.
 //
 // A conta é sempre no fuso da loja (America/Sao_Paulo), mesmo se o
 // servidor ou o aparelho do cliente estiver em outro fuso: quem
@@ -35,11 +40,22 @@ const DIAS_SEMANA = ['domingo', 'segunda-feira', 'terça-feira',
   'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado'];
 
 // Datas em que a loja fecha além dos domingos (feriados e recessos),
-// no formato ISO AAAA-MM-DD. Já nasce com Natal e Ano Novo; o
-// administrador total edita a lista em Configurações. Lista vazia
-// gravada de propósito fica vazia — o padrão só vale quando ainda
-// não há lista nenhuma gravada.
-const DATAS_FECHADAS_PADRAO = ['2026-12-25', '2027-01-01'];
+// no formato ISO AAAA-MM-DD. Já nasce com o Natal de 2026 e os
+// feriados nacionais de 2027 (Ano Novo, Sexta-feira Santa,
+// Tiradentes, Dia do Trabalho, Independência, Nossa Senhora
+// Aparecida, Finados, Proclamação da República, Consciência Negra
+// e Natal); o administrador total edita a lista em Configurações
+// (Carnaval e Corpus Christi são ponto facultativo, não feriado
+// nacional: entram só se o dono adicionar). Lista vazia gravada de
+// propósito fica vazia — o padrão só vale quando ainda não há lista
+// nenhuma gravada, e a migração que completa 2027 roda uma vez só
+// (marcador no banco), sem ressuscitar o que o dono apagar depois.
+const DATAS_FECHADAS_PADRAO = [
+  '2026-12-25',
+  '2027-01-01', '2027-03-26', '2027-04-21', '2027-05-01',
+  '2027-09-07', '2027-10-12', '2027-11-02', '2027-11-15',
+  '2027-11-20', '2027-12-25',
+];
 const MAX_DATAS_FECHADAS = 100;
 const p2 = (n) => String(n).padStart(2, '0');
 
@@ -82,7 +98,8 @@ function validarDatasFechadas(valor) {
   return { datas_fechadas: [...datas].sort() };
 }
 // Leitura da configuração gravada: sem lista gravada (null) vale o
-// padrão Natal/Ano Novo; lista gravada vale como está (vazia fica
+// padrão (Natal 2026 + feriados de 2027); lista gravada vale como
+// está (vazia fica
 // vazia), só descartando item torto para nunca quebrar a previsão.
 function normalizarDatasFechadas(valor) {
   if (valor == null) return [...DATAS_FECHADAS_PADRAO];
@@ -166,17 +183,30 @@ function fmtHora(hora) {
 function textoPeriodo(periodo) {
   return `${fmtHora(periodo[0])} às ${fmtHora(periodo[1])}`;
 }
-// Texto que o cliente lê: "seg a sex, 8h às 18h; sáb, 8h às 12h;
-// domingos e feriados fechado".
-function textoHorario(tipo, horarios) {
+// A lista tem alguma data fechada de hoje em diante (hora de
+// Muriaé)? É isso que autoriza o texto a dizer "feriados fechado":
+// lista vazia ou só com datas passadas = feriado fora da lista é
+// dia aberto, e o texto não pode prometer o contrário.
+function temDataFechadaFutura(datasFechadas, agora = new Date()) {
+  const sp = partesSaoPaulo(agora);
+  const hojeISO = `${sp.ano}-${p2(sp.mes)}-${p2(sp.dia)}`;
+  return normalizarDatasFechadas(datasFechadas).some((d) => d >= hojeISO);
+}
+// Texto que o cliente lê, na mesma redação do protótipo: "de
+// segunda a sexta das 8h às 18h e sábado das 8h às 12h; domingos e
+// feriados fechado". O trecho dos feriados só entra com data
+// fechada futura na lista; domingo aberto entra como período e o
+// "domingos fechado" some.
+function textoHorario(tipo, horarios, datasFechadas) {
   const h = normalizarHorarios(horarios)[tipo];
-  const partes = [
-    `seg a sex, ${textoPeriodo(h.semana)}`,
-    `sáb, ${textoPeriodo(h.sabado)}`,
-  ];
-  if (h.domingo) partes.push(`dom, ${textoPeriodo(h.domingo)}`, 'feriados fechado');
-  else partes.push('domingos e feriados fechado');
-  return partes.join('; ');
+  let texto = `de segunda a sexta das ${textoPeriodo(h.semana)}`
+    + ` e sábado das ${textoPeriodo(h.sabado)}`;
+  if (h.domingo) texto += ` e domingo das ${textoPeriodo(h.domingo)}`;
+  const feriados = temDataFechadaFutura(datasFechadas);
+  if (!h.domingo && feriados) texto += '; domingos e feriados fechado';
+  else if (!h.domingo) texto += '; domingos fechado';
+  else if (feriados) texto += '; feriados fechado';
+  return texto;
 }
 
 // Data/hora de agora em Muriaé, em pedaços (ano, mês, dia, dia da
@@ -247,12 +277,13 @@ function previsaoRecebimento(tipo, horarios, agora = new Date(), datasFechadas) 
   const data = dataDe(deslocamento);
   const periodo = periodoNaData(data);
   const dataISO = data.iso;
-  const diaTexto = `${DIAS_SEMANA[data.diaSemana]}, ${p2(data.dia)}/${p2(data.mes)}`;
-  const quando = deslocamento === 0 ? `hoje (${diaTexto})`
-    : deslocamento === 1 ? `amanhã (${diaTexto})` : diaTexto;
+  // Data ABSOLUTA com ano, nunca "hoje/amanhã": este texto fica
+  // gravado no pedido e é relido dias depois (Meus pedidos, painel,
+  // WhatsApp reenviado) — "amanhã" gravado envelhecia mentindo.
+  const diaTexto = `${DIAS_SEMANA[data.diaSemana]}, ${p2(data.dia)}/${p2(data.mes)}/${data.ano}`;
   const texto = situacao === 'dentro_horario'
-    ? `${quando}, dentro do horário de ${rotulo} (${textoPeriodo(periodo)})`
-    : `${quando}, a partir das ${fmtHora(periodo[0])}`;
+    ? `${diaTexto}, dentro do horário de ${rotulo} (${textoPeriodo(periodo)})`
+    : `${diaTexto}, a partir das ${fmtHora(periodo[0])}`;
   // Dias fechados entre hoje e a previsão (hoje incluído quando a
   // loja já está fechada): o aviso nomeia o feriado em vez de só
   // dizer "próximo dia", para ninguém esperar entrega no Natal.
@@ -266,8 +297,8 @@ function previsaoRecebimento(tipo, horarios, agora = new Date(), datasFechadas) 
     }
   }
   const rotuloFechamento = (f) => (f.motivo === 'data_fechada'
-    ? `${DIAS_SEMANA[f.diaSemana]}, ${p2(f.dia)}/${p2(f.mes)} (feriado/loja fechada)`
-    : `${DIAS_SEMANA[f.diaSemana]}, ${p2(f.dia)}/${p2(f.mes)} (domingo, loja fechada)`);
+    ? `${DIAS_SEMANA[f.diaSemana]}, ${p2(f.dia)}/${p2(f.mes)}/${f.ano} (feriado/loja fechada)`
+    : `${DIAS_SEMANA[f.diaSemana]}, ${p2(f.dia)}/${p2(f.mes)}/${f.ano} (domingo, loja fechada)`);
   const fechamentosFuturos = fechamentos.filter((f) => f.deslocamento > 0);
   const textoFechamentos = fechamentosFuturos.length
     ? ` A loja estará fechada em ${fechamentosFuturos.map(rotuloFechamento).join(' e ')}, sem entrega nem retirada.`
@@ -275,20 +306,24 @@ function previsaoRecebimento(tipo, horarios, agora = new Date(), datasFechadas) 
   let aviso;
   if (situacao === 'dentro_horario') {
     aviso = tipo === 'retirada'
-      ? `Horário de retirada: ${textoHorario(tipo, horarios)}. Pedindo agora, você retira hoje na loja.`
-      : `Horário de entrega: ${textoHorario(tipo, horarios)}. Pedindo agora, a entrega é hoje.`;
+      ? `Horário de retirada: ${textoHorario(tipo, horarios, [...fechadas])}. Pedindo agora, você retira hoje na loja.`
+      : `Horário de entrega: ${textoHorario(tipo, horarios, [...fechadas])}. Pedindo agora, a entrega é hoje.`;
   } else if (situacao === 'antes_abertura') {
     aviso = tipo === 'retirada'
       ? `A loja ainda não abriu para retirada (hoje, ${textoPeriodo(periodo)}). Você pode confirmar agora e retirar ${texto}.`
       : `As entregas de hoje começam às ${fmtHora(periodo[0])} (${textoPeriodo(periodo)}). Você pode confirmar agora: seu pedido sai ${texto}.`;
   } else if (situacao === 'fechado_hoje' && fechadas.has(hoje.iso)) {
     aviso = tipo === 'retirada'
-      ? `Hoje (${DIAS_SEMANA[hoje.diaSemana]}, ${p2(hoje.dia)}/${p2(hoje.mes)}) a loja está fechada por feriado/data fechada, sem retirada.${textoFechamentos} Você pode confirmar agora e retirar ${texto}.`
-      : `Hoje (${DIAS_SEMANA[hoje.diaSemana]}, ${p2(hoje.dia)}/${p2(hoje.mes)}) a loja está fechada por feriado/data fechada, sem entrega nem retirada.${textoFechamentos} Você pode confirmar agora: seu pedido sai ${texto}.`;
+      ? `Hoje (${DIAS_SEMANA[hoje.diaSemana]}, ${p2(hoje.dia)}/${p2(hoje.mes)}/${hoje.ano}) a loja está fechada por feriado/data fechada, sem retirada.${textoFechamentos} Você pode confirmar agora e retirar ${texto}.`
+      : `Hoje (${DIAS_SEMANA[hoje.diaSemana]}, ${p2(hoje.dia)}/${p2(hoje.mes)}/${hoje.ano}) a loja está fechada por feriado/data fechada, sem entrega nem retirada.${textoFechamentos} Você pode confirmar agora: seu pedido sai ${texto}.`;
   } else if (agoraSP.diaSemana === 0 && !periodoHoje) {
+    // "e feriados" só com data fechada futura na lista, igual ao
+    // texto dos horários — lista vazia não promete feriado fechado.
+    const fechamentoDomingo = temDataFechadaFutura([...fechadas], agora)
+      ? 'domingos e feriados fechado' : 'domingos fechado';
     aviso = tipo === 'retirada'
-      ? `Domingo a loja é fechada, sem retirada (domingos e feriados fechado).${textoFechamentos} Você pode confirmar agora e retirar ${texto}.`
-      : `Domingo a loja é fechada, sem entrega nem retirada (domingos e feriados fechado).${textoFechamentos} Você pode confirmar agora: seu pedido sai ${texto}.`;
+      ? `Domingo a loja é fechada, sem retirada (${fechamentoDomingo}).${textoFechamentos} Você pode confirmar agora e retirar ${texto}.`
+      : `Domingo a loja é fechada, sem entrega nem retirada (${fechamentoDomingo}).${textoFechamentos} Você pode confirmar agora: seu pedido sai ${texto}.`;
   } else {
     aviso = tipo === 'retirada'
       ? `Fora do horário de retirada de hoje (${textoPeriodo(periodoHoje)}): a loja já fechou para retirada.${textoFechamentos} Você pode confirmar agora e retirar ${texto}.`
@@ -299,7 +334,15 @@ function previsaoRecebimento(tipo, horarios, agora = new Date(), datasFechadas) 
     situacao,
     dentro_horario: situacao === 'dentro_horario',
     data: dataISO,
-    chave: `${rotulo}:${dataISO}`,
+    // Chave de conferência da previsão exibida: cobre tipo, data,
+    // situação, período do dia da previsão, período de hoje e os
+    // fechamentos no caminho. Só tipo:data deixava a abertura mudar
+    // de 8h para 10h com o checkout aberto e o pedido gravava a
+    // previsão nova sem a pessoa reconfirmar vendo o aviso novo.
+    chave: [rotulo, dataISO, situacao,
+      periodo ? periodo.join('-') : 'fechado',
+      periodoHoje ? periodoHoje.join('-') : 'fechado-hoje',
+      fechamentos.map((f) => f.iso).join(',')].join(':'),
     texto,
     aviso,
     fechamentos: fechamentos.map((f) => f.iso),
@@ -309,5 +352,5 @@ function previsaoRecebimento(tipo, horarios, agora = new Date(), datasFechadas) 
 module.exports = {
   HORARIOS_PADRAO, validarHorarios, normalizarHorarios,
   DATAS_FECHADAS_PADRAO, validarDatasFechadas, normalizarDatasFechadas,
-  textoHorario, previsaoRecebimento, partesSaoPaulo,
+  textoHorario, previsaoRecebimento, partesSaoPaulo, temDataFechadaFutura,
 };

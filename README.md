@@ -138,7 +138,9 @@ WhatsApp da loja.
   vendo a lista certa. Forma de pagamento desligada pelo lojista avisa
   pelo nome e leva o foco para a escolha. Reenviar a mesma compra
   depois de uma resposta perdida não duplica o pedido, mesmo se o
-  total tiver sido recalculado no meio (preço ou taxa mudaram).
+  total tiver sido recalculado no meio (preço ou taxa mudaram) ou o
+  horário tiver virado (a previsão esperada também não entra na
+  assinatura da chave — são só conferências do que a tela mostrou).
   Abrir o checkout mostra **"Conferindo…"** e só abre com o resumo
   fresco; ao confirmar, o formulário inteiro trava durante a
   conferência e o envio — trocar Entrega/Retirada, editar campos,
@@ -149,26 +151,41 @@ WhatsApp da loja.
   fechar sem enviar para o WhatsApp pede confirmação — o link fica
   guardado na sessão para enviar depois. Resumo de retirada diz
   "Retirada: Grátis" e mostra endereço/horário da loja.
-  **Horários da loja** — entrega **seg a sex, 8h às 18h; sáb, 8h às
-  12h** e retirada **seg a sex, 8h às 18h30; sáb, 8h às 13h**, na
-  **Avenida Constantino Pinto 265, Centro, Muriaé/MG - CEP
-  36880-003**; **domingos e feriados fechado**, sem entrega nem
-  retirada. O checkout mostra o horário do tipo escolhido e a
+  **Horários da loja** — entrega **de segunda a sexta das 8h às 18h
+  e sábado das 8h às 12h** e retirada **de segunda a sexta das 8h às
+  18h30 e sábado das 8h às 13h**, na **Avenida Constantino Pinto
+  265, Centro, Muriaé/MG, CEP 36880-003**; **domingos e feriados
+  fechado**, sem entrega nem retirada (o trecho dos feriados
+  acompanha a lista de datas fechadas: sem data futura na lista, o
+  texto diz só "domingos fechado"). O checkout mostra o horário do tipo escolhido e a
   **previsão**: pedido de entrega depois do horário daquele dia
   (ex.: sexta depois das 18h sai sábado de manhã; sábado depois das
   12h e domingo saem segunda) avisa com clareza **antes de
   confirmar** que o motoboy não faz mais entregas naquele dia —
   **sem bloquear** a compra. Se o horário virar com o checkout
   aberto ou durante a conferência, a confirmação para e pede de
-  novo vendo o aviso certo. A previsão fica **gravada no pedido**,
-  aparece na confirmação, em Meus pedidos, no painel do lojista e
-  na mensagem de WhatsApp ("Previsão de entrega/retirada: ...").
-  **Datas fechadas** (feriados/recessos) são uma lista editável em
-  Configurações, só do administrador total, já preenchida com
-  **25/12/2026 e 01/01/2027**: a previsão pula essas datas igual
-  pula domingo (pedido dia 24/12 à noite sai **sábado 26/12**;
-  31/12 à noite sai **sábado 02/01**) e o aviso do checkout diz que
-  é feriado/loja fechada, nomeando o dia. A conta é sempre na hora
+  novo vendo o aviso certo — inclusive se só a **hora de abertura**
+  mudar com o checkout aberto (a conferência cobre situação e
+  período, não só a data). A previsão fica **gravada no pedido** com
+  **data absoluta e ano** (nunca "hoje/amanhã", que envelhecia
+  mentindo ao reler dias depois; pedido entregue/cancelado não
+  mostra mais previsão), aparece na confirmação, em Meus pedidos,
+  no painel do lojista e na mensagem de WhatsApp ("Previsão de
+  entrega/retirada: ..."). **Datas fechadas** (feriados/recessos)
+  são uma lista editável em Configurações, só do administrador
+  total, já preenchida com o **Natal de 2026 e os feriados
+  nacionais de 2027** (01/01, 26/03 Sexta-feira Santa, 21/04,
+  01/05, 07/09, 12/10, 02/11, 15/11, 20/11 e 25/12; Carnaval e
+  Corpus Christi são ponto facultativo e só entram se o dono
+  adicionar): a previsão pula essas datas igual pula domingo
+  (pedido dia 24/12 à noite sai **sábado 26/12/2026**; 31/12 à
+  noite sai **sábado 02/01/2027**) e o aviso do checkout diz que é
+  feriado/loja fechada, nomeando o dia. Banco antigo com a lista
+  curta ganha os feriados de 2027 **uma única vez** na subida —
+  apagar depois fica apagado, e lista esvaziada de propósito não é
+  repreenchida. Configurações avisa quando a lista fica vazia/só
+  com datas passadas (feriado fora da lista é dia aberto) e lembra
+  de cadastrar os feriados do ano seguinte. A conta é sempre na hora
   de Muriaé (America/Sao_Paulo), mesmo com o aparelho do cliente em
   outro fuso.
 - **Endereço de casa x endereço de entrega** — no cadastro e no perfil a
@@ -340,7 +357,11 @@ aberta, formulários e a aba aberta: o próximo lojista começa do zero.
   selecionado, com nome e motivo no aviso. **Excluir produto com
   pedido em aberto é recusado** nomeando o pedido (a devolução de
   estoque do cancelamento depende do produto existir; para tirar da
-  vitrine na hora, desative).
+  vitrine na hora, desative). **Inativar produto com pedido em
+  aberto avisa nomeando o pedido e pede confirmação** — no
+  formulário e na edição em massa — porque o pedido continua
+  valendo e precisa ser entregue ou cancelado; sem confirmar, nada
+  é gravado.
   Salvar, excluir, editar em massa e voltar à aba **preservam as
   páginas já abertas e a rolagem**. Foto PNG transparente ganha
   **fundo branco** ao virar JPG (não fundo preto), e salvar produto /
@@ -359,7 +380,15 @@ aberta, formulários e a aba aberta: o próximo lojista começa do zero.
   (só estoque/data, sem rótulo ou sem preço) avisa em vez de ser
   descartada em silêncio, e mudar a estrutura de opções com pedido
   em aberto é recusado com o número do pedido — a devolução de
-  estoque do cancelamento nunca some. Preço zero em massa é barrado na
+  estoque do cancelamento nunca some. **Renomear a opção de um
+  pedido em aberto também é recusado** nomeando pedido e opção
+  (vender 1kg, renomear para 15kg e cancelar inflaria o estoque do
+  15kg); renomear opção sem pedido aberto, ou só a caixa/acento do
+  rótulo, continua livre. Estoque que a devolução de um
+  cancelamento deixou **acima de 1.000.000 não trava a edição**:
+  salvar só o preço, com esse estoque inalterado, é aceito no
+  produto e na opção — mudar para outro valor acima do teto é que
+  continua recusado. Preço zero em massa é barrado na
   tela e estoque fracionado é recusado sem arredondar. Categoria, produto ou
   opção repetidos só mudando caixa/acento são recusados, sem duplicar na
   vitrine.
@@ -421,7 +450,10 @@ aberta, formulários e a aba aberta: o próximo lojista começa do zero.
   Cancelar pede confirmação, **devolve o estoque** e reabrir um
   cancelado **pede confirmação nomeando o pedido** (volta a pendente,
   desconta o estoque de novo e apita como pedido novo), sempre
-  conferindo o estoque antes; se o andamento **salvou** e só a
+  conferindo o estoque antes; se o produto foi **inativado** depois
+  do cancelamento, reabrir **avisa nomeando o produto inativo e
+  pede outra confirmação** antes de baixar o estoque de novo —
+  sem confirmar, o pedido continua cancelado; se o andamento **salvou** e só a
   recarga da lista falhou, o aviso diz que salvou e não convida a
   clicar de novo. tela aberta há
   muito tempo não ressuscita pedido já atualizado em outro aparelho
@@ -545,10 +577,13 @@ aberta, formulários e a aba aberta: o próximo lojista começa do zero.
   pagamento em **três interruptores fixos (Pix, Dinheiro e Cartão)** — a
   configuração continua sendo a lista dos nomes habilitados —, WhatsApp
   da loja, **endereço da loja** (Avenida Constantino Pinto 265,
-  Centro, Muriaé/MG - CEP 36880-003) e **horários de entrega e
-  retirada** (seg a sex e sábado, campos de hora; domingos e
-  feriados fechado) e **datas fechadas** (feriados/recessos, uma
-  por linha em DD/MM/AAAA, já com 25/12/2026 e 01/01/2027) —
+  Centro, Muriaé/MG, CEP 36880-003) e **horários de entrega e
+  retirada** (segunda a sexta, sábado **e domingo**, campos de
+  hora — domingo com os campos vazios é fechado, preencher os dois
+  abre; salvar outra configuração nunca fecha um domingo aberto em
+  silêncio) e **datas fechadas** (feriados/recessos, uma por linha
+  em DD/MM/AAAA, já com o Natal de 2026 e os feriados nacionais de
+  2027, com aviso quando a lista esvazia ou falta o ano seguinte) —
   aparecem para o cliente no checkout, no
   rodapé e nos blocos da home, e é dos horários que sai a previsão
   do pedido (depois do horário de entrega, o pedido sai no próximo
@@ -578,11 +613,18 @@ aberta, formulários e a aba aberta: o próximo lojista começa do zero.
   de senha **por conta** (trocar de rede/IP não escapa) e também por
   rede (varrer muitos e-mails do mesmo endereço trava, sem travar
   quem já entrou daquela rede com a própria conta; inclusive ao
-  trocar e-mail/senha confirmando a atual). Cadastro e pedido de
-  acesso que **dão certo não contam** no limite da rede — rede
-  compartilhada (Wi-Fi da loja) não bloqueia cliente legítimo; só
-  falha de verdade conta, trocar e-mail ou senha encerra as
-  sessões dos outros aparelhos (cliente e lojista; só a sessão atual
+  trocar e-mail/senha confirmando a atual). Cadastro de cliente que
+  **dá certo não conta** no limite da rede — rede compartilhada
+  (Wi-Fi da loja) não bloqueia cliente legítimo; só falha de verdade
+  conta. Já o **pedido de acesso de lojista** tem teto próprio de
+  sucessos por rede (**5 pedidos em 15 minutos** do mesmo endereço):
+  cada pedido certo vira um pendente na aba Equipe, então inundar a
+  fila com e-mails diferentes trava no sexto, com o mesmo aviso
+  genérico de rede — sem revelar se já existe pedido com aquele
+  e-mail, e uma solicitação legítima sozinha nunca esbarra no teto.
+  Sucesso também não limpa o contador de falhas da rede. Trocar
+  e-mail ou senha encerra as sessões dos outros aparelhos (cliente e
+  lojista; só a sessão atual
   continua, com token novo), sessão do **cliente de 30 dias** (igual ao
   protótipo) e do **lojista de 7 dias** de propósito — a conta do painel
   mexe em preço, pedido e equipe, então a sessão dela é mais curta —,
@@ -691,7 +733,7 @@ de produtos.
 | --- | --- |
 | `scripts/criar-admin-total.js` | Criar o administrador total (terminal do servidor) |
 | `scripts/trocar-senha-admin.js` | Trocar a senha de um lojista pelo terminal |
-| `scripts/importar-produtos.js` | Prévia da importação/reimportação do catálogo do seed (sem `--confirmar` não grava nada), **nomeando** os novos, os excluídos que não voltam, os renomeados e os inválidos, e listando **por produto cada campo que muda, de → para** (preço, ativo/inativo, estoque, categoria, descrição, foto, promoção encerrada); produto com opções é marcado — preço/estoque do seed só mudam a base e **não valem na venda**, e o contador separa o que vale do que é só base; com `--confirmar` faz backup do banco antes e sincroniza preço, categoria, descrição e foto sem duplicar, preservando o estoque atual (`--sincronizar-estoque` sobrescreve) e encerrando promoção que ficaria acima do preço novo. Produto excluído no painel **não ressuscita** e renomeado não duplica (mapa do seed); seed defeituoso (nome repetido, estoque negativo, categoria com slug colidindo) é relatado e pulado item a item |
+| `scripts/importar-produtos.js` | Prévia da importação/reimportação do catálogo do seed (sem `--confirmar` não grava nada), **nomeando os novos com preço, estoque, ativo/inativo e categoria**, os excluídos que não voltam, os renomeados e os inválidos, e listando **por produto cada campo que muda, de → para** (preço, ativo/inativo, estoque, categoria, descrição, foto, promoção encerrada); produto com opções é marcado — preço/estoque do seed só mudam a base e **não valem na venda**, e o contador separa o que vale do que é só base; com `--confirmar` faz backup do banco antes e sincroniza preço, categoria, descrição e foto sem duplicar, **sem nem tocar a coluna de estoque** (venda feita durante a importação não ressuscita; `--sincronizar-estoque` é que sobrescreve) e encerrando promoção que ficaria acima do preço novo. Categoria do seed só com **caixa/acento diferente** da que já existe ("RACOES PARA CAES") resolve para ela pelo slug, sem criar outra nem derrubar a importação — vale também para o seed inicial. Produto excluído no painel **não ressuscita** e renomeado não duplica (mapa do seed); seed defeituoso (nome repetido, estoque negativo, **preço que arredonda para R$ 0,00** como 0,004, **`ativo` sem vir explícito** — sem o campo não nasce inativo nem inativa quem existe —, categoria com slug colidindo) é relatado e pulado item a item |
 | `scripts/atualizar-fotos.js` | Atualizar só as fotos no banco local a partir do seed, sem tocar em preço, estoque nem nas edições do lojista |
 | `scripts/pedido-teste-lembrete.js` | Criar um pedido de teste antigo para exercitar a aba Lembretes (`--apagar` remove o teste) |
 | `scripts/pedido-teste-som.js` | Criar um pedido de teste de entrega agora para ouvir o aviso sonoro de pedido novo e testar os andamentos, incluindo o A caminho, com o painel do lojista aberto ou ao abrir o painel depois (`--apagar` remove o teste) |
@@ -744,7 +786,7 @@ de outra pasta.
 | `GET /api/admin/pedidos` · `PATCH /api/admin/pedidos/:id` | Pedidos paginados e filtrados no banco com busca/status e contador de pendentes; mudança de status (cancelar devolve o estoque) — só lojista |
 | `GET /api/admin/pedidos/novos?desde_id=&avisando=` | Consulta leve do aviso de pedido novo: pedidos pendentes depois do último marco visto/conferido naquele navegador (reaberto ganha marco novo e apita de novo), quais dos ids apitando (`avisando`) continuam pendentes e contador de pendentes — só lojista |
 | `GET/POST /api/admin/lembretes` | Clientes para lembrar após 30 dias da entrega, sem pedido em aberto (dias reais e mensagem sugerida); registrar exige a confirmação de envio (`confirmado: true`) e elegibilidade atual — lista velha recebe `409 lembrete_nao_elegivel` com o motivo, sem gravar — só lojista |
-| `GET/PUT /api/admin/config` | Taxa de entrega, frete grátis, interruptores Pix/Dinheiro/Cartão (`pagamentos: {pix, dinheiro, cartao}` — os três explícitos; lista antiga migra para os três), WhatsApp, endereço, horários e datas fechadas (`datas_fechadas`: lista ISO, padrão 2026-12-25 e 2027-01-01; vazia abre em todo feriado) — ver: lojista; alterar: só o administrador total. PUT vazio é recusado; `esperado` com os valores lidos recusa (409 `config_alterada`) se outro aparelho salvou no meio; trocar o WhatsApp pede `confirmar_troca_whatsapp` e taxa maior que o limite do frete grátis pede `confirmar_taxa_maior_que_frete_gratis` |
+| `GET/PUT /api/admin/config` | Taxa de entrega, frete grátis, interruptores Pix/Dinheiro/Cartão (`pagamentos: {pix, dinheiro, cartao}` — os três explícitos; lista antiga migra para os três), WhatsApp, endereço, horários e datas fechadas (`datas_fechadas`: lista ISO, padrão Natal de 2026 + feriados nacionais de 2027; vazia abre em todo feriado e o texto de horário perde o "feriados fechado") — ver: lojista; alterar: só o administrador total. PUT vazio é recusado; `esperado` com os valores lidos recusa (409 `config_alterada`) se outro aparelho salvou no meio; trocar o WhatsApp pede `confirmar_troca_whatsapp` e taxa maior que o limite do frete grátis pede `confirmar_taxa_maior_que_frete_gratis` |
 | `PUT /api/admin/perfil` · `/email` · `/senha` | Perfil do lojista (e-mail/senha exigem a senha atual; nome/celular aceitam `esperado` e recusam 409 `perfil_alterado` se outro aparelho salvou no meio) |
 | `GET/POST/DELETE /api/admin/equipe` | Equipe da loja — e-mail/telefone e adicionar/remover só o administrador total; ao adicionar, celular é opcional |
 | `GET /api/admin/solicitacoes` · `POST .../aprovar` · `POST .../recusar` | Pedidos de acesso — só o administrador total; lista do mais antigo primeiro, paginada (`?limite=&deslocamento=`), com `{solicitacoes, total, limite, deslocamento, tem_mais}` e data de cada pedido |
@@ -775,7 +817,11 @@ O catálogo inicial veio da planilha da loja e está em
 e descrição geradas para cada um e foto buscada na internet para a maioria.
 Regras da importação: só nome, preço e estoque foram aproveitados da
 planilha; estoque abaixo de 10 virou 10; produtos sem preço ficaram fora;
-os marcados como inativos entraram inativos. Depois da primeira execução, o
+os marcados como inativos entraram inativos. Na importação — a
+inicial e a reimportação — item com preço que arredonda para
+R$ 0,00 ou sem `ativo` explícito não entra, e categoria só com
+caixa/acento diferente resolve para a categoria que já existe.
+Depois da primeira execução, o
 banco é a fonte da verdade — o seed não reimporta sozinho por cima das
 edições do lojista, e catálogo esvaziado de propósito **não
 ressuscita** ao reiniciar o servidor (seed e categorias padrão só

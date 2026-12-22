@@ -447,9 +447,11 @@ function problemaCoerenciaEndereco({ cidade = '', cep = '', uf = '' } = {}) {
 // ---------------------------------------------------------------------------
 const tentativas = new Map(); // chave -> { falhas, bloqueadoAte, ultima }
 
+function ipDaRequisicao(req) {
+  return req.ip || req.socket?.remoteAddress || 'sem-ip';
+}
 function chaveTentativa(req, escopo, email) {
-  const ip = req.ip || req.socket?.remoteAddress || 'sem-ip';
-  return `${escopo}|${ip}|${String(email || '').trim().toLowerCase()}`;
+  return `${escopo}|${ipDaRequisicao(req)}|${String(email || '').trim().toLowerCase()}`;
 }
 // Chave SÓ da conta, sem o IP: trocar de rede/IP não zera a contagem
 // de senha errada da mesma conta (antes, 15 senhas erradas de IPs
@@ -510,6 +512,53 @@ function limparTentativas(req, escopo, email) {
 }
 function limparTentativasConta(escopo, email) {
   tentativas.delete(chaveTentativaConta(escopo, email));
+}
+
+// Pedido de acesso de lojista que DÁ CERTO também tem teto por rede:
+// 5 pedidos criados (ou reabertos) do mesmo IP em 15 minutos. Antes
+// sucesso não contava em limite nenhum e ainda limpava o contador de
+// falhas do IP, então 25 e-mails diferentes do mesmo endereço viravam
+// 25 pendentes na aba Equipe. O teto é só de sucessos e bem folgado
+// para a equipe de verdade (uma solicitação legítima nunca esbarra
+// nele sozinha); quem estoura recebe o mesmo 429 genérico de rede,
+// conferido antes de olhar e-mail ou formulário — a resposta não
+// revela se já existe pedido ou lojista com aquele e-mail. Janela
+// deslizante: conta só os sucessos dos últimos 15 minutos, sem
+// acumular pedido espaçado de rede compartilhada (Wi-Fi da loja).
+const MAX_SUCESSOS_SOLICITACAO_ACESSO_IP = 5;
+const JANELA_SUCESSOS_SOLICITACAO_ACESSO_MS = 15 * 60 * 1000;
+const sucessosSolicitacaoAcesso = new Map(); // ip -> [instantes dos sucessos]
+function sucessosRecentesSolicitacaoAcesso(req, agora) {
+  const ip = ipDaRequisicao(req);
+  const recentes = (sucessosSolicitacaoAcesso.get(ip) || [])
+    .filter((instante) => agora - instante < JANELA_SUCESSOS_SOLICITACAO_ACESSO_MS);
+  if (recentes.length) sucessosSolicitacaoAcesso.set(ip, recentes);
+  else sucessosSolicitacaoAcesso.delete(ip);
+  return recentes;
+}
+function bloqueadoPorSucessosSolicitacaoAcesso(req, res) {
+  const agora = Date.now();
+  const recentes = sucessosRecentesSolicitacaoAcesso(req, agora);
+  if (recentes.length < MAX_SUCESSOS_SOLICITACAO_ACESSO_IP) return false;
+  const esperaMs = recentes[0] + JANELA_SUCESSOS_SOLICITACAO_ACESSO_MS - agora;
+  const minutos = Math.max(1, Math.ceil(esperaMs / 60000));
+  res.set('Retry-After', String(Math.max(1, Math.ceil(esperaMs / 1000))));
+  erro(res, 429, `Muitos pedidos de acesso seguidos desta rede. Tente de novo em ${minutos} ${minutos === 1 ? 'minuto' : 'minutos'}.`);
+  return true;
+}
+function registrarSucessoSolicitacaoAcesso(req) {
+  const agora = Date.now();
+  const recentes = sucessosRecentesSolicitacaoAcesso(req, agora);
+  recentes.push(agora);
+  sucessosSolicitacaoAcesso.set(ipDaRequisicao(req), recentes);
+  // Limpeza ocasional para o mapa não crescer para sempre.
+  if (sucessosSolicitacaoAcesso.size > 5000) {
+    for (const [ip, instantes] of sucessosSolicitacaoAcesso) {
+      if (!instantes.some((instante) => agora - instante < JANELA_SUCESSOS_SOLICITACAO_ACESSO_MS)) {
+        sucessosSolicitacaoAcesso.delete(ip);
+      }
+    }
+  }
 }
 
 // Login também tem teto por IP, para barrar a varredura de senhas
@@ -783,7 +832,12 @@ function produtoEsgotado(p, variantes) {
 // `rotulosExistentes`: rótulos que o produto já tinha antes do teto
 // baixar para 60 — editar preço/estoque sem mexer no rótulo antigo
 // continua permitido; rótulo novo ou alterado obedece ao teto.
-function lerVariantes(valor, rotulosExistentes = new Set()) {
+// `estoquesExistentes` (id -> estoque): devolução de cancelamento
+// pode deixar o estoque da opção acima do teto de 1.000.000;
+// salvar a opção com esse estoque INALTERADO continua permitido
+// (senão nem o preço dava para editar), mas mudar para outro valor
+// acima do teto, ou opção nova acima do teto, é recusado.
+function lerVariantes(valor, rotulosExistentes = new Set(), estoquesExistentes = new Map()) {
   if (valor == null || valor === '') return { lista: [], erro: null };
   let arr;
   try {
@@ -797,14 +851,27 @@ function lerVariantes(valor, rotulosExistentes = new Set()) {
   }
   const lista = [];
   const rotulosVistos = new Set();
+  const idsVistos = new Set();
   for (const v of arr) {
     if (!v || typeof v !== 'object' || Array.isArray(v)) {
       return { lista: [], erro: 'Variações inválidas.' };
     }
     const rotulo = textoUmaLinha(v.rotulo);
     const preco = dinheiro(v.preco);
-    const estoque = v.estoque == null || v.estoque === ''
-      ? 0 : lerInteiroEstrito(v.estoque, 0, LIMITES.estoque);
+    const idBruto = v.id == null || v.id === '' ? null : lerInteiroEstrito(v.id, 1);
+    const estoqueBruto = v.estoque == null || v.estoque === ''
+      ? 0 : lerInteiroEstrito(v.estoque, 0);
+    // Acima do teto só passa o estoque atual inalterado da MESMA
+    // opção (devolução de cancelamento); id repetido na lista não
+    // clona o estoque gigante para uma opção nova.
+    const estoqueInalteradoAcimaDoTeto = estoqueBruto != null
+      && estoqueBruto > LIMITES.estoque
+      && idBruto != null && !idsVistos.has(idBruto)
+      && estoquesExistentes.get(idBruto) === estoqueBruto;
+    const estoque = estoqueBruto != null
+      && (estoqueBruto <= LIMITES.estoque || estoqueInalteradoAcimaDoTeto)
+      ? estoqueBruto : null;
+    if (idBruto != null) idsVistos.add(idBruto);
     if (!rotulo) return { lista: [], erro: 'Toda variação precisa de um rótulo (ex.: 1kg, 15kg, 37, Amarela).' };
     if (rotulo.length > LIMITES.rotuloVariante
         && !rotulosExistentes.has(chaveNome(rotulo))) {
@@ -822,7 +889,7 @@ function lerVariantes(valor, rotulosExistentes = new Set()) {
     if (estoque == null) {
       return { lista: [], erro: `O estoque da variação "${rotulo}" precisa ser um número inteiro de 0 a ${LIMITES.estoque}.` };
     }
-    const id = v.id == null || v.id === '' ? null : lerInteiroEstrito(v.id, 1);
+    const id = idBruto;
     if (v.id != null && v.id !== '' && id == null) {
       return { lista: [], erro: 'Variações inválidas.' };
     }
@@ -2518,6 +2585,10 @@ app.get('/api/pedidos/andamento', exigirCliente, (req, res) => {
 // pediu NÃO consegue fazer login enquanto o administrador total não aprovar.
 app.post('/api/admin/solicitar-acesso', (req, res) => {
   const { nome, email, senha, confirmar_senha, telefone = '' } = req.body;
+  // Teto de sucessos da rede primeiro, antes de qualquer olhar no
+  // e-mail: rede estourada recebe sempre o mesmo 429 genérico, sem
+  // revelar se existe pedido pendente ou lojista com aquele e-mail.
+  if (bloqueadoPorSucessosSolicitacaoAcesso(req, res)) return;
   if (bloqueadoPorTentativas(req, res, 'solicitar-acesso', email,
     'Muitos pedidos de acesso seguidos.')) return;
   if (bloqueadoPorTentativas(req, res, 'solicitar-acesso-ip', '',
@@ -2539,9 +2610,12 @@ app.post('/api/admin/solicitar-acesso', (req, res) => {
   if (confirmar_senha != null && confirmar_senha !== senha) {
     return erro(res, 400, 'A senha e a confirmação não são iguais.');
   }
-  // Pedido que DÁ CERTO não conta para limite nenhum (nem e-mail, nem
-  // IP), igual ao cadastro de cliente: só a falha de verdade conta
-  // (e-mail que já é lojista ou já tem pedido pendente/aprovado).
+  // Falha de verdade (e-mail que já é lojista ou já tem pedido
+  // pendente/aprovado) conta no limite de tentativas por e-mail e
+  // por rede. Pedido que DÁ CERTO não conta como falha, mas conta
+  // no teto próprio de sucessos da rede (5 em 15 min, conferido no
+  // começo da rota) — diferente do cadastro de cliente, aqui cada
+  // sucesso vira um pendente na aba Equipe para o total revisar.
   const registrarFalhaSolicitacao = () => {
     registrarFalhaTentativa(req, 'solicitar-acesso', email, 5, 15 * 60 * 1000);
     registrarFalhaTentativa(req, 'solicitar-acesso-ip', '', 20, 15 * 60 * 1000);
@@ -2575,8 +2649,12 @@ app.post('/api/admin/solicitar-acesso', (req, res) => {
        VALUES (?, ?, ?, ?, 'pendente')`
     ).run(textoUmaLinha(nome), emailNormalizado, hashSenha(senha), telefoneCanonico(telefone) || '');
   }
+  // Sucesso limpa só o contador de falhas daquele e-mail; o da rede
+  // NÃO é limpo (limpar deixava alternar sucesso e sondagem de
+  // e-mails sem nunca estourar o limite de falhas do IP) e o pedido
+  // entra no teto de sucessos da rede.
   limparTentativas(req, 'solicitar-acesso', email);
-  limparTentativas(req, 'solicitar-acesso-ip', '');
+  registrarSucessoSolicitacaoAcesso(req);
   res.status(201).json({ ok: true, mensagem: 'Pedido enviado. O administrador total precisa aprovar seu acesso antes de você entrar.' });
 });
 
@@ -3063,6 +3141,10 @@ function lerDataPromo(valor) {
 // `atual` (edição): nome/rótulo que já existia acima do teto novo
 // (120/60) não trava a edição se continuar igual — o teto vale para
 // nome novo ou alterado, sem quebrar produto antigo do catálogo.
+// Idem o estoque: devolução de cancelamento pode deixar produto/
+// opção acima do teto de 1.000.000; salvar só o preço, com esse
+// estoque inalterado, continua permitido — mudar para outro valor
+// acima do teto é que é recusado.
 function lerProdutoDoForm(req, atual = null) {
   const { nome, descricao = '', preco, preco_promocional = '', categoria_id = '', estoque = 0, ativo = 1, promo_inicio = '', promo_fim = '', variantes = '' } = req.body;
   const inicio = lerDataPromo(promo_inicio);
@@ -3071,13 +3153,18 @@ function lerProdutoDoForm(req, atual = null) {
   if (!erroPromo && inicio.valor && fim.valor && fim.valor <= inicio.valor) {
     erroPromo = 'O fim da promoção precisa ser depois do início.';
   }
-  const vars = lerVariantes(variantes, atual
-    ? new Set(variantesDe(atual.id).map((v) => chaveNome(v.rotulo)))
-    : new Set());
+  const variantesAtuais = atual ? variantesDe(atual.id) : [];
+  const vars = lerVariantes(variantes,
+    new Set(variantesAtuais.map((v) => chaveNome(v.rotulo))),
+    new Map(variantesAtuais.map((v) => [v.id, v.estoque])));
   const precoPromocional = preco_promocional === '' || preco_promocional == null
     ? null : dinheiro(preco_promocional);
-  const estoqueNumero = estoque === '' || estoque == null
-    ? 0 : lerInteiroEstrito(estoque, 0, LIMITES.estoque);
+  const estoqueBruto = estoque === '' || estoque == null
+    ? 0 : lerInteiroEstrito(estoque, 0);
+  const estoqueNumero = estoqueBruto != null
+    && (estoqueBruto <= LIMITES.estoque
+      || (atual && estoqueBruto === atual.estoque))
+    ? estoqueBruto : null;
   const categoriaNumero = categoria_id === '' || categoria_id == null
     ? null : lerInteiroEstrito(categoria_id, 1);
   const ativoValido = [true, false, 1, 0, '1', '0'].includes(ativo);
@@ -3211,6 +3298,47 @@ app.post('/api/admin/produtos', exigirAdmin, uploadFotoProduto, (req, res) => {
   }
 });
 
+// Pedidos ainda em aberto (nem entregue, nem cancelado) com este
+// produto, com os itens dele em cada pedido: excluir, remover/
+// renomear opção e inativar mexem com a devolução de estoque ou
+// com a entrega desses pedidos, então essas ações conferem aqui.
+function pedidosAbertosComProduto(produtoId) {
+  const abertos = db.prepare(
+    `SELECT id, itens FROM pedidos
+      WHERE status NOT IN ('entregue', 'cancelado') ORDER BY id`).all();
+  const resultado = [];
+  for (const pedido of abertos) {
+    let itens = [];
+    try { itens = JSON.parse(pedido.itens); } catch { itens = []; }
+    if (!Array.isArray(itens)) continue;
+    const doProduto = itens.filter(
+      (i) => Number(i.produto_id) === Number(produtoId));
+    if (doProduto.length) resultado.push({ pedido, itens: doProduto });
+  }
+  return resultado;
+}
+function pedidoAbertoComProduto(produtoId) {
+  const abertos = pedidosAbertosComProduto(produtoId);
+  return abertos.length ? abertos[0].pedido : null;
+}
+// Aviso que pede confirmação (inativar com pedido aberto, reabrir
+// cancelado de produto inativo): a primeira tentativa volta 409
+// com aviso_confirmar e nada gravado; a tela pergunta nomeando o
+// pedido/produto e, se o lojista confirmar, reenvia com
+// confirmar_aviso e aí grava. Sem a confirmação, nada muda.
+function confirmarAvisoRecebido(valor) {
+  return [true, 1, '1', 'true'].includes(valor);
+}
+function avisoInativarComPedidoAberto(atual) {
+  const pedido = pedidoAbertoComProduto(atual.id);
+  if (!pedido) return null;
+  return {
+    erro: `O pedido #${pedido.id} ainda está em aberto com "${atual.nome}". Inativar tira o produto da vitrine, mas esse pedido continua valendo e precisa ser entregue ou cancelado. Inativar mesmo assim?`,
+    aviso_confirmar: true,
+    pedido_aberto: pedido.id,
+  };
+}
+
 app.put('/api/admin/produtos/:id', exigirAdmin, uploadFotoProduto, (req, res) => {
   const atual = db.prepare('SELECT * FROM produtos WHERE id = ?').get(req.params.id);
   if (!atual) {
@@ -3236,32 +3364,50 @@ app.put('/api/admin/produtos/:id', exigirAdmin, uploadFotoProduto, (req, res) =>
   }
   // Mudar a ESTRUTURA de opções com pedido em aberto quebraria a
   // devolução de estoque no cancelamento (opção removida = estoque
-  // some; ganhar opções = devolução cai no estoque base escondido).
-  // Recusa só a mudança estrutural que afeta pedido aberto; editar
-  // preço/estoque/rótulo das mesmas opções continua livre.
+  // some; ganhar opções = devolução cai no estoque base escondido;
+  // renomear a opção do pedido = a devolução cai na opção com o
+  // nome novo, que já representa outro tamanho/cor — ex.: vender
+  // 1kg, renomear para 15kg e o cancelamento inflar o 15kg).
+  // Recusa só a mudança que afeta pedido aberto; editar preço/
+  // estoque das mesmas opções, e renomear opção sem pedido aberto
+  // (ou só caixa/acento do rótulo), continua livre.
   {
     const existentes = variantesDe(atual.id);
     const idsNovos = new Set((dados.variantes || []).map((v) => v.id).filter(Boolean));
     const removidas = existentes.filter((v) => !idsNovos.has(v.id));
     const ganhouOpcoes = existentes.length === 0 && (dados.variantes || []).length > 0;
-    if (removidas.length || ganhouOpcoes) {
-      const abertos = db.prepare(
-        `SELECT id, itens FROM pedidos
-          WHERE status NOT IN ('entregue', 'cancelado')`).all();
-      for (const pedido of abertos) {
-        let itens = [];
-        try { itens = JSON.parse(pedido.itens); } catch { itens = []; }
-        const doProduto = itens.filter((i) => Number(i.produto_id) === Number(atual.id));
-        if (!doProduto.length) continue;
-        const afeta = ganhouOpcoes
-          || doProduto.some((i) => removidas.some((v) =>
-            Number(i.variante_id) === Number(v.id)
-            || (i.variante_rotulo && chaveNome(i.variante_rotulo) === chaveNome(v.rotulo))));
+    const renomeadas = existentes.flatMap((v) => {
+      const nova = (dados.variantes || []).find((n) => Number(n.id) === Number(v.id));
+      return nova && chaveNome(nova.rotulo) !== chaveNome(v.rotulo)
+        ? [{ ...v, rotuloNovo: nova.rotulo }] : [];
+    });
+    if (removidas.length || ganhouOpcoes || renomeadas.length) {
+      for (const { pedido, itens: doProduto } of pedidosAbertosComProduto(atual.id)) {
+        const itemDaOpcao = (v) => doProduto.some((i) =>
+          Number(i.variante_id) === Number(v.id)
+          || (i.variante_rotulo && chaveNome(i.variante_rotulo) === chaveNome(v.rotulo)));
+        const renomeadaAfetada = renomeadas.find(itemDaOpcao);
+        if (renomeadaAfetada) {
+          apagarUploadNovo(req);
+          return erro(res, 409, `Não dá para renomear a opção "${renomeadaAfetada.rotulo}" para "${renomeadaAfetada.rotuloNovo}" de "${atual.nome}" agora: o pedido #${pedido.id} ainda está em aberto com essa opção e, se ele for cancelado, a devolução de estoque cairia na opção renomeada. Entregue ou cancele esse pedido primeiro, ou mantenha o nome da opção e edite só preço/estoque.`);
+        }
+        const afeta = ganhouOpcoes || removidas.some(itemDaOpcao);
         if (afeta) {
           apagarUploadNovo(req);
           return erro(res, 409, `Não dá para ${ganhouOpcoes ? 'adicionar opções a' : 'remover opções de'} "${atual.nome}" agora: o pedido #${pedido.id} ainda está em aberto com este produto e a devolução de estoque dele depende das opções atuais. Entregue ou cancele esse pedido primeiro, ou edite só preço/estoque das opções que já existem.`);
         }
       }
+    }
+  }
+  // Inativar com pedido em aberto não é proibido (tirar da vitrine
+  // pode ser justamente o que o lojista quer), mas avisa nomeando o
+  // pedido e só grava com a confirmação — nada some em silêncio.
+  if (atual.ativo && !dados.ativo
+      && !confirmarAvisoRecebido(req.body.confirmar_aviso)) {
+    const aviso = avisoInativarComPedidoAberto(atual);
+    if (aviso) {
+      apagarUploadNovo(req);
+      return res.status(409).json(aviso);
     }
   }
   // Remover foto (paridade com o protótipo): remover_imagem=1 sem
@@ -3334,8 +3480,18 @@ app.patch('/api/admin/produtos/:id/campos', exigirAdmin, (req, res) => {
     if (![true, false, 1, 0, '1', '0'].includes(bruto)) {
       recusados.push({ campo: 'ativo', motivo: 'valor de ativo inválido' });
     } else {
+      const ativoNovo = bruto === true || bruto === 1 || bruto === '1' ? 1 : 0;
+      // Inativar (inclusive em massa) com pedido em aberto avisa
+      // nomeando o pedido e só grava com confirmação: volta 409
+      // sem aplicar campo nenhum deste produto, a tela pergunta e
+      // reenvia com confirmar_aviso se o lojista confirmar.
+      if (atual.ativo && !ativoNovo
+          && !confirmarAvisoRecebido(corpo.confirmar_aviso)) {
+        const aviso = avisoInativarComPedidoAberto(atual);
+        if (aviso) return res.status(409).json(aviso);
+      }
       sets.push('ativo = ?');
-      params.push(bruto === true || bruto === 1 || bruto === '1' ? 1 : 0);
+      params.push(ativoNovo);
     }
   }
   if (campos.includes('preco')) {
@@ -3357,7 +3513,12 @@ app.patch('/api/admin/produtos/:id/campos', exigirAdmin, (req, res) => {
     if (temOpcoes) {
       ignorados.push('estoque');
     } else {
-      const estoque = lerInteiroEstrito(corpo.estoque, 0, LIMITES.estoque);
+      // Estoque atual acima do teto (devolução de cancelamento)
+      // inalterado passa; outro valor acima do teto é recusado.
+      const estoqueBruto = lerInteiroEstrito(corpo.estoque, 0);
+      const estoque = estoqueBruto != null
+        && (estoqueBruto <= LIMITES.estoque || estoqueBruto === atual.estoque)
+        ? estoqueBruto : null;
       if (estoque == null) {
         recusados.push({ campo: 'estoque',
           motivo: `estoque precisa ser inteiro de 0 a ${LIMITES.estoque}` });
@@ -3389,32 +3550,17 @@ app.patch('/api/admin/produtos/:id/campos', exigirAdmin, (req, res) => {
   });
 });
 
-// Pedido ainda em aberto (nem entregue, nem cancelado) com este
-// produto: excluir agora faria a devolução de estoque do
-// cancelamento sumir (recadastrar o produto não recebe a devolução,
-// porque o pedido guarda o id antigo). Mesma trava da remoção de
-// opções com pedido aberto. Devolve o pedido, ou null.
-function pedidoAbertoComProduto(produtoId) {
-  const abertos = db.prepare(
-    `SELECT id, itens FROM pedidos
-      WHERE status NOT IN ('entregue', 'cancelado') ORDER BY id`).all();
-  for (const pedido of abertos) {
-    let itens = [];
-    try { itens = JSON.parse(pedido.itens); } catch { itens = []; }
-    if (Array.isArray(itens)
-        && itens.some((i) => Number(i.produto_id) === Number(produtoId))) {
-      return pedido;
-    }
-  }
-  return null;
-}
-
+// Excluir com pedido ainda em aberto faria a devolução de estoque
+// do cancelamento sumir (recadastrar o produto não recebe a
+// devolução, porque o pedido guarda o id antigo): recusado
+// nomeando o pedido, igual à remoção de opções. Desativar pode,
+// com o aviso de confirmação acima.
 app.delete('/api/admin/produtos/:id', exigirAdmin, (req, res) => {
   const atual = db.prepare('SELECT * FROM produtos WHERE id = ?').get(req.params.id);
   if (!atual) return erro(res, 404, 'Produto não encontrado.');
   const pedidoAberto = pedidoAbertoComProduto(atual.id);
   if (pedidoAberto) {
-    return erro(res, 409, `Não dá para excluir "${atual.nome}" agora: o pedido #${pedidoAberto.id} ainda está em aberto com este produto e a devolução de estoque dele depende do produto existir. Entregue ou cancele esse pedido primeiro; se quiser tirar o produto da vitrine agora, desative ele.`);
+    return erro(res, 409, `Não dá para excluir "${atual.nome}" agora: o pedido #${pedidoAberto.id} ainda está em aberto com este produto e a devolução de estoque dele depende do produto existir. Entregue ou cancele esse pedido primeiro; se quiser tirar o produto da vitrine agora, desative ele (o site avisa do pedido em aberto e pede confirmação).`);
   }
   db.prepare('DELETE FROM produtos WHERE id = ?').run(req.params.id);
   if (atual.imagem) apagarArquivo(atual.imagem);
@@ -3630,6 +3776,30 @@ app.patch('/api/admin/pedidos/:id', exigirAdmin, (req, res) => {
   // rebaixado para o id, e o próximo pedido colidia com marco já
   // visto); pendente -> pendente também mantém.
   const voltaPendente = status === 'pendente' && atual.status !== 'pendente';
+  // Reabrir cancelado cujo produto foi inativado depois: não é
+  // proibido (o cliente pode ter voltado atrás), mas avisa
+  // nomeando o produto e só baixa o estoque com a confirmação —
+  // sem isso o pedido voltava a pendente, apitava e baixava
+  // estoque de produto fora da vitrine sem ninguém perceber.
+  if (baixa && !confirmarAvisoRecebido(req.body.confirmar_aviso)) {
+    let itensPedido = [];
+    try { itensPedido = JSON.parse(atual.itens); } catch { itensPedido = []; }
+    const inativos = [];
+    for (const item of Array.isArray(itensPedido) ? itensPedido : []) {
+      const produto = db.prepare(
+        'SELECT nome, ativo FROM produtos WHERE id = ?').get(item.produto_id);
+      if (produto && !produto.ativo && !inativos.includes(produto.nome)) {
+        inativos.push(produto.nome);
+      }
+    }
+    if (inativos.length) {
+      return res.status(409).json({
+        erro: `O pedido #${atual.id} tem produto inativo na loja: ${inativos.map((nome) => `"${nome}"`).join(', ')}. Reabrir volta o pedido para pendente e baixa o estoque de novo, mesmo com o produto fora da vitrine. Reabrir mesmo assim?`,
+        aviso_confirmar: true,
+        produtos_inativos: inativos,
+      });
+    }
+  }
   db.exec('BEGIN');
   try {
     if (devolve || baixa) {

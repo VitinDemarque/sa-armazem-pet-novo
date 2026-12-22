@@ -532,13 +532,16 @@ const PADROES = {
   // 8h–13h; domingos e feriados fechado. Editáveis em Configurações
   // (só o administrador total); os textos que o cliente lê são
   // derivados dos horários estruturados, nunca digitados à parte.
-  endereco_loja: 'Avenida Constantino Pinto 265, Centro, Muriaé/MG - CEP 36880-003',
+  endereco_loja: 'Avenida Constantino Pinto 265, Centro, Muriaé/MG, CEP 36880-003',
   horarios_funcionamento: JSON.stringify(HORARIOS_PADRAO),
   // Feriados/datas fechadas além dos domingos (lista editável em
-  // Configurações, só o administrador total): já nasce com Natal e
-  // Ano Novo para a previsão nunca prometer entrega nesses dias.
-  // Banco antigo sem a chave ganha o padrão na subida; lista vazia
-  // gravada de propósito pelo dono fica vazia.
+  // Configurações, só o administrador total): já nasce com o Natal
+  // de 2026 e os feriados nacionais de 2027 para a previsão nunca
+  // prometer entrega nesses dias. Banco antigo sem a chave ganha o
+  // padrão na subida; banco que já tinha a lista curta (só Natal e
+  // Ano Novo) ganha os feriados de 2027 uma única vez, pelo
+  // marcador abaixo; lista vazia gravada de propósito pelo dono
+  // fica vazia, e apagar depois nunca ressuscita.
   datas_fechadas: JSON.stringify(DATAS_FECHADAS_PADRAO),
   // Texto antigo de horário (campo livre de antes): se o dono tiver
   // preenchido, ele continua valendo como texto da retirada até
@@ -573,19 +576,26 @@ function getAllConfig() {
   // Horários estruturados (a regra do checkout) + textos derivados
   // para a tela: horario_entrega, horario_retirada e o nome antigo
   // horario_loja apontando para o texto da retirada.
+  // Endereço da loja na mesma redação do protótipo ("..., CEP ..."):
+  // banco antigo gravou "... - CEP ..." e a tela mostra com vírgula
+  // sem o dono precisar redigitar (ao salvar, grava já com vírgula).
+  out.endereco_loja = String(out.endereco_loja || '')
+    .replace(/\s+-\s+(CEP\s+\d)/i, ', $1');
+  // Datas fechadas (feriados/recessos) como lista ISO ordenada: a
+  // previsão do checkout pula essas datas igual pula domingo. Lidas
+  // ANTES dos textos de horário, porque o trecho "feriados fechado"
+  // do texto acompanha a lista (sem data futura, ele some).
+  let datasBrutas = null;
+  try { datasBrutas = JSON.parse(out.datas_fechadas); } catch { datasBrutas = null; }
+  out.datas_fechadas = normalizarDatasFechadas(datasBrutas);
   let horariosBrutos = null;
   try { horariosBrutos = JSON.parse(out.horarios_funcionamento); } catch { horariosBrutos = null; }
   out.horarios = normalizarHorarios(horariosBrutos);
   delete out.horarios_funcionamento;
-  out.horario_entrega = textoHorario('entrega', out.horarios);
+  out.horario_entrega = textoHorario('entrega', out.horarios, out.datas_fechadas);
   out.horario_retirada = String(out.horario_loja || '').trim()
-    || textoHorario('retirada', out.horarios);
+    || textoHorario('retirada', out.horarios, out.datas_fechadas);
   out.horario_loja = out.horario_retirada;
-  // Datas fechadas (feriados/recessos) como lista ISO ordenada: a
-  // previsão do checkout pula essas datas igual pula domingo.
-  let datasBrutas = null;
-  try { datasBrutas = JSON.parse(out.datas_fechadas); } catch { datasBrutas = null; }
-  out.datas_fechadas = normalizarDatasFechadas(datasBrutas);
   return out;
 }
 
@@ -632,17 +642,32 @@ gravarMarcadorSemeadura('categorias_semeadas');
 preencherIconeOrdemCategorias();
 
 // Resolve o nome da categoria para o id, criando-a se não existir
-// (por exemplo, uma categoria nova vinda do seed).
+// (por exemplo, uma categoria nova vinda do seed). A resolução é
+// pelo slug normalizado: "RACOES PARA CAES", "rações para cães" e
+// "Rações para Cães" são a MESMA categoria e devolvem o id dela.
+// Antes a busca era só pelo nome exato e a criação caía no
+// INSERT OR IGNORE com o slug já usado: nada era inserido e o
+// lastInsertRowid velho/zero ia para o produto, derrubando a
+// importação inteira com FOREIGN KEY. Quem chama continua
+// barrando a colisão de verdade ("Pet-Shop" x "Pet Shop", nomes
+// diferentes com o mesmo slug) antes de chegar aqui.
 function categoriaId(nome) {
   if (typeof nome !== 'string' || !nome.trim()) return null;
   const limpo = nome.trim();
-  const row = db.prepare('SELECT id FROM categorias WHERE nome = ?').get(limpo);
-  if (row) return row.id;
   const slug = slugCategoria(limpo);
+  const existente = db.prepare('SELECT id FROM categorias WHERE slug = ?').get(slug)
+    || db.prepare('SELECT id FROM categorias WHERE nome = ?').get(limpo);
+  if (existente) return existente.id;
   const proximaOrdem = db.prepare(
     'SELECT COALESCE(MAX(ordem), -1) + 1 AS ordem FROM categorias').get().ordem;
-  return inserirCategoria.run(
-    limpo, slug, iconePadraoCategoria(slug, limpo), proximaOrdem).lastInsertRowid;
+  const inserida = inserirCategoria.run(
+    limpo, slug, iconePadraoCategoria(slug, limpo), proximaOrdem);
+  if (inserida.changes > 0) return inserida.lastInsertRowid;
+  // INSERT OR IGNORE não inseriu (slug/nome já existia): devolve a
+  // categoria que já está no banco, nunca um id inventado.
+  const dona = db.prepare('SELECT id FROM categorias WHERE slug = ?').get(slug)
+    || db.prepare('SELECT id FROM categorias WHERE nome = ?').get(limpo);
+  return dona ? dona.id : null;
 }
 
 for (const [chave, valor] of Object.entries(PADROES)) {
@@ -659,6 +684,25 @@ if (!marcadorSemeadura('endereco_loja_preenchido')) {
     setConfig('endereco_loja', PADROES.endereco_loja);
   }
   gravarMarcadorSemeadura('endereco_loja_preenchido');
+}
+// Feriados nacionais de 2027 na lista de datas fechadas, uma única
+// vez: banco que já existia tinha só 25/12/2026 e 01/01/2027 e a
+// previsão prometia entrega em feriado de 2027 (ex.: 07/09). A
+// migração completa a lista que estiver gravada (sem tirar nada que
+// o dono adicionou) e grava o marcador: apagar feriado depois fica
+// apagado. Lista vazia de propósito (dono abre em feriado) NÃO é
+// preenchida — só ganha o marcador.
+if (!marcadorSemeadura('feriados_2027_preenchidos')) {
+  let gravadas = null;
+  try { gravadas = JSON.parse(getConfig('datas_fechadas')); } catch { gravadas = null; }
+  const atuais = normalizarDatasFechadas(gravadas);
+  if (atuais.length) {
+    const completas = [...new Set([...atuais, ...DATAS_FECHADAS_PADRAO])].sort();
+    if (JSON.stringify(completas) !== JSON.stringify(atuais)) {
+      setConfig('datas_fechadas', JSON.stringify(completas));
+    }
+  }
+  gravarMarcadorSemeadura('feriados_2027_preenchidos');
 }
 // Lista livre antiga de pagamentos vira os três interruptores fixos
 // já gravada, para painel e checkout enxergarem a mesma coisa.
@@ -728,6 +772,15 @@ function importarSeedProdutos() {
       if (typeof p.nome !== 'string' || !p.nome.trim() || p.nome.trim().length > 160) continue;
       if (typeof p.preco !== 'number' || !Number.isFinite(p.preco)
           || !(p.preco > 0) || p.preco > 1000000) continue;
+      // Preço que arredonda para R$ 0,00 (ex.: 0,004) não entra:
+      // nasceria ativo e vendável por zero. O mínimo que entra é
+      // R$ 0,01 já arredondado, igual à reimportação.
+      const preco = Math.round(Number(p.preco) * 100) / 100;
+      if (!(preco >= 0.01)) continue;
+      // Ativo precisa vir explícito no seed (true/false ou 1/0):
+      // item sem o campo não nasce inativo em silêncio — é pulado,
+      // igual à reimportação relata como inválido.
+      if (![true, false, 1, 0].includes(p.ativo)) continue;
       // Estoque fracionado é granel (kg) da planilha: trunca como
       // sempre foi. Negativo ou absurdo é que não entra.
       if (typeof p.estoque !== 'number' || !Number.isFinite(p.estoque)
@@ -735,7 +788,9 @@ function importarSeedProdutos() {
       const chave = chaveNomeSeed(p.nome);
       if (!chave || chavesVistas.has(chave) || existe.get(p.nome.trim())) continue;
       // Categoria do seed cujo slug colide com outra categoria
-      // ("Pet-Shop" x "Pet Shop") entra sem categoria, sem derrubar tudo.
+      // ("Pet-Shop" x "Pet Shop") entra sem categoria, sem derrubar
+      // tudo. Só caixa/acento diferente ("RACOES PARA CAES") não é
+      // colisão: categoriaId resolve pelo slug para a que já existe.
       let categoria = typeof p.categoria === 'string' ? p.categoria.trim() : '';
       if (categoria) {
         const slug = slugCategoria(categoria);
@@ -747,7 +802,7 @@ function importarSeedProdutos() {
       const r = inserir.run(
         p.nome.trim(),
         typeof p.descricao === 'string' ? p.descricao.slice(0, 2000) : '',
-        Math.round(Number(p.preco) * 100) / 100,
+        preco,
         categoriaId(categoria),
         typeof p.imagem === 'string' ? p.imagem : '',
         Math.trunc(p.estoque),

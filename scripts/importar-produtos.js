@@ -22,11 +22,17 @@
 // Se o preço novo ficar menor ou igual ao preço promocional atual, a
 // promoção é encerrada (preço promocional e datas apagados) em vez de
 // ficar "promoção" acima do preço — a prévia avisa quantas.
-// A prévia lista, por produto, cada campo que muda (de -> para):
-// preço, ativo/inativo, estoque, categoria, descrição, foto e
-// promoção encerrada, com teto de linhas e "e mais N". Sem
-// --sincronizar-estoque, estoque do seed diferente do atual aparece
-// como preservado. Prévia e aplicação usam o mesmo plano.
+// A prévia lista os novos com preço, estoque, ativo/inativo e
+// categoria, e por produto existente cada campo que muda
+// (de -> para): preço, ativo/inativo, estoque, categoria,
+// descrição, foto e promoção encerrada, com teto de linhas e
+// "e mais N". Sem --sincronizar-estoque, o UPDATE nem toca a
+// coluna de estoque: venda feita enquanto a importação roda não
+// ressuscita, e estoque do seed diferente do atual aparece como
+// preservado. Categoria só com caixa/acento diferente da que já
+// existe ("RACOES PARA CAES") resolve para ela pelo slug, sem
+// criar outra nem derrubar a importação. Prévia e aplicação usam
+// o mesmo plano.
 // Variações não estão no seed e não são tocadas pelo reimport. Em
 // produto com opções, quem vale na venda é o preço/estoque de cada
 // opção: preço/estoque (e promoção) do seed gravam só a base, sem
@@ -41,8 +47,11 @@
 // seed ao produto do banco (excluído fica marcado e é pulado, com
 // aviso na prévia; renomeado atualiza o mesmo produto mantendo o nome
 // do painel). Seed defeituoso é validado item a item: nome repetido,
-// preço/estoque tortos e categoria com slug colidindo são relatados
-// e pulados, sem derrubar a importação inteira.
+// preço/estoque tortos, preço que arredonda para R$ 0,00 (ex.:
+// 0,004), ativo sem vir explícito (true/false ou 1/0 — sem o campo
+// não nasce inativo nem inativa quem existe) e categoria com slug
+// colidindo são relatados e pulados, sem derrubar a importação
+// inteira.
 //
 // O servidor também importa esse seed sozinho na primeira execução,
 // em banco novo (ver src/db.js).
@@ -75,7 +84,6 @@ console.log(confirmar
   ? 'Modo: APLICAR (com backup do banco antes).'
   : 'Modo: PRÉVIA — nada será gravado. Para aplicar, rode de novo com --confirmar.');
 
-const categoriaPorNome = db.prepare('SELECT id FROM categorias WHERE nome = ?');
 // Produtos do banco por chave de nome normalizada + mapa do seed.
 const produtosBanco = db.prepare(
   `SELECT id, nome, categoria_id, descricao, preco, preco_promocional, estoque, ativo, imagem
@@ -90,7 +98,10 @@ const mapaSeed = new Map(db.prepare(
   'SELECT chave, nome_seed, produto_id FROM produtos_seed_mapa').all()
   .map((m) => [m.chave, m]));
 const categoriasBanco = db.prepare('SELECT id, nome, slug FROM categorias').all();
-const slugsCategoria = new Map(categoriasBanco.map((c) => [c.slug, c.nome]));
+// Categoria resolvida pelo slug normalizado: id null = categoria
+// nova que o próprio plano ainda vai criar (outro item do seed com
+// a mesma categoria, só mudando caixa/acento, aponta para ela).
+const slugsCategoria = new Map(categoriasBanco.map((c) => [c.slug, { id: c.id, nome: c.nome }]));
 const nomeCategoriaPorId = new Map(categoriasBanco.map((c) => [c.id, c.nome]));
 // Quantas opções cada produto tem: produto com opções vende pelo
 // preço/estoque das opções, não pelos da base que o seed grava.
@@ -128,6 +139,19 @@ for (const p of produtos) {
   if (p.nome.trim().length > 120) { invalido('nome com mais de 120 caracteres'); continue; }
   if (typeof p.preco !== 'number' || !Number.isFinite(p.preco)
       || !(p.preco > 0) || p.preco > 1000000) { invalido(`preço inválido (${p.preco})`); continue; }
+  const preco = Math.round(Number(p.preco) * 100) / 100;
+  // Preço que arredonda para R$ 0,00 (ex.: 0,004) não entra:
+  // nasceria ativo e vendável por zero, total do pedido R$ 0,00.
+  if (!(preco >= 0.01)) {
+    invalido(`preço ${p.preco} arredonda para R$ 0,00 — o mínimo é R$ 0,01`); continue;
+  }
+  // Ativo precisa vir explícito (true/false ou 1/0): sem o campo,
+  // produto novo nascia inativo e existente era inativado em
+  // silêncio. Item torto é relatado e pulado, sem tocar no banco.
+  if (![true, false, 1, 0].includes(p.ativo)) {
+    invalido('ativo não veio explícito no seed (precisa ser true/false ou 1/0)'); continue;
+  }
+  const ativoSeed = (p.ativo === true || p.ativo === 1) ? 1 : 0;
   // Fracionado é granel (kg): trunca. Negativo/absurdo não entra.
   if (typeof p.estoque !== 'number' || !Number.isFinite(p.estoque)
       || p.estoque < 0 || p.estoque > 1000000) {
@@ -139,22 +163,32 @@ for (const p of produtos) {
   const chave = chaveNomeSeed(p.nome);
   if (chavesSeedVistas.has(chave)) { invalido('nome repetido no seed (mesmo produto duas vezes)'); continue; }
   chavesSeedVistas.add(chave);
-  // Categoria com slug colidindo ("Pet-Shop" x "Pet Shop"): o produto
-  // entra sem categoria e a prévia avisa — nada derruba a importação.
+  // Categoria resolvida pelo slug normalizado: só caixa/acento
+  // diferente da que já existe ("RACOES PARA CAES" x "Rações para
+  // Cães") é a MESMA categoria e aponta para o id dela — antes a
+  // busca por nome exato não achava, a criação era ignorada pelo
+  // slug repetido e o id inventado derrubava tudo com FOREIGN KEY.
+  // Colisão de verdade ("Pet-Shop" x "Pet Shop", nomes diferentes
+  // com o mesmo slug): o produto entra sem categoria e a prévia
+  // avisa — nada derruba a importação.
   let categoria = typeof p.categoria === 'string' ? p.categoria.trim() : '';
   let categoriaColidiu = null;
+  let categoriaResolvida = null; // { id, nome } — id null = ainda vai criar
   if (categoria) {
     const slug = slugCategoria(categoria);
     const dona = slugsCategoria.get(slug);
-    if (dona && chaveNomeSeed(dona) !== chaveNomeSeed(categoria)) {
-      categoriaColidiu = dona;
+    if (dona && chaveNomeSeed(dona.nome) !== chaveNomeSeed(categoria)) {
+      categoriaColidiu = dona.nome;
       categoria = '';
+    } else if (dona) {
+      categoriaResolvida = dona;
+      categoria = dona.nome;
     } else {
-      slugsCategoria.set(slug, categoria);
+      categoriaResolvida = { id: null, nome: categoria };
+      slugsCategoria.set(slug, categoriaResolvida);
     }
   }
   const estoqueSeed = Math.trunc(p.estoque);
-  const preco = Math.round(Number(p.preco) * 100) / 100;
   // Identidade: mapa primeiro (excluído/renomeado), depois nome igual.
   const mapa = mapaSeed.get(chave);
   if (mapa && mapa.produto_id == null) {
@@ -163,19 +197,21 @@ for (const p of produtos) {
   }
   const atual = (mapa && bancoPorId.get(mapa.produto_id)) || bancoPorChave.get(chave) || null;
   if (!atual) {
-    plano.push({ tipo: 'inserir', p, chave, categoria, categoriaColidiu, preco, estoque: estoqueSeed });
+    plano.push({
+      tipo: 'inserir', p, chave, categoria, categoriaColidiu, categoriaResolvida,
+      preco, estoque: estoqueSeed, ativo: ativoSeed,
+    });
     continue;
   }
-  const ativo = p.ativo ? 1 : 0;
-  const catExistente = categoria ? categoriaPorNome.get(categoria) : null;
-  const categoriaNova = !!(categoria && !catExistente);
-  const catId = categoria ? (catExistente ? catExistente.id : atual.categoria_id)
+  const ativo = ativoSeed;
+  const categoriaNova = !!(categoriaResolvida && categoriaResolvida.id == null);
+  const catId = categoriaResolvida
+    ? (categoriaResolvida.id != null ? categoriaResolvida.id : atual.categoria_id)
     : (categoriaColidiu ? null : atual.categoria_id);
   const desc = (typeof p.descricao === 'string' && p.descricao.trim())
     ? p.descricao.slice(0, 2000) : (atual.descricao || '');
   const img = (typeof p.imagem === 'string' && p.imagem.trim())
     ? p.imagem : (atual.imagem || '');
-  const estoque = sincronizarEstoque ? estoqueSeed : atual.estoque;
   const encerrarPromocao = atual.preco_promocional != null && atual.preco_promocional >= preco;
   const opcoes = opcoesPorProduto.get(atual.id) || 0;
   const temOpcoes = opcoes > 0;
@@ -232,7 +268,7 @@ for (const p of produtos) {
     tipo: mudou ? 'atualizar' : 'igual', p, chave, atual, preco, ativo, catId,
     categoria, categoriaNova, categoriaColidiu,
     renomeado: chaveNomeSeed(atual.nome) !== chave ? atual.nome : null,
-    desc, img, estoque, estoqueSeed, encerrarPromocao,
+    desc, img, estoqueSeed, encerrarPromocao,
     precoMudou, estoqueSeedDifere, opcoes, temOpcoes,
     mudaBaseSemEfeito, mudaQueVale, linhas,
   });
@@ -262,7 +298,16 @@ console.log(`Seed: ${produtos.length} produtos (${invalidosLista.length} inváli
 for (const linha of invalidosLista.slice(0, 20)) console.log(`  inválido: ${linha}`);
 if (invalidosLista.length > 20) console.log(`  ... e mais ${invalidosLista.length - 20} inválidos.`);
 console.log(`Novos a inserir: ${inserir.length}.`);
-for (const i of inserir.slice(0, 50)) console.log(`  novo: ${i.p.nome.trim()}`);
+for (const i of inserir.slice(0, 50)) {
+  // Novo não é só o nome: preço, estoque, ativo/inativo e categoria
+  // que vão nascer aparecem na prévia, para conferir antes de gravar.
+  const categoriaNovo = i.categoriaColidiu
+    ? `sem categoria (categoria do seed colide com "${i.categoriaColidiu}")`
+    : (i.categoria
+      ? `${i.categoria}${i.categoriaResolvida && i.categoriaResolvida.id == null ? ' (nova)' : ''}`
+      : 'sem categoria');
+  console.log(`  novo: ${i.p.nome.trim()} — ${fmtReais(i.preco)}, estoque ${i.estoque}, ${i.ativo ? 'ativo' : 'inativo'}, categoria: ${categoriaNovo}`);
+}
 if (inserir.length > 50) console.log(`  ... e mais ${inserir.length - 50} novos (confira a lista antes de confirmar).`);
 if (excluidos.length) {
   console.log(`Excluídos no painel que NÃO voltam: ${excluidos.length}.`);
@@ -346,15 +391,28 @@ const inserirStmt = db.prepare(
      categoria_id, imagem, estoque, ativo)
    VALUES (?, ?, ?, NULL, ?, ?, ?, ?)`
 );
-const atualizarStmt = db.prepare(
-  `UPDATE produtos SET preco = ?, estoque = ?, ativo = ?, categoria_id = ?,
-     descricao = ?, imagem = ?,
-     preco_promocional = CASE WHEN ? THEN NULL ELSE preco_promocional END,
-     promo_inicio = CASE WHEN ? THEN NULL ELSE promo_inicio END,
-     promo_fim = CASE WHEN ? THEN NULL ELSE promo_fim END,
-     versao = versao + 1
-   WHERE id = ?`
-);
+// Sem --sincronizar-estoque o UPDATE nem menciona a coluna de
+// estoque: gravar de volta o estoque lido no plano ressuscitava o
+// que foi vendido enquanto a importação rodava (plano lê 10, venda
+// baixa para 7, importação voltava para 10). Só sincronizando o
+// estoque do seed sobrescreve o atual, como a prévia promete.
+const atualizarStmt = sincronizarEstoque
+  ? db.prepare(
+    `UPDATE produtos SET preco = ?, estoque = ?, ativo = ?, categoria_id = ?,
+       descricao = ?, imagem = ?,
+       preco_promocional = CASE WHEN ? THEN NULL ELSE preco_promocional END,
+       promo_inicio = CASE WHEN ? THEN NULL ELSE promo_inicio END,
+       promo_fim = CASE WHEN ? THEN NULL ELSE promo_fim END,
+       versao = versao + 1
+     WHERE id = ?`)
+  : db.prepare(
+    `UPDATE produtos SET preco = ?, ativo = ?, categoria_id = ?,
+       descricao = ?, imagem = ?,
+       preco_promocional = CASE WHEN ? THEN NULL ELSE preco_promocional END,
+       promo_inicio = CASE WHEN ? THEN NULL ELSE promo_inicio END,
+       promo_fim = CASE WHEN ? THEN NULL ELSE promo_fim END,
+       versao = versao + 1
+     WHERE id = ?`);
 
   const gravarMapa = db.prepare(
     `INSERT INTO produtos_seed_mapa (chave, nome_seed, produto_id) VALUES (?, ?, ?)
@@ -371,7 +429,7 @@ const atualizarStmt = db.prepare(
           categoriaId(item.categoria),
           typeof item.p.imagem === 'string' ? item.p.imagem : '',
           item.estoque,
-          item.p.ativo ? 1 : 0,
+          item.ativo,
         );
         gravarMapa.run(item.chave, item.p.nome.trim(), r.lastInsertRowid);
       } else if (item.tipo === 'atualizar' || item.tipo === 'igual') {
@@ -381,10 +439,17 @@ const atualizarStmt = db.prepare(
         if (item.tipo === 'igual') continue;
         const catId = item.categoriaNova ? categoriaId(item.categoria) : item.catId;
       const enc = item.encerrarPromocao ? 1 : 0;
-      atualizarStmt.run(
-        item.preco, item.estoque, item.ativo, catId, item.desc, item.img,
-        enc, enc, enc, item.atual.id,
-      );
+      if (sincronizarEstoque) {
+        atualizarStmt.run(
+          item.preco, item.estoqueSeed, item.ativo, catId, item.desc, item.img,
+          enc, enc, enc, item.atual.id,
+        );
+      } else {
+        atualizarStmt.run(
+          item.preco, item.ativo, catId, item.desc, item.img,
+          enc, enc, enc, item.atual.id,
+        );
+      }
     }
   }
   db.exec('COMMIT');
