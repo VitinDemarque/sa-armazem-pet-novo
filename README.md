@@ -33,21 +33,32 @@ WhatsApp da loja.
   "remédios" acham os produtos cadastrados no singular), o nome da
   categoria e o **rótulo de cada opção** entram na busca ("15kg",
   "Amarela 37"), sinônimo natural vale ("ração cachorro", "xampu",
-  "ração pra gato", "antipulgas"), palavra de ligação não atrapalha,
+  "ração pra gato"), "anti-" vale de qualquer jeito ("antipulgas",
+  "anti-pulgas" e "anti pulgas" acham os mesmos; "anti-parasitario"
+  também), palavra de ligação não atrapalha,
   medida casa exata ("1kg" não traz saco de 10,1kg; "85 g" não traz
-  855ml, mas acha os sachês cadastrados como "85GR"), quilo/litro por
+  855ml, mas acha os sachês cadastrados como "85GR"), número sem
+  unidade acha a medida de mesmo número ("golden 15" acha o saco de
+  15kg, "shampoo 500" o de 500ml — as sugestões não somem no meio de
+  digitar), unidade sozinha acha qualquer medida dela ("areia kg"),
+  unidade no plural vale ("15kgs"), quilo/litro por
   extenso vale ("15 quilos", "1 litro"), "comida" acha ração, marca
   escrita junta acha ("royalcanin", "specialcat"), "cor"/"tamanho" não
   atrapalham e pedaço no meio de palavra não casa. Busca só com
   palavra de ligação, símbolo ou uma letra não despeja o catálogo:
   nenhum resultado, com aviso do que digitar (uma letra só vale como
   tamanho exato). Fechar as sugestões
-  (Esc, clique fora, Enter) fecha de verdade, sem reabrir sozinha. Quem tem o termo no começo do nome vem
+  (Esc, clique fora, Enter) fecha de verdade, sem reabrir sozinha.
+  Apagar o texto da busca (inclusive pelo × do campo) volta para a
+  vitrine, sem a grade ficar presa nos resultados antigos. Quem tem o termo no começo do nome vem
   primeiro, depois quem tem no nome, depois quem casou pela
   descrição ou opção, e só então quem casou só pela categoria — o produto procurado não fica enterrado
-  atrás de quem só cita o termo na descrição. As categorias aparecem sempre na ordem definida
-  da loja (rações para cães e gatos primeiro) e os produtos em ordem
-  alfabética, igual ao protótipo. Cada lugar da vitrine tem seu endereço
+  atrás de quem só cita o termo na descrição; dentro de cada grupo,
+  quem dá para comprar vem antes do esgotado, nas sugestões e na
+  grade. As categorias aparecem sempre na ordem definida
+  da loja (rações para cães e gatos primeiro) e os produtos com
+  estoque primeiro e em ordem alfabética dentro de cada grupo,
+  igual ao protótipo. Cada lugar da vitrine tem seu endereço
   (produto, categoria, ofertas e busca): o **voltar do navegador** devolve
   a lista de onde a pessoa veio — com as páginas do "Mostrar mais" e a
   posição — em vez de sair da loja, e atualizar a página mantém o
@@ -98,12 +109,35 @@ WhatsApp da loja.
   ou renomear não quebra o banner. Renomear uma categoria de tema
   ("Rações para Cães", "Saúde e Veterinária"...) avisa antes: o botão
   do banner passa a abrir o **nome novo**, e o nome antigo fica livre
-  para recriar como categoria separada, fora do banner.
+  para recriar como categoria separada, fora do banner. Arrastar o
+  banner ou a faixa de categorias e soltar fora deles não trava
+  nada: o carrossel não fica pausado, a faixa não continua seguindo
+  o mouse e o próximo clique não é engolido.
+- **Datas festivas** — perto de **Natal, Ano Novo e Páscoa** (na véspera e
+  no dia) e nos **feriados nacionais** (só no dia: Sexta-feira Santa,
+  Tiradentes, Dia do Trabalho, Independência do Brasil, Nossa Senhora
+  Aparecida, Finados, Proclamação da República e Consciência Negra),
+  aparece uma **faixa fininha no topo do site inteiro**, só com a saudação
+  da data — meio-termo, nem invisível nem chamativa demais, nos temas claro
+  e escuro e no celular, sem botão, sem pop-up e sem cobrir carrinho nem
+  checkout; no dia seguinte ela some sozinha. E ao **finalizar a compra**
+  dentro dessas janelas, a tela de confirmação mostra a saudação **maior**
+  ("Feliz Natal!", "Feliz Ano Novo!", "Feliz Páscoa!", "Viva o Brasil!"...),
+  depois que a venda fechou — nada dela aparece no carrinho nem no
+  checkout. A **Páscoa é calculada** para qualquer ano (a Sexta-feira Santa
+  vem dela), a conta é sempre na **data de Muriaé**, e a faixa continua
+  certa com a página aberta virando a meia-noite. **Finados** é só a faixa,
+  com texto respeitoso e sem saudação maior na confirmação (dia de luto);
+  Carnaval e Corpus Christi ficam fora, por serem ponto facultativo e não
+  feriado nacional — mesmo critério da lista de datas fechadas.
 - **Variações do produto** — o mesmo produto em tamanhos, pesos, numerações
   ou cores, cada opção com seu preço, seu estoque e sua própria promoção
   (ex.: ração de 1 kg e 15 kg). No detalhe, cada botão de opção já mostra
   preço e estoque; opção esgotada aparece marcada **Esgotado** e apagada,
-  igual ao seletor do carrinho — ninguém só descobre ao clicar. Na lista
+  igual ao seletor do carrinho — ninguém só descobre ao clicar — e o
+  −/+ da quantidade nasce desligado nela. Se parte da quantidade já
+  estava no carrinho e só o resto entra, o aviso diz quanto entrou
+  e por quê, em vez de fingir que entrou tudo. Na lista
   do lojista, produto com opções mostra preço **a partir de**, estoque
   total e cada opção com preço/estoque.
 - **Carrinho que mostra a entrega e não some** — subtotal, entrega
@@ -124,7 +158,9 @@ WhatsApp da loja.
   de preço/estoque do carrinho é feita **em lote** (uma chamada para
   todos os itens, reaproveitada por alguns segundos se nada mudou). O **"+" respeita o estoque**
   mesmo de produto fora da grade carregada (e o teto de 999 por item),
-  e o foco do teclado fica no botão +/- depois de ajustar. Avisos da
+  e o foco do teclado fica no botão +/- depois de ajustar. Tirar o
+  último item com o **"−"** mostra aviso com **Desfazer** — toque sem
+  querer devolve o item no mesmo lugar do carrinho. Avisos da
   tela são anunciados ao leitor de tela (erro na hora, confirmação na
   vez).
 - **Compra como convidado ou com conta** — sem login, é só preencher os dados;
@@ -145,11 +181,24 @@ WhatsApp da loja.
   fresco; ao confirmar, o formulário inteiro trava durante a
   conferência e o envio — trocar Entrega/Retirada, editar campos,
   entrar na conta ou fechar nessa janela não fecha o pedido no tipo
-  antigo. Depois do pedido, observação e troco são limpos e os dados
+  antigo. Se a conferência de preços/configuração **falhar por rede**
+  ao confirmar, o pedido **não fecha** e a tela avisa — nada de
+  fechar com preço velho ou link de WhatsApp para número antigo em
+  silêncio; confirmar de novo tenta outra vez. A forma de pagamento
+  **não nasce escolhida** ("Escolha a forma de pagamento" — nada de
+  Pix pré-selecionado nem campo de troco aberto sem a pessoa pedir),
+  os campos com limite de tamanho mostram **contador usado/limite**
+  (observações 0/500 etc.) e o que o **convidado** digitou no
+  checkout **sobrevive ao F5** na mesma aba (rascunho da sessão, que
+  some ao fechar a aba, ao fechar o pedido ou ao trocar de conta).
+  Depois do pedido, observação e troco são limpos e os dados
   do convidado não ficam expostos no aparelho para a próxima pessoa.
   A confirmação mostra itens, endereço (ou retirada) e telefone, e
   fechar sem enviar para o WhatsApp pede confirmação — o link fica
-  guardado na sessão para enviar depois. Resumo de retirada diz
+  guardado na sessão **por pedido** (fechar um segundo pedido não
+  apaga o link do primeiro) e só sai quando a pessoa marca
+  **"Já enviei"** ou dispensa; clicar no link do WhatsApp, sozinho,
+  não marca como enviado. Resumo de retirada diz
   "Retirada: Grátis" e mostra endereço/horário da loja.
   **Horários da loja** — entrega **de segunda a sexta das 8h às 18h
   e sábado das 8h às 12h** e retirada **de segunda a sexta das 8h às
@@ -178,22 +227,49 @@ WhatsApp da loja.
   01/05, 07/09, 12/10, 02/11, 15/11, 20/11 e 25/12; Carnaval e
   Corpus Christi são ponto facultativo e só entram se o dono
   adicionar): a previsão pula essas datas igual pula domingo
-  (pedido dia 24/12 à noite sai **sábado 26/12/2026**; 31/12 à
-  noite sai **sábado 02/01/2027**) e o aviso do checkout diz que é
-  feriado/loja fechada, nomeando o dia. Banco antigo com a lista
-  curta ganha os feriados de 2027 **uma única vez** na subida —
-  apagar depois fica apagado, e lista esvaziada de propósito não é
-  repreenchida. Configurações avisa quando a lista fica vazia/só
-  com datas passadas (feriado fora da lista é dia aberto) e lembra
-  de cadastrar os feriados do ano seguinte. A conta é sempre na hora
-  de Muriaé (America/Sao_Paulo), mesmo com o aparelho do cliente em
-  outro fuso.
+  (pedido dia 24/12 à noite sai **sábado 26/12/2026**) e o aviso do
+  checkout diz que é feriado/loja fechada, nomeando o dia. Banco
+  antigo com a lista curta ganha os feriados de 2027 **uma única
+  vez** na subida — apagar depois fica apagado, e lista esvaziada
+  de propósito não é repreenchida. Configurações avisa quando a
+  lista fica vazia/só com datas passadas (feriado fora da lista é
+  dia aberto) e lembra de cadastrar os feriados do ano seguinte.
+  **Horários especiais por data** são outra lista editável em
+  Configurações, só do administrador total (um por linha:
+  `31/12/2026 entrega 08:00-14:00 retirada 08:00-14:00`), já
+  preenchida com **31/12/2026 das 8h às 14h para entrega e
+  retirada** — **24/12 é dia normal** (entrega até as 18h, sem
+  especial). Na data especial vale aquele período no lugar do
+  horário da semana: pedido 31/12 antes das 14h sai no dia; depois
+  das 14h sai no próximo dia de atendimento, pulando 01/01 fechado
+  (**sábado 02/01/2027**), com o aviso do checkout nomeando o
+  horário especial e o fechamento no caminho. O texto de horário
+  que o cliente lê (home, rodapé e checkout) anuncia o especial
+  próximo nomeando a data ("horário especial em quinta-feira,
+  31/12/2026, das 8h às 14h") e ele some depois que a data passa.
+  A mesma data não pode estar nas datas fechadas e nos horários
+  especiais ao mesmo tempo — salvar assim é recusado nomeando a
+  data, nada gravado pela metade. Banco que já existia ganha o
+  31/12/2026 na subida; lista esvaziada de propósito fica vazia. A
+  conta é sempre na hora de Muriaé (America/Sao_Paulo), mesmo com
+  o aparelho do cliente em outro fuso.
 - **Endereço de casa x endereço de entrega** — no cadastro e no perfil a
   pessoa informa onde mora, com CEP e cidade dela (pode ser outra cidade,
   ex.: Belo Horizonte). Todos os campos do cadastro são obrigatórios
   (nome, e-mail, celular, endereço, número, bairro, cidade, CEP e senha):
   a tela mostra o que falta preencher, atualizando conforme a pessoa
   digita, e o servidor não cria conta nem salva perfil faltando nada.
+  Nome e endereço precisam ser **de verdade** também no cadastro e no
+  perfil, igual ao pedido: nome com pelo menos duas letras ("A",
+  "12345" e só emoji não criam conta), rua e bairro com letras de
+  verdade e número maior que zero sem símbolo solto ("abc!!!" não;
+  "123A" e Sem número sim). Cidade digitada com a UF junto
+  ("Muriaé - MG", "Muriaé/MG") é reconhecida como Muriaé no cadastro,
+  no perfil e no pré-preenchimento da entrega. Cadastro também tem
+  **teto folgado por rede** (10 contas criadas em 15 minutos) e um
+  cadastro que dá certo **não limpa** o contador de tentativas da
+  rede — alternar e-mail duplicado com cadastro válido não enumera
+  e-mails sem tomar bloqueio.
   O cadastro pede **confirmar a senha** (sem recuperação de senha,
   um erro de digitação não pode custar a conta), e-mail é validado com
   o mesmo rigor no cadastro e no login (nada de conta criada que o
@@ -244,10 +320,15 @@ WhatsApp da loja.
   item mostra o seu valor, o cartão mostra **endereço completo,
   telefone e observações** e há botão para **reenviar o pedido no
   WhatsApp** da loja); a aba
-  **Meus dados** reúne editar nome, telefone e endereço de onde mora, e a
+  **Meus dados** reúne editar nome, telefone e endereço de onde mora
+  (tela aberta há muito tempo **não salva por cima** de alteração
+  feita em outro aparelho: o servidor recusa e o formulário recarrega
+  com os dados atuais), e a
   aba **Troca de senha** concentra trocar e-mail e senha (sempre
-  confirmando com a senha atual, e o novo e-mail é digitado duas
-  vezes para erro de digitação não custar a conta; trocar qualquer um
+  confirmando com a senha atual, o novo e-mail é digitado duas
+  vezes para erro de digitação não custar a conta e **nova senha
+  igual à atual é recusada**, sem encerrar as outras sessões à toa;
+  trocar qualquer um
   dos dois encerra as sessões dos outros aparelhos — sem apagar o
   checkout nem a confirmação de outra aba da mesma conta, e resposta
   atrasada de conta trocada em outra aba é descartada, nunca repovoa
@@ -258,7 +339,14 @@ WhatsApp da loja.
   conta abre a conta normalmente, sem ser jogado de volta no checkout. No menu, quem não entrou vê
   **Entrar / Criar conta**; cliente conectado vê só o **nome** no mesmo
   lugar (nome grande corta com três pontinhos, sem esticar o menu), e
-  clicar ali abre a Minha conta.
+  clicar ali abre a Minha conta. A conta tem **endereço próprio**
+  (`#/conta`, `#/conta/dados`, `#/conta/senha`): atualizar a página
+  nela volta para a mesma aba, em vez de cair na vitrine. Falha de
+  rede ao buscar/filtrar Meus pedidos **mantém a lista que estava na
+  tela** (com aviso e botão Tentar de novo), sem botão morto nem
+  lista velha em silêncio. Sessão que expira **no meio do checkout**
+  limpa pedidos/perfil da conta da página, mas preserva o checkout
+  digitado para entrar de novo ou fechar como convidado.
 - **Celular com seletor de país** — Brasil (+55) já vem escolhido e a pessoa
   digita só DDD + número, com máscara (32) 98853-2033; quem é de outro país
   escolhe no seletor. Por trás, o número fica guardado sempre na mesma
@@ -279,7 +367,14 @@ WhatsApp da loja.
   pedido de entrega; retirada mostra **Retirada na loja: Grátis**.
   Pagando em **dinheiro**, o checkout pergunta "Precisa de troco para
   quanto?" (opcional): o valor vai no pedido gravado, na mensagem do
-  WhatsApp (com o troco calculado) e na lista de pedidos do lojista.
+  WhatsApp (com o troco calculado) e na lista de pedidos do lojista —
+  com **teto de R$ 500 acima do total** (troco para R$ 100 mil num
+  pedido pequeno é erro de digitação e é recusado na tela e no
+  servidor). Nome e endereço do pedido precisam ser **de verdade**:
+  nome com pelo menos duas letras ("null", "12345" não fecham), rua
+  e bairro com letras de verdade ("undefined", "x" não) e número da
+  casa maior que zero sem símbolo solto ("0", "abc!!!" não; "123A" e
+  Sem número sim) — conferido na tela e de novo no servidor.
   Nome, endereço e observações são gravados numa linha só e com tamanho
   limitado, para ninguém enfiar linha falsa de total/pagamento na mensagem.
   Ao abrir o checkout e de novo ao confirmar, preços e configuração da
@@ -294,7 +389,10 @@ WhatsApp da loja.
 - **Responsivo de verdade** — notebook, computador, iPad, iPhone e Android,
   sem quebrar em nenhum aparelho. O cartão de produto também abre pelo
   teclado (Tab chega nele, Enter ou Espaço abre o detalhe, com contorno
-  visível). Carrinho, checkout e confirmação prendem o foco dentro do
+  visível), e o foco não se perde ao redesenhar a tela: escolher uma
+  opção no detalhe, usar o −/+ do cartão, ativar uma categoria e a
+  recarga de configuração com o banner focado devolvem o foco para o
+  mesmo botão. Carrinho, checkout e confirmação prendem o foco dentro do
   painel (Tab não escapa para trás) e devolvem o foco ao fechar; Esc
   fecha confirmação, carrinho e menu — o checkout continua fechando só
   pelo botão **Fechar**, para não perder o andamento da compra. Alvos de
@@ -444,7 +542,9 @@ aberta, formulários e a aba aberta: o próximo lojista começa do zero.
   lojista toca, confere e só aperta enviar; nada é enviado sozinho
   nem precisa de API paga. E o **cliente logado com o site aberto
   recebe aviso na tela** da mudança de andamento do pedido dele
-  (conferência leve de tempos em tempos, sem avisar andamento antigo
+  (conferência leve de tempos em tempos de **todos os pedidos em
+  aberto, sem teto** — pedido aberto antigo também avisa, inclusive
+  quando fecha —, sem avisar andamento antigo
   ao abrir, sem repetir o mesmo andamento e sem aviso falso ao trocar
   de conta em outra aba), além de ver em Meus
   Cancelar pede confirmação, **devolve o estoque** e reabrir um
@@ -534,6 +634,45 @@ aberta, formulários e a aba aberta: o próximo lojista começa do zero.
   volta como duplicado, sem linha nova. Contador e lista acompanham
   o painel aberto **de minuto em minuto** (só redesenha se mudou),
   para dois aparelhos não mandarem a mesma mensagem.
+- **Carrinhos esquecidos** — aba **Carrinhos** do lojista, no mesmo
+  espírito dos Lembretes (nada automático, sem API): o carrinho de
+  cliente **logado** é espelhado no servidor a cada mudança
+  (produto/opção/quantidade; nome e preço resolvidos do banco) e a
+  aba lista cliente, telefone, itens, **total dos itens** (sem a
+  entrega) e **há quanto tempo** montou/atualizou, do que está há
+  mais tempo sem mexer para o mais recente — sem tempo mínimo, para
+  o lojista decidir se já vale lembrar. O botão abre o WhatsApp com
+  a mensagem pronta (itens e total) e o lembrete **só registra
+  depois que o lojista confirma que enviou**; carrinho lembrado não
+  reaparece até o cliente **mudar a composição** (preço mudando
+  sozinho não conta), e some sozinho quando ele **compra** (pedido
+  fechado logado) ou **esvazia** o carrinho. Visitante sem login não
+  entra (sem telefone garantido), cliente sem celular válido no
+  cadastro também não, e item que saiu do ar/esgotou fica marcado
+  como indisponível e fora do total. Registrar com lista velha
+  (cliente mudou o carrinho, comprou ou esvaziou) é recusado com o
+  motivo e a lista recarrega; já lembrado em outro aparelho volta
+  como duplicado. O carrinho local do navegador continua igual —
+  o espelho é só para o lojista ver; abrir a loja logado num
+  aparelho novo com o carrinho local vazio não apaga o carrinho
+  montado no outro. Contador e lista acompanham o painel aberto
+  **de minuto em minuto**, igual aos Lembretes.
+- **Clientes cadastrados** — aba **Clientes** do lojista lista todo
+  mundo que criou conta (nome, telefone, e-mail, cidade, desde quando,
+  quantos pedidos e quanto já gastou — o total **não conta pedido
+  cancelado**), em ordem alfabética, paginada de 30 em 30 com
+  **"Mostrar mais"** e busca por **nome, telefone ou e-mail** (sem
+  depender de acento; telefone casa pelos dígitos). Clicar num cliente
+  abre, na própria lista, o **endereço completo** do cadastro e os
+  **pedidos que ele fez com a conta** (número, data, andamento, itens
+  com as opções escolhidas e total, do mais recente para o mais
+  antigo, 50 por vez) — para achar, por exemplo, qual ração a pessoa
+  costuma levar. Pedido de convidado não entra no histórico (sem
+  conta, não dá para afirmar que é a mesma pessoa só pelo telefone).
+  É só leitura e **só lojista logado vê**: cliente e convidado recebem
+  401 do servidor, e **senha nunca aparece** (a consulta nem busca o
+  hash). Ao sair do painel, lista, busca e detalhe aberto somem da
+  tela como o resto das listas.
 - **Equipe da loja** — ninguém vira lojista sozinho: quem quer acesso pede
   pela página, com **celular obrigatório** na solicitação (ao adicionar
   direto na equipe o celular é **opcional**, igual ao protótipo e ao
@@ -581,10 +720,14 @@ aberta, formulários e a aba aberta: o próximo lojista começa do zero.
   retirada** (segunda a sexta, sábado **e domingo**, campos de
   hora — domingo com os campos vazios é fechado, preencher os dois
   abre; salvar outra configuração nunca fecha um domingo aberto em
-  silêncio) e **datas fechadas** (feriados/recessos, uma por linha
+  silêncio), **datas fechadas** (feriados/recessos, uma por linha
   em DD/MM/AAAA, já com o Natal de 2026 e os feriados nacionais de
-  2027, com aviso quando a lista esvazia ou falta o ano seguinte) —
-  aparecem para o cliente no checkout, no
+  2027, com aviso quando a lista esvazia ou falta o ano seguinte) e
+  **horários especiais por data** (um por linha, ex.:
+  `31/12/2026 entrega 08:00-14:00 retirada 08:00-14:00` — já
+  preenchido com 31/12/2026 até as 14h nos dois; 24/12 é normal,
+  sem especial; a mesma data não pode estar também nas datas
+  fechadas) — aparecem para o cliente no checkout, no
   rodapé e nos blocos da home, e é dos horários que sai a previsão
   do pedido (depois do horário de entrega, o pedido sai no próximo
   dia de entrega, com aviso no checkout), sem mexer no código. Só o
@@ -771,12 +914,12 @@ de outra pasta.
 
 | Rota | O que faz |
 | --- | --- |
-| `GET /api/config` | Configurações públicas da loja (entrega, frete grátis, pagamentos, WhatsApp, endereço da loja, horários estruturados de entrega/retirada, datas fechadas (`datas_fechadas`, ISO) e os textos derivados) |
+| `GET /api/config` | Configurações públicas da loja (entrega, frete grátis, pagamentos, WhatsApp, endereço da loja, horários estruturados de entrega/retirada, datas fechadas (`datas_fechadas`, ISO), horários especiais por data (`horarios_especiais`: lista `{data, entrega: [início, fim], retirada: [início, fim]}`, padrão 31/12/2026 até as 14h nos dois) e os textos derivados, já anunciando o especial próximo) |
 | `GET /api/categorias` · `GET /api/produtos` | Categorias na ordem manual do banco, com ícone; vitrine paginada (`?pagina=&por_pagina=`, `?secoes=1` para a home — 8 promoções, 4 por categoria, esgotados por último; sem página, vem a primeira — nunca o catálogo inteiro), com `?busca=` (sem depender de acento, plural e apelidos valem), `?categoria=` e `?promocao=1`; produto e opção trazem preço vigente e desconto já calculados |
 | `POST /api/auth/registro` · `POST /api/auth/login` · `POST /api/auth/logout` | Conta do cliente; sair revoga a sessão no servidor |
 | `GET /api/auth/eu` · `PUT /api/auth/perfil` | Dados e perfil do cliente logado |
 | `PUT /api/auth/email` · `PUT /api/auth/senha` | Trocar e-mail/senha do cliente (exige a senha atual) |
-| `POST /api/pedidos` | Criar pedido (convidado ou cliente logado); grava a `previsao_recebimento` pela regra de horários (fora do horário de entrega sai no próximo dia de entrega; domingo e data fechada/feriado são pulados) e recusa com `409 previsao_mudou` se a `previsao_esperada` da tela não for mais a previsão atual |
+| `POST /api/pedidos` | Criar pedido (convidado ou cliente logado); grava a `previsao_recebimento` pela regra de horários (fora do horário de entrega sai no próximo dia de entrega; domingo e data fechada/feriado são pulados; em data de horário especial vale o período especial — 31/12 depois das 14h sai sábado 02/01/2027) e recusa com `409 previsao_mudou` se a `previsao_esperada` da tela não for mais a previsão atual (a chave cobre também entrar/sair horário especial) |
 | `GET /api/pedidos` | Pedidos do cliente logado, paginados e filtrados no banco com `?busca=` (número, item, endereço/bairro/CEP, pagamento, tipo, status, observações) e `?status=`; cada item traz o valor da linha e o pedido a data também em ISO (`criado_em_iso`) |
 | `GET /api/pedidos/andamento` | Consulta leve do aviso de andamento: id/status dos pedidos do cliente logado |
 | `POST /api/admin/solicitar-acesso` | Pedir acesso de lojista (fica pendente até a aprovação) |
@@ -785,8 +928,11 @@ de outra pasta.
 | `GET/POST/PUT/DELETE /api/admin/categorias` · `PUT .../categorias/:id/mover` · `PUT .../categorias/ordem` | Categorias com ícone e ordem manual (mover um passo aceita `{direcao: -1\|1}` e troca com a vizinha na ordem atual do banco; reordenar em lote aceita `{ids: [...]}` na ordem nova) — só lojista |
 | `GET /api/admin/pedidos` · `PATCH /api/admin/pedidos/:id` | Pedidos paginados e filtrados no banco com busca/status e contador de pendentes; mudança de status (cancelar devolve o estoque) — só lojista |
 | `GET /api/admin/pedidos/novos?desde_id=&avisando=` | Consulta leve do aviso de pedido novo: pedidos pendentes depois do último marco visto/conferido naquele navegador (reaberto ganha marco novo e apita de novo), quais dos ids apitando (`avisando`) continuam pendentes e contador de pendentes — só lojista |
+| `PUT /api/carrinho` | Espelho do carrinho do cliente **logado** (produto/opção/quantidade; nome/preço do banco) para a aba Carrinhos — vazio apaga o espelho, mesma composição não anda o "atualizado em" nem desfaz o já lembrado, composição nova volta para a lista; convidado/lojista recebem 401 — só cliente |
+| `GET /api/admin/carrinhos-esquecidos` · `POST .../lembrar` | Carrinhos esquecidos de clientes logados com celular válido (itens, total dos itens sem entrega, montado/atualizado, mensagem sugerida), do mais antigo para o mais recente; registrar o lembrete exige a confirmação de envio (`confirmado: true`) e a assinatura do carrinho visto — lista velha recebe `409 carrinho_nao_elegivel` com o motivo (`carrinho_mudou`, `carrinho_sumiu`, `sem_telefone`), sem gravar — só lojista |
+| `GET /api/admin/clientes` · `GET /api/admin/clientes/:id` | Clientes cadastrados paginados (30 por página; `?busca=` por nome/telefone/e-mail sem depender de acento, telefone pelos dígitos) com total de pedidos, total gasto sem cancelados, último pedido e `total_geral`; detalhe com endereço completo e pedidos da conta (itens com variantes, 50 por vez via `?pagina_pedidos=`) — senha/hash nunca entram na resposta; cliente/convidado recebem 401 — só lojista |
 | `GET/POST /api/admin/lembretes` | Clientes para lembrar após 30 dias da entrega, sem pedido em aberto (dias reais e mensagem sugerida); registrar exige a confirmação de envio (`confirmado: true`) e elegibilidade atual — lista velha recebe `409 lembrete_nao_elegivel` com o motivo, sem gravar — só lojista |
-| `GET/PUT /api/admin/config` | Taxa de entrega, frete grátis, interruptores Pix/Dinheiro/Cartão (`pagamentos: {pix, dinheiro, cartao}` — os três explícitos; lista antiga migra para os três), WhatsApp, endereço, horários e datas fechadas (`datas_fechadas`: lista ISO, padrão Natal de 2026 + feriados nacionais de 2027; vazia abre em todo feriado e o texto de horário perde o "feriados fechado") — ver: lojista; alterar: só o administrador total. PUT vazio é recusado; `esperado` com os valores lidos recusa (409 `config_alterada`) se outro aparelho salvou no meio; trocar o WhatsApp pede `confirmar_troca_whatsapp` e taxa maior que o limite do frete grátis pede `confirmar_taxa_maior_que_frete_gratis` |
+| `GET/PUT /api/admin/config` | Taxa de entrega, frete grátis, interruptores Pix/Dinheiro/Cartão (`pagamentos: {pix, dinheiro, cartao}` — os três explícitos; lista antiga migra para os três), WhatsApp, endereço, horários, datas fechadas (`datas_fechadas`: lista ISO, padrão Natal de 2026 + feriados nacionais de 2027; vazia abre em todo feriado e o texto de horário perde o "feriados fechado") e horários especiais por data (`horarios_especiais`: lista `{data, entrega, retirada}` com abertura/fechamento, padrão 31/12/2026 das 8h às 14h nos dois e 24/12 normal; vazia é sem especial; data também fechada é recusada nomeando a data) — ver: lojista; alterar: só o administrador total. PUT vazio é recusado; `esperado` com os valores lidos recusa (409 `config_alterada`) se outro aparelho salvou no meio; trocar o WhatsApp pede `confirmar_troca_whatsapp` e taxa maior que o limite do frete grátis pede `confirmar_taxa_maior_que_frete_gratis` |
 | `PUT /api/admin/perfil` · `/email` · `/senha` | Perfil do lojista (e-mail/senha exigem a senha atual; nome/celular aceitam `esperado` e recusam 409 `perfil_alterado` se outro aparelho salvou no meio) |
 | `GET/POST/DELETE /api/admin/equipe` | Equipe da loja — e-mail/telefone e adicionar/remover só o administrador total; ao adicionar, celular é opcional |
 | `GET /api/admin/solicitacoes` · `POST .../aprovar` · `POST .../recusar` | Pedidos de acesso — só o administrador total; lista do mais antigo primeiro, paginada (`?limite=&deslocamento=`), com `{solicitacoes, total, limite, deslocamento, tem_mais}` e data de cada pedido |

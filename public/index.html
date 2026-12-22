@@ -37,6 +37,12 @@
   <!-- Barra de frete grátis -->
   <div class="topbar" id="topbar">Entrega grátis em Muriaé para compras a partir de R$ 100</div>
 
+  <!-- Faixa de data festiva (Natal, Ano Novo, Páscoa e feriados
+       nacionais): fininha, só texto, no site inteiro e sem cobrir
+       carrinho nem checkout. Quem preenche e esconde é o app.js
+       (mensagemFestivaCliente); fora da janela da data, some. -->
+  <div class="faixa-festiva" id="faixa-festiva" hidden></div>
+
   <!-- ============================ VITRINE ============================ -->
   <div id="view-loja">
     <header class="header">
@@ -369,7 +375,7 @@
           <div>
             <h2 class="section-title">Painel do lojista</h2>
             <p class="muted" id="admin-quem"></p>
-            <p class="muted small">Aqui você cuida da loja: cadastre produtos, acompanhe os pedidos, organize as categorias, ajuste a entrega e gerencie a equipe.</p>
+            <p class="muted small">Aqui você cuida da loja: cadastre produtos, acompanhe os pedidos e os clientes, organize as categorias, ajuste a entrega e gerencie a equipe.</p>
             <button type="button" class="btn-som-pedidos" id="btn-som-pedidos" onclick="alternarSomPedidos()" aria-pressed="true"></button>
           </div>
         </div>
@@ -378,6 +384,8 @@
           <button type="button" class="tab" role="tab" aria-selected="false" data-tab="categorias" onclick="abaAdmin('categorias')"><span class="tab-icone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12.6 2.6A2 2 0 0 0 11.2 2H4a2 2 0 0 0-2 2v7.2a2 2 0 0 0 .6 1.4l8.7 8.7a2.4 2.4 0 0 0 3.4 0l6.6-6.6a2.4 2.4 0 0 0 0-3.4Z"/><circle cx="7.5" cy="7.5" r="1.3"/></svg></span> Categorias <span class="tab-contador" id="contador-tab-categorias"></span></button>
           <button type="button" class="tab" role="tab" aria-selected="false" data-tab="pedidos" onclick="abaAdmin('pedidos')"><span class="tab-icone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M9 12h6M9 16h6"/></svg></span> Pedidos <span class="tab-contador" id="contador-tab-pedidos"></span></button>
           <button type="button" class="tab" role="tab" aria-selected="false" data-tab="lembretes" onclick="abaAdmin('lembretes')"><span class="tab-icone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg></span> Lembretes <span class="tab-contador" id="contador-tab-lembretes"></span></button>
+          <button type="button" class="tab" role="tab" aria-selected="false" data-tab="carrinhos" onclick="abaAdmin('carrinhos')"><span class="tab-icone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="21" r="1"/><circle cx="19" cy="21" r="1"/><path d="M2.05 2.05h2l2.66 12.42a2 2 0 0 0 2 1.58h9.78a2 2 0 0 0 1.95-1.57l1.65-7.43H5.12"/></svg></span> Carrinhos <span class="tab-contador" id="contador-tab-carrinhos"></span></button>
+          <button type="button" class="tab" role="tab" aria-selected="false" data-tab="clientes" onclick="abaAdmin('clientes')"><span class="tab-icone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg></span> Clientes <span class="tab-contador" id="contador-tab-clientes"></span></button>
           <button type="button" class="tab" role="tab" aria-selected="false" data-tab="config" onclick="abaAdmin('config')"><span class="tab-icone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9 17 7M7 17l-2.1 2.1"/></svg></span> Configurações</button>
           <button type="button" class="tab" role="tab" aria-selected="false" data-tab="equipe" onclick="abaAdmin('equipe')"><span class="tab-icone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></span> Equipe da loja <span class="tab-contador" id="contador-tab-equipe"></span></button>
           <button type="button" class="tab" role="tab" aria-selected="false" data-tab="perfil" onclick="abaAdmin('perfil')"><span class="tab-icone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="10" r="3"/><path d="M7 20.7V19a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v1.7"/></svg></span> Meu perfil</button>
@@ -502,6 +510,26 @@
           <div id="lista-lembretes-admin"></div>
         </div>
 
+        <div id="aba-carrinhos" class="aba" hidden>
+          <div class="aba-cabecalho">
+            <h3>Carrinhos esquecidos</h3>
+            <p class="muted">Cliente <strong>logado</strong> que montou carrinho e não fechou aparece aqui, do que está há mais tempo sem mexer para o mais recente — com os itens, o total dos itens (sem a entrega) e há quanto tempo montou/atualizou. Clique em "Lembrar no WhatsApp": abre a conversa com a mensagem pronta. Envie por lá e confirme aqui que enviou — só depois da confirmação o carrinho sai da lista, e só volta se o cliente mudar o carrinho. Se ele comprar ou esvaziar o carrinho, some daqui sozinho. Carrinho de visitante sem login não aparece: sem cadastro, não há telefone garantido para lembrar. Nada é enviado automaticamente.</p>
+          </div>
+          <div id="lista-carrinhos-admin"></div>
+        </div>
+
+        <div id="aba-clientes" class="aba" hidden>
+          <div class="aba-cabecalho">
+            <h3>Clientes cadastrados</h3>
+            <p class="muted">Todo mundo que criou conta na loja, em ordem alfabética. Busque por nome, telefone ou e-mail e clique num cliente para ver o endereço completo e os pedidos que ele já fez com a conta — com os itens e as opções, para achar por exemplo qual ração ele costuma levar. O total gasto não conta pedido cancelado.</p>
+          </div>
+          <div class="busca-admin busca-clientes">
+            <input type="search" id="busca-clientes-admin" placeholder="Buscar por nome, telefone ou e-mail..." aria-label="Buscar clientes por nome, telefone ou e-mail" oninput="filtrarAdminClientes()">
+            <span id="contador-clientes-admin" class="muted small"></span>
+          </div>
+          <div id="lista-clientes-admin"></div>
+        </div>
+
         <div id="aba-config" class="aba" hidden>
           <div class="aba-cabecalho">
             <h3>Entrega e pagamento</h3>
@@ -528,7 +556,7 @@
               <label>Endereço da loja (retirada) <input type="text" autocomplete="street-address" id="cfg-endereco-loja" maxlength="200" placeholder="Ex.: Avenida Constantino Pinto 265, Centro, Muriaé/MG, CEP 36880-003"></label>
               <fieldset class="horarios-config">
                 <legend>Horários de entrega e retirada</legend>
-                <p class="muted small">Domingo fechado é deixar os campos de domingo vazios (preencher os dois abre a loja no domingo). Pedido de entrega depois do horário sai no próximo dia de entrega — o checkout avisa o cliente antes de confirmar, sem bloquear a compra. Nas datas fechadas abaixo a previsão pula o dia igual domingo (ex.: pedido dia 24/12 à noite sai sábado 26/12, nunca no Natal). Feriado fora da lista é dia de loja aberta: a lista já veio com os feriados nacionais de 2027 — confira todo ano e adicione os do ano seguinte.</p>
+                <p class="muted small">Domingo fechado é deixar os campos de domingo vazios (preencher os dois abre a loja no domingo). Pedido de entrega depois do horário sai no próximo dia de entrega — o checkout avisa o cliente antes de confirmar, sem bloquear a compra. Nas datas fechadas abaixo a previsão pula o dia igual domingo (ex.: pedido dia 24/12 à noite sai sábado 26/12, nunca no Natal). Nos horários especiais abaixo, naquela data vale o horário especial (ex.: 31/12 só até as 14h; 24/12 é normal). Feriado fora da lista é dia de loja aberta: a lista já veio com os feriados nacionais de 2027 — confira todo ano e adicione os do ano seguinte.</p>
                 <div class="grid-2">
                   <label>Entrega seg a sex, das <input type="time" id="cfg-hor-entrega-semana-inicio" required></label>
                   <label>Entrega seg a sex, até <input type="time" id="cfg-hor-entrega-semana-fim" required></label>
@@ -548,8 +576,12 @@
                   <small class="muted">Formato DD/MM/AAAA, uma data por linha. Nesses dias não há entrega nem retirada e o checkout avisa que é feriado/loja fechada. A lista já veio com o Natal de 2026 e os feriados nacionais de 2027. Apague as datas que já passaram; lista vazia abre em todo feriado e o texto para o cliente deixa de dizer "feriados fechado".</small>
                   <small class="muted" id="cfg-aviso-datas-fechadas" hidden></small>
                 </label>
+                <label>Horários especiais por data (um por linha)
+                  <textarea id="cfg-horarios-especiais" rows="3" autocomplete="off" placeholder="31/12/2026 entrega 08:00-14:00 retirada 08:00-14:00"></textarea>
+                  <small class="muted">Formato: data, entrega e retirada com abertura e fechamento — ex.: 31/12/2026 entrega 08:00-14:00 retirada 08:00-14:00. Naquela data vale o horário especial no lugar do horário de sempre: pedido antes do fechamento especial sai no dia, depois sai no próximo dia de atendimento (31/12 depois das 14h sai sábado 02/01/2027, pulando 01/01 fechado), e o checkout e os textos de horário avisam o cliente nomeando a data. Já veio preenchido com 31/12/2026 até as 14h nos dois; 24/12 é dia normal (entrega até as 18h), sem horário especial. A mesma data não pode estar também nas datas fechadas. Apague as datas que já passaram; lista vazia é sem horário especial nenhum.</small>
+                </label>
               </fieldset>
-              <p class="muted small">Endereço, horários e datas fechadas aparecem para o cliente no checkout, no rodapé e nos blocos da home. Só o administrador total altera.</p>
+              <p class="muted small">Endereço, horários, datas fechadas e horários especiais aparecem para o cliente no checkout, no rodapé e nos blocos da home. Só o administrador total altera.</p>
               <button class="btn-primary btn-block" type="submit" id="btn-salvar-config">Salvar configurações</button>
             </form>
           </div>
@@ -686,7 +718,7 @@
           </div>
         </div>
         <label>Observações (opcional) <textarea id="ck-observacoes" rows="2" maxlength="500" placeholder="Ex.: entregar depois das 18h"></textarea></label>
-        <label>Forma de pagamento <select id="ck-pagamento" required onchange="atualizarCampoTroco()"></select></label>
+        <label>Forma de pagamento <select id="ck-pagamento" required onchange="atualizarCampoTroco()"><option value="">Escolha a forma de pagamento</option></select></label>
         <div id="ck-troco-campo" hidden>
           <label>Precisa de troco para quanto? (opcional)
             <input type="text" inputmode="decimal" autocomplete="off" class="campo-dinheiro" id="ck-troco" placeholder="Ex.: 100,00">
@@ -709,10 +741,18 @@
     <div class="modal modal-confirmacao" role="dialog" aria-modal="true" aria-labelledby="confirmacao-titulo">
       <div class="conf-check" aria-hidden="true">✓</div>
       <h3 id="confirmacao-titulo">Pedido confirmado!</h3>
+      <!-- Saudação de data festiva, maior, só depois que a venda
+           fechou (perto de Natal, Ano Novo, Páscoa e feriados).
+           Quem preenche e esconde é o app.js. -->
+      <div class="conf-festiva" id="conf-festiva" hidden>
+        <p class="conf-festiva-titulo" id="conf-festiva-titulo"></p>
+        <p class="conf-festiva-texto" id="conf-festiva-texto"></p>
+      </div>
       <p>Pedido <strong id="conf-numero"></strong> registrado na loja.</p>
       <div id="conf-resumo"></div>
       <p>Agora envie o pedido para o WhatsApp da loja. O site não envia sozinho: toque no botão e confirme o envio no WhatsApp.</p>
       <a id="btn-whatsapp" class="btn-whatsapp" href="#" target="_blank" rel="noopener">Enviar pedido no WhatsApp da loja</a>
+      <button class="btn-secondary btn-block" type="button" id="btn-whats-ja-enviei" onclick="marcarWhatsConfirmacaoEnviado()">Já enviei pelo WhatsApp</button>
       <button class="btn-ghost btn-block" type="button" onclick="fecharConfirmacao()">Voltar à loja</button>
     </div>
   </div>

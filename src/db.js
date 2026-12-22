@@ -9,7 +9,8 @@ const { DatabaseSync } = require('node:sqlite');
 // o MESMO banco (DB_PATH do .env vale para os dois).
 const { caminhoDoProjeto } = require('./env');
 const { HORARIOS_PADRAO, normalizarHorarios, textoHorario,
-  DATAS_FECHADAS_PADRAO, normalizarDatasFechadas } = require('./horarios');
+  DATAS_FECHADAS_PADRAO, normalizarDatasFechadas,
+  HORARIOS_ESPECIAIS_PADRAO, normalizarHorariosEspeciais } = require('./horarios');
 
 const DB_PATH = caminhoDoProjeto(process.env.DB_PATH, path.join(__dirname, '..', 'data', 'loja.db'));
 fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
@@ -176,6 +177,26 @@ db.exec(`
     telefone TEXT NOT NULL, -- só dígitos, igual ao agrupamento dos pedidos
     nome TEXT DEFAULT '',
     criado_em TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+  );
+
+  -- Carrinho esquecido de cliente LOGADO (aba Carrinhos do lojista):
+  -- espelho do carrinho do navegador, sincronizado a cada mudança,
+  -- para o lojista ver quem montou carrinho e não fechou e lembrar a
+  -- pessoa no WhatsApp (nada automático, igual aos Lembretes).
+  -- Convidado não entra: sem conta não há telefone garantido.
+  -- Uma linha por cliente: esvaziar o carrinho ou fechar pedido
+  -- apaga a linha. lembrado_em/lembrado_assinatura guardam o carrinho
+  -- já lembrado: ele só volta para a lista se o cliente MUDAR o
+  -- carrinho (assinatura = produto/opção/quantidade; preço mudando
+  -- sozinho não conta como mudança).
+  CREATE TABLE IF NOT EXISTS carrinhos_clientes (
+    cliente_id INTEGER PRIMARY KEY REFERENCES clientes(id) ON DELETE CASCADE,
+    itens TEXT NOT NULL, -- JSON: [{produto_id, variante_id, variante_rotulo, nome, preco, quantidade}]
+    assinatura TEXT NOT NULL, -- resumo da composição (produto/opção/quantidade)
+    lembrado_em TEXT, -- quando o lojista confirmou que lembrou ESTE carrinho
+    lembrado_assinatura TEXT, -- composição que foi lembrada
+    criado_em TEXT NOT NULL DEFAULT (datetime('now', 'localtime')), -- quando o carrinho foi montado
+    atualizado_em TEXT NOT NULL DEFAULT (datetime('now', 'localtime')) -- última mudança de composição
   );
 
   -- Índices das listas paginadas (etapa 3): pedidos por status/cliente
@@ -543,6 +564,13 @@ const PADROES = {
   // marcador abaixo; lista vazia gravada de propósito pelo dono
   // fica vazia, e apagar depois nunca ressuscita.
   datas_fechadas: JSON.stringify(DATAS_FECHADAS_PADRAO),
+  // Horário especial por data (lista editável em Configurações, só
+  // o administrador total): já nasce com 31/12/2026 das 8h às 14h
+  // para entrega e retirada (24/12 é dia normal, sem especial).
+  // Banco que já existia sem a chave ganha o padrão na subida (a
+  // semeadura dos PADROES abaixo); lista esvaziada de propósito
+  // pelo dono fica vazia, sem ressuscitar.
+  horarios_especiais: JSON.stringify(HORARIOS_ESPECIAIS_PADRAO),
   // Texto antigo de horário (campo livre de antes): se o dono tiver
   // preenchido, ele continua valendo como texto da retirada até
   // salvar os horários novos no painel, que limpa este campo.
@@ -592,9 +620,17 @@ function getAllConfig() {
   try { horariosBrutos = JSON.parse(out.horarios_funcionamento); } catch { horariosBrutos = null; }
   out.horarios = normalizarHorarios(horariosBrutos);
   delete out.horarios_funcionamento;
-  out.horario_entrega = textoHorario('entrega', out.horarios, out.datas_fechadas);
+  // Horários especiais por data (31/12 até as 14h): a previsão usa
+  // o período especial naquela data e o texto que o cliente lê
+  // anuncia o especial próximo nomeando a data.
+  let especiaisBrutos = null;
+  try { especiaisBrutos = JSON.parse(out.horarios_especiais); } catch { especiaisBrutos = null; }
+  out.horarios_especiais = normalizarHorariosEspeciais(especiaisBrutos);
+  out.horario_entrega = textoHorario('entrega', out.horarios,
+    out.datas_fechadas, out.horarios_especiais);
   out.horario_retirada = String(out.horario_loja || '').trim()
-    || textoHorario('retirada', out.horarios, out.datas_fechadas);
+    || textoHorario('retirada', out.horarios, out.datas_fechadas,
+      out.horarios_especiais);
   out.horario_loja = out.horario_retirada;
   return out;
 }

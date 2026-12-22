@@ -93,6 +93,43 @@ a { color: var(--azul); }
 }
 /* Sem emoji como ícone: a faixa é só texto, no padrão visual do site. */
 
+/* Faixa de data festiva (Natal, Ano Novo, Páscoa, feriados
+   nacionais): fininha, só texto, logo abaixo da faixa de frete e no
+   site inteiro. Meio-termo de propósito — cor própria da data para
+   ser notada, sem tamanho nem movimento para não atrapalhar a
+   compra; carrinho e checkout abrem por cima dela. A cor vem da
+   classe festa-* que o app.js põe conforme a data; no tema escuro
+   o fundo escurece um pouco e o título da confirmação clareia,
+   mantendo o contraste nos dois temas. */
+.faixa-festiva {
+  background: var(--festa-fundo, #4a4a52);
+  color: #fff;
+  text-align: center;
+  padding: 7px 14px;
+  font-weight: 700;
+  font-size: 13px;
+  line-height: 1.35;
+  border-bottom: 2px solid var(--festa-detalhe, transparent);
+  text-wrap: balance;
+}
+.festa-natal { --festa-fundo: #1d5c38; --festa-detalhe: #d9a441; --festa-titulo: #1d5c38; --festa-suave: #e7f2e4; }
+.festa-ano-novo { --festa-fundo: #2a2565; --festa-detalhe: #d9a441; --festa-titulo: #2a2565; --festa-suave: #e9e7f7; }
+.festa-pascoa { --festa-fundo: #6d4a7a; --festa-detalhe: #e3b7d4; --festa-titulo: #5d3d68; --festa-suave: #f3eaf6; }
+.festa-brasil { --festa-fundo: #14663a; --festa-detalhe: #f2c230; --festa-titulo: #14663a; --festa-suave: #e4f2e6; }
+.festa-feriado { --festa-fundo: #8a3b12; --festa-detalhe: #f2c230; --festa-titulo: #8a3b12; --festa-suave: #fbeedd; }
+.festa-finados { --festa-fundo: #4a4a52; --festa-detalhe: #9a9aa5; --festa-titulo: #4a4a52; --festa-suave: #eeeef0; }
+.festa-consciencia { --festa-fundo: #2b2118; --festa-detalhe: #d9a441; --festa-titulo: #2b2118; --festa-suave: #f3ead9; }
+[data-tema="escuro"] .festa-natal { --festa-fundo: #174a2d; --festa-titulo: #a8d8a8; --festa-suave: #1e2b1c; }
+[data-tema="escuro"] .festa-ano-novo { --festa-fundo: #211d52; --festa-titulo: #c9c4ff; --festa-suave: #232040; }
+[data-tema="escuro"] .festa-pascoa { --festa-fundo: #553a61; --festa-titulo: #e3c8ef; --festa-suave: #2c2133; }
+[data-tema="escuro"] .festa-brasil { --festa-fundo: #0f522e; --festa-titulo: #a8d8a8; --festa-suave: #1c2b1e; }
+[data-tema="escuro"] .festa-feriado { --festa-fundo: #6e2f0e; --festa-titulo: #ffb37a; --festa-suave: #33200f; }
+[data-tema="escuro"] .festa-finados { --festa-fundo: #3a3a42; --festa-titulo: #d8d8e0; --festa-suave: #26262c; }
+[data-tema="escuro"] .festa-consciencia { --festa-fundo: #1c150f; --festa-titulo: #e8c987; --festa-suave: #2b2118; }
+@media (max-width: 640px) {
+  .faixa-festiva { padding: 6px 10px; font-size: 12.5px; }
+}
+
 /* Cabeçalho */
 .header { background: var(--laranja); position: sticky; top: 0; z-index: 30; box-shadow: 0 2px 10px rgba(43, 33, 24, .15); }
 .header-inner {
@@ -276,6 +313,9 @@ a { color: var(--azul); }
   max-width: 1100px;
   width: calc(100% - 32px);
   margin: 16px auto 0;
+  /* Arrastar para o lado troca o banner; rolar para cima/baixo
+     continua rolando a página (sem o gesto virar cancelamento). */
+  touch-action: pan-y;
 }
 .banner-janela {
   overflow: hidden;
@@ -577,6 +617,26 @@ a { color: var(--azul); }
 .btn-primary:hover { background: var(--laranja-botao-hover); transform: translateY(-1px); }
 .btn-primary:disabled { background: var(--borda); color: var(--muted); cursor: not-allowed; }
 .btn-block { width: 100%; margin-top: 8px; }
+.btn-secondary {
+  background: var(--card);
+  color: var(--azul);
+  border: 1px solid var(--borda);
+  border-radius: 999px;
+  padding: 10px 16px;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+.btn-secondary:hover { background: var(--areia); }
+/* Contador usado/limite dos campos do checkout com maxlength. */
+.contador-campo {
+  display: block;
+  text-align: right;
+  color: var(--muted);
+  font-size: 12px;
+  margin-top: 2px;
+}
+.contador-campo.no-limite { color: var(--vermelho, #b3261e); font-weight: 700; }
 .btn-whatsapp {
   display: block;
   background: var(--verde-whats);
@@ -601,6 +661,8 @@ a { color: var(--azul); }
   transition: background .15s, transform .15s;
 }
 .btn-lembrete-whats:hover { background: var(--verde-whats-escuro); transform: translateY(-1px); }
+/* Carrinho esquecido sem nenhum item disponível: botão apagado. */
+.btn-lembrete-whats:disabled { opacity: .45; cursor: not-allowed; transform: none; }
 
 /* Cards e formulários */
 .card {
@@ -1001,6 +1063,31 @@ legend { font-weight: 700; color: var(--azul); }
   display: flex; align-items: center; justify-content: center;
   margin: 0 auto 12px;
 }
+/* Saudação de data festiva na confirmação: maior que a faixa do
+   topo, porque aqui a venda já fechou. Fundo suave e título na cor
+   da data (classes festa-* acima), nos dois temas; no celular o
+   título diminui um pouco para não empurrar o botão do WhatsApp
+   para longe demais — o painel rola se precisar. */
+.conf-festiva {
+  margin: 10px auto 6px;
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: var(--festa-suave, var(--foto-fundo));
+  border: 1px solid var(--festa-detalhe, var(--borda));
+}
+.conf-festiva-titulo {
+  margin: 0;
+  font-family: 'Baloo 2', 'Nunito', system-ui, sans-serif;
+  font-size: 28px;
+  font-weight: 800;
+  line-height: 1.15;
+  color: var(--festa-titulo, var(--azul));
+}
+.conf-festiva-texto { margin: 4px 0 0; font-size: 14.5px; }
+@media (max-width: 640px) {
+  .conf-festiva { padding: 10px 12px; }
+  .conf-festiva-titulo { font-size: 24px; }
+}
 
 /* Página de detalhes do produto */
 .detalhe {
@@ -1300,6 +1387,26 @@ legend { padding: 0 6px; font-family: 'Baloo 2', 'Nunito', system-ui, sans-serif
 .status.a_caminho { background: #ffe0ef; }
 .status.entregue { background: #e2f2d8; }
 .status.cancelado { background: #ffe1e1; }
+/* Aba Clientes do lojista: o cabeçalho da linha é o botão que abre
+   o detalhe (endereço + pedidos da conta) dentro do próprio cartão. */
+.cliente-admin-item { align-items: flex-start; }
+.cliente-admin-cabecalho {
+  display: block; width: 100%; padding: 0; border: 0; background: none;
+  color: inherit; font: inherit; text-align: left; line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.cliente-admin-cabecalho:hover strong { color: var(--laranja-escuro); text-decoration: underline; }
+.cliente-admin-detalhe {
+  margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--borda);
+  line-height: 1.45; overflow-wrap: anywhere;
+}
+.cliente-admin-dados { margin: 0 0 10px; }
+.cliente-admin-carregando { display: flex; align-items: center; gap: 8px; margin: 0; }
+.pedido-cliente-admin {
+  border: 1px solid var(--borda); border-radius: 14px;
+  padding: 10px 12px; margin-bottom: 8px;
+}
+.pedido-cliente-admin .pedido-itens { margin: 8px 0; }
 .categoria-admin-cabecalho:hover { transform: none; }
 .categoria-admin-toggle { padding: 2px; border-radius: 12px; }
 .categoria-admin-vazia { margin-bottom: 0; }
@@ -1848,6 +1955,7 @@ body { overflow-x: clip; }
 [data-tema="escuro"] .toast.ok { background: #3f7a24; }
 /* WhatsApp: verde vivo com texto bem escuro, contraste maior que o
    branco sobre o verde no escuro. */
+[data-tema="escuro"] .cliente-admin-cabecalho:hover strong { color: #ffb37a; }
 [data-tema="escuro"] .btn-whatsapp,
 [data-tema="escuro"] .btn-lembrete-whats { color: #062b16; }
 [data-tema="escuro"] .btn-whatsapp:hover,

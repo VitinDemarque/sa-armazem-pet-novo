@@ -16,6 +16,19 @@
 // sem data fechada futura na lista, ele some (feriado fora da
 // lista é dia de loja aberta) e Configurações avisa o dono.
 //
+// Horário especial por data (regra do dono, 22/12/2026): 24/12 é
+// dia normal (entrega até 18h, sem especial nenhum) e 31/12 a loja
+// só atende até as 14h, entrega e retirada. É uma lista editável em
+// Configurações (só o administrador total), já preenchida com
+// 31/12/2026 das 8h às 14h nos dois tipos: naquela data o período
+// especial manda no lugar do horário da semana (pedido 31/12 antes
+// das 14h sai no dia; depois das 14h sai no próximo dia de
+// atendimento, pulando 01/01 fechado — sábado 02/01/2027). Data
+// especial não pode estar também nas datas fechadas: salvar assim é
+// recusado nomeando a data, nunca um dos dois vence em silêncio
+// (se o banco tiver os dois por edição manual, a data fechada vence
+// na previsão — nunca prometer entrega em dia fechado).
+//
 // Os horários ficam na configuração (Configurações, só o
 // administrador total altera) neste formato:
 //   { entrega:  { semana: ['08:00','18:00'], sabado: ['08:00','12:00'], domingo: null },
@@ -57,6 +70,19 @@ const DATAS_FECHADAS_PADRAO = [
   '2027-11-20', '2027-12-25',
 ];
 const MAX_DATAS_FECHADAS = 100;
+
+// Horários especiais por data (ex.: véspera de Ano Novo até as
+// 14h), no formato { data: 'AAAA-MM-DD', entrega: ['08:00','14:00'],
+// retirada: ['08:00','14:00'] } — abertura e fechamento dos dois
+// tipos, porque a previsão usa o período inteiro (antes da abertura
+// sai no dia a partir dela; depois do fechamento, no próximo dia).
+// Já nasce com 31/12/2026 até as 14h nos dois (24/12 é normal, sem
+// especial). Lista vazia gravada de propósito fica vazia: o padrão
+// só vale quando ainda não há lista nenhuma gravada.
+const HORARIOS_ESPECIAIS_PADRAO = [
+  { data: '2026-12-31', entrega: ['08:00', '14:00'], retirada: ['08:00', '14:00'] },
+];
+const MAX_HORARIOS_ESPECIAIS = 100;
 const p2 = (n) => String(n).padStart(2, '0');
 
 // Aceita AAAA-MM-DD (tela/API) e DD/MM/AAAA (digitado à mão).
@@ -176,6 +202,72 @@ function normalizarHorarios(valor) {
   return horarios;
 }
 
+// Valida a lista de horários especiais vinda da tela/API: cada
+// item é { data, entrega: [início, fim], retirada: [início, fim] }
+// com data de verdade e início antes do fim nos dois tipos. Mesma
+// data repetida igual conta uma vez; repetida com horários
+// diferentes é recusada nomeando a data (nunca um vence em
+// silêncio). Sai ordenada por data. Lista vazia é válida (sem
+// horário especial nenhum).
+function validarHorariosEspeciais(valor) {
+  const formato = 'Informe um horário especial por linha, no formato '
+    + '"31/12/2026 entrega 08:00-14:00 retirada 08:00-14:00".';
+  if (!Array.isArray(valor)) {
+    return { erro: `Horários especiais em formato inválido. ${formato}` };
+  }
+  if (valor.length > MAX_HORARIOS_ESPECIAIS) {
+    return { erro: `São no máximo ${MAX_HORARIOS_ESPECIAIS} horários especiais. Apague os que já passaram e tente de novo.` };
+  }
+  const porData = new Map();
+  for (const item of valor) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      return { erro: `Horário especial em formato inválido. ${formato}` };
+    }
+    const data = dataFechadaISO(item.data);
+    if (!data) {
+      return { erro: `"${String(item.data ?? '').trim()}" não é uma data válida para horário especial. ${formato}` };
+    }
+    const especial = { data };
+    for (const tipo of ['entrega', 'retirada']) {
+      const periodo = periodoValido(item[tipo]);
+      if (!periodo) {
+        return { erro: `Horário especial de ${tipo} em ${data.slice(8, 10)}/${data.slice(5, 7)}/${data.slice(0, 4)} inválido: informe início e fim (ex.: 08:00-14:00), com o início antes do fim.` };
+      }
+      especial[tipo] = periodo;
+    }
+    const existente = porData.get(data);
+    if (existente && JSON.stringify(existente) !== JSON.stringify(especial)) {
+      return { erro: `A data ${data.slice(8, 10)}/${data.slice(5, 7)}/${data.slice(0, 4)} aparece duas vezes nos horários especiais, com horários diferentes. Deixe uma linha só para ela.` };
+    }
+    porData.set(data, especial);
+  }
+  return { horarios_especiais: [...porData.values()]
+    .sort((a, b) => a.data.localeCompare(b.data)) };
+}
+// Leitura da configuração gravada: sem lista gravada (null) vale o
+// padrão (31/12/2026 até as 14h); lista gravada vale como está
+// (vazia fica vazia), só descartando item torto para nunca quebrar
+// a previsão.
+function normalizarHorariosEspeciais(valor) {
+  if (!Array.isArray(valor)) {
+    return HORARIOS_ESPECIAIS_PADRAO.map((e) => ({
+      data: e.data, entrega: [...e.entrega], retirada: [...e.retirada],
+    }));
+  }
+  const porData = new Map();
+  for (const item of valor) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const data = dataFechadaISO(item.data);
+    const entrega = periodoValido(item.entrega);
+    const retirada = periodoValido(item.retirada);
+    if (!data || !entrega || !retirada || porData.has(data)) continue;
+    porData.set(data, { data, entrega, retirada });
+  }
+  return [...porData.values()]
+    .sort((a, b) => a.data.localeCompare(b.data))
+    .slice(0, MAX_HORARIOS_ESPECIAIS);
+}
+
 function fmtHora(hora) {
   const [h, m] = String(hora).split(':');
   return m === '00' ? `${Number(h)}h` : `${Number(h)}h${m}`;
@@ -196,16 +288,36 @@ function temDataFechadaFutura(datasFechadas, agora = new Date()) {
 // segunda a sexta das 8h às 18h e sábado das 8h às 12h; domingos e
 // feriados fechado". O trecho dos feriados só entra com data
 // fechada futura na lista; domingo aberto entra como período e o
-// "domingos fechado" some.
-function textoHorario(tipo, horarios, datasFechadas) {
+// "domingos fechado" some. Horário especial próximo (de hoje até
+// 60 dias, hora de Muriaé) entra nomeando a data — "horário
+// especial em quinta-feira, 31/12/2026, das 8h às 14h" — para o
+// cliente saber antes do dia; especial que já passou some do
+// texto, e data ao mesmo tempo fechada não anuncia especial
+// (fechada vence). A previsão, essa sim, vale para qualquer data
+// da lista, perto ou longe.
+function textoHorario(tipo, horarios, datasFechadas, horariosEspeciais,
+  agora = new Date()) {
   const h = normalizarHorarios(horarios)[tipo];
   let texto = `de segunda a sexta das ${textoPeriodo(h.semana)}`
     + ` e sábado das ${textoPeriodo(h.sabado)}`;
   if (h.domingo) texto += ` e domingo das ${textoPeriodo(h.domingo)}`;
-  const feriados = temDataFechadaFutura(datasFechadas);
+  const feriados = temDataFechadaFutura(datasFechadas, agora);
   if (!h.domingo && feriados) texto += '; domingos e feriados fechado';
   else if (!h.domingo) texto += '; domingos fechado';
   else if (feriados) texto += '; feriados fechado';
+  const sp = partesSaoPaulo(agora);
+  const hojeISO = `${sp.ano}-${p2(sp.mes)}-${p2(sp.dia)}`;
+  const limite = somarDias(sp.ano, sp.mes, sp.dia, 60);
+  const limiteISO = `${limite.ano}-${p2(limite.mes)}-${p2(limite.dia)}`;
+  const fechadas = new Set(normalizarDatasFechadas(datasFechadas));
+  for (const especial of normalizarHorariosEspeciais(horariosEspeciais)) {
+    if (especial.data < hojeISO || especial.data > limiteISO
+        || fechadas.has(especial.data)) continue;
+    const [ano, mes, dia] = especial.data.split('-').map(Number);
+    const diaSemana = new Date(Date.UTC(ano, mes - 1, dia)).getUTCDay();
+    texto += `; horário especial em ${DIAS_SEMANA[diaSemana]}, `
+      + `${p2(dia)}/${p2(mes)}/${ano}, das ${textoPeriodo(especial[tipo])}`;
+  }
   return texto;
 }
 
@@ -247,19 +359,29 @@ function somarDias(ano, mes, dia, dias) {
 // depois do fechamento (ou domingo fechado), no próximo dia com
 // atendimento daquele tipo, a partir da abertura. Devolve também o
 // aviso pronto para o checkout mostrar ANTES de confirmar.
-function previsaoRecebimento(tipo, horarios, agora = new Date(), datasFechadas) {
+function previsaoRecebimento(tipo, horarios, agora = new Date(), datasFechadas,
+  horariosEspeciais) {
   const h = normalizarHorarios(horarios)[tipo === 'retirada' ? 'retirada' : 'entrega'];
   const rotulo = tipo === 'retirada' ? 'retirada' : 'entrega';
   const fechadas = new Set(normalizarDatasFechadas(datasFechadas));
+  const especiais = new Map(normalizarHorariosEspeciais(horariosEspeciais)
+    .map((e) => [e.data, e]));
   const agoraSP = partesSaoPaulo(agora);
   const dataDe = (deslocamento) => {
     const d = somarDias(agoraSP.ano, agoraSP.mes, agoraSP.dia, deslocamento);
     return { ...d, iso: `${d.ano}-${p2(d.mes)}-${p2(d.dia)}` };
   };
   // Período de atendimento numa data: data fechada (feriado/recesso)
-  // não atende, igual domingo fechado, mesmo caindo em dia de semana.
-  const periodoNaData = (data) => (fechadas.has(data.iso)
-    ? null : periodoDoDia(h, data.diaSemana));
+  // não atende, igual domingo fechado, mesmo caindo em dia de
+  // semana; horário especial manda no lugar do horário da semana
+  // naquela data (31/12 até as 14h). Data fechada e especial ao
+  // mesmo tempo não salva pela tela; se o banco tiver os dois, a
+  // fechada vence — nunca prometer entrega em dia fechado.
+  const periodoNaData = (data) => {
+    if (fechadas.has(data.iso)) return null;
+    const especial = especiais.get(data.iso);
+    return especial ? especial[rotulo] : periodoDoDia(h, data.diaSemana);
+  };
   const hoje = dataDe(0);
   const periodoHoje = periodoNaData(hoje);
   let deslocamento = 0;
@@ -281,9 +403,16 @@ function previsaoRecebimento(tipo, horarios, agora = new Date(), datasFechadas) 
   // gravado no pedido e é relido dias depois (Meus pedidos, painel,
   // WhatsApp reenviado) — "amanhã" gravado envelhecia mentindo.
   const diaTexto = `${DIAS_SEMANA[data.diaSemana]}, ${p2(data.dia)}/${p2(data.mes)}/${data.ano}`;
+  // Hoje / dia da previsão são data de horário especial? (Data
+  // fechada vence o especial, então fechada não conta.)
+  const especialHoje = !!periodoHoje && especiais.has(hoje.iso)
+    && !fechadas.has(hoje.iso);
+  const especialPrevisao = especiais.has(dataISO) && !fechadas.has(dataISO);
   const texto = situacao === 'dentro_horario'
-    ? `${diaTexto}, dentro do horário de ${rotulo} (${textoPeriodo(periodo)})`
-    : `${diaTexto}, a partir das ${fmtHora(periodo[0])}`;
+    ? `${diaTexto}, dentro do horário ${especialPrevisao ? 'especial ' : ''}de ${rotulo} (${textoPeriodo(periodo)})`
+    : `${diaTexto}, a partir das ${fmtHora(periodo[0])}`
+      + (especialPrevisao
+        ? ` (horário especial, das ${textoPeriodo(periodo)})` : '');
   // Dias fechados entre hoje e a previsão (hoje incluído quando a
   // loja já está fechada): o aviso nomeia o feriado em vez de só
   // dizer "próximo dia", para ninguém esperar entrega no Natal.
@@ -303,31 +432,52 @@ function previsaoRecebimento(tipo, horarios, agora = new Date(), datasFechadas) 
   const textoFechamentos = fechamentosFuturos.length
     ? ` A loja estará fechada em ${fechamentosFuturos.map(rotuloFechamento).join(' e ')}, sem entrega nem retirada.`
     : '';
+  // Previsão caindo numa data de horário especial (ex.: pedido
+  // 30/12 à noite sai 31/12): o aviso diz a janela daquele dia,
+  // para ninguém contar com a entrega até as 18h de sempre.
+  const textoEspecialPrevisao = deslocamento > 0 && especialPrevisao
+    ? ` Nesse dia vale horário especial de ${rotulo}, das ${textoPeriodo(periodo)}.`
+    : '';
   let aviso;
-  if (situacao === 'dentro_horario') {
+  if (situacao === 'dentro_horario' && especialHoje) {
     aviso = tipo === 'retirada'
-      ? `Horário de retirada: ${textoHorario(tipo, horarios, [...fechadas])}. Pedindo agora, você retira hoje na loja.`
-      : `Horário de entrega: ${textoHorario(tipo, horarios, [...fechadas])}. Pedindo agora, a entrega é hoje.`;
+      ? `Hoje é horário especial de retirada: das ${textoPeriodo(periodoHoje)}. Pedindo agora, você retira hoje na loja.`
+      : `Hoje é horário especial de entrega: das ${textoPeriodo(periodoHoje)}. Pedindo agora, a entrega é hoje.`;
+  } else if (situacao === 'dentro_horario') {
+    aviso = tipo === 'retirada'
+      ? `Horário de retirada: ${textoHorario(tipo, horarios, [...fechadas], [...especiais.values()], agora)}. Pedindo agora, você retira hoje na loja.`
+      : `Horário de entrega: ${textoHorario(tipo, horarios, [...fechadas], [...especiais.values()], agora)}. Pedindo agora, a entrega é hoje.`;
+  } else if (situacao === 'antes_abertura' && especialHoje) {
+    aviso = tipo === 'retirada'
+      ? `Hoje é horário especial de retirada (das ${textoPeriodo(periodo)}): a loja ainda não abriu. Você pode confirmar agora e retirar ${texto}.`
+      : `Hoje é horário especial de entrega (das ${textoPeriodo(periodo)}): as entregas começam às ${fmtHora(periodo[0])}. Você pode confirmar agora: seu pedido sai ${texto}.`;
   } else if (situacao === 'antes_abertura') {
     aviso = tipo === 'retirada'
       ? `A loja ainda não abriu para retirada (hoje, ${textoPeriodo(periodo)}). Você pode confirmar agora e retirar ${texto}.`
       : `As entregas de hoje começam às ${fmtHora(periodo[0])} (${textoPeriodo(periodo)}). Você pode confirmar agora: seu pedido sai ${texto}.`;
   } else if (situacao === 'fechado_hoje' && fechadas.has(hoje.iso)) {
     aviso = tipo === 'retirada'
-      ? `Hoje (${DIAS_SEMANA[hoje.diaSemana]}, ${p2(hoje.dia)}/${p2(hoje.mes)}/${hoje.ano}) a loja está fechada por feriado/data fechada, sem retirada.${textoFechamentos} Você pode confirmar agora e retirar ${texto}.`
-      : `Hoje (${DIAS_SEMANA[hoje.diaSemana]}, ${p2(hoje.dia)}/${p2(hoje.mes)}/${hoje.ano}) a loja está fechada por feriado/data fechada, sem entrega nem retirada.${textoFechamentos} Você pode confirmar agora: seu pedido sai ${texto}.`;
+      ? `Hoje (${DIAS_SEMANA[hoje.diaSemana]}, ${p2(hoje.dia)}/${p2(hoje.mes)}/${hoje.ano}) a loja está fechada por feriado/data fechada, sem retirada.${textoFechamentos}${textoEspecialPrevisao} Você pode confirmar agora e retirar ${texto}.`
+      : `Hoje (${DIAS_SEMANA[hoje.diaSemana]}, ${p2(hoje.dia)}/${p2(hoje.mes)}/${hoje.ano}) a loja está fechada por feriado/data fechada, sem entrega nem retirada.${textoFechamentos}${textoEspecialPrevisao} Você pode confirmar agora: seu pedido sai ${texto}.`;
   } else if (agoraSP.diaSemana === 0 && !periodoHoje) {
     // "e feriados" só com data fechada futura na lista, igual ao
     // texto dos horários — lista vazia não promete feriado fechado.
     const fechamentoDomingo = temDataFechadaFutura([...fechadas], agora)
       ? 'domingos e feriados fechado' : 'domingos fechado';
     aviso = tipo === 'retirada'
-      ? `Domingo a loja é fechada, sem retirada (${fechamentoDomingo}).${textoFechamentos} Você pode confirmar agora e retirar ${texto}.`
-      : `Domingo a loja é fechada, sem entrega nem retirada (${fechamentoDomingo}).${textoFechamentos} Você pode confirmar agora: seu pedido sai ${texto}.`;
+      ? `Domingo a loja é fechada, sem retirada (${fechamentoDomingo}).${textoFechamentos}${textoEspecialPrevisao} Você pode confirmar agora e retirar ${texto}.`
+      : `Domingo a loja é fechada, sem entrega nem retirada (${fechamentoDomingo}).${textoFechamentos}${textoEspecialPrevisao} Você pode confirmar agora: seu pedido sai ${texto}.`;
+  } else if (especialHoje) {
+    // Depois do fechamento especial (31/12 depois das 14h): nomeia
+    // o horário especial e os fechamentos no caminho (01/01), e a
+    // previsão é o próximo dia de atendimento (sábado 02/01/2027).
+    aviso = tipo === 'retirada'
+      ? `Fora do horário especial de retirada de hoje (das ${textoPeriodo(periodoHoje)}): a loja já fechou para retirada.${textoFechamentos}${textoEspecialPrevisao} Você pode confirmar agora e retirar ${texto}.`
+      : `Fora do horário especial de entrega de hoje (das ${textoPeriodo(periodoHoje)}): o motoboy não faz mais entregas hoje.${textoFechamentos}${textoEspecialPrevisao} Você pode confirmar agora: seu pedido sai ${texto}.`;
   } else {
     aviso = tipo === 'retirada'
-      ? `Fora do horário de retirada de hoje (${textoPeriodo(periodoHoje)}): a loja já fechou para retirada.${textoFechamentos} Você pode confirmar agora e retirar ${texto}.`
-      : `Fora do horário de entrega de hoje (${textoPeriodo(periodoHoje)}): o motoboy não faz mais entregas hoje.${textoFechamentos} Você pode confirmar agora: seu pedido sai ${texto}.`;
+      ? `Fora do horário de retirada de hoje (${textoPeriodo(periodoHoje)}): a loja já fechou para retirada.${textoFechamentos}${textoEspecialPrevisao} Você pode confirmar agora e retirar ${texto}.`
+      : `Fora do horário de entrega de hoje (${textoPeriodo(periodoHoje)}): o motoboy não faz mais entregas hoje.${textoFechamentos}${textoEspecialPrevisao} Você pode confirmar agora: seu pedido sai ${texto}.`;
   }
   return {
     tipo: rotulo,
@@ -335,16 +485,21 @@ function previsaoRecebimento(tipo, horarios, agora = new Date(), datasFechadas) 
     dentro_horario: situacao === 'dentro_horario',
     data: dataISO,
     // Chave de conferência da previsão exibida: cobre tipo, data,
-    // situação, período do dia da previsão, período de hoje e os
-    // fechamentos no caminho. Só tipo:data deixava a abertura mudar
-    // de 8h para 10h com o checkout aberto e o pedido gravava a
-    // previsão nova sem a pessoa reconfirmar vendo o aviso novo.
+    // situação, período do dia da previsão, período de hoje, se
+    // hoje/o dia da previsão são horário especial e os fechamentos
+    // no caminho. Só tipo:data deixava a abertura mudar de 8h para
+    // 10h (ou entrar/sair um horário especial) com o checkout
+    // aberto e o pedido gravava a previsão nova sem a pessoa
+    // reconfirmar vendo o aviso novo.
     chave: [rotulo, dataISO, situacao,
       periodo ? periodo.join('-') : 'fechado',
       periodoHoje ? periodoHoje.join('-') : 'fechado-hoje',
+      especialHoje ? 'especial-hoje' : 'normal-hoje',
+      especialPrevisao ? 'especial-previsao' : 'normal-previsao',
       fechamentos.map((f) => f.iso).join(',')].join(':'),
     texto,
     aviso,
+    especial_hoje: especialHoje,
     fechamentos: fechamentos.map((f) => f.iso),
   };
 }
@@ -352,5 +507,7 @@ function previsaoRecebimento(tipo, horarios, agora = new Date(), datasFechadas) 
 module.exports = {
   HORARIOS_PADRAO, validarHorarios, normalizarHorarios,
   DATAS_FECHADAS_PADRAO, validarDatasFechadas, normalizarDatasFechadas,
+  HORARIOS_ESPECIAIS_PADRAO, validarHorariosEspeciais,
+  normalizarHorariosEspeciais,
   textoHorario, previsaoRecebimento, partesSaoPaulo, temDataFechadaFutura,
 };
