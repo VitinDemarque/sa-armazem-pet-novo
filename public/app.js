@@ -977,7 +977,8 @@ function limparDadosAdminDOM() {
   perfilAdminLido = null;
   rascunhoPerfilAdmin = null;
   abaAdminAtual = null;
-  solicitacoesAdmin = { itens: [], total: 0, temMais: false };
+  solicitacoesAdmin = { itens: [], total: 0, temMais: false, cursor: null };
+  assinaturaEquipeAdmin = '';
   fotosQuebradasAdmin.clear();
   fotosQuebradasQuando.clear();
   clearTimeout(timerBuscaAdmin);
@@ -1012,7 +1013,7 @@ function limparDadosAdminDOM() {
     'busca-admin', 'busca-pedidos-admin', 'status-pedidos-admin', 'busca-clientes-admin',
     'nova-categoria', 'nova-categoria-ordem', 'cfg-taxa', 'cfg-gratis',
     'cfg-pag-pix', 'cfg-pag-dinheiro', 'cfg-pag-cartao',
-    'cfg-whatsapp', 'cfg-endereco-loja', 'cfg-datas-fechadas', 'cfg-hor-entrega-semana-inicio', 'cfg-hor-entrega-semana-fim', 'cfg-hor-entrega-sabado-inicio', 'cfg-hor-entrega-sabado-fim', 'cfg-hor-retirada-semana-inicio', 'cfg-hor-retirada-semana-fim', 'cfg-hor-retirada-sabado-inicio', 'cfg-hor-retirada-sabado-fim', 'eq-nome', 'eq-email', 'eq-telefone', 'eq-senha', 'eq-confirmar-senha',
+    'cfg-whatsapp', 'cfg-endereco-loja', 'cfg-datas-fechadas', 'cfg-horarios-especiais', 'cfg-hor-entrega-semana-inicio', 'cfg-hor-entrega-semana-fim', 'cfg-hor-entrega-sabado-inicio', 'cfg-hor-entrega-sabado-fim', 'cfg-hor-entrega-domingo-inicio', 'cfg-hor-entrega-domingo-fim', 'cfg-hor-retirada-semana-inicio', 'cfg-hor-retirada-semana-fim', 'cfg-hor-retirada-sabado-inicio', 'cfg-hor-retirada-sabado-fim', 'cfg-hor-retirada-domingo-inicio', 'cfg-hor-retirada-domingo-fim', 'eq-nome', 'eq-email', 'eq-telefone', 'eq-senha', 'eq-confirmar-senha',
     'perfil-admin-nome', 'perfil-admin-telefone', 'perfil-admin-novo-email',
     'perfil-admin-confirmar-novo-email',
     'perfil-admin-email-senha', 'perfil-admin-senha-atual',
@@ -1034,7 +1035,7 @@ function limparDadosAdminDOM() {
     selecionarTodos.checked = false;
     selecionarTodos.indeterminate = false;
   }
-  for (const id of ['btn-excluir-selecionados', 'btn-editar-selecionados']) {
+  for (const id of ['btn-excluir-selecionados', 'btn-editar-selecionados', 'btn-limpar-selecao']) {
     const botao = document.getElementById(id);
     if (botao) botao.disabled = true;
   }
@@ -1047,6 +1048,19 @@ function limparDadosAdminDOM() {
     btnSemFoto.textContent = 'Sem foto';
     btnSemFoto.classList.remove('ativo');
     btnSemFoto.setAttribute('aria-pressed', 'false');
+  }
+  // Aviso das datas fechadas e marca de "já carregou" também saem:
+  // o próximo login não herda aviso nem pula o "Carregando…" da
+  // primeira abertura de Config/Equipe/Perfil.
+  const avisoDatas = document.getElementById('cfg-aviso-datas-fechadas');
+  if (avisoDatas) { avisoDatas.textContent = ''; avisoDatas.hidden = true; }
+  for (const id of ['lista-equipe', 'lista-solicitacoes', 'aba-config', 'aba-perfil']) {
+    const el = document.getElementById(id);
+    if (el) {
+      delete el.dataset.carregadoUmaVez;
+      el.classList.remove('recarregando-lista', 'carregando-primeira');
+      el.removeAttribute('aria-busy');
+    }
   }
   for (const id of ['cfg-somente-total', 'solicitacoes-card', 'equipe-adicionar-card']) {
     const el = document.getElementById(id);
@@ -1094,8 +1108,23 @@ function encerrarSessaoAdmin(revogar = false) {
 }
 function encerrarSessaoCliente(revogar = false) {
   const tinha = !!tokenCliente();
+  // Esvaziar/mexer no carrinho e sair em seguida não deixa
+  // carrinho fantasma no espelho: o que estava esperando a
+  // esperinha (ou o retry) vai agora, com keepalive, antes de a
+  // sessão fechar — cancelar o timer puro perdia a sincronização.
+  if (tinha && (timerSyncCarrinhoServidor || syncCarrinhoPendente
+      || timerRetrySyncCarrinho
+      || (carrinhoMexidoNestaSessao
+        && assinaturaComposicaoCarrinhoLocal()
+          !== ultimaAssinaturaCarrinhoSincronizada))) {
+    enviarCarrinhoKeepalive(tokenCliente());
+  }
   clearTimeout(timerSyncCarrinhoServidor);
   timerSyncCarrinhoServidor = null;
+  clearTimeout(timerRetrySyncCarrinho);
+  timerRetrySyncCarrinho = null;
+  tentativasSyncCarrinho = 0;
+  restaurandoCarrinhoToken = '';
   carrinhoMexidoNestaSessao = false;
   ultimaAssinaturaCarrinhoSincronizada = null;
   tokenUltimaSyncCarrinho = '';
@@ -1122,6 +1151,10 @@ function encerrarSessaoCliente(revogar = false) {
 function encerrarSessaoClientePreservandoCheckout() {
   clearTimeout(timerSyncCarrinhoServidor);
   timerSyncCarrinhoServidor = null;
+  clearTimeout(timerRetrySyncCarrinho);
+  timerRetrySyncCarrinho = null;
+  tentativasSyncCarrinho = 0;
+  restaurandoCarrinhoToken = '';
   carrinhoMexidoNestaSessao = false;
   ultimaAssinaturaCarrinhoSincronizada = null;
   tokenUltimaSyncCarrinho = '';
@@ -1155,12 +1188,11 @@ function entrarComoCliente(token, nome = '') {
   tokenUltimaSyncCarrinho = '';
   syncCarrinhoPendenteAtividade = false;
   ultimaAtividadeCarrinhoAgendadaEm = 0;
-  // Entrar é voltar ao site: com carrinho local sincroniza a
-  // composição; sem carrinho local, só registra atividade para o
-  // espelho de outro aparelho não virar "esquecido" com a pessoa
-  // de volta — sem apagar esse espelho.
-  if (carrinho.length) agendarSincronizacaoCarrinhoServidor();
-  else registrarAtividadeCarrinhoServidor();
+  // Entrar é voltar ao site: busca o espelho do servidor e
+  // restaura/mescla com o carrinho deste aparelho antes de
+  // sincronizar — carrinho montado em outro aparelho volta aqui,
+  // em vez de o local (vazio ou parcial) sobrescrever o espelho.
+  restaurarCarrinhoDoServidor(token);
   tokenNomeClienteBuscado = '';
   const limpo = String(nome || '').trim();
   if (limpo) localStorage.setItem('nome_cliente', limpo);
@@ -1268,8 +1300,14 @@ window.addEventListener('storage', (e) => {
       perfilClienteEsperado = null;
       limparDadosClienteDOM();
     }
-    if (e.newValue) iniciarAvisoAndamentoCliente();
-    else pararAvisoAndamentoCliente();
+    if (e.newValue) {
+      iniciarAvisoAndamentoCliente();
+      // Entrou em outra aba: esta também restaura/mescla o
+      // carrinho do servidor, sem sobrescrever o espelho.
+      if (e.newValue !== e.oldValue) {
+        restaurarCarrinhoDoServidor(e.newValue);
+      }
+    } else pararAvisoAndamentoCliente();
     atualizarBotaoConta();
     if (!document.getElementById('view-conta').hidden) atualizarConta();
   }
@@ -1465,6 +1503,10 @@ function mostrarCarregandoLista(id, texto = 'Carregando…') {
     el.innerHTML = `<p class="carregando-lista"><span class="spinner" aria-hidden="true"></span>${esc(texto)}</p>`;
   } else {
     el.classList.add('recarregando-lista');
+    // Primeira carga de aba com formulário (Config/Perfil): a
+    // pílula diz "Carregando…", não "Atualizando…" — ainda não há
+    // nada carregado para atualizar.
+    el.classList.toggle('carregando-primeira', !el.dataset.carregadoUmaVez);
   }
 }
 
@@ -1480,7 +1522,7 @@ function esconderCarregandoLista(id, sucesso = true) {
       + 'Confira a internet e toque na aba de novo para tentar outra vez.</p>';
   }
   el.removeAttribute('aria-busy');
-  el.classList.remove('recarregando-lista');
+  el.classList.remove('recarregando-lista', 'carregando-primeira');
 }
 
 async function comCarregandoLista(ids, acao) {
@@ -1840,12 +1882,6 @@ window.addEventListener('hashchange', () => { aplicarRotaAtual(); });
 // Sem datas, vale o `em_promocao` da carga. Esgotado nunca está em
 // promoção para o cliente (igual ao servidor). Preço promocional
 // maior ou igual ao normal nunca vira "promoção".
-function dataPromoCliente(valor) {
-  if (!valor) return null;
-  const texto = String(valor).trim().replace(' ', 'T');
-  const d = new Date(texto.length === 16 ? `${texto}:00` : texto);
-  return Number.isNaN(d.getTime()) ? null : d;
-}
 // Data da janela no formato do servidor, "AAAA-MM-DDTHH:MM" (aceita
 // espaço no lugar do T e segundos sobrando, que são cortados: a
 // comparação é por minuto, igual à do servidor — o minuto do fim
@@ -1855,16 +1891,20 @@ function normalizarDataPromoCliente(valor) {
     .match(/^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})/);
   return m ? `${m[1]}T${m[2]}` : null;
 }
-// "Agora" local no mesmo formato da janela, para comparar por texto
-// sem converter fuso (o relógio do aparelho do cliente, na hora da
-// loja — igual ao campo datetime-local que o lojista preencheu).
+// "Agora" na hora da LOJA (America/Sao_Paulo, igual aos horários e
+// ao servidor), no mesmo formato da janela, para comparar por
+// texto: aparelho em outro fuso não adianta nem atrasa a promoção —
+// ela entra e sai na hora de Muriaé, que é a hora que o lojista
+// preencheu no campo datetime-local.
 function agoraLocalCliente(agora = new Date()) {
   if (typeof agora === 'string') return normalizarDataPromoCliente(agora);
   const d = agora instanceof Date ? agora : new Date(agora);
   if (Number.isNaN(d.getTime())) return null;
+  const sp = partesSaoPauloCliente(d);
   const p2 = (n) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`
-    + `T${p2(d.getHours())}:${p2(d.getMinutes())}`;
+  const hora = Math.floor(sp.minutos / 60);
+  const minuto = Math.floor(sp.minutos % 60);
+  return `${sp.ano}-${p2(sp.mes)}-${p2(sp.dia)}T${p2(hora)}:${p2(minuto)}`;
 }
 function janelaPromoAtivaCliente(inicio, fim, agora = new Date()) {
   const a = agoraLocalCliente(agora);
@@ -2495,7 +2535,9 @@ function periodoValidoCliente(valor) {
 function normalizarHorariosEspeciaisCliente(valor) {
   if (!Array.isArray(valor)) {
     return HORARIOS_ESPECIAIS_PADRAO_CLIENTE.map((e) => ({
-      data: e.data, entrega: [...e.entrega], retirada: [...e.retirada],
+      data: e.data,
+      entrega: e.entrega ? [...e.entrega] : null,
+      retirada: e.retirada ? [...e.retirada] : null,
     }));
   }
   const porData = new Map();
@@ -2504,7 +2546,10 @@ function normalizarHorariosEspeciaisCliente(valor) {
     const data = dataFechadaISOCliente(item.data);
     const entrega = periodoValidoCliente(item.entrega);
     const retirada = periodoValidoCliente(item.retirada);
-    if (!data || !entrega || !retirada || porData.has(data)) continue;
+    // Um tipo null é fechamento parcial válido (ex.: especial sem
+    // entrega); torto ou os dois fechados descarta, igual servidor.
+    if (!data || entrega === undefined || retirada === undefined
+        || (!entrega && !retirada) || porData.has(data)) continue;
     porData.set(data, { data, entrega, retirada });
   }
   return [...porData.values()]
@@ -2516,9 +2561,14 @@ function normalizarHorariosCliente(valor) {
     for (const tipo of ['entrega', 'retirada']) {
       for (const dia of ['semana', 'sabado', 'domingo']) {
         const periodo = periodoValidoCliente(valor[tipo] && valor[tipo][dia]);
-        if (periodo !== undefined && (dia === 'domingo' || periodo !== null)) {
-          horarios[tipo][dia] = periodo;
-        }
+        if (periodo !== undefined) horarios[tipo][dia] = periodo;
+      }
+      // Tipo todo fechado não quebra a previsão: volta ao padrão
+      // daquele tipo, igual ao servidor.
+      if (!horarios[tipo].semana && !horarios[tipo].sabado
+          && !horarios[tipo].domingo) {
+        horarios[tipo] = JSON.parse(
+          JSON.stringify(HORARIOS_PADRAO_CLIENTE[tipo]));
       }
     }
   }
@@ -2554,13 +2604,24 @@ function temDataFechadaFuturaCliente(datasFechadas, agora = new Date()) {
 function textoHorarioCliente(tipo, horarios, datasFechadas,
   horariosEspeciais, agora = new Date()) {
   const h = normalizarHorariosCliente(horarios)[tipo];
-  let texto = `de segunda a sexta das ${textoPeriodoCliente(h.semana)}`
-    + ` e sábado das ${textoPeriodoCliente(h.sabado)}`;
-  if (h.domingo) texto += ` e domingo das ${textoPeriodoCliente(h.domingo)}`;
+  // Dia fechado só para este tipo entra nomeado ("sábado sem
+  // entrega"), igual ao servidor; o padrão continua o mesmo texto.
+  const abertos = [];
+  if (h.semana) abertos.push(`de segunda a sexta das ${textoPeriodoCliente(h.semana)}`);
+  if (h.sabado) abertos.push(`sábado das ${textoPeriodoCliente(h.sabado)}`);
+  if (h.domingo) abertos.push(`domingo das ${textoPeriodoCliente(h.domingo)}`);
+  let texto = abertos.join(' e ');
   const feriados = temDataFechadaFuturaCliente(datasFechadas, agora);
-  if (!h.domingo && feriados) texto += '; domingos e feriados fechado';
-  else if (!h.domingo) texto += '; domingos fechado';
-  else if (feriados) texto += '; feriados fechado';
+  const fechados = [];
+  if (!h.semana) fechados.push(`de segunda a sexta sem ${tipo}`);
+  if (!h.sabado) fechados.push(`sábado sem ${tipo}`);
+  if (!h.domingo && feriados && !fechados.length) {
+    fechados.push('domingos e feriados fechado');
+  } else {
+    if (!h.domingo) fechados.push('domingos fechado');
+    if (feriados) fechados.push('feriados fechado');
+  }
+  if (fechados.length) texto += `; ${fechados.join('; ')}`;
   const sp = partesSaoPauloCliente(agora);
   const p2 = (n) => String(n).padStart(2, '0');
   const hojeISO = `${sp.ano}-${p2(sp.mes)}-${p2(sp.dia)}`;
@@ -2573,7 +2634,9 @@ function textoHorarioCliente(tipo, horarios, datasFechadas,
     const [ano, mes, dia] = especial.data.split('-').map(Number);
     const diaSemana = new Date(Date.UTC(ano, mes - 1, dia)).getUTCDay();
     texto += `; horário especial em ${DIAS_SEMANA_CLIENTE[diaSemana]}, `
-      + `${p2(dia)}/${p2(mes)}/${ano}, das ${textoPeriodoCliente(especial[tipo])}`;
+      + `${p2(dia)}/${p2(mes)}/${ano}, `
+      + (especial[tipo]
+        ? `das ${textoPeriodoCliente(especial[tipo])}` : `sem ${tipo}`);
   }
   return texto;
 }
@@ -2602,7 +2665,9 @@ function periodoDoDiaCliente(horariosTipo, diaSemana) {
 }
 function previsaoRecebimentoCliente(tipo, horarios, agora = new Date(), datasFechadas,
   horariosEspeciais) {
-  const h = normalizarHorariosCliente(horarios)[tipo === 'retirada' ? 'retirada' : 'entrega'];
+  const horariosNorm = normalizarHorariosCliente(horarios);
+  const h = horariosNorm[tipo === 'retirada' ? 'retirada' : 'entrega'];
+  const hOutro = horariosNorm[tipo === 'retirada' ? 'entrega' : 'retirada'];
   const rotulo = tipo === 'retirada' ? 'retirada' : 'entrega';
   const fechadas = new Set(normalizarDatasFechadasCliente(datasFechadas));
   const especiais = new Map(normalizarHorariosEspeciaisCliente(horariosEspeciais)
@@ -2647,14 +2712,18 @@ function previsaoRecebimentoCliente(tipo, horarios, agora = new Date(), datasFec
   const diaTexto = `${DIAS_SEMANA_CLIENTE[data.diaSemana]}, ${p2(data.dia)}/${p2(data.mes)}/${data.ano}`;
   const especialHoje = !!periodoHoje && especiais.has(hoje.iso)
     && !fechadas.has(hoje.iso);
+  const especialHojeSemTipo = !periodoHoje && especiais.has(hoje.iso)
+    && !fechadas.has(hoje.iso);
   const especialPrevisao = especiais.has(dataISO) && !fechadas.has(dataISO);
   // Prazo de entrega de 1 a 2 horas (só entrega, igual ao
   // servidor): dentro do horário conta do pedido (9h -> entre 10h
   // e 11h); antes da abertura ou fora do horário, conta da
   // abertura do dia da previsão (8h -> entre 9h e 10h).
   const prazoEntrega = rotulo === 'entrega' ? (() => {
+    // Minuto cheio do pedido (9h07:45 -> entre 10h07 e 11h07),
+    // igual ao servidor: arredondar para cima empurrava a janela.
     const base = situacao === 'dentro_horario'
-      ? Math.ceil(agoraSP.minutos) : minutosDaHoraCliente(periodo[0]);
+      ? Math.floor(agoraSP.minutos) : minutosDaHoraCliente(periodo[0]);
     const inicio = base + 60;
     const fim = base + 120;
     return {
@@ -2679,17 +2748,35 @@ function previsaoRecebimentoCliente(tipo, horarios, agora = new Date(), datasFec
     const dia = dataDe(d);
     if (fechadas.has(dia.iso)) {
       fechamentos.push({ ...dia, motivo: 'data_fechada', deslocamento: d });
-    } else if (!periodoDoDiaCliente(h, dia.diaSemana)) {
-      fechamentos.push({ ...dia, motivo: 'domingo', deslocamento: d });
+    } else if (!periodoNaData(dia)) {
+      const especialDia = especiais.get(dia.iso);
+      const periodoOutro = especialDia
+        ? especialDia[tipo === 'retirada' ? 'entrega' : 'retirada']
+        : periodoDoDiaCliente(hOutro, dia.diaSemana);
+      fechamentos.push({
+        ...dia,
+        motivo: periodoOutro ? 'sem_tipo' : 'loja_fechada',
+        deslocamento: d,
+      });
     }
   }
   const rotuloFechamento = (f) => (f.motivo === 'data_fechada'
     ? `${DIAS_SEMANA_CLIENTE[f.diaSemana]}, ${p2(f.dia)}/${p2(f.mes)}/${f.ano} (feriado/loja fechada)`
-    : `${DIAS_SEMANA_CLIENTE[f.diaSemana]}, ${p2(f.dia)}/${p2(f.mes)}/${f.ano} (domingo, loja fechada)`);
+    : f.motivo === 'sem_tipo'
+      ? `${DIAS_SEMANA_CLIENTE[f.diaSemana]}, ${p2(f.dia)}/${p2(f.mes)}/${f.ano} (sem ${rotulo})`
+      : `${DIAS_SEMANA_CLIENTE[f.diaSemana]}, ${p2(f.dia)}/${p2(f.mes)}/${f.ano} (${DIAS_SEMANA_CLIENTE[f.diaSemana]}, loja fechada)`);
   const fechamentosFuturos = fechamentos.filter((f) => f.deslocamento > 0);
-  const textoFechamentos = fechamentosFuturos.length
-    ? ` A loja estará fechada em ${fechamentosFuturos.map(rotuloFechamento).join(' e ')}, sem entrega nem retirada.`
-    : '';
+  const fechamentosLoja = fechamentosFuturos
+    .filter((f) => f.motivo !== 'sem_tipo');
+  const fechamentosSemTipo = fechamentosFuturos
+    .filter((f) => f.motivo === 'sem_tipo');
+  const textoFechamentos = fechamentosLoja.length && fechamentosSemTipo.length
+    ? ` No caminho, sem ${rotulo}: ${fechamentosFuturos.map(rotuloFechamento).join(' e ')}.`
+    : (fechamentosLoja.length
+      ? ` A loja estará fechada em ${fechamentosLoja.map(rotuloFechamento).join(' e ')}, sem entrega nem retirada.`
+      : '') + (fechamentosSemTipo.length
+      ? ` Sem ${rotulo} em ${fechamentosSemTipo.map(rotuloFechamento).join(' e ')}.`
+      : '');
   const textoEspecialPrevisao = deslocamento > 0 && especialPrevisao
     ? ` Nesse dia vale horário especial de ${rotulo}, das ${textoPeriodoCliente(periodo)}.`
     : '';
@@ -2714,7 +2801,25 @@ function previsaoRecebimentoCliente(tipo, horarios, agora = new Date(), datasFec
     aviso = tipo === 'retirada'
       ? `Hoje (${DIAS_SEMANA_CLIENTE[hoje.diaSemana]}, ${p2(hoje.dia)}/${p2(hoje.mes)}/${hoje.ano}) a loja está fechada por feriado/data fechada, sem retirada.${textoFechamentos}${textoEspecialPrevisao} Você pode confirmar agora e retirar ${texto}.`
       : `Hoje (${DIAS_SEMANA_CLIENTE[hoje.diaSemana]}, ${p2(hoje.dia)}/${p2(hoje.mes)}/${hoje.ano}) a loja está fechada por feriado/data fechada, sem entrega nem retirada.${textoFechamentos}${textoEspecialPrevisao} Você pode confirmar agora: seu pedido sai ${texto}.`;
-  } else if (agoraSP.diaSemana === 0 && !periodoHoje) {
+  } else if (especialHojeSemTipo) {
+    aviso = tipo === 'retirada'
+      ? `Hoje (${DIAS_SEMANA_CLIENTE[hoje.diaSemana]}, ${p2(hoje.dia)}/${p2(hoje.mes)}/${hoje.ano}) é horário especial sem retirada (só entrega).${textoFechamentos}${textoEspecialPrevisao} Você pode confirmar agora e retirar ${texto}.`
+      : `Hoje (${DIAS_SEMANA_CLIENTE[hoje.diaSemana]}, ${p2(hoje.dia)}/${p2(hoje.mes)}/${hoje.ano}) é horário especial sem entrega (só retirada na loja).${textoFechamentos}${textoEspecialPrevisao} Você pode confirmar agora: seu pedido sai ${texto}.`;
+  } else if (!periodoHoje && (agoraSP.diaSemana !== 0
+      || periodoDoDiaCliente(hOutro, 0))) {
+    const outroAbertoHoje = !!periodoDoDiaCliente(hOutro, agoraSP.diaSemana);
+    const diaHoje = `${DIAS_SEMANA_CLIENTE[hoje.diaSemana]}, ${p2(hoje.dia)}/${p2(hoje.mes)}/${hoje.ano}`;
+    if (tipo === 'retirada') {
+      aviso = outroAbertoHoje
+        ? `Hoje (${diaHoje}) não tem retirada (só entrega).${textoFechamentos}${textoEspecialPrevisao} Você pode confirmar agora e retirar ${texto}.`
+        : `Hoje (${diaHoje}) a loja está fechada, sem retirada nem entrega.${textoFechamentos}${textoEspecialPrevisao} Você pode confirmar agora e retirar ${texto}.`;
+    } else {
+      aviso = outroAbertoHoje
+        ? `Hoje (${diaHoje}) não tem entrega (só retirada na loja).${textoFechamentos}${textoEspecialPrevisao} Você pode confirmar agora: seu pedido sai ${texto}.`
+        : `Hoje (${diaHoje}) a loja está fechada, sem entrega nem retirada.${textoFechamentos}${textoEspecialPrevisao} Você pode confirmar agora: seu pedido sai ${texto}.`;
+    }
+  } else if (agoraSP.diaSemana === 0 && !periodoHoje
+      && !periodoDoDiaCliente(hOutro, 0)) {
     const fechamentoDomingo = temDataFechadaFuturaCliente([...fechadas], agora)
       ? 'domingos e feriados fechado' : 'domingos fechado';
     aviso = tipo === 'retirada'
@@ -2740,15 +2845,20 @@ function previsaoRecebimentoCliente(tipo, horarios, agora = new Date(), datasFec
     data: dataISO,
     // Chave de conferência: tipo, data, situação, período da
     // previsão, período de hoje, se hoje/o dia da previsão são
-    // horário especial e fechamentos no caminho — abertura mudando
-    // de 8h para 10h (ou entrar/sair um especial) com o checkout
-    // aberto exige reconfirmar (igual ao servidor).
+    // horário especial, fechamentos no caminho E a janela de 1 a
+    // 2 horas — checkout aberto das 9h07 às 11h30 não grava a
+    // janela nova sem reconfirmar (igual ao servidor). A tela
+    // tolera a janela andar poucos minutos (previsão reconhecida,
+    // abaixo) para não pedir reconfirmação a cada minuto.
     chave: [rotulo, dataISO, situacao,
       periodo ? periodo.join('-') : 'fechado',
       periodoHoje ? periodoHoje.join('-') : 'fechado-hoje',
       especialHoje ? 'especial-hoje' : 'normal-hoje',
       especialPrevisao ? 'especial-previsao' : 'normal-previsao',
-      fechamentos.map((f) => f.iso).join(',')].join(':'),
+      fechamentos.map((f) => f.iso).join(','),
+      prazoEntrega
+        ? `janela-${prazoEntrega.inicio_minutos}-${prazoEntrega.fim_minutos}`
+        : 'sem-janela'].join(':'),
     texto,
     aviso,
     especial_hoje: especialHoje,
@@ -3122,8 +3232,7 @@ async function carregarTudo() {
   // logado também é voltar: sem carrinho local, registra só a
   // atividade — aparelho novo não apaga o carrinho do outro, mas a
   // contagem das 2 horas do carrinho esquecido recomeça.
-  if (tokenCliente() && carrinho.length) agendarSincronizacaoCarrinhoServidor();
-  else if (tokenCliente()) registrarAtividadeCarrinhoServidor();
+  if (tokenCliente()) restaurarCarrinhoDoServidor(tokenCliente());
   conferirCarrinho();
   atualizarBotaoConta();
 }
@@ -4556,6 +4665,9 @@ let syncCarrinhoPendenteAtividade = false;
 let ultimaAssinaturaCarrinhoSincronizada = null;
 let tokenUltimaSyncCarrinho = '';
 let ultimaAtividadeCarrinhoAgendadaEm = 0;
+let tentativasSyncCarrinho = 0;
+let timerRetrySyncCarrinho = null;
+let restaurandoCarrinhoToken = '';
 function itensCarrinhoParaServidor() {
   return carrinho.map((i) => ({
     produto_id: i.produto_id,
@@ -4571,6 +4683,15 @@ function assinaturaComposicaoCarrinhoLocal() {
 function agendarSincronizacaoCarrinhoServidor(opcoes = {}) {
   if (!tokenCliente()) return;
   const forcarAtividade = !!opcoes.forcarAtividade;
+  // Restauração do espelho em andamento: sincronizar agora
+  // sobrescreveria o carrinho do outro aparelho antes de mesclar.
+  if (restaurandoCarrinhoToken
+      && restaurandoCarrinhoToken === tokenCliente()) {
+    syncCarrinhoPendente = true;
+    syncCarrinhoPendenteAtividade =
+      syncCarrinhoPendenteAtividade || forcarAtividade;
+    return;
+  }
   if (syncCarrinhoEmAndamento) {
     syncCarrinhoPendente = true;
     syncCarrinhoPendenteAtividade =
@@ -4595,6 +4716,12 @@ async function sincronizarCarrinhoServidor(opcoes = {}) {
   const token = tokenCliente();
   if (!token) return;
   const forcarAtividade = !!opcoes.forcarAtividade;
+  if (restaurandoCarrinhoToken && restaurandoCarrinhoToken === token) {
+    syncCarrinhoPendente = true;
+    syncCarrinhoPendenteAtividade =
+      syncCarrinhoPendenteAtividade || forcarAtividade;
+    return;
+  }
   if (syncCarrinhoEmAndamento) {
     syncCarrinhoPendente = true;
     syncCarrinhoPendenteAtividade =
@@ -4624,10 +4751,32 @@ async function sincronizarCarrinhoServidor(opcoes = {}) {
       ultimaAssinaturaCarrinhoSincronizada = assinatura;
       tokenUltimaSyncCarrinho = token;
       ultimaAtividadeCarrinhoAgendadaEm = Date.now();
+      tentativasSyncCarrinho = 0;
+      clearTimeout(timerRetrySyncCarrinho);
+      timerRetrySyncCarrinho = null;
     }
   } catch (e) {
     // Silencioso (ver comentário acima), inclusive sessão vencida:
-    // quem avisa de sessão é o fluxo da conta/checkout, não o espelho.
+    // quem avisa de sessão é o fluxo da conta/checkout, não o
+    // espelho. Mas falha passageira não se perde: reagenda com
+    // espera crescente (429 espera o minuto do limite), para o
+    // espelho não ficar com a composição velha até a próxima
+    // mudança — esvaziar o carrinho com a rede falhando não pode
+    // deixar carrinho fantasma na aba do lojista.
+    if (tokenCliente() === token && !(e && (e.status === 400
+        || e.status === 401 || e.status === 403))
+        && tentativasSyncCarrinho < 5) {
+      tentativasSyncCarrinho += 1;
+      const espera = e && e.status === 429 ? 65000
+        : [5000, 15000, 45000, 120000, 120000][tentativasSyncCarrinho - 1];
+      clearTimeout(timerRetrySyncCarrinho);
+      timerRetrySyncCarrinho = setTimeout(() => {
+        timerRetrySyncCarrinho = null;
+        if (tokenCliente() === token) {
+          sincronizarCarrinhoServidor({ forcarAtividade });
+        }
+      }, espera);
+    }
   } finally {
     syncCarrinhoEmAndamento = false;
     // Mudou durante o envio (ex.: fechou o pedido e o carrinho
@@ -4657,18 +4806,96 @@ function renovarAtividadeCarrinhoSePreciso() {
 document.addEventListener('pointerdown', renovarAtividadeCarrinhoSePreciso,
   { passive: true });
 document.addEventListener('keydown', renovarAtividadeCarrinhoSePreciso);
+// Voltar para a aba/janela também passa pela trava de 30 minutos:
+// alternar de aba sem parar não pode enxurrar sinal de atividade
+// (antes cada foco/visibilidade mandava um, sem limite, e a
+// enxurrada consumia o teto da sincronização de verdade). Quem
+// ficou fora de verdade (mais de 30 minutos) renova ao voltar,
+// igual ao toque/tecla.
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden) registrarAtividadeCarrinhoServidor();
+  if (!document.hidden) renovarAtividadeCarrinhoSePreciso();
 });
-window.addEventListener('focus', registrarAtividadeCarrinhoServidor);
-// Fechar/sair da página com sincronização esperando a esperinha: manda
-// na hora com keepalive, para esvaziar o carrinho e fechar a aba não
-// deixar carrinho fantasma na lista do lojista.
-window.addEventListener('pagehide', () => {
-  if (!timerSyncCarrinhoServidor) return;
-  clearTimeout(timerSyncCarrinhoServidor);
-  timerSyncCarrinhoServidor = null;
-  const token = tokenCliente();
+window.addEventListener('focus', renovarAtividadeCarrinhoSePreciso);
+// Restaurar/mesclar o espelho ao entrar (ou abrir já logado):
+// item que só existe no servidor (montado em outro aparelho)
+// entra neste carrinho; item nos dois fica com a maior
+// quantidade — mesclar somando dobraria o carrinho a cada novo
+// login no mesmo aparelho. Se a pessoa mexer no carrinho durante
+// a busca, a ação dela manda e a restauração desiste (esvaziar
+// não pode ressuscitar item). Falha de rede tenta de novo antes
+// de desistir e sincronizar o local como antes.
+async function restaurarCarrinhoDoServidor(token, tentativa = 0,
+  assinaturaLocalInicio = null) {
+  if (!token || tokenCliente() !== token) return;
+  restaurandoCarrinhoToken = token;
+  const assinaturaInicio = assinaturaLocalInicio
+    ?? assinaturaComposicaoCarrinhoLocal();
+  try {
+    const r = await api('/api/carrinho', { token });
+    if (tokenCliente() !== token) return;
+    restaurandoCarrinhoToken = '';
+    if (assinaturaComposicaoCarrinhoLocal() !== assinaturaInicio) {
+      syncCarrinhoPendente = false;
+      syncCarrinhoPendenteAtividade = false;
+      agendarSincronizacaoCarrinhoServidor();
+      return;
+    }
+    let mudou = false;
+    for (const itemServidor of (r && r.itens) || []) {
+      const existente = carrinho.find(
+        (i) => i.produto_id === itemServidor.produto_id
+          && (i.variante_id || null) === (itemServidor.variante_id || null));
+      if (existente) {
+        const maior = Math.min(999, Math.max(
+          existente.quantidade, itemServidor.quantidade || 0));
+        if (maior !== existente.quantidade) {
+          existente.quantidade = maior;
+          mudou = true;
+        }
+      } else {
+        carrinho.push({
+          produto_id: itemServidor.produto_id,
+          variante_id: itemServidor.variante_id || null,
+          variante_rotulo: itemServidor.variante_rotulo || '',
+          nome: itemServidor.nome || '',
+          preco: Number(itemServidor.preco) || 0,
+          quantidade: Math.min(999, itemServidor.quantidade || 1),
+        });
+        mudou = true;
+      }
+    }
+    syncCarrinhoPendente = false;
+    syncCarrinhoPendenteAtividade = false;
+    if (mudou) {
+      salvarCarrinho();
+      // Preço/estoque do item restaurado conferem na hora: item
+      // que esgotou ou saiu do ar não fica prometido no carrinho.
+      conferirCarrinho().then((avisos) => {
+        if (avisos && avisos.length) toast(avisos.join(' '), false, 7000);
+      }).catch(() => {});
+    } else if (carrinho.length) {
+      agendarSincronizacaoCarrinhoServidor();
+    } else {
+      registrarAtividadeCarrinhoServidor();
+    }
+  } catch (e) {
+    if (tokenCliente() !== token) return;
+    if (e && e.status === 401) { restaurandoCarrinhoToken = ''; return; }
+    if (tentativa < 2) {
+      setTimeout(() => restaurarCarrinhoDoServidor(
+        token, tentativa + 1, assinaturaInicio), 3000 * (tentativa + 1));
+      return;
+    }
+    restaurandoCarrinhoToken = '';
+    syncCarrinhoPendente = false;
+    syncCarrinhoPendenteAtividade = false;
+    if (carrinho.length) agendarSincronizacaoCarrinhoServidor();
+    else registrarAtividadeCarrinhoServidor();
+  }
+}
+// Envio imediato com keepalive (sair da conta, fechar a página):
+// a composição atual vai mesmo com a tela fechando.
+function enviarCarrinhoKeepalive(token) {
   const itens = itensCarrinhoParaServidor();
   if (!token) return;
   const corpo = { itens };
@@ -4683,6 +4910,18 @@ window.addEventListener('pagehide', () => {
       body: JSON.stringify(corpo),
     }).catch(() => {});
   } catch { /* página fechando: nada a fazer */ }
+}
+// Fechar/sair da página com sincronização esperando a esperinha
+// (ou o retry): manda na hora com keepalive, para esvaziar o
+// carrinho e fechar a aba não deixar carrinho fantasma.
+window.addEventListener('pagehide', () => {
+  if (!timerSyncCarrinhoServidor && !timerRetrySyncCarrinho
+      && !syncCarrinhoPendente) return;
+  clearTimeout(timerSyncCarrinhoServidor);
+  timerSyncCarrinhoServidor = null;
+  clearTimeout(timerRetrySyncCarrinho);
+  timerRetrySyncCarrinho = null;
+  enviarCarrinhoKeepalive(tokenCliente());
 });
 
 function adicionarAoCarrinho(id) {
@@ -5491,12 +5730,36 @@ function textoLocalLojaCliente() {
 // bloquear a compra. A previsão exibida fica guardada: se o horário
 // virar durante a conferência, a confirmação para e pede de novo.
 let previsaoExibidaCheckout = null;
-function atualizarInfoHorarioCheckout() {
+// Previsão que a pessoa reconheceu: a que estava na tela quando o
+// checkout abriu (ou trocou Entrega/Retirada, ou ela reconfirmou).
+// O relógio de 30s atualiza o TEXTO (a janela anda na tela), mas
+// não troca a reconhecida em silêncio — senão checkout aberto das
+// 9h07 às 11h30 confirmava a janela nova sem reconfirmar. Na
+// confirmação, janela que andou 15+ minutos (ou qualquer outra
+// mudança da chave) para e pede reconfirmação uma vez; andar
+// poucos minutos não para, para não virar loop a cada minuto.
+let previsaoReconhecidaCheckout = null;
+const TOLERANCIA_JANELA_RECONFIRMAR_MIN = 15;
+function previsaoMudouParaReconfirmar(antes, agora) {
+  if (!antes || !agora || antes.chave === agora.chave) return false;
+  const semJanela = (chave) => String(chave).replace(/:janela-\d+-\d+$|:sem-janela$/, '');
+  if (semJanela(antes.chave) !== semJanela(agora.chave)) return true;
+  const inicioAntes = antes.prazo_entrega && antes.prazo_entrega.inicio_minutos;
+  const inicioAgora = agora.prazo_entrega && agora.prazo_entrega.inicio_minutos;
+  if (inicioAntes == null || inicioAgora == null) return true;
+  return Math.abs(inicioAgora - inicioAntes)
+    >= TOLERANCIA_JANELA_RECONFIRMAR_MIN;
+}
+function atualizarInfoHorarioCheckout(opcoes = {}) {
   const info = document.getElementById('ck-horario-info');
   if (!info) return null;
   const tipo = tipoEntregaCheckout();
   const previsao = previsaoRecebimentoCliente(tipo, horariosDaConfig(), new Date(), datasFechadasDaConfig(), horariosEspeciaisDaConfig());
   previsaoExibidaCheckout = previsao;
+  if (!opcoes.manterReconhecida || !previsaoReconhecidaCheckout
+      || previsaoReconhecidaCheckout.tipo !== previsao.tipo) {
+    previsaoReconhecidaCheckout = previsao;
+  }
   info.hidden = false;
   info.textContent = tipo === 'retirada'
     ? `${previsao.aviso} Retirada na loja: ${textoLocalLojaCliente() || 'Muriaé/MG'} — sem taxa de entrega.`
@@ -5508,7 +5771,9 @@ function atualizarInfoHorarioCheckout() {
 setInterval(() => {
   const backdrop = document.getElementById('checkout-backdrop');
   if (backdrop && !backdrop.hidden && !checkoutTravado) {
-    atualizarInfoHorarioCheckout();
+    // Só o texto acompanha o relógio; a previsão reconhecida fica,
+    // para a confirmação comparar com o que a pessoa viu ao abrir.
+    atualizarInfoHorarioCheckout({ manterReconhecida: true });
   }
 }, 30000);
 
@@ -5969,7 +6234,7 @@ async function finalizarPedido(event) {
   // sobrescreve previsaoExibidaCheckout — ler depois comparava a
   // previsão nova com ela mesma e o horário virando nessa janela
   // (18h, horário editado) fechava sem reconfirmar.
-  const previsaoAntes = previsaoExibidaCheckout;
+  const previsaoAntes = previsaoReconhecidaCheckout || previsaoExibidaCheckout;
   btn.textContent = 'Conferindo preços…';
   const [avisosConferencia, configOk] = await Promise.all(
     [conferirCarrinho(false), recarregarConfig()]);
@@ -6008,8 +6273,7 @@ async function finalizarPedido(event) {
   // dia de entrega — nunca fecha com previsão diferente da exibida.
   // (previsaoAntes foi capturada antes da conferência, acima.)
   const previsaoAgora = atualizarInfoHorarioCheckout();
-  if (previsaoAntes && previsaoAgora
-      && previsaoAntes.chave !== previsaoAgora.chave) {
+  if (previsaoMudouParaReconfirmar(previsaoAntes, previsaoAgora)) {
     toast(`${previsaoAgora.aviso} Confira e confirme de novo se estiver de acordo.`,
       false, 9000);
     return;
@@ -7309,8 +7573,12 @@ function adminEuGuardado() {
   catch { return null; }
 }
 async function refrescarAdminEu() {
+  const token = tokenAdmin();
   try {
-    const eu = await api('/api/admin/eu', { token: tokenAdmin() });
+    const eu = await api('/api/admin/eu', { token });
+    // Resposta atrasada depois do Sair (ou de trocar de conta) não
+    // repovoa quem está logado nem o nome no painel.
+    if (tokenAdmin() !== token) return adminEuGuardado();
     guardarAdminEu(eu);
     document.getElementById('admin-quem').textContent =
       `Olá, ${eu.nome} · ${eu.papel === 'total' ? 'Administrador total' : 'Lojista'}`;
@@ -7386,11 +7654,30 @@ async function abaAdmin(aba) {
   // (Equipe/Perfil/Sair nasciam fora da tela sem pista nenhuma).
   document.querySelector(`.tab[data-tab="${aba}"]`)
     ?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
-  if (['config', 'equipe', 'perfil'].includes(aba)) {
-    await refrescarAdminEu().catch(() => {});
-  }
+  // A aba troca NA HORA, com indicador: esperar a rede (quem está
+  // logado + a lista) com a aba velha na tela parecia clique morto.
   for (const nome of ['produtos', 'categorias', 'pedidos', 'lembretes', 'carrinhos', 'clientes', 'config', 'equipe', 'perfil']) {
     document.getElementById(`aba-${nome}`).hidden = nome !== aba;
+  }
+  if (['config', 'equipe', 'perfil'].includes(aba)) {
+    const idsCarregando = aba === 'config' ? ['aba-config']
+      : aba === 'equipe' ? ['lista-equipe', 'lista-solicitacoes']
+        : ['aba-perfil'];
+    idsCarregando.forEach((id) => mostrarCarregandoLista(id));
+    try {
+      await refrescarAdminEu();
+    } catch (e) {
+      idsCarregando.forEach((id) => esconderCarregandoLista(id, false));
+      // Sessão vencida não é "confira a internet": encerra e pede
+      // login de novo. Falha de rede segue com quem está guardado
+      // (a lista abaixo tenta e avisa se não der).
+      if (e && e.status === 401) {
+        encerrarSessaoAdmin();
+        toast('Sua sessão de lojista expirou. Entre de novo para continuar.', false, 9000);
+        mostrarAdmin();
+        throw e;
+      }
+    }
   }
   try {
   if (aba === 'produtos') {
@@ -7419,6 +7706,14 @@ async function abaAdmin(aba) {
   if (aba === 'equipe') await carregarEquipe();
   if (aba === 'perfil') await carregarPerfilAdmin();
   } catch (e) {
+    // Sessão vencida ao abrir a aba: encerra e pede login, em vez
+    // de mandar conferir a internet com a sessão morta.
+    if (e && e.status === 401 && tokenAdmin()) {
+      encerrarSessaoAdmin();
+      toast('Sua sessão de lojista expirou. Entre de novo para continuar.', false, 9000);
+      mostrarAdmin();
+      throw e;
+    }
     // Falha de rede ao abrir aba não é silenciosa: avisa e a aba
     // tenta de novo na próxima abertura (nada fica "Carregando…").
     if (aba !== 'pedidos') {
@@ -7619,9 +7914,18 @@ async function verificarPedidosNovos() {
     // o clique de quem está nela.
     verificarPedidosNovos._ciclos = (verificarPedidosNovos._ciclos || 0) + 1;
     if (verificarPedidosNovos._ciclos % 6 === 0) {
-      atualizarContadorEquipe().catch(() => {});
+      // Equipe aberta acompanha o outro aparelho: solicitação nova
+      // (ou decisão de lá) aparece na lista em ~1min, não só no
+      // contador. Sem mudança, a assinatura evita redesenhar.
+      if (abaAdminAtual === 'equipe'
+          && !document.getElementById('admin-panel').hidden) {
+        carregarEquipe().catch(() => {});
+      } else {
+        atualizarContadorEquipe().catch(() => {});
+      }
       carregarAdminLembretes().catch(() => {});
       carregarAdminCarrinhos().catch(() => {});
+      atualizarContadorClientesAdmin().catch(() => {});
     }
     // Lista de Pedidos aberta acompanha o que outro aparelho faz:
     // sem isso o notebook mostrava Pendente com o contador em zero.
@@ -7863,7 +8167,7 @@ function textoPromoAdmin(p) {
     const agendadas = variantes
       .map((v) => ({ v, promo: promoDoItemCliente(v) }))
       .filter((x) => x.promo && !x.promo.ativa && x.promo.inicio
-        && dataPromoCliente(x.promo.inicio) > new Date());
+        && normalizarDataPromoCliente(x.promo.inicio) > agoraLocalCliente());
     if (agendadas.length) {
       const x = agendadas[0];
       return ` <small class="muted">· promoção da opção ${esc(x.v.rotulo)} agendada: ${fmtDataHora(x.promo.inicio)}${x.promo.fim ? ' até ' + fmtDataHora(x.promo.fim) : ''}</small>`;
@@ -7873,7 +8177,7 @@ function textoPromoAdmin(p) {
   if (p.preco_promocional == null) return '';
   const promo = promoDoItemCliente(p);
   if (promo && promo.ativa) return ' <span class="etiqueta">EM PROMOÇÃO</span>';
-  if (p.promo_inicio && dataPromoCliente(p.promo_inicio) > new Date()) {
+  if (p.promo_inicio && normalizarDataPromoCliente(p.promo_inicio) > agoraLocalCliente()) {
     return ` <small class="muted">· promoção agendada: ${fmtDataHora(p.promo_inicio)}${p.promo_fim ? ' até ' + fmtDataHora(p.promo_fim) : ''}</small>`;
   }
   if (p.promo_fim) return ` <small class="muted">· promoção encerrada em ${fmtDataHora(p.promo_fim)}</small>`;
@@ -7923,24 +8227,38 @@ function guardarProdutosAdminCache(lista) {
   for (const p of lista || []) produtosAdminCache.set(p.id, p);
   window._produtosAdmin = [...produtosAdminCache.values()];
 }
-function paramsAdminProdutos(extra = {}) {
-  const params = new URLSearchParams(extra);
-  if (buscaAdmin.trim()) params.set('busca', buscaAdmin.trim());
-  if (filtroSemFotoAdmin) {
-    params.set('sem_foto', '1');
-    const quebradas = [...fotosQuebradasAdmin.keys()];
-    if (quebradas.length) params.set('quebradas', quebradas.join(','));
-  }
-  return params;
+// Ids das fotos que a tela viu quebradas e cuja marca ainda vale
+// (10 minutos). Vão no CORPO da consulta, nunca na URL: com
+// milhares de quebradas, os ids na URL passavam de 10.000
+// caracteres, o servidor recusava e a lista velha ficava sem aviso.
+function idsFotosQuebradasAdmin() {
+  const agora = Date.now();
+  return [...fotosQuebradasAdmin.keys()]
+    .filter((id) => agora - (fotosQuebradasQuando.get(id) || 0) <= VALIDADE_FOTO_QUEBRADA_MS);
+}
+// Filtros da lista do lojista para o POST /consulta: busca (colada
+// longa inclusive, sem estourar URL nem teto de 200), "sem foto" e
+// TODAS as quebradas conhecidas — também fora do filtro, para o
+// contador do botão enxergar as mesmas que o filtro mostraria.
+function corpoAdminProdutos(extra = {}) {
+  const corpo = { ...extra, quebradas: idsFotosQuebradasAdmin() };
+  if (buscaAdmin.trim()) corpo.busca = buscaAdmin.trim().slice(0, 2000);
+  if (filtroSemFotoAdmin) corpo.sem_foto = true;
+  return corpo;
+}
+async function consultarAdminProdutos(corpo) {
+  return api('/api/admin/produtos/consulta', {
+    metodo: 'POST', corpo, token: tokenAdmin(),
+  });
 }
 async function carregarAdminProdutos(reiniciar = true, botao = null) {
   if (reiniciar) { paginaAdminProdutos = 1; produtosAdminCarregados = []; seqAdminProdutos++; }
   const seq = seqAdminProdutos;
   const [cats, r] = await Promise.all([
     api('/api/categorias'),
-    api('/api/admin/produtos?' + paramsAdminProdutos({
-      pagina: String(paginaAdminProdutos), por_pagina: String(LOTE_ADMIN),
-    }).toString(), { token: tokenAdmin() }),
+    consultarAdminProdutos(corpoAdminProdutos({
+      pagina: paginaAdminProdutos, por_pagina: LOTE_ADMIN,
+    })),
   ]);
   if (seq !== seqAdminProdutos) return; // filtro trocou no meio: página velha fora
   // Recarregar a lista reconstrói os selects, mas NÃO reseta a
@@ -8091,10 +8409,21 @@ function renderAdminProdutos() {
 }
 
 let timerBuscaAdmin = null;
+// Atualizar a lista falhando NUNCA é silencioso: a lista velha na
+// tela sem aviso faz o lojista achar que o filtro/busca não achou
+// nada (era o "Sem foto" com muitas quebradas). Avisa e mantém a
+// lista anterior visível, dizendo que ela pode estar desatualizada.
+async function carregarAdminProdutosComAviso() {
+  try {
+    await carregarAdminProdutos(true);
+  } catch (e) {
+    toast('Não consegui atualizar a lista de produtos agora. A lista mostrada pode estar desatualizada — confira a internet e tente de novo.', false, 8000);
+  }
+}
 function filtrarAdminProdutos() {
   buscaAdmin = document.getElementById('busca-admin').value;
   clearTimeout(timerBuscaAdmin);
-  timerBuscaAdmin = setTimeout(() => carregarAdminProdutos(true).catch(() => {}), 300);
+  timerBuscaAdmin = setTimeout(carregarAdminProdutosComAviso, 300);
 }
 let verificandoFotosAdmin = false;
 async function verificarTodasFotosAdmin(botao) {
@@ -8134,7 +8463,11 @@ async function verificarTodasFotosAdmin(botao) {
     toast(quebradas
       ? `${quebradas} foto(s) quebrada(s) encontrada(s) em ${fotos.length} links. Elas entram no filtro "Sem foto".`
       : `Todas as ${fotos.length} fotos externas estão abrindo.`, !quebradas, 7000);
-    await recarregarAdminProdutosAbertos();
+    try {
+      await recarregarAdminProdutosAbertos();
+    } catch (e) {
+      toast('As fotos foram verificadas, mas não consegui atualizar a lista agora. A lista mostrada pode estar desatualizada — tente de novo em instantes.', false, 8000);
+    }
   } catch (e) {
     toast('Não consegui verificar as fotos agora. Confira a internet e tente de novo.');
   } finally {
@@ -8145,18 +8478,18 @@ async function verificarTodasFotosAdmin(botao) {
 
 function alternarFiltroSemFotoAdmin() {
   filtroSemFotoAdmin = !filtroSemFotoAdmin;
-  carregarAdminProdutos(true).catch(() => {});
+  carregarAdminProdutosComAviso();
 }
 function limparBuscaAdmin() {
   document.getElementById('busca-admin').value = '';
   buscaAdmin = '';
-  carregarAdminProdutos(true).catch(() => {});
+  carregarAdminProdutosComAviso();
 }
 function limparBuscaEFiltroAdmin() {
   document.getElementById('busca-admin').value = '';
   buscaAdmin = '';
   filtroSemFotoAdmin = false;
-  carregarAdminProdutos(true).catch(() => {});
+  carregarAdminProdutosComAviso();
 }
 
 // ---------------------------------------------------------------------------
@@ -8189,6 +8522,8 @@ function atualizarBarraExclusao() {
   document.getElementById('btn-editar-selecionados').disabled = totalSelecionados === 0;
   document.getElementById('btn-editar-selecionados').textContent =
     totalSelecionados === 0 ? 'Editar selecionados' : `Editar selecionados (${totalSelecionados})`;
+  const btnLimparSelecao = document.getElementById('btn-limpar-selecao');
+  if (btnLimparSelecao) btnLimparSelecao.disabled = totalSelecionados === 0;
   const todos = document.getElementById('selecionar-todos');
   todos.checked = totalAdminProdutos > 0 && totalSelecionados >= totalAdminProdutos
     && selecionadosVisiveis === produtosAdminCarregados.length;
@@ -8199,8 +8534,7 @@ async function alternarSelecionarTodos(marcar) {
   // Vale para o filtro inteiro no servidor (ids leves), mesmo o que
   // ainda não foi baixado pelo "mostrar mais".
   try {
-    const r = await api('/api/admin/produtos?' + paramsAdminProdutos({ ids: '1' }).toString(),
-      { token: tokenAdmin() });
+    const r = await consultarAdminProdutos(corpoAdminProdutos({ ids: true }));
     for (const id of r.ids || []) {
       if (marcar) selecionadosAdmin.add(id);
       else selecionadosAdmin.delete(id);
@@ -8210,38 +8544,123 @@ async function alternarSelecionarTodos(marcar) {
   } catch (e) { toast('Não consegui selecionar todos agora. Tente de novo.'); }
 }
 
-async function excluirSelecionados() {
-  const ids = produtosSelecionados();
-  if (ids.length === 0) return;
-  const nomes = ids.map((id) => produtosAdminCache.get(id)?.nome).filter(Boolean);
-  const amostra = nomes.slice(0, 5).join(', ')
-    + (ids.length > 5 ? ` e mais ${ids.length - Math.min(5, nomes.length)}` : '');
-  if (!confirm(`Excluir ${ids.length} produto(s)?\n${amostra}\nEsta ação não pode ser desfeita.`)) return;
-  const botao = document.getElementById('btn-excluir-selecionados');
-  const restaurarBotao = botaoCarregando(botao, 'Excluindo…');
-  if (!restaurarBotao) return;
-  // Falha guarda {id, nome, motivo} igual à edição em massa: quem
-  // não excluiu (ex.: pedido em aberto) continua selecionado e o
-  // aviso diz qual produto e por quê.
-  const falhas = [];
-  for (const id of ids) {
-    try {
-      await api(`/api/admin/produtos/${id}`, { metodo: 'DELETE', token: tokenAdmin() });
-    } catch (e) {
-      falhas.push({ id, nome: produtosAdminCache.get(id)?.nome || `#${id}`,
-        motivo: e.message || 'erro ao excluir' });
+// Limpar a seleção inteira de uma vez (inclusive o que está fora do
+// filtro/busca atual): desmarcar "Selecionar todos" só desmarca o
+// filtro, e seleção fantasma de produto excluído em outro aparelho
+// não tinha como sair da tela.
+function limparSelecaoAdmin() {
+  selecionadosAdmin.clear();
+  document.querySelectorAll('.selecao-produto').forEach((c) => { c.checked = false; });
+  fecharEdicaoMassa();
+  atualizarBarraExclusao();
+  toast('Seleção limpa.', true);
+}
+function limparSelecaoCategoriaAdmin() {
+  selecionadosCategoriaAdmin.clear();
+  document.querySelectorAll('.selecao-produto-categoria').forEach((c) => { c.checked = false; });
+  fecharEdicaoMassaCategoriaAdmin();
+  atualizarBarraCategoriaAdmin();
+  toast('Seleção limpa.', true);
+}
+// Confere os selecionados no servidor (resumos id+nome): quem não
+// existe mais (excluído em outro aparelho) SAI da seleção na hora,
+// com aviso, em vez de ficar fantasma contando para sempre e
+// falhando 404 em toda massa. Devolve o mapa id -> nome do servidor
+// (nome de quem está fora da página carregada também), para a
+// confirmação e o relatório nomearem todo mundo.
+async function conferirSelecionadosAdmin(ids, conjunto) {
+  const nomes = new Map(ids.map((id) => [id, produtosAdminCache.get(id)?.nome || null]));
+  try {
+    const r = await api('/api/admin/produtos/resumos', {
+      metodo: 'POST', corpo: { ids }, token: tokenAdmin(),
+    });
+    for (const resumo of r.resumos || []) nomes.set(resumo.id, resumo.nome);
+    const fantasmas = r.nao_encontrados || [];
+    for (const id of fantasmas) {
+      conjunto.delete(id);
+      produtosAdminCache.delete(id);
+    }
+    if (fantasmas.length) {
+      toast(`${fantasmas.length} produto(s) selecionado(s) não existem mais (foram excluídos em outro aparelho) e saíram da seleção.`, false, 8000);
+    }
+  } catch (e) {
+    // Sem a conferência, a operação em lote ainda relata id+nome e
+    // tira os 404 da seleção: não trava o lojista por isso.
+  }
+  return nomes;
+}
+// Envia a operação em massa em lotes de 500 (uma requisição por
+// lote, transação no servidor), mostrando o progresso no botão:
+// o catálogo inteiro não é mais uma requisição sequencial por
+// produto sem progresso nem relatório se a aba fechar no meio —
+// cada lote concluído já está gravado e relatado.
+async function enviarMassaEmLotes(ids, enviarLote, botao, textoProgresso) {
+  const agregado = {
+    resultados: [], falhas: [], nao_encontrados: [],
+    alterados: 0, excluidos: 0, pulados_opcoes: 0,
+  };
+  const TAMANHO_LOTE = 500;
+  for (let i = 0; i < ids.length; i += TAMANHO_LOTE) {
+    const lote = ids.slice(i, i + TAMANHO_LOTE);
+    const r = await enviarLote(lote);
+    agregado.resultados.push(...(r.resultados || []));
+    agregado.falhas.push(...(r.falhas || []));
+    agregado.nao_encontrados.push(...(r.nao_encontrados || []));
+    agregado.alterados += r.alterados || 0;
+    agregado.excluidos += r.excluidos || 0;
+    agregado.pulados_opcoes += r.pulados_opcoes || 0;
+    if (botao && ids.length > TAMANHO_LOTE) {
+      botao.innerHTML = `<span class="spinner" aria-hidden="true"></span>`
+        + `${esc(textoProgresso)} ${Math.min(i + TAMANHO_LOTE, ids.length)}/${ids.length}`;
     }
   }
-  const excluidos = ids.length - falhas.length;
-  for (const id of ids) if (!falhas.some((f) => f.id === id)) selecionadosAdmin.delete(id);
+  return agregado;
+}
+// Quem falhou continua selecionado para tentar de novo — menos quem
+// não existe mais (404): esse sai da seleção, senão vira fantasma.
+function manterSelecionadosAposMassa(ids, falhas, conjunto) {
+  const idsFalha = new Set(falhas.filter((f) => f.status !== 404).map((f) => f.id));
+  for (const id of ids) if (!idsFalha.has(id)) conjunto.delete(id);
+  return falhas.filter((f) => f.status !== 404);
+}
+function nomeFalhaMassa(falha, nomes) {
+  return falha.nome || nomes?.get(falha.id) || produtosAdminCache.get(falha.id)?.nome || `#${falha.id}`;
+}
+
+async function excluirSelecionados() {
+  let ids = produtosSelecionados();
+  if (ids.length === 0) return;
+  const nomes = await conferirSelecionadosAdmin(ids, selecionadosAdmin);
+  ids = produtosSelecionados();
+  atualizarBarraExclusao();
+  if (ids.length === 0) { await carregarAdminProdutosComAviso(); return; }
+  const amostra = ids.slice(0, 5).map((id) => nomes.get(id)).filter(Boolean).join(', ')
+    + (ids.length > 5 ? ` e mais ${ids.length - 5}` : '');
+  if (!confirm(`Excluir ${ids.length} produto(s)?\n${amostra}\nEsta ação não pode ser desfeita.`)) return;
+  const botao = document.getElementById('btn-excluir-selecionados');
+  const restaurarBotao = botaoCarregando(botao, `Excluindo ${ids.length} produto(s)…`);
+  if (!restaurarBotao) return;
+  let agregado;
+  try {
+    agregado = await enviarMassaEmLotes(ids, (lote) => api('/api/admin/produtos/excluir-massa', {
+      metodo: 'POST', corpo: { ids: lote }, token: tokenAdmin(), prazoMs: 60000,
+    }), botao, 'Excluindo…');
+  } catch (e) {
+    restaurarBotao();
+    toast('Não consegui excluir os selecionados agora. Confira a internet e tente de novo — quem já foi excluído saiu da lista ao recarregar.', false, 9000);
+    await recarregarAdminProdutosAbertos().catch(() => {});
+    return;
+  }
+  const falhas = manterSelecionadosAposMassa(ids, agregado.falhas, selecionadosAdmin);
   restaurarBotao();
   toast(falhas.length === 0
-    ? `${excluidos} produto(s) excluído(s).`
-    : `${excluidos} excluído(s). Não excluído em: `
-      + falhas.slice(0, 5).map((f) => `${f.nome} (${f.motivo})`).join(' · ')
+    ? `${agregado.excluidos} produto(s) excluído(s).`
+    : `${agregado.excluidos} excluído(s). Não excluído em: `
+      + falhas.slice(0, 5).map((f) => `${nomeFalhaMassa(f, nomes)} (${f.motivo})`).join(' · ')
       + (falhas.length > 5 ? ` e mais ${falhas.length - 5}` : '')
       + '. Continuam selecionados para tentar de novo.',
   false, falhas.length ? 12000 : 3500);
+  tratarProdutoEditandoExcluido(agregado.resultados.map((r) => r.id));
   await recarregarAdminProdutosAbertos();
   await carregarProdutos();
 }
@@ -8327,8 +8746,63 @@ function validarMassaPrecoEstoque(precoTexto, estoqueTexto) {
   return { preco, estoque };
 }
 
+// Executa a edição em massa no endpoint em lote, em partes de 500
+// com progresso no botão. Inativar com pedido em aberto: confere
+// os avisos de TODOS antes (apenas_conferir, sem gravar), pergunta
+// uma vez só nomeando os pedidos e só então aplica confirmando —
+// recusar não grava nada. Devolve o agregado ou null se o lojista
+// não confirmou o aviso.
+async function executarEdicaoMassa(ids, campos, botao) {
+  let confirmarAviso = false;
+  if (campos.ativo === false) {
+    try {
+      const conferencia = await api('/api/admin/produtos/massa', {
+        metodo: 'POST',
+        corpo: { ids, campos, apenas_conferir: true },
+        token: tokenAdmin(), prazoMs: 60000,
+      });
+      const avisos = conferencia.avisos || [];
+      if (avisos.length) {
+        const texto = avisos.length === 1
+          ? avisos[0].motivo
+          : `${avisos.length} produtos selecionados têm pedido em aberto (${avisos.slice(0, 5).map((a) => `"${a.nome}" — pedido #${a.pedido_aberto}`).join('; ')}${avisos.length > 5 ? ` e mais ${avisos.length - 5}` : ''}). Inativar tira esses produtos da vitrine, mas os pedidos continuam valendo e precisam ser entregues ou cancelados. Inativar mesmo assim?`;
+        if (!confirm(texto)) return null;
+        confirmarAviso = true;
+      }
+    } catch (e) {
+      // Conferência falhou: o lote abaixo ainda recusa com 409 sem
+      // gravar se houver aviso, e aí a pergunta acontece uma vez.
+    }
+  }
+  try {
+    return await enviarMassaEmLotes(ids, (lote) => api('/api/admin/produtos/massa', {
+      metodo: 'POST',
+      corpo: { ids: lote, campos, ...(confirmarAviso ? { confirmar_aviso: true } : {}) },
+      token: tokenAdmin(), prazoMs: 60000,
+    }), botao, 'Aplicando…');
+  } catch (e) {
+    if (e && e.dados && e.dados.aviso_confirmar && confirm(e.message)) {
+      return enviarMassaEmLotes(ids, (lote) => api('/api/admin/produtos/massa', {
+        metodo: 'POST',
+        corpo: { ids: lote, campos, confirmar_aviso: true },
+        token: tokenAdmin(), prazoMs: 60000,
+      }), botao, 'Aplicando…');
+    }
+    throw e;
+  }
+}
+function relatorioMassa(agregado, falhas, nomes) {
+  return `${agregado.alterados} produto(s) atualizado(s).`
+    + (agregado.pulados_opcoes ? ` ${agregado.pulados_opcoes} com opções: preço/estoque em massa pulados (vale cada opção).` : '')
+    + (falhas.length
+      ? ` Não aplicado em: ${falhas.slice(0, 5).map((f) => `${nomeFalhaMassa(f, nomes)} (${f.motivo})`).join(' · ')}`
+        + (falhas.length > 5 ? ` e mais ${falhas.length - 5}` : '')
+        + '. Continuam selecionados para tentar de novo.'
+      : '');
+}
+
 async function aplicarEdicaoMassa() {
-  const ids = produtosSelecionados();
+  let ids = produtosSelecionados();
   if (ids.length === 0) return;
   const categoria = document.getElementById('massa-categoria').value;
   const ativo = document.getElementById('massa-ativo').value;
@@ -8341,6 +8815,10 @@ async function aplicarEdicaoMassa() {
   const validacao = validarMassaPrecoEstoque(precoTexto, estoqueTexto);
   if (validacao.erro) { toast(validacao.erro); return; }
   const { preco, estoque } = validacao;
+  const nomes = await conferirSelecionadosAdmin(ids, selecionadosAdmin);
+  ids = produtosSelecionados();
+  atualizarBarraExclusao();
+  if (ids.length === 0) { fecharEdicaoMassa(); await carregarAdminProdutosComAviso(); return; }
   const mudancas = [];
   if (categoria !== '') {
     const nomeCat = document.getElementById('massa-categoria').selectedOptions[0]?.textContent || '';
@@ -8352,8 +8830,7 @@ async function aplicarEdicaoMassa() {
   let comOpcoes = 0;
   if (preco != null || estoque != null) {
     try {
-      const r = await api('/api/admin/produtos?' + paramsAdminProdutos({ ids: '1' }).toString(),
-        { token: tokenAdmin() });
+      const r = await consultarAdminProdutos(corpoAdminProdutos({ ids: true }));
       const comOpcoesIds = new Set(r.ids_com_opcoes || []);
       comOpcoes = ids.filter((id) => comOpcoesIds.has(id)).length;
     } catch (e) {
@@ -8364,54 +8841,102 @@ async function aplicarEdicaoMassa() {
     ? `\nAtenção: ${comOpcoes} selecionado(s) têm opções — preço e estoque em massa NÃO serão aplicados neles (vale o preço/estoque de cada opção). Categoria e ativo valem normalmente.`
     : '';
   if (!confirm(`Aplicar a ${ids.length} produto(s)?\n${mudancas.join('\n')}\nOs campos em branco ficam como estão.${avisoOpcoes}`)) return;
+  const campos = {};
+  if (categoria !== '') campos.categoria_id = categoria === '__sem__' ? '' : categoria;
+  if (preco != null) campos.preco = preco;
+  if (estoque != null) campos.estoque = estoque;
+  if (ativo !== '') campos.ativo = ativo === '1';
   const botao = document.getElementById('btn-aplicar-massa');
-  const restaurarBotao = botaoCarregando(botao, 'Aplicando…');
+  const restaurarBotao = botaoCarregando(botao, `Aplicando em ${ids.length} produto(s)…`);
   if (!restaurarBotao) return;
-  const falhas = [];
-  let alterados = 0;
-  let puladosOpcoes = 0;
-  for (const id of ids) {
-    const campos = {};
-    if (categoria !== '') campos.categoria_id = categoria === '__sem__' ? '' : categoria;
-    if (preco != null) campos.preco = preco;
-    if (estoque != null) campos.estoque = estoque;
-    if (ativo !== '') campos.ativo = ativo === '1';
-    try {
-      const r = await aplicarCamposProduto(id, campos);
-      if (r.alterado) alterados++;
-      if (r.ignorados && r.ignorados.length) puladosOpcoes++;
-      if (r.recusados && r.recusados.length) {
-        falhas.push({ id, nome: produtosAdminCache.get(id)?.nome || `#${id}`,
-          motivo: r.recusados.map((x) => x.motivo).join('; ') });
-      }
-    } catch (e) {
-      falhas.push({ id, nome: produtosAdminCache.get(id)?.nome || `#${id}`,
-        motivo: e.message || 'erro ao salvar' });
-    }
+  let agregado;
+  try {
+    agregado = await executarEdicaoMassa(ids, campos, botao);
+  } catch (e) {
+    restaurarBotao();
+    toast('Não consegui aplicar a edição em massa agora. Confira a internet e tente de novo.', false, 9000);
+    return;
   }
-  toast(`${alterados} produto(s) atualizado(s).`
-    + (puladosOpcoes ? ` ${puladosOpcoes} com opções: preço/estoque em massa pulados (vale cada opção).` : '')
-    + (falhas.length
-      ? ` Não aplicado em: ${falhas.slice(0, 5).map((f) => `${f.nome} (${f.motivo})`).join(' · ')}`
-        + (falhas.length > 5 ? ` e mais ${falhas.length - 5}` : '')
-        + '. Continuam selecionados para tentar de novo.'
-      : ''), false, falhas.length ? 12000 : 3500);
+  restaurarBotao();
+  if (!agregado) return; // não confirmou inativar com pedido aberto
+  const falhas = manterSelecionadosAposMassa(ids, agregado.falhas, selecionadosAdmin);
+  toast(relatorioMassa(agregado, falhas, nomes), false, falhas.length ? 12000 : 3500);
   // Quem falhou continua selecionado (e o painel aberto com os
   // campos) para tentar de novo sem remarcar tudo; quem deu certo sai.
-  for (const id of ids) if (!falhas.some((f) => f.id === id)) selecionadosAdmin.delete(id);
   if (falhas.length) {
     document.getElementById('edicao-massa-titulo').textContent =
       `Editar ${falhas.length} produto(s) selecionado(s)`;
   } else {
     fecharEdicaoMassa();
   }
-  restaurarBotao();
   await recarregarAdminProdutosAbertos();
   await carregarProdutos();
 }
 
 let versaoProdutoEditando = null;
 let removerFotoProduto = false;
+// Assinatura do formulário do jeito que ele foi aberto (produto
+// carregado ou formulário limpo): se a assinatura atual difere, há
+// rascunho não salvo — abrir outro produto ou cancelar pergunta
+// antes de descartar, em vez de apagar o que foi digitado calado.
+let assinaturaBaseFormProduto = null;
+function formProdutoSujo() {
+  if (assinaturaBaseFormProduto != null) {
+    return assinaturaFormProduto() !== assinaturaBaseFormProduto;
+  }
+  // Antes da primeira abertura/limpeza: sujo é ter algo digitado.
+  return !!(
+    document.getElementById('prod-id').value
+    || document.getElementById('prod-nome').value.trim()
+    || document.getElementById('prod-descricao').value.trim()
+    || document.getElementById('prod-preco').value.trim()
+    || document.getElementById('prod-promo').value.trim()
+    || document.getElementById('prod-promo-inicio').value
+    || document.getElementById('prod-promo-fim').value
+    || document.getElementById('prod-imagem').files[0]
+    || removerFotoProduto
+    || lerVariantesForm().length);
+}
+// Pergunta antes de descartar rascunho; true = pode seguir.
+function confirmarDescarteFormProduto(acao) {
+  if (!formProdutoSujo()) return true;
+  return confirm(`O formulário de produto tem alterações não salvas.\n\n${acao} descarta essas alterações. Continuar mesmo assim?`);
+}
+// Cancelar edição com rascunho pergunta; sem rascunho, limpa direto.
+function cancelarEdicaoProduto() {
+  if (!confirmarDescarteFormProduto('Cancelar a edição')) return;
+  limparFormProduto();
+}
+// Produto que estava aberto no formulário foi excluído (aqui, em
+// massa ou salvando depois de outro aparelho excluir): o formulário
+// não fica travado salvando num id que não existe mais. Oferece
+// manter os dados como produto NOVO ou limpar tudo.
+function tratarProdutoEditandoExcluido(idsExcluidos) {
+  const idEditando = document.getElementById('prod-id').value;
+  if (!idEditando || !idsExcluidos.map(String).includes(String(idEditando))) return false;
+  const nome = document.getElementById('prod-nome').value.trim();
+  const manter = confirm(
+    `O produto "${nome || `#${idEditando}`}" que estava aberto no formulário foi excluído.\n\n`
+    + 'OK: manter os dados do formulário como um produto NOVO (confira e clique em Salvar produto para cadastrar de novo).\n'
+    + 'Cancelar: limpar o formulário e descartar os dados.');
+  if (!manter) {
+    limparFormProduto();
+    return true;
+  }
+  document.getElementById('prod-id').value = '';
+  versaoProdutoEditando = null;
+  removerFotoProduto = false;
+  // Opções viram opções novas (ids do produto excluído não valem) e
+  // a foto antiga não existe mais: sem enviar foto nova, nasce sem foto.
+  document.querySelectorAll('#variantes-editor .variante-linha')
+    .forEach((linha) => { linha.dataset.varianteId = ''; });
+  document.getElementById('prod-imagem-atual').textContent =
+    'O produto original foi excluído. Estes dados serão salvos como um produto novo; envie uma foto se quiser que ele tenha foto.';
+  document.getElementById('form-produto-titulo').textContent = 'Adicionar produto (dados do excluído)';
+  assinaturaBaseFormProduto = '__rascunho_produto_novo__';
+  toast('Dados mantidos como produto novo. Confira e clique em Salvar produto.', true, 8000);
+  return true;
+}
 function limparFormProduto() {
   removerFotoProduto = false;
   document.getElementById('form-produto').reset();
@@ -8423,6 +8948,7 @@ function limparFormProduto() {
   document.getElementById('prod-imagem-atual').textContent = '';
   renderEditorVariantes([]);
   atualizarPreviasDinheiro();
+  assinaturaBaseFormProduto = assinaturaFormProduto();
 }
 
 // ---------------------------------------------------------------------------
@@ -8483,7 +9009,11 @@ function lerVariantesForm() {
       || v.estoque > 0 || v.promo_inicio || v.promo_fim);
 }
 
-async function editarProduto(id) {
+async function editarProduto(id, opcoes = {}) {
+  // Rascunho não salvo não some calado ao abrir outro produto (nem
+  // ao reabrir o mesmo): pergunta antes de descartar.
+  if (!opcoes.descarteConfirmado
+      && !confirmarDescarteFormProduto('Abrir outro produto')) return;
   // Busca a versão atual no servidor: a lista paginada pode não ter
   // este produto baixado, e a versão precisa ser a de agora.
   let p = produtosAdminCache.get(id);
@@ -8491,6 +9021,16 @@ async function editarProduto(id) {
     p = await api(`/api/admin/produtos/${id}`, { token: tokenAdmin() });
     guardarProdutosAdminCache([p]);
   } catch (e) {
+    if (e && e.status === 404) {
+      // Excluído em outro aparelho: não abre a cópia velha do cache
+      // (salvar nela só daria 404) e sai da seleção fantasma.
+      selecionadosAdmin.delete(id);
+      selecionadosCategoriaAdmin.delete(id);
+      produtosAdminCache.delete(id);
+      toast('Este produto não existe mais (foi excluído em outro aparelho). A lista foi atualizada.', false, 8000);
+      await recarregarAdminProdutosAbertos().catch(() => {});
+      return;
+    }
     if (!p) { toast(e.message); return; }
   }
   document.getElementById('prod-id').value = p.id;
@@ -8519,6 +9059,7 @@ async function editarProduto(id) {
     : 'Sem foto. Envie uma para trocar.';
   renderEditorVariantes(p.variantes || []);
   document.getElementById('form-produto-titulo').textContent = `Editar produto #${p.id}`;
+  assinaturaBaseFormProduto = assinaturaFormProduto();
   window.scrollTo(0, 0);
 }
 
@@ -8678,7 +9219,19 @@ async function salvarProdutoInterno(event, assinaturaSalva) {
     }
     await recarregarAdminProdutosAbertos();
     await carregarProdutos();
-  } catch (e) { toast(e.message); }
+  } catch (e) {
+    if (id && e && e.status === 404) {
+      // Excluído em outro aparelho com o formulário aberto: em vez
+      // de travar salvando num id morto (e o Cancelar apagar tudo),
+      // oferece manter como produto novo ou limpar.
+      selecionadosAdmin.delete(Number(id));
+      selecionadosCategoriaAdmin.delete(Number(id));
+      tratarProdutoEditandoExcluido([id]);
+      await recarregarAdminProdutosAbertos().catch(() => {});
+      return;
+    }
+    toast(e.message);
+  }
 }
 
 // Deixa a foto mais leve antes de enviar: reduz para no máximo 1200px
@@ -8768,10 +9321,23 @@ async function excluirProduto(id, botao) {
   await comBotaoCarregando(botao, 'Excluindo…', async () => {
     try {
       await api(`/api/admin/produtos/${id}`, { metodo: 'DELETE', token: tokenAdmin() });
+      selecionadosAdmin.delete(id);
+      selecionadosCategoriaAdmin.delete(id);
       toast('Produto excluído.');
+      tratarProdutoEditandoExcluido([id]);
       await recarregarAdminProdutosAbertos();
       await carregarProdutos();
-    } catch (e) { toast(e.message); }
+    } catch (e) {
+      if (e && e.status === 404) {
+        selecionadosAdmin.delete(id);
+        selecionadosCategoriaAdmin.delete(id);
+        toast('Este produto já não existia (foi excluído em outro aparelho). A lista foi atualizada.', false, 8000);
+        tratarProdutoEditandoExcluido([id]);
+        await recarregarAdminProdutosAbertos().catch(() => {});
+        return;
+      }
+      toast(e.message);
+    }
   });
 }
 
@@ -8871,6 +9437,7 @@ function conteudoCategoriaAdmin(produtos) {
       <label class="check"><input type="checkbox" id="selecionar-todos-categoria" onchange="alternarSelecionarTodosCategoriaAdmin(this.checked)"> Selecionar todos</label>
       <span id="contador-selecionados-categoria" class="muted"></span>
       <button class="btn-small" type="button" id="btn-editar-selecionados-categoria" onclick="abrirEdicaoMassaCategoriaAdmin()" disabled>Editar selecionados</button>
+      <button class="btn-small" type="button" id="btn-limpar-selecao-categoria" onclick="limparSelecaoCategoriaAdmin()" disabled>Limpar seleção</button>
     </div>
     ${painelEdicaoMassaCategoriaAdmin()}
     ${produtos.map((p) => linhaProdutoCategoriaAdmin(p)).join('')}
@@ -8885,12 +9452,10 @@ function blocoCategoriaAdmin({ chave, categoria, nome, produtos, total }) {
   const ordenadas = ordenarCategorias(categoriasAdmin);
   const posicao = categoria
     ? ordenadas.findIndex((c) => String(c.id) === String(categoria.id)) : -1;
-  const ordemAtual = categoria && Number.isFinite(Number(categoria.ordem))
-    ? Number(categoria.ordem) : posicao + 1;
   const acoes = categoria
     ? `<span class="categoria-admin-controles">
          <label>Ícone <select aria-label="Ícone da categoria ${esc(nome)}" onchange="alterarIconeCategoria(${categoria.id}, this)">${opcoesIconeCategoria(chaveIconeCategoria(categoria))}</select></label>
-         <label>Ordem <input type="number" min="0" max="9999" step="1" value="${ordemAtual}" aria-label="Ordem da categoria ${esc(nome)} na vitrine" onchange="alterarOrdemCategoria(${categoria.id}, this)"></label>
+         <label>Posição <input type="number" min="1" max="${ordenadas.length}" step="1" value="${posicao + 1}" aria-label="Posição da categoria ${esc(nome)} na vitrine (1 é a primeira)" onchange="alterarPosicaoCategoria(${categoria.id}, this)"></label>
          <button class="btn-small" type="button" aria-label="Subir a categoria ${esc(nome)}" title="Subir na vitrine" ${posicao <= 0 ? 'disabled' : ''} onclick="moverCategoriaAdmin(${categoria.id}, -1, this)">↑ Subir</button>
          <button class="btn-small" type="button" aria-label="Descer a categoria ${esc(nome)}" title="Descer na vitrine" ${posicao < 0 || posicao >= ordenadas.length - 1 ? 'disabled' : ''} onclick="moverCategoriaAdmin(${categoria.id}, 1, this)">↓ Descer</button>
          <button class="btn-small" type="button" onclick="renomearCategoria(${categoria.id})">Renomear</button>
@@ -8953,13 +9518,13 @@ async function carregarProdutosCategoriaAberta(reiniciar = true, botao = null) {
   if (reiniciar) { paginaCategoriaAberta = 1; produtosCategoriaAberta = []; seqCategoriaAberta++; }
   const seq = seqCategoriaAberta;
   const categoriaDaConsulta = categoriaAbertaAdmin;
-  const params = new URLSearchParams({
-    categoria: categoriaAbertaAdmin,
-    pagina: String(paginaCategoriaAberta), por_pagina: String(LOTE_ADMIN),
-  });
   const restaurar = botao ? botaoCarregando(botao, 'Carregando…') : null;
   try {
-    const r = await api('/api/admin/produtos?' + params.toString(), { token: tokenAdmin() });
+    const r = await consultarAdminProdutos({
+      categoria: categoriaAbertaAdmin,
+      pagina: paginaCategoriaAberta, por_pagina: LOTE_ADMIN,
+      quebradas: idsFotosQuebradasAdmin(),
+    });
     if (seq !== seqCategoriaAberta || categoriaDaConsulta !== categoriaAbertaAdmin) return;
     const novos = (r.produtos || [])
       .filter((p) => !produtosCategoriaAberta.some((x) => x.id === p.id));
@@ -8990,7 +9555,7 @@ async function carregarAdminCategorias() {
   const [cats, r] = await Promise.all([
     api('/api/categorias'),
     // Uma página mínima só para trazer contagens e totais.
-    api('/api/admin/produtos?pagina=1&por_pagina=1', { token: tokenAdmin() }),
+    consultarAdminProdutos({ pagina: 1, por_pagina: 1, quebradas: idsFotosQuebradasAdmin() }),
   ]);
   categoriasAdmin = cats;
   const seletorNova = document.getElementById('nova-categoria-icone');
@@ -9049,6 +9614,8 @@ function atualizarBarraCategoriaAdmin() {
   todos.checked = totalCategoriaAberta > 0 && totalSelecionados >= totalCategoriaAberta
     && selecionadosVisiveis === visiveis.length;
   todos.indeterminate = !todos.checked && selecionadosVisiveis > 0;
+  const btnLimpar = document.getElementById('btn-limpar-selecao-categoria');
+  if (btnLimpar) btnLimpar.disabled = totalSelecionados === 0;
   const titulo = document.getElementById('edicao-massa-categoria-titulo');
   if (titulo) titulo.textContent = `Editar ${totalSelecionados} produto(s) selecionado(s)`;
   const aplicar = document.getElementById('btn-aplicar-massa-categoria');
@@ -9058,8 +9625,7 @@ function atualizarBarraCategoriaAdmin() {
 async function alternarSelecionarTodosCategoriaAdmin(marcar) {
   if (!categoriaAbertaAdmin) return;
   try {
-    const r = await api('/api/admin/produtos?ids=1&categoria='
-      + encodeURIComponent(categoriaAbertaAdmin), { token: tokenAdmin() });
+    const r = await consultarAdminProdutos({ ids: true, categoria: categoriaAbertaAdmin });
     for (const id of r.ids || []) {
       if (marcar) selecionadosCategoriaAdmin.add(id);
       else selecionadosCategoriaAdmin.delete(id);
@@ -9093,7 +9659,7 @@ function fecharEdicaoMassaCategoriaAdmin() {
 }
 
 async function aplicarEdicaoMassaCategoriaAdmin() {
-  const ids = [...selecionadosCategoriaAdmin];
+  let ids = [...selecionadosCategoriaAdmin];
   if (ids.length === 0) return;
   const categoria = document.getElementById('cat-massa-categoria').value;
   const ativo = document.getElementById('cat-massa-ativo').value;
@@ -9106,6 +9672,10 @@ async function aplicarEdicaoMassaCategoriaAdmin() {
   const validacao = validarMassaPrecoEstoque(precoTexto, estoqueTexto);
   if (validacao.erro) { toast(validacao.erro); return; }
   const { preco, estoque } = validacao;
+  const nomes = await conferirSelecionadosAdmin(ids, selecionadosCategoriaAdmin);
+  ids = [...selecionadosCategoriaAdmin];
+  atualizarBarraCategoriaAdmin();
+  if (ids.length === 0) { fecharEdicaoMassaCategoriaAdmin(); await carregarAdminCategorias().catch(() => {}); return; }
   const mudancas = [];
   if (categoria !== '') {
     const nomeCat = categoria === '__sem__'
@@ -9119,8 +9689,7 @@ async function aplicarEdicaoMassaCategoriaAdmin() {
   let comOpcoes = 0;
   if (preco != null || estoque != null) {
     try {
-      const r = await api('/api/admin/produtos?ids=1&categoria='
-        + encodeURIComponent(categoriaAbertaAdmin || ''), { token: tokenAdmin() });
+      const r = await consultarAdminProdutos({ ids: true, categoria: categoriaAbertaAdmin || '' });
       const comOpcoesIds = new Set(r.ids_com_opcoes || []);
       comOpcoes = ids.filter((id) => comOpcoesIds.has(id)).length;
     } catch (e) {
@@ -9131,43 +9700,27 @@ async function aplicarEdicaoMassaCategoriaAdmin() {
     ? `\nAtenção: ${comOpcoes} selecionado(s) têm opções — preço e estoque em massa NÃO serão aplicados neles (vale o preço/estoque de cada opção). Categoria e ativo valem normalmente.`
     : '';
   if (!confirm(`Aplicar a ${ids.length} produto(s)?\n${mudancas.join('\n')}\nOs campos em branco ficam como estão.${avisoOpcoes}`)) return;
+  const campos = {};
+  if (categoria !== '') campos.categoria_id = categoria === '__sem__' ? '' : categoria;
+  if (preco != null) campos.preco = preco;
+  if (estoque != null) campos.estoque = estoque;
+  if (ativo !== '') campos.ativo = ativo === '1';
   const botao = document.getElementById('btn-aplicar-massa-categoria');
-  const restaurarBotao = botaoCarregando(botao, 'Aplicando…');
+  const restaurarBotao = botaoCarregando(botao, `Aplicando em ${ids.length} produto(s)…`);
   if (!restaurarBotao) return;
-  const falhas = [];
-  let alterados = 0;
-  let puladosOpcoes = 0;
-  for (const id of ids) {
-    const campos = {};
-    if (categoria !== '') campos.categoria_id = categoria === '__sem__' ? '' : categoria;
-    if (preco != null) campos.preco = preco;
-    if (estoque != null) campos.estoque = estoque;
-    if (ativo !== '') campos.ativo = ativo === '1';
-    try {
-      const r = await aplicarCamposProduto(id, campos);
-      if (r.alterado) alterados++;
-      if (r.ignorados && r.ignorados.length) puladosOpcoes++;
-      if (r.recusados && r.recusados.length) {
-        falhas.push({ id, nome: produtosAdminCache.get(id)?.nome || `#${id}`,
-          motivo: r.recusados.map((x) => x.motivo).join('; ') });
-      }
-    } catch (e) {
-      falhas.push({ id, nome: produtosAdminCache.get(id)?.nome || `#${id}`,
-        motivo: e.message || 'erro ao salvar' });
-    }
+  let agregado;
+  try {
+    agregado = await executarEdicaoMassa(ids, campos, botao);
+  } catch (e) {
+    restaurarBotao();
+    toast('Não consegui aplicar a edição em massa agora. Confira a internet e tente de novo.', false, 9000);
+    return;
   }
-  toast(`${alterados} produto(s) atualizado(s).`
-    + (puladosOpcoes ? ` ${puladosOpcoes} com opções: preço/estoque em massa pulados (vale cada opção).` : '')
-    + (falhas.length
-      ? ` Não aplicado em: ${falhas.slice(0, 5).map((f) => `${f.nome} (${f.motivo})`).join(' · ')}`
-        + (falhas.length > 5 ? ` e mais ${falhas.length - 5}` : '')
-        + '. Continuam selecionados para tentar de novo.'
-      : ''), false, falhas.length ? 12000 : 3500);
-  for (const id of ids) {
-    if (!falhas.some((f) => f.id === id)) selecionadosCategoriaAdmin.delete(id);
-  }
-  if (!falhas.length) fecharEdicaoMassaCategoriaAdmin();
   restaurarBotao();
+  if (!agregado) return;
+  const falhas = manterSelecionadosAposMassa(ids, agregado.falhas, selecionadosCategoriaAdmin);
+  toast(relatorioMassa(agregado, falhas, nomes), false, falhas.length ? 12000 : 3500);
+  if (!falhas.length) fecharEdicaoMassaCategoriaAdmin();
   await carregarAdminCategorias();
   await carregarProdutos();
 }
@@ -9187,6 +9740,13 @@ async function alterarCategoriaProdutoAdmin(id, select) {
   } catch (e) {
     select.disabled = false;
     select.value = categoriaAtual;
+    if (e && e.status === 404) {
+      selecionadosCategoriaAdmin.delete(id);
+      selecionadosAdmin.delete(id);
+      toast('Este produto não existe mais (foi excluído em outro aparelho). A lista foi atualizada.', false, 8000);
+      await carregarAdminCategorias().catch(() => {});
+      return;
+    }
     toast(e.message);
     return;
   }
@@ -9197,8 +9757,11 @@ async function alterarCategoriaProdutoAdmin(id, select) {
 }
 
 async function editarProdutoDaCategoriaAdmin(id) {
+  // Pergunta do rascunho ANTES de trocar de aba: cancelar mantém o
+  // lojista onde ele estava, com o formulário intacto.
+  if (!confirmarDescarteFormProduto('Abrir outro produto')) return;
   await abaAdmin('produtos');
-  editarProduto(id);
+  editarProduto(id, { descarteConfirmado: true });
 }
 
 async function excluirProdutoDaCategoriaAdmin(id, botao) {
@@ -9207,10 +9770,22 @@ async function excluirProdutoDaCategoriaAdmin(id, botao) {
     try {
       await api(`/api/admin/produtos/${id}`, { metodo: 'DELETE', token: tokenAdmin() });
       selecionadosCategoriaAdmin.delete(id);
+      selecionadosAdmin.delete(id);
       toast('Produto excluído.');
+      tratarProdutoEditandoExcluido([id]);
       await carregarAdminCategorias();
       await carregarProdutos();
-    } catch (e) { toast(e.message); }
+    } catch (e) {
+      if (e && e.status === 404) {
+        selecionadosCategoriaAdmin.delete(id);
+        selecionadosAdmin.delete(id);
+        toast('Este produto já não existia (foi excluído em outro aparelho). A lista foi atualizada.', false, 8000);
+        tratarProdutoEditandoExcluido([id]);
+        await carregarAdminCategorias().catch(() => {});
+        return;
+      }
+      toast(e.message);
+    }
   });
 }
 
@@ -9235,9 +9810,9 @@ async function criarCategoria(event) {
 async function criarCategoriaInterno(event) {
   const nome = document.getElementById('nova-categoria').value;
   const icone = document.getElementById('nova-categoria-icone')?.value || 'paw';
-  const ordemTexto = document.getElementById('nova-categoria-ordem')?.value.trim();
+  const posicaoTexto = document.getElementById('nova-categoria-ordem')?.value.trim();
   const corpo = { nome, icone };
-  if (ordemTexto) corpo.ordem = Number(ordemTexto);
+  if (posicaoTexto) corpo.posicao = Number(posicaoTexto);
   try {
     const criada = await api('/api/admin/categorias', { metodo: 'POST', corpo, token: tokenAdmin() });
     document.getElementById('nova-categoria').value = '';
@@ -9251,12 +9826,22 @@ async function criarCategoriaInterno(event) {
   } catch (e) { toast(e.message); }
 }
 
-// Manda SÓ o campo mudado: o servidor aceita parcial, e mandar
-// nome/ícone/ordem do cache desfazia o renomear que outro lojista
-// acabou de salvar com esta tela desatualizada.
+// Manda SÓ o campo mudado, junto do `esperado` (nome/ícone/posição
+// que esta tela leu): mandar nome/ícone/ordem do cache desfazia o
+// que outro lojista acabou de salvar, e sem trava a tela velha
+// desfazia em silêncio. Se outro aparelho salvou no meio, o
+// servidor recusa com 409 e a tela recarrega a lista de verdade.
 async function salvarCategoriaAdmin(id, mudancas) {
+  const categoria = categoriasAdmin.find((c) => String(c.id) === String(id));
+  const ordenadas = ordenarCategorias(categoriasAdmin);
+  const posicao = ordenadas.findIndex((c) => String(c.id) === String(id));
+  const esperado = categoria ? {
+    nome: categoria.nome,
+    icone: chaveIconeCategoria(categoria),
+    ...(posicao >= 0 ? { posicao: posicao + 1 } : {}),
+  } : undefined;
   return api(`/api/admin/categorias/${id}`,
-    { metodo: 'PUT', corpo: { ...mudancas }, token: tokenAdmin() });
+    { metodo: 'PUT', corpo: { ...mudancas, ...(esperado ? { esperado } : {}) }, token: tokenAdmin() });
 }
 
 async function alterarIconeCategoria(id, select) {
@@ -9271,17 +9856,18 @@ async function alterarIconeCategoria(id, select) {
   }
 }
 
-async function alterarOrdemCategoria(id, campo) {
-  const ordem = Number(campo.value);
-  if (!Number.isInteger(ordem) || ordem < 0 || ordem > 9999) {
-    toast('A ordem da categoria precisa ser um número inteiro de 0 a 9999.');
+async function alterarPosicaoCategoria(id, campo) {
+  const posicao = Number(campo.value);
+  const total = categoriasAdmin.length;
+  if (!Number.isInteger(posicao) || posicao < 1 || posicao > total) {
+    toast(`A posição da categoria precisa ser um número inteiro de 1 a ${total} (1 é a primeira da vitrine).`);
     await carregarAdminCategorias().catch(() => {});
     return;
   }
   campo.disabled = true;
   try {
-    await salvarCategoriaAdmin(id, { ordem });
-    toast('Ordem da categoria atualizada!', true);
+    await salvarCategoriaAdmin(id, { posicao });
+    toast('Posição da categoria atualizada!', true);
     await recarregarCategoriasTela();
   } catch (e) {
     toast(e.message);
@@ -9297,8 +9883,12 @@ async function moverCategoriaAdmin(id, direcao, botao) {
   const restaurar = botao ? botaoCarregando(botao, 'Movendo…') : null;
   if (botao && !restaurar) return;
   try {
+    const ordenadas = ordenarCategorias(categoriasAdmin);
+    const posicaoLida = ordenadas.findIndex((c) => String(c.id) === String(id));
     const r = await api(`/api/admin/categorias/${id}/mover`, {
-      metodo: 'PUT', corpo: { direcao }, token: tokenAdmin(),
+      metodo: 'PUT',
+      corpo: { direcao, ...(posicaoLida >= 0 ? { esperado_posicao: posicaoLida + 1 } : {}) },
+      token: tokenAdmin(),
     });
     toast(r && r.movida === false
       ? 'A categoria já está na ponta da lista. A ordem foi recarregada.'
@@ -9342,7 +9932,10 @@ async function renomearCategoria(id) {
     toast(salva && salva.aviso ? salva.aviso : 'Categoria atualizada!',
       !(salva && salva.aviso), salva && salva.aviso ? 12000 : 3500);
     await recarregarCategoriasTela();
-  } catch (e) { toast(e.message); }
+  } catch (e) {
+    toast(e.message);
+    await carregarAdminCategorias().catch(() => {});
+  }
 }
 
 async function excluirCategoria(id, botao) {
@@ -9750,7 +10343,10 @@ function conferirOfertasWhatsStatus() {
     return !atual || atual.status === oferta.status;
   });
   if (ofertasWhatsStatus.length !== antes) renderOfertasWhatsStatus();
-  else agendarExpiracaoOfertasWhats();
+  // Reagenda SEMPRE: quando a 1ª oferta expira e sai, a 2ª ainda
+  // precisa do timer dela — sem reagendar, ela ficava na tela
+  // vencida até alguma outra coisa conferir.
+  agendarExpiracaoOfertasWhats();
   return antes - ofertasWhatsStatus.length;
 }
 function invalidarOfertaWhatsStatus(pedidoId) {
@@ -10104,12 +10700,12 @@ async function carregarAdminCarrinhos() {
   window._carrinhosAdmin = lista;
   const contador = document.getElementById('contador-tab-carrinhos');
   if (contador) contador.textContent = lista.length ? `(${lista.length})` : '';
-  // Conferência de ~1x/min só redesenha se mudou — mas o "há quanto
-  // tempo" anda com o relógio: a assinatura inclui a hora atual
-  // arredondada ao minuto, então o tempo na tela não congela e
-  // nenhum clique é engolido por redesenho à toa.
-  const assinatura = JSON.stringify(lista)
-    + `|${Math.floor(Date.now() / 60000)}`;
+  // Conferência de ~1x/min só redesenha se a lista mudou de
+  // verdade: assinatura sem o minuto — incluir o relógio
+  // redesenhava todo minuto sem nada mudar, perdendo o foco e
+  // engolindo clique no Lembrar. O "há quanto tempo" atualiza
+  // quando a lista muda ou a aba é reaberta.
+  const assinatura = JSON.stringify(lista);
   if (assinatura === assinaturaCarrinhosAdmin) return lista;
   assinaturaCarrinhosAdmin = assinatura;
   document.getElementById('lista-carrinhos-admin').innerHTML = lista.length === 0
@@ -10127,7 +10723,7 @@ async function carregarAdminCarrinhos() {
         <div class="item-info">
           <strong>${esc(c.nome)}</strong> · ${esc(formatarTelefone(c.telefone))}<br>
           <small class="muted">${esc(tempos)} (${fmtData(c.ultima_atividade_em || c.atualizado_em)}) · Total dos itens: ${fmt(c.total)} <span class="small">(sem a entrega)</span></small>
-          ${c.itens && c.itens.length ? `<br><small>${c.itens.map((item) => `${item.quantidade}x ${esc(item.nome)}${item.variante_rotulo ? ` — ${esc(item.variante_rotulo)}` : ''}${item.precisa_opcao ? ' (opção a escolher)' : ''}${item.disponivel ? '' : ' (indisponível agora)'}`).join(' · ')}</small>` : ''}
+          ${c.itens && c.itens.length ? `<br><small>${c.itens.map((item) => `${item.disponivel ? (item.quantidade_disponivel ?? item.quantidade) : item.quantidade}x ${esc(item.nome)}${item.variante_rotulo ? ` — ${esc(item.variante_rotulo)}` : ''}${item.precisa_opcao ? ' (opção a escolher)' : ''}${item.limitado_ao_estoque ? ` (só ${item.estoque} em estoque — no carrinho estavam ${item.quantidade})` : ''}${item.disponivel ? '' : ' (indisponível agora)'}`).join(' · ')}</small>` : ''}
         </div>
         <div class="acoes">
           <button class="btn-lembrete-whats" type="button" ${temDisponivel ? '' : 'disabled title="Nenhum item deste carrinho está disponível agora"'} onclick="lembrarCarrinho(${Number(c.cliente_id)}, this)">Lembrar no WhatsApp</button>
@@ -10214,6 +10810,7 @@ async function lembrarCarrinho(clienteId, botao) {
 const LOTE_CLIENTES_ADMIN = 30;
 let listaClientesAdmin = [];
 let paginaClientesAdmin = 1;
+let cursorClientesAdmin = null; // nome+id do último cliente mostrado
 let totalClientesAdmin = 0;
 let temMaisClientesAdmin = false;
 let seqClientesAdmin = 0; // busca nova invalida página em voo
@@ -10246,6 +10843,7 @@ async function atualizarContadorClientesAdmin() {
 async function carregarAdminClientes(reiniciar = false, botao = null) {
   if (reiniciar) {
     paginaClientesAdmin = 1;
+    cursorClientesAdmin = null;
     listaClientesAdmin = [];
     totalClientesAdmin = 0;
     temMaisClientesAdmin = false;
@@ -10257,10 +10855,13 @@ async function carregarAdminClientes(reiniciar = false, botao = null) {
   const seq = seqClientesAdmin;
   const restaurar = botao ? botaoCarregando(botao, 'Carregando…') : null;
   try {
+    // "Mostrar mais" vai pelo cursor (nome+id do último mostrado):
+    // cadastro novo entre páginas não repete nem esconde ninguém.
     const params = new URLSearchParams({
-      pagina: String(paginaClientesAdmin),
       por_pagina: String(LOTE_CLIENTES_ADMIN),
     });
+    if (cursorClientesAdmin) params.set('depois_de', cursorClientesAdmin);
+    else params.set('pagina', '1');
     const busca = document.getElementById('busca-clientes-admin')?.value.trim();
     if (busca) params.set('busca', busca);
     const r = await api('/api/admin/clientes?' + params.toString(),
@@ -10270,8 +10871,9 @@ async function carregarAdminClientes(reiniciar = false, botao = null) {
       .filter((c) => !listaClientesAdmin.some((x) => x.id === c.id));
     listaClientesAdmin = listaClientesAdmin.concat(novos);
     totalClientesAdmin = r.total ?? listaClientesAdmin.length;
+    cursorClientesAdmin = r.proximo_cursor || null;
     temMaisClientesAdmin = typeof r.tem_mais === 'boolean'
-      ? r.tem_mais && novos.length > 0
+      ? r.tem_mais && novos.length > 0 && !!cursorClientesAdmin
       : listaClientesAdmin.length < totalClientesAdmin;
     atualizarContadorTabClientes(r.total_geral ?? r.total);
     renderAdminClientes();
@@ -10281,12 +10883,12 @@ async function carregarAdminClientes(reiniciar = false, botao = null) {
 }
 
 async function mostrarMaisAdminClientes(botao) {
-  if (!temMaisClientesAdmin) return;
+  if (!temMaisClientesAdmin || !cursorClientesAdmin) return;
   const seq = seqClientesAdmin;
-  paginaClientesAdmin++;
+  const cursorAntes = cursorClientesAdmin;
   try { await carregarAdminClientes(false, botao); } catch (e) {
     if (seq === seqClientesAdmin) {
-      paginaClientesAdmin--;
+      cursorClientesAdmin = cursorAntes;
       toast('Não consegui carregar mais clientes agora. Tente de novo.');
     }
   }
@@ -10331,7 +10933,7 @@ function renderDetalheClienteAdmin() {
     </div>`).join('');
   const mostrarMais = detalhe.pedidos_tem_mais
     ? `<div class="mostrar-mais"><p class="muted small">Mostrando ${pedidos.length} de ${detalhe.pedidos_total} pedidos</p>
-       <button type="button" class="btn-ver-mais" onclick="mostrarMaisPedidosClienteAdmin(this)">Mostrar mais pedidos</button></div>`
+       <button type="button" class="btn-ver-mais" data-mostrar-mais-pedidos-cliente onclick="mostrarMaisPedidosClienteAdmin(this)">Mostrar mais pedidos</button></div>`
     : '';
   return cabecalho + listaPedidos + mostrarMais;
 }
@@ -10423,11 +11025,16 @@ async function mostrarMaisPedidosClienteAdmin(botao) {
   if (!detalhe || !detalhe.pedidos_tem_mais || clienteAbertoAdmin == null) return;
   const id = clienteAbertoAdmin;
   const seq = seqDetalheClienteAdmin;
-  const pagina = (detalhe.pedidos_pagina || 1) + 1;
+  // Cursor pelo id do último pedido mostrado: pedido novo entre
+  // páginas não repete nem esconde nenhum.
+  const cursor = detalhe.pedidos_proximo_cursor
+    ?? ((detalhe.pedidos || []).length
+      ? detalhe.pedidos[detalhe.pedidos.length - 1].id : null);
+  if (cursor == null) return;
   const restaurar = botao ? botaoCarregando(botao, 'Carregando…') : null;
   try {
     const r = await api(
-      `/api/admin/clientes/${id}?pagina_pedidos=${pagina}`,
+      `/api/admin/clientes/${id}?pedidos_antes_de=${cursor}`,
       { token: tokenAdmin() });
     if (seq !== seqDetalheClienteAdmin || clienteAbertoAdmin !== id) return;
     const conhecidos = new Set((detalhe.pedidos || []).map((p) => p.id));
@@ -10437,6 +11044,13 @@ async function mostrarMaisPedidosClienteAdmin(botao) {
         .concat((r.pedidos || []).filter((p) => !conhecidos.has(p.id))),
     };
     renderAdminClientes();
+    // O redesenho troca o botão: devolve o foco para o novo
+    // "Mostrar mais pedidos" (ou para o cabeçalho do cliente,
+    // quando os pedidos acabaram) em vez de largar no corpo.
+    const novoBotao = document.querySelector(
+      '[data-mostrar-mais-pedidos-cliente]');
+    if (novoBotao) novoBotao.focus({ preventScroll: true });
+    else focarCabecalhoClienteAdmin(id);
   } catch (e) {
     if (seq === seqDetalheClienteAdmin) {
       toast('Não consegui carregar mais pedidos agora. Tente de novo.');
@@ -10459,7 +11073,8 @@ let rascunhoConfigAdmin = null;
 let perfilAdminLido = null;
 let rascunhoPerfilAdmin = null;
 let abaAdminAtual = null;
-let solicitacoesAdmin = { itens: [], total: 0, temMais: false };
+let solicitacoesAdmin = { itens: [], total: 0, temMais: false, cursor: null };
+let assinaturaEquipeAdmin = ''; // lista igual não redesenha no ciclo
 
 // Campos de horário do painel: [tipo, dia, campo início, campo fim].
 const CAMPOS_HORARIO_CONFIG = [
@@ -10470,9 +11085,11 @@ const CAMPOS_HORARIO_CONFIG = [
   ['retirada', 'sabado', 'cfg-hor-retirada-sabado-inicio', 'cfg-hor-retirada-sabado-fim'],
   ['retirada', 'domingo', 'cfg-hor-retirada-domingo-inicio', 'cfg-hor-retirada-domingo-fim'],
 ];
-// Domingo tem campos próprios (vazios = fechado): antes a tela não
-// tinha campo de domingo e salvar Configurações gravava domingo
-// fechado em silêncio, desfazendo um domingo aberto pela API.
+// Cada dia/tipo tem campos próprios e os dois vazios fecham só
+// aquele tipo naquele dia (ex.: sábado sem entrega, só retirada;
+// domingo vazio é o fechado de sempre). Fechar semana/sábado pede
+// confirmação ao salvar, para apagar sem querer não fechar em
+// silêncio — e cada tipo precisa de pelo menos um dia aberto.
 function horariosConfigDaTela() {
   const horarios = {
     entrega: { semana: null, sabado: null, domingo: null },
@@ -10481,10 +11098,28 @@ function horariosConfigDaTela() {
   for (const [tipo, dia, idInicio, idFim] of CAMPOS_HORARIO_CONFIG) {
     const inicio = document.getElementById(idInicio).value;
     const fim = document.getElementById(idFim).value;
-    horarios[tipo][dia] = dia === 'domingo' && !inicio && !fim
-      ? null : [inicio, fim];
+    horarios[tipo][dia] = !inicio && !fim ? null : [inicio, fim];
   }
   return horarios;
+}
+// Fechamentos parciais de um conjunto de horários/especiais, em
+// texto para a confirmação ("sábado sem entrega"): semana/sábado
+// sem um tipo e especial sem um tipo. Domingo fechado é o normal
+// e não entra.
+function fechamentosParciaisConfig(horarios, especiais) {
+  const lista = [];
+  for (const tipo of ['entrega', 'retirada']) {
+    if (!horarios[tipo].semana) lista.push(`segunda a sexta sem ${tipo}`);
+    if (!horarios[tipo].sabado) lista.push(`sábado sem ${tipo}`);
+  }
+  for (const e of especiais || []) {
+    for (const tipo of ['entrega', 'retirada']) {
+      if (!e[tipo]) {
+        lista.push(`${e.data.slice(8, 10)}/${e.data.slice(5, 7)}/${e.data.slice(0, 4)} sem ${tipo} (horário especial)`);
+      }
+    }
+  }
+  return lista;
 }
 function preencherHorariosConfig(horarios) {
   const h = normalizarHorariosCliente(horarios);
@@ -10547,15 +11182,18 @@ function datasFechadasConfigDaTela() {
 // abertura/fechamento dos dois tipos); guardados e enviados como
 // lista { data ISO, entrega: [início, fim], retirada: [...] }.
 function textoHorariosEspeciaisConfig(especiais) {
+  const periodo = (p) => (p ? `${p[0]}-${p[1]}` : 'fechado');
   return normalizarHorariosEspeciaisCliente(especiais)
     .map((e) => `${e.data.slice(8, 10)}/${e.data.slice(5, 7)}/${e.data.slice(0, 4)}`
-      + ` entrega ${e.entrega[0]}-${e.entrega[1]}`
-      + ` retirada ${e.retirada[0]}-${e.retirada[1]}`)
+      + ` entrega ${periodo(e.entrega)}`
+      + ` retirada ${periodo(e.retirada)}`)
     .join('\n');
 }
 function horariosEspeciaisConfigDaTela() {
   const formato = 'Use o formato "31/12/2026 entrega 08:00-14:00 '
-    + 'retirada 08:00-14:00", um horário especial por linha.';
+    + 'retirada 08:00-14:00" (para fechar só um tipo na data: '
+    + '"31/12/2026 entrega fechado retirada 08:00-14:00"), '
+    + 'um horário especial por linha.';
   const linhas = document.getElementById('cfg-horarios-especiais').value
     .split('\n').map((l) => l.trim()).filter(Boolean);
   if (linhas.length > 100) {
@@ -10563,20 +11201,37 @@ function horariosEspeciaisConfigDaTela() {
   }
   const porData = new Map();
   for (const linha of linhas) {
-    const m = /^(\d{2}\/\d{2}\/\d{4}|\d{4}-\d{2}-\d{2})\s+entrega\s+(\d{2}:\d{2})\s*-\s*(\d{2}:\d{2})\s+retirada\s+(\d{2}:\d{2})\s*-\s*(\d{2}:\d{2})$/i
+    const m = /^(\d{2}\/\d{2}\/\d{4}|\d{4}-\d{2}-\d{2})\s+entrega\s+(?:(\d{2}:\d{2})\s*-\s*(\d{2}:\d{2})|fechad[oa])\s+retirada\s+(?:(\d{2}:\d{2})\s*-\s*(\d{2}:\d{2})|fechad[oa])$/i
       .exec(linha);
     if (!m) return { erro: `"${linha}" não está no formato do horário especial. ${formato}` };
     const data = dataFechadaISOCliente(m[1]);
     if (!data) return { erro: `"${m[1]}" não é uma data válida. ${formato}` };
+    // Data passada NOVA não entra (ocupava a lista sem valer para
+    // pedido nenhum); a que já estava gravada e passou pode ficar
+    // ou ser apagada, sem travar salvar outra configuração.
+    const sp = partesSaoPauloCliente();
+    const p2 = (n) => String(n).padStart(2, '0');
+    const hojeISO = `${sp.ano}-${p2(sp.mes)}-${p2(sp.dia)}`;
+    const jaEstava = (configAdminLida?.horarios_especiais || [])
+      .some((e) => e.data === data);
+    if (data < hojeISO && !jaEstava) {
+      return { erro: `O horário especial de ${m[1]} já passou e não vale para nenhum pedido. Tire essa linha (ou corrija a data) e salve de novo — nada foi salvo.` };
+    }
     const especial = {
-      data, entrega: [m[2], m[3]], retirada: [m[4], m[5]],
+      data,
+      entrega: m[2] ? [m[2], m[3]] : null,
+      retirada: m[4] ? [m[4], m[5]] : null,
     };
+    if (!especial.entrega && !especial.retirada) {
+      return { erro: `O horário especial de ${m[1]} fecha entrega e retirada: dia todo fechado vai na lista de datas fechadas, não nos horários especiais.` };
+    }
     for (const tipo of ['entrega', 'retirada']) {
+      if (!especial[tipo]) continue;
       if (!horaValidaCliente(especial[tipo][0])
           || !horaValidaCliente(especial[tipo][1])
           || minutosDaHoraCliente(especial[tipo][0])
             >= minutosDaHoraCliente(especial[tipo][1])) {
-        return { erro: `Horário especial de ${tipo} em ${m[1]} inválido: informe início e fim (ex.: 08:00-14:00), com o início antes do fim.` };
+        return { erro: `Horário especial de ${tipo} em ${m[1]} inválido: informe início e fim (ex.: 08:00-14:00), com o início antes do fim — ou feche só ${tipo} nessa data ("${tipo} fechado").` };
       }
     }
     const existente = porData.get(data);
@@ -10685,7 +11340,11 @@ function capturarRascunhoPerfilAdmin() {
 }
 
 async function carregarAdminConfig(forcar = false) {
-  const cfg = await api('/api/admin/config', { token: tokenAdmin() });
+  const token = tokenAdmin();
+  const cfg = await api('/api/admin/config', { token });
+  // Saiu/trocou de conta com a resposta em voo: não repovoa os
+  // campos (nem o rascunho) da conta anterior no DOM oculto.
+  if (tokenAdmin() !== token) return;
   const ehTotal = (adminEuGuardado() || {}).papel === 'total';
   document.getElementById('cfg-somente-total').hidden = ehTotal;
   for (const id of ['cfg-taxa', 'cfg-gratis', 'cfg-whatsapp',
@@ -10772,14 +11431,42 @@ async function salvarConfig(event) {
     document.getElementById('cfg-taxa').focus();
     return;
   }
-  // Domingo com só um dos campos preenchidos: avisa aqui, nomeando
-  // o campo, em vez de deixar o servidor recusar genérico.
-  for (const [tipo, rotulo] of [['entrega', 'Entrega'], ['retirada', 'Retirada']]) {
-    const inicio = document.getElementById(`cfg-hor-${tipo}-domingo-inicio`).value;
-    const fim = document.getElementById(`cfg-hor-${tipo}-domingo-fim`).value;
+  // Endereço da loja de verdade: "null" e só símbolos não vão para
+  // o cliente na retirada (o servidor recusa igual). Vazio pode.
+  const enderecoLoja = document.getElementById('cfg-endereco-loja').value.trim();
+  if (enderecoLoja && (/^(null|undefined)$/i.test(enderecoLoja)
+      || !/[\p{L}\p{N}]/u.test(enderecoLoja))) {
+    toast('Informe o endereço da loja de verdade (ex.: Avenida Constantino Pinto 265, Centro, Muriaé/MG) — ou deixe vazio para não mostrar endereço.', false, 9000);
+    document.getElementById('cfg-endereco-loja').focus();
+    return;
+  }
+  // Dia com só um dos campos preenchidos: avisa aqui, nomeando o
+  // campo, em vez de deixar o servidor recusar genérico. Os dois
+  // vazios fecham só aquele tipo naquele dia.
+  const rotulosDia = { semana: 'de segunda a sexta', sabado: 'de sábado', domingo: 'de domingo' };
+  for (const [tipo, dia, idInicio, idFim] of CAMPOS_HORARIO_CONFIG) {
+    const inicio = document.getElementById(idInicio).value;
+    const fim = document.getElementById(idFim).value;
     if (!!inicio !== !!fim) {
-      toast(`${rotulo} de domingo: informe o início e o fim — ou deixe os dois vazios para domingo fechado.`, false, 9000);
-      document.getElementById(`cfg-hor-${tipo}-domingo-${inicio ? 'fim' : 'inicio'}`).focus();
+      const rotulo = tipo === 'entrega' ? 'Entrega' : 'Retirada';
+      toast(`${rotulo} ${rotulosDia[dia]}: informe o início e o fim — ou deixe os dois vazios para fechar só ${tipo} nesse dia.`, false, 9000);
+      document.getElementById(inicio ? idFim : idInicio).focus();
+      return;
+    }
+    if (inicio && fim
+        && minutosDaHoraCliente(inicio) >= minutosDaHoraCliente(fim)) {
+      const rotulo = tipo === 'entrega' ? 'Entrega' : 'Retirada';
+      toast(`${rotulo} ${rotulosDia[dia]}: o início precisa ser antes do fim.`, false, 9000);
+      document.getElementById(idFim).focus();
+      return;
+    }
+  }
+  const horariosTela = horariosConfigDaTela();
+  for (const tipo of ['entrega', 'retirada']) {
+    if (!horariosTela[tipo].semana && !horariosTela[tipo].sabado
+        && !horariosTela[tipo].domingo) {
+      toast(`A loja ficaria sem ${tipo} em dia nenhum. Deixe pelo menos um dia com horário de ${tipo} (segunda a sexta, sábado ou domingo).`, false, 9000);
+      document.getElementById(`cfg-hor-${tipo}-semana-inicio`).focus();
       return;
     }
   }
@@ -10805,6 +11492,22 @@ async function salvarConfig(event) {
     document.getElementById('cfg-horarios-especiais').focus();
     return;
   }
+  // Fechar só um tipo num dia (sábado sem entrega, especial sem
+  // entrega) confirma nomeando cada fechamento novo: apagar os
+  // campos sem querer não fecha a entrega de sábado em silêncio.
+  const jaExistiam = new Set(configAdminLida
+    ? fechamentosParciaisConfig(configAdminLida.horarios,
+      configAdminLida.horarios_especiais)
+    : []);
+  const novosFechamentos = fechamentosParciaisConfig(
+    horariosTela, horariosEspeciais.horarios_especiais)
+    .filter((f) => !jaExistiam.has(f));
+  if (novosFechamentos.length && !confirm(
+    `Fechar só um tipo de atendimento: ${novosFechamentos.join('; ')}? `
+    + 'Nesse(s) dia(s) o cliente só tem o outro tipo de atendimento '
+    + 'e a previsão pula o dia para esse tipo. É isso mesmo?')) {
+    return;
+  }
   try {
     const cfg = await api('/api/admin/config', { metodo: 'PUT', corpo: {
       taxa_entrega: document.getElementById('cfg-taxa').value,
@@ -10817,13 +11520,14 @@ async function salvarConfig(event) {
       formas_pagamento: habilitados,
       whatsapp: whatsappLoja,
       endereco_loja: document.getElementById('cfg-endereco-loja').value,
-      horarios: horariosConfigDaTela(),
+      horarios: horariosTela,
       datas_fechadas: datasFechadas.datas_fechadas,
       horarios_especiais: horariosEspeciais.horarios_especiais,
       esperado: configAdminLida,
       confirmar_troca_whatsapp: trocouWhatsapp,
       confirmar_whatsapp_estrangeiro: estrangeiro,
       confirmar_taxa_maior_que_frete_gratis: confirmarTaxaMaior,
+      confirmar_fechamento_parcial: novosFechamentos.length > 0,
     }, token: tokenAdmin() });
     aplicarConfig(cfg);
     configAdminLida = snapshotConfigAdmin(cfg);
@@ -10855,7 +11559,9 @@ async function atualizarContadorEquipe() {
   }
   // Total real do servidor (limite=1: só o contador, sem baixar a
   // lista) — com mais de 100 pendentes o número não mente.
-  const dados = await api('/api/admin/solicitacoes?limite=1', { token: tokenAdmin() });
+  const token = tokenAdmin();
+  const dados = await api('/api/admin/solicitacoes?limite=1', { token });
+  if (tokenAdmin() !== token) return;
   atualizarContadorSolicitacoes(dados.total ?? (dados.solicitacoes || []).length);
 }
 function renderSolicitacoesAdmin() {
@@ -10883,26 +11589,80 @@ function renderSolicitacoesAdmin() {
 }
 async function mostrarMaisSolicitacoes(botao) {
   await comBotaoCarregando(botao, 'Carregando…', async () => {
+    const token = tokenAdmin();
     try {
-      const dados = await api(
-        `/api/admin/solicitacoes?limite=100&deslocamento=${solicitacoesAdmin.itens.length}`,
-        { token: tokenAdmin() });
+      // Cursor (criado_em+id do último mostrado), não deslocamento:
+      // aprovar um pedido em outro aparelho entre páginas não pula
+      // o próximo pendente.
+      const params = new URLSearchParams({ limite: '100' });
+      if (solicitacoesAdmin.cursor) {
+        params.set('depois_de', solicitacoesAdmin.cursor);
+      } else {
+        params.set('deslocamento', String(solicitacoesAdmin.itens.length));
+      }
+      const dados = await api('/api/admin/solicitacoes?' + params.toString(),
+        { token });
+      if (tokenAdmin() !== token) return;
       const conhecidos = new Set(solicitacoesAdmin.itens.map((s) => s.id));
       solicitacoesAdmin.itens.push(
         ...(dados.solicitacoes || []).filter((s) => !conhecidos.has(s.id)));
       solicitacoesAdmin.total = dados.total ?? solicitacoesAdmin.total;
       solicitacoesAdmin.temMais = !!dados.tem_mais;
+      solicitacoesAdmin.cursor = dados.proximo_cursor || null;
       renderSolicitacoesAdmin();
-    } catch (e) { toast(e.message); }
+      // A assinatura acompanha o que está na tela: o ciclo de 1min
+      // não redesenha (nem engole clique) sem mudança de verdade.
+      const eu = adminEuGuardado() || {};
+      assinaturaEquipeAdmin = JSON.stringify(
+        [eu.papel === 'total', eu.id, equipeAdmin, solicitacoesAdmin]);
+    } catch (e) { if (tokenAdmin() === token) toast(e.message); }
   });
 }
 async function carregarEquipe() {
+  const token = tokenAdmin();
+  if (!token) return;
   const eu = adminEuGuardado() || {};
   const ehTotal = eu.papel === 'total';
   document.getElementById('solicitacoes-card').hidden = !ehTotal;
   document.getElementById('equipe-adicionar-card').hidden = !ehTotal;
 
-  const equipe = await api('/api/admin/equipe', { token: tokenAdmin() });
+  const equipe = await api('/api/admin/equipe', { token });
+  // Saiu/trocou de conta com a resposta em voo: a lista da conta
+  // anterior não volta para o DOM oculto.
+  if (tokenAdmin() !== token) return;
+
+  let solicitacoes = null;
+  if (ehTotal) {
+    // Recarregar (ciclo de 1min, depois de aprovar/recusar) mantém
+    // quantos pedidos já estavam abertos no "Mostrar mais": busca
+    // por cursor até alcançar esse tanto, sem encolher a lista.
+    const alvo = Math.max(100, solicitacoesAdmin.itens.length);
+    const itens = [];
+    let cursor = null;
+    let total = 0;
+    let temMais = false;
+    do {
+      const params = new URLSearchParams({ limite: '100' });
+      if (cursor) params.set('depois_de', cursor);
+      const dados = await api(
+        '/api/admin/solicitacoes?' + params.toString(), { token });
+      if (tokenAdmin() !== token) return;
+      const conhecidos = new Set(itens.map((x) => x.id));
+      itens.push(...(dados.solicitacoes || [])
+        .filter((x) => !conhecidos.has(x.id)));
+      total = dados.total ?? itens.length;
+      temMais = !!dados.tem_mais;
+      cursor = dados.proximo_cursor || null;
+    } while (temMais && cursor && itens.length < alvo);
+    solicitacoes = { itens, total, temMais, cursor };
+  }
+
+  // Sem mudança, não redesenha: o ciclo de 1min não perde foco nem
+  // engole o clique de quem está aprovando/recusando na lista.
+  const assinatura = JSON.stringify([ehTotal, eu.id, equipe, solicitacoes]);
+  if (assinatura === assinaturaEquipeAdmin
+      && document.getElementById('lista-equipe').innerHTML) return;
+  assinaturaEquipeAdmin = assinatura;
   equipeAdmin = equipe;
   document.getElementById('lista-equipe').innerHTML = equipe.map((a) => `
     <div class="item-lista">
@@ -10919,26 +11679,45 @@ async function carregarEquipe() {
     </div>`).join('');
 
   if (ehTotal) {
-    const dados = await api('/api/admin/solicitacoes?limite=100&deslocamento=0',
-      { token: tokenAdmin() });
-    solicitacoesAdmin = {
-      itens: dados.solicitacoes || [],
-      total: dados.total ?? (dados.solicitacoes || []).length,
-      temMais: !!dados.tem_mais,
-    };
+    solicitacoesAdmin = solicitacoes;
     renderSolicitacoesAdmin();
   }
+}
+
+// Ação na Equipe (aprovar/recusar/remover/adicionar) com a lista
+// acompanhando: erro pode ser tela velha (já decidido/removido em
+// outro aparelho), então recarrega para mostrar o atual antes de
+// avisar; sucesso com recarga falhando avisa que SALVOU, em vez de
+// virar erro e a pessoa repetir a ação.
+async function acaoEquipeComRecarga(acao, mensagemSucesso, aoSucesso = null) {
+  let resultado;
+  try {
+    resultado = await acao();
+  } catch (e) {
+    await carregarEquipe().catch(() => {});
+    toast(e.message);
+    return null;
+  }
+  if (aoSucesso) aoSucesso(resultado);
+  const mensagem = typeof mensagemSucesso === 'function'
+    ? mensagemSucesso(resultado) : mensagemSucesso;
+  try {
+    await carregarEquipe();
+    toast(mensagem, true);
+  } catch (e) {
+    toast(`${mensagem} Só não consegui atualizar a lista agora — `
+      + 'toque na aba Equipe de novo para conferir.', true, 9000);
+  }
+  return resultado;
 }
 
 async function recusarTodasSolicitacoes(botao) {
   if (!confirm('Recusar TODOS os pedidos de acesso pendentes? Quem quiser entrar precisa pedir de novo.')) return;
   await comBotaoCarregando(botao, 'Recusando…', async () => {
-    try {
-      const r = await api('/api/admin/solicitacoes/recusar-pendentes',
-        { metodo: 'POST', token: tokenAdmin() });
-      toast(`${r.recusados} pedido(s) recusado(s).`, true);
-      await carregarEquipe();
-    } catch (e) { toast(e.message); }
+    await acaoEquipeComRecarga(
+      () => api('/api/admin/solicitacoes/recusar-pendentes',
+        { metodo: 'POST', token: tokenAdmin() }),
+      (r) => `${r.recusados} pedido(s) recusado(s).`);
   });
 }
 
@@ -10946,11 +11725,10 @@ async function aprovarSolicitacao(id, botao) {
   const nome = (botao && botao.dataset.nome) || 'esta pessoa';
   if (!confirm(`Aprovar o acesso de ${nome}? A pessoa passa a entrar como lojista.`)) return;
   await comBotaoCarregando(botao, 'Aprovando…', async () => {
-    try {
-      await api(`/api/admin/solicitacoes/${id}/aprovar`, { metodo: 'POST', token: tokenAdmin() });
-      toast('Acesso aprovado! O novo lojista já pode entrar.');
-      await carregarEquipe();
-    } catch (e) { toast(e.message); }
+    await acaoEquipeComRecarga(
+      () => api(`/api/admin/solicitacoes/${id}/aprovar`,
+        { metodo: 'POST', token: tokenAdmin() }),
+      'Acesso aprovado! O novo lojista já pode entrar.');
   });
 }
 
@@ -10958,11 +11736,10 @@ async function recusarSolicitacao(id, botao) {
   const nome = (botao && botao.dataset.nome) || 'esta pessoa';
   if (!confirm(`Recusar o pedido de acesso de ${nome}?`)) return;
   await comBotaoCarregando(botao, 'Recusando…', async () => {
-    try {
-      await api(`/api/admin/solicitacoes/${id}/recusar`, { metodo: 'POST', token: tokenAdmin() });
-      toast('Pedido recusado.');
-      await carregarEquipe();
-    } catch (e) { toast(e.message); }
+    await acaoEquipeComRecarga(
+      () => api(`/api/admin/solicitacoes/${id}/recusar`,
+        { metodo: 'POST', token: tokenAdmin() }),
+      'Pedido recusado.');
   });
 }
 
@@ -10973,11 +11750,10 @@ async function removerLojista(id, botao) {
   const nome = equipeAdmin.find((a) => String(a.id) === String(id))?.nome || '';
   if (!confirm(`Remover o lojista ${nome}? Ele não vai mais conseguir entrar.`)) return;
   await comBotaoCarregando(botao, 'Removendo…', async () => {
-    try {
-      await api(`/api/admin/equipe/${id}`, { metodo: 'DELETE', token: tokenAdmin() });
-      toast('Lojista removido.');
-      await carregarEquipe();
-    } catch (e) { toast(e.message); }
+    await acaoEquipeComRecarga(
+      () => api(`/api/admin/equipe/${id}`,
+        { metodo: 'DELETE', token: tokenAdmin() }),
+      'Lojista removido.');
   });
 }
 
@@ -10989,19 +11765,19 @@ async function adicionarLojista(event) {
     document.getElementById('eq-confirmar-senha').focus();
     return;
   }
-  try {
-    await api('/api/admin/equipe', { metodo: 'POST', corpo: {
+  await acaoEquipeComRecarga(
+    () => api('/api/admin/equipe', { metodo: 'POST', corpo: {
       nome: document.getElementById('eq-nome').value,
       email: document.getElementById('eq-email').value,
       telefone: telefoneDoCampo('eq-telefone'),
       senha: document.getElementById('eq-senha').value,
       confirmar_senha: document.getElementById('eq-confirmar-senha').value,
-    }, token: tokenAdmin() });
-    toast('Lojista adicionado!');
-    event.target.reset();
-    fecharOlhosSenhaDoFormulario(event.target);
-    await carregarEquipe();
-  } catch (e) { toast(e.message); }
+    }, token: tokenAdmin() }),
+    'Lojista adicionado!',
+    () => {
+      event.target.reset();
+      fecharOlhosSenhaDoFormulario(event.target);
+    });
 }
 
 // Perfil do lojista (aba Meu perfil): nome, e-mail e senha da própria
@@ -11010,7 +11786,9 @@ async function adicionarLojista(event) {
 // encerra as sessões dos outros aparelhos e esta continua com o token
 // novo reemitido pelo servidor.
 async function carregarPerfilAdmin(forcar = false) {
-  const eu = await api('/api/admin/eu', { token: tokenAdmin() });
+  const token = tokenAdmin();
+  const eu = await api('/api/admin/eu', { token });
+  if (tokenAdmin() !== token) return; // resposta da conta anterior
   guardarAdminEu(eu);
   document.getElementById('perfil-admin-email-atual').textContent = eu.email;
   document.getElementById('perfil-admin-papel').textContent =
