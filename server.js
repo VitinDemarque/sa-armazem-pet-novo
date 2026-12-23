@@ -421,11 +421,14 @@ function telefoneCanonico(valor) {
   if ((digitos.length === 10 || digitos.length === 11) && telefoneBrasileiroValido(digitos)) {
     return `55${digitos}`;
   }
-  // Outro país (veio do seletor): código + número, 8 a 15 dígitos no
-  // total (padrão internacional E.164), sem começar com zero.
-  if (texto.startsWith('+') || digitos.length >= 11) {
-    return digitos.length >= 10 ? digitos : null;
-  }
+  // Sem "+" e com 10/11 dígitos, o número só pode ser brasileiro:
+  // se não é celular brasileiro válido (DDD inexistente, fixo ou
+  // celular sem o 9, ex.: "(32) 88853-2033"), é recusado — antes
+  // ele caía no ramo de "outro país" e era gravado como estrangeiro
+  // sem país nenhum. Estrangeiro de verdade vem com "+" (ramo
+  // internacional acima) ou, do seletor, com código do país e
+  // 12+ dígitos no total (ex.: Argentina 54 + 11 dígitos).
+  if (digitos.length >= 12) return digitos;
   return null;
 }
 const MENSAGEM_TELEFONE = 'Informe um celular válido: escolha o país e digite o número completo, com DDD e 9 dígitos (ex.: (32) 98853-2033). Telefone fixo não recebe WhatsApp.';
@@ -1291,9 +1294,22 @@ function tokensParaBusca(s) {
     (_tudo, numero, unidade) => numero
       + (UNIDADE_BUSCA_POR_EXTENSO[unidade] || unidade.replace(/s$/, '')));
   texto = texto.replace(/\banti\s+/g, 'anti');
+  // Fórmula com hífen é termo ÚNICO: "10-10-10" e "04-14-08" são a
+  // fórmula do fertilizante, não três números soltos. Quebrada em
+  // "10 10 10", a busca casava com qualquer produto com "10" no nome
+  // (138 resultados, o fertilizante na posição 48). A sequência vira
+  // um token só, com zero à esquerda fora de cada parte dos dois
+  // lados ("04-14-08" e "4-14-8" são a mesma fórmula). O "§" é só
+  // um marcador interno para o hífen da sequência sobreviver à
+  // quebra em palavras sem juntar "anti-pulgas" num token só; ele
+  // volta a ser hífen no token final.
+  texto = texto.replace(/\b\d+(?:-\d+)+\b/g, (sequencia) => sequencia
+    .split('-')
+    .map((parte) => parte.replace(/^0+(?=\d)/, ''))
+    .join('§'));
   return texto
-    .split(/[^a-z0-9,]+/)
-    .map((t) => t.replace(/^,+|,+$/g, ''))
+    .split(/[^a-z0-9,§]+/)
+    .map((t) => t.replace(/^[,§]+|[,§]+$/g, ''))
     .filter(Boolean)
     .flatMap((t) => {
       if (/^\d/.test(t)) return [normalizarNumeroBusca(t)]; // número/medida
@@ -1314,7 +1330,8 @@ function tokensParaBusca(s) {
       }
       return [palavra];
     })
-    .filter((t) => !PALAVRAS_LIGACAO_BUSCA.has(t));
+    .filter((t) => !PALAVRAS_LIGACAO_BUSCA.has(t))
+    .map((t) => t.replace(/§/g, '-'));
 }
 function palavrasDaBusca(busca) {
   return tokensParaBusca(busca);
@@ -1325,14 +1342,40 @@ function palavrasDaBusca(busca) {
 // Vale para a palavra como está no catálogo ("hot"+"cat") e para a
 // forma normalizada ("racao"+"gato", de "ração para gatos"), porque
 // sinônimo troca "cat" por "gato" e a junção normalizada sozinha
-// nunca seria "hotcat". Só palavra com 2+ letras junta: número,
-// medida e tamanho de 1 letra ficam fora.
+// nunca seria "hotcat". Nome com hífen curto também junta com
+// 1 letra/número de um lado, porque o cliente digita junto:
+// "K-OTHRINE" é "kothrine", "AZICOX-2" é "azicox2", "NGF-5" é
+// "ngf5" e "GLICOTON-B12" é "glicotonb12" (antes os quatro davam
+// zero; só com hífen achava). Um lado continua precisando ser
+// palavra de verdade (2+ letras) ou a letra/número curto grudado
+// nela — número com número e medida com palavra não juntam, para
+// não encher o índice de junção sem sentido ("500mlshampoo").
+// Palavra de ligação já saiu dos tokens, então "vitamina a" não
+// vira "vitaminaa"; tamanho de 1 letra junto da palavra junta
+// ("coleira g" é "coleirag", igual ao cliente digita).
+function podeJuntarBusca(a, b) {
+  const palavra = /^[a-z]{2,}$/;
+  const letra = /^[a-z]$/;
+  const numero = /^\d+$/;
+  const letraNumero = /^[a-z]\d+$/; // "b12", "d3"
+  const medida = /^\d+(,\d+)?[a-z]+$/; // "15kg", "500ml"
+  if (palavra.test(a)) {
+    return palavra.test(b) || letra.test(b) || numero.test(b)
+      || letraNumero.test(b) || medida.test(b);
+  }
+  if (letra.test(a)) {
+    return palavra.test(b) || numero.test(b) || letraNumero.test(b);
+  }
+  if (numero.test(a)) return letra.test(b); // "3 m" é "3m"
+  if (letraNumero.test(a)) return palavra.test(b); // "b12 glicoton"
+  return false;
+}
 function juncoesVizinhasBusca(tokens) {
   const juncoes = [];
   for (let i = 0; i + 1 < tokens.length; i++) {
     const a = tokens[i];
     const b = tokens[i + 1];
-    if (/^[a-z]{2,}$/.test(a) && /^[a-z]{2,}$/.test(b)) juncoes.push(a + b);
+    if (podeJuntarBusca(a, b)) juncoes.push(a + b);
   }
   return juncoes;
 }
@@ -1346,6 +1389,11 @@ function tokensBuscaIndexados(s) {
     .filter((t) => t && !PALAVRAS_LIGACAO_BUSCA.has(t));
   return [...new Set([
     ...canonicos,
+    // As partes da fórmula também entram no índice: quem procura
+    // "fertilizante 10" ou "10 10 10" (com espaço) continua
+    // achando o "10-10-10" — só a busca COM hífen é que exige a
+    // sequência inteira e exata.
+    ...canonicos.flatMap((t) => (t.includes('-') ? t.split('-') : [])),
     ...juncoesVizinhasBusca(canonicos),
     ...juncoesVizinhasBusca(brutos),
   ])];
@@ -1361,7 +1409,7 @@ function inicioJuntoBusca(s) {
     .filter((t) => t && !PALAVRAS_LIGACAO_BUSCA.has(t));
   return [...new Set([canonicos, brutos]
     .filter((tokens) => tokens.length > 1
-      && /^[a-z]{2,}$/.test(tokens[0]) && /^[a-z]{2,}$/.test(tokens[1]))
+      && podeJuntarBusca(tokens[0], tokens[1]))
     .map((tokens) => tokens[0] + tokens[1]))];
 }
 function ehMedidaOuNumeroBusca(palavra) {
@@ -1398,6 +1446,31 @@ function tokenCasaPalavraBusca(token, palavra, totalPalavras = 2) {
   }
   if (palavra.length === 1 || ehMedidaOuNumeroBusca(palavra)) {
     return token === palavra;
+  }
+  // Fórmula com hífen ("10-10-10") completa só casa exata:
+  // "10-10-100" é outra fórmula, não o mesmo produto com dígito a
+  // mais. Fórmula ainda incompleta na digitação ("10-10", "10-1")
+  // casa como começo da sequência, para a sugestão ao vivo não
+  // sumir no meio de digitar a fórmula.
+  if (palavra.includes('-')) {
+    if (token === palavra) return true;
+    const partesPalavra = palavra.split('-');
+    const partesToken = token.split('-');
+    if (partesPalavra.length >= partesToken.length) return false;
+    return partesPalavra.every((parte, i) =>
+      i === partesPalavra.length - 1
+        ? partesToken[i].startsWith(parte)
+        : partesToken[i] === parte);
+  }
+  // Palavra terminada em número ("azicox2", "glicotonb12",
+  // "racao10") não casa com token que continua em outro dígito
+  // ("azicox20", "racao100kg" são outro produto), mas casa com a
+  // unidade grudada depois do número ("racao10" acha "racao10kg",
+  // junção de "ração 10kg"). Sem isso, a junção com número de um
+  // lado enchia a busca de falso positivo pelo prefixo.
+  if (/\d$/.test(palavra)) {
+    return token === palavra
+      || (token.startsWith(palavra) && !/\d/.test(token[palavra.length] || ''));
   }
   return token.startsWith(palavra);
 }
@@ -2165,10 +2238,64 @@ function sincronizacaoCarrinhoBloqueada(clienteId, soAtividade) {
   return false;
 }
 
+// Opção de um item do carrinho resolvida no banco de hoje: pelo id
+// e, se o id morreu (opção removida e recriada com o mesmo rótulo
+// numa edição do produto, id novo), pelo RÓTULO guardado — igual à
+// devolução de estoque de pedido cancelado. Sem isso, o carrinho
+// esquecido morria junto: item "indisponível" na aba Carrinhos e a
+// sincronização seguinte apagava o item do espelho, mesmo a opção
+// existindo com o mesmo nome. Rótulo que não existe mais volta
+// null e o item sai (PUT, leitura do espelho e lista). A
+// comparação do rótulo ignora caixa/acento/espaço ("15kg" é
+// "15 kg"), igual ao resto da loja.
+function varianteDoCarrinho(produtoId, varianteId, varianteRotulo) {
+  if (varianteId) {
+    const peloId = db.prepare(
+      'SELECT * FROM variantes WHERE id = ? AND produto_id = ?')
+      .get(varianteId, produtoId);
+    if (peloId) return peloId;
+  }
+  const rotulo = textoUmaLinha(varianteRotulo);
+  if (!rotulo) return null;
+  const chave = chaveNome(rotulo);
+  return variantesDe(produtoId)
+    .find((v) => v.rotulo === rotulo || chaveNome(v.rotulo) === chave)
+    || null;
+}
+// Item do espelho resolvido para leitura/mescla: produto que não
+// existe mais sai; opção morta remapeia pelo rótulo e, sem rótulo
+// vivo, o item sai. Produto INATIVO fica no espelho de propósito
+// (regra única): se o lojista reativar, o item reaparece no
+// carrinho do cliente em vez de ter sumido para sempre — quem
+// barra a compra é a conferência do carrinho/checkout, e a aba
+// Carrinhos marca o item como indisponível, sem oferecer.
+function itemEspelhoResolvido(item) {
+  const produto = db.prepare('SELECT * FROM produtos WHERE id = ?')
+    .get(item.produto_id);
+  if (!produto) return null;
+  let variante = null;
+  if (item.variante_id || textoUmaLinha(item.variante_rotulo)) {
+    variante = varianteDoCarrinho(
+      produto.id, item.variante_id || null, item.variante_rotulo || '');
+    if (!variante) return null; // rótulo não existe mais: item sai
+  }
+  return {
+    produto_id: produto.id,
+    variante_id: variante ? variante.id : null,
+    variante_rotulo: variante ? variante.rotulo : '',
+    nome: produto.nome,
+    preco: precoVarianteVigente(produto, variante),
+    quantidade: Math.min(item.quantidade, LIMITES.quantidadePorItem),
+  };
+}
+
 // Espelho guardado do cliente logado, para a tela restaurar/
 // mesclar ao entrar (carrinho montado em outro aparelho volta
 // neste, em vez de o carrinho local vazio ou parcial sobrescrever
-// o espelho). Só a própria conta lê o próprio espelho.
+// o espelho). Só a própria conta lê o próprio espelho. A leitura
+// já devolve a opção remapeada pelo rótulo (id novo) para a mescla
+// nascer certa, e mantém produto inativo para ele reaparecer se
+// for reativado.
 app.get('/api/carrinho', exigirCliente, (req, res) => {
   const linha = db.prepare(
     'SELECT itens FROM carrinhos_clientes WHERE cliente_id = ?')
@@ -2178,29 +2305,44 @@ app.get('/api/carrinho', exigirCliente, (req, res) => {
     try {
       const salvos = JSON.parse(linha.itens);
       if (Array.isArray(salvos)) {
-        itens = salvos
-          .filter((i) => i && inteiroValido(i.produto_id, 1)
-            && inteiroValido(i.quantidade, 1))
-          .map((i) => ({
-            produto_id: i.produto_id,
-            variante_id: i.variante_id || null,
-            variante_rotulo: i.variante_rotulo || '',
-            nome: i.nome || '',
-            preco: Number(i.preco) || 0,
-            quantidade: Math.min(i.quantidade, LIMITES.quantidadePorItem),
-          }));
+        // Resolve cada item no banco de hoje (opção recriada volta
+        // com o id novo pelo rótulo; rótulo morto e produto apagado
+        // saem; inativo fica para reaparecer se for reativado).
+        // Dois itens que remapeiam para a mesma opção somam numa
+        // linha só, igual ao carrinho da tela.
+        const porChave = new Map();
+        for (const salvo of salvos) {
+          if (!salvo || !inteiroValido(salvo.produto_id, 1)
+              || !inteiroValido(salvo.quantidade, 1)) continue;
+          const resolvido = itemEspelhoResolvido(salvo);
+          if (!resolvido) continue;
+          const chave = `${resolvido.produto_id}|${resolvido.variante_id || ''}`;
+          const existente = porChave.get(chave);
+          if (existente) {
+            existente.quantidade = Math.min(
+              LIMITES.quantidadePorItem,
+              existente.quantidade + resolvido.quantidade);
+          } else {
+            porChave.set(chave, resolvido);
+          }
+        }
+        itens = [...porChave.values()];
       }
     } catch { itens = []; }
   }
   return res.json({ itens });
 });
 
-// Sincroniza o espelho: a tela manda só produto/opção/quantidade e o
-// servidor resolve nome e preço vigente do banco (o navegador nunca
-// define preço, igual ao pedido). Item de produto que não existe mais
-// (ou opção que não é daquele produto) sai do espelho sem travar a
-// sincronização inteira — a conferência do carrinho tira o mesmo item
-// da tela. Carrinho vazio apaga o espelho: some da aba do lojista.
+// Sincroniza o espelho: a tela manda produto/opção/quantidade e o
+// rótulo da opção (variante_rotulo), e o servidor resolve nome e
+// preço vigente do banco (o navegador nunca define preço, igual ao
+// pedido). Opção removida e recriada com o mesmo rótulo (id novo)
+// remapeia pelo rótulo mandado, igual à devolução de estoque; item
+// de produto que não existe mais, ou cujo rótulo não existe mais,
+// sai do espelho sem travar a sincronização inteira — a conferência
+// do carrinho tira o mesmo item da tela. Produto inativo FICA no
+// espelho (regra única): reativado, ele reaparece no carrinho.
+// Carrinho vazio apaga o espelho: some da aba do lojista.
 app.put('/api/carrinho', exigirCliente, (req, res) => {
   const itensBrutos = req.body ? req.body.itens : null;
   if (!Array.isArray(itensBrutos)) {
@@ -2217,9 +2359,9 @@ app.put('/api/carrinho', exigirCliente, (req, res) => {
     res.set('Retry-After', '60');
     return erro(res, 429, 'Muitas mudanças seguidas no carrinho. Aguarde um minuto e tente de novo.');
   }
-  // Repetidos do mesmo produto/opção somam numa linha só, igual ao
-  // carrinho da tela; tipo torto é recusado, nunca convertido calado.
-  const porChave = new Map();
+  // Tipo torto é recusado, nunca convertido calado. O rótulo da
+  // opção é texto curto, igual ao cadastro da opção.
+  const brutosValidados = [];
   for (const item of itensBrutos) {
     if (!item || typeof item !== 'object' || Array.isArray(item)
         || !inteiroValido(item.produto_id, 1)) {
@@ -2232,42 +2374,38 @@ app.put('/api/carrinho', exigirCliente, (req, res) => {
         && !inteiroValido(item.variante_id, 1)) {
       return erro(res, 400, 'Há uma opção inválida no carrinho. Recarregue a página e tente de novo.');
     }
-    const varianteId = item.variante_id == null || item.variante_id === ''
-      ? null : item.variante_id;
-    const chave = `${item.produto_id}|${varianteId || ''}`;
-    const existente = porChave.get(chave);
-    if (existente) {
-      existente.quantidade = Math.min(
-        LIMITES.quantidadePorItem, existente.quantidade + item.quantidade);
-    } else {
-      porChave.set(chave, {
-        produto_id: item.produto_id, variante_id: varianteId,
-        quantidade: item.quantidade,
-      });
+    if (item.variante_rotulo != null
+        && (!ehTexto(item.variante_rotulo)
+          || item.variante_rotulo.trim().length > LIMITES.rotuloVariante)) {
+      return erro(res, 400, 'Há uma opção inválida no carrinho. Recarregue a página e tente de novo.');
     }
-  }
-  limparPromocoesVencidas();
-  const itens = [];
-  for (const item of porChave.values()) {
-    const produto = db.prepare('SELECT * FROM produtos WHERE id = ?')
-      .get(item.produto_id);
-    if (!produto) continue; // produto apagado: sai do espelho
-    let variante = null;
-    if (item.variante_id) {
-      variante = db.prepare(
-        'SELECT * FROM variantes WHERE id = ? AND produto_id = ?')
-        .get(item.variante_id, produto.id);
-      if (!variante) continue; // opção não é deste produto: sai do espelho
-    }
-    itens.push({
-      produto_id: produto.id,
-      variante_id: variante ? variante.id : null,
-      variante_rotulo: variante ? variante.rotulo : '',
-      nome: produto.nome,
-      preco: precoVarianteVigente(produto, variante),
+    brutosValidados.push({
+      produto_id: item.produto_id,
+      variante_id: item.variante_id == null || item.variante_id === ''
+        ? null : item.variante_id,
+      variante_rotulo: textoUmaLinha(item.variante_rotulo),
       quantidade: item.quantidade,
     });
   }
+  limparPromocoesVencidas();
+  // Resolve no banco de hoje (remapeando opção recriada pelo
+  // rótulo) e só então soma repetidos: item com id morto e item já
+  // com id novo da mesma opção viram uma linha só. Inativo fica.
+  const porChave = new Map();
+  for (const bruto of brutosValidados) {
+    const resolvido = itemEspelhoResolvido(bruto);
+    if (!resolvido) continue; // produto/rótulo não existe mais: sai
+    const chave = `${resolvido.produto_id}|${resolvido.variante_id || ''}`;
+    const existente = porChave.get(chave);
+    if (existente) {
+      existente.quantidade = Math.min(
+        LIMITES.quantidadePorItem,
+        existente.quantidade + resolvido.quantidade);
+    } else {
+      porChave.set(chave, resolvido);
+    }
+  }
+  const itens = [...porChave.values()];
   if (!itens.length) {
     if (soAtividade) {
       // Cliente voltou num aparelho com o carrinho local vazio: não
@@ -2287,7 +2425,32 @@ app.put('/api/carrinho', exigirCliente, (req, res) => {
   const atual = db.prepare(
     'SELECT * FROM carrinhos_clientes WHERE cliente_id = ?')
     .get(req.cliente.id);
-  if (atual && atual.assinatura === assinatura) {
+  // Mesma composição também quando só o id da opção mudou porque
+  // ela foi removida e recriada com o mesmo rótulo: a assinatura
+  // guardada é do id morto, então compara com a assinatura do
+  // espelho atual já remapeado — senão sincronizar o mesmo
+  // carrinho pareceria mudança do cliente e carrinho já lembrado
+  // voltaria para a aba sem a pessoa ter mexido em nada.
+  let assinaturaAtualRemapeada = null;
+  if (atual && atual.assinatura !== assinatura) {
+    try {
+      const salvos = JSON.parse(atual.itens);
+      if (Array.isArray(salvos)) {
+        const resolvidos = salvos
+          .filter((i) => i && inteiroValido(i.produto_id, 1)
+            && inteiroValido(i.quantidade, 1))
+          .map((i) => itemEspelhoResolvido(i))
+          .filter(Boolean);
+        // Item que saiu na resolução (rótulo morto) é mudança de
+        // verdade da composição guardada, não remapeamento.
+        if (resolvidos.length === salvos.length) {
+          assinaturaAtualRemapeada = assinaturaCarrinho(resolvidos);
+        }
+      }
+    } catch { assinaturaAtualRemapeada = null; }
+  }
+  if (atual && (atual.assinatura === assinatura
+      || assinaturaAtualRemapeada === assinatura)) {
     // Mesma composição (voltar ao site, recarregar a página,
     // conferência de preço): refresca nome/preço e a ÚLTIMA
     // ATIVIDADE — a pessoa voltou, então a contagem das 2 horas
@@ -2854,15 +3017,53 @@ app.post('/api/pedidos', (req, res) => {
 
 // Busca em pedidos: número, nome, telefone, itens, endereço completo
 // (rua, número, complemento, ponto de referência, bairro, cidade),
-// CEP, forma de pagamento, tipo (entrega/retirada), status e
-// observações. Sem acento nem ordem de palavras, igual à busca de
+// CEP, forma de pagamento, tipo (entrega/retirada), status, data
+// ("05/11/2026", "05/11", "novembro", "2026") e observações. Sem
+// acento nem ordem de palavras, igual à busca de
 // produtos. Telefone pode ser
 // digitado do jeito que a pessoa lê — "(32) 98853-2033",
 // "32 98853-2033", "+55 32 98853-2033" ou só o final — porque a
 // conferência é pelos dígitos contra o telefone guardado.
+const MESES_BUSCA_PEDIDO = [
+  ['janeiro', 'jan'], ['fevereiro', 'fev'], ['marco', 'mar'],
+  ['abril', 'abr'], ['maio', 'mai'], ['junho', 'jun'],
+  ['julho', 'jul'], ['agosto', 'ago'], ['setembro', 'set'],
+  ['outubro', 'out'], ['novembro', 'nov'], ['dezembro', 'dez'],
+];
 function pedidoCasaBusca(p, busca) {
   const textoBruto = String(busca || '').trim();
   if (!textoBruto) return true;
+  // Data do pedido também é buscável, em Meus pedidos e no painel
+  // (mesmo mecanismo): "05/11/2026", "05/11", "5/11/26",
+  // "2026-11-05", "novembro", "novembro 2026", "05 novembro" e só
+  // "2026" acham o pedido daquele dia/mês/ano. A data escrita com
+  // barra (ou ISO) é conferida contra o criado_em e sai do resto
+  // da busca, para os dígitos dela não virarem telefone/CEP/número
+  // de item. Fórmula com hífen ("10-10-10") não é data e continua
+  // buscando o item.
+  const criado = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(p.criado_em || ''));
+  const dataPedido = criado
+    ? { ano: Number(criado[1]), mes: Number(criado[2]), dia: Number(criado[3]) }
+    : null;
+  let textoBusca = textoBruto;
+  const dataEscrita = /\b(\d{4})-(\d{1,2})-(\d{1,2})\b/.exec(textoBusca)
+    || /\b(\d{1,2})\/(\d{1,2})(?:\/(\d{2}|\d{4}))?\b/.exec(textoBusca)
+    || /\b(\d{1,2})-(\d{1,2})-(\d{4})\b/.exec(textoBusca);
+  if (dataEscrita) {
+    const iso = /^\d{4}-/.test(dataEscrita[0]);
+    const dia = Number(iso ? dataEscrita[3] : dataEscrita[1]);
+    const mes = Number(dataEscrita[2]);
+    let ano = iso ? Number(dataEscrita[1])
+      : (dataEscrita[3] ? Number(dataEscrita[3]) : null);
+    if (ano != null && ano < 100) ano += 2000;
+    if (dia < 1 || dia > 31 || mes < 1 || mes > 12) return false;
+    if (!dataPedido || dataPedido.dia !== dia || dataPedido.mes !== mes
+        || (ano != null && dataPedido.ano !== ano)) return false;
+    textoBusca = (textoBusca.slice(0, dataEscrita.index)
+      + ' ' + textoBusca.slice(dataEscrita.index + dataEscrita[0].length))
+      .replace(/\s+/g, ' ').trim();
+    if (!textoBusca) return true;
+  }
   const itens = JSON.parse(p.itens || '[]');
   // Mesma normalização da vitrine: plural, sinônimo, começo de
   // palavra e marca junta — "racoes" e "royalcanin" acham o item
@@ -2880,22 +3081,31 @@ function pedidoCasaBusca(p, busca) {
       p.pagamento, rotuloTipo, rotuloStatus, p.observacoes,
       p.previsao_recebimento,
     ].filter(Boolean).join(' ')),
+    // Mês do pedido por extenso/abreviado: "novembro" e "nov"
+    // acham os pedidos de novembro.
+    ...(dataPedido ? MESES_BUSCA_PEDIDO[dataPedido.mes - 1] : []),
   ];
-  const palavras = palavrasDaBusca(textoBruto);
+  const palavras = palavrasDaBusca(textoBusca);
   // Só ligação/símbolo ("para", "!!!") não é busca: nenhum pedido,
   // em vez de despejar a lista inteira. Número/telefone continua
   // valendo pelos dígitos, logo abaixo.
-  if (!palavras.length && !/\d/.test(textoBruto)) return false;
+  if (!palavras.length && !/\d/.test(textoBusca)) return false;
   const querNumeroPedido = palavras.includes('pedido');
-  const palavrasTexto = palavras.filter((palavra) => /[a-z]/.test(palavra) && palavra !== 'pedido');
+  // Fórmula com hífen ("10-10-10", partes curtas) é palavra de
+  // item, não número solto: entra na conferência de texto, exata.
+  // Sequência longa ("99138-2020", "36880-000") continua sendo
+  // telefone/CEP pelos dígitos, logo abaixo.
+  const palavrasTexto = palavras.filter((palavra) =>
+    (/[a-z]/.test(palavra) || /^\d{1,3}(?:-\d{1,3})+$/.test(palavra))
+    && palavra !== 'pedido');
   if (!palavrasTexto.every((palavra) => correspondePalavraBusca(texto, palavra, palavras.length))) return false;
-  const digitosBusca = textoBruto.replace(/\D/g, '');
+  const digitosBusca = textoBusca.replace(/\D/g, '');
   // "pedido 2" é o pedido nº 2 exato, não qualquer um com 2 no meio.
   if (querNumeroPedido && digitosBusca) return Number(digitosBusca) === p.id;
   // Sequência longa de dígitos (ou telefone com pontuação) é busca
   // por telefone; número curto continua casando id/texto como antes.
   const pareceTelefone = digitosBusca.length >= 9
-    || (digitosBusca.length >= 8 && /[()+\-]/.test(textoBruto));
+    || (digitosBusca.length >= 8 && /[()+\-]/.test(textoBusca));
   if (pareceTelefone) {
     const digitosPedido = String(p.telefone || '').replace(/\D/g, '');
     const semPais = digitosPedido.startsWith('55') ? digitosPedido.slice(2) : digitosPedido;
@@ -2912,9 +3122,21 @@ function pedidoCasaBusca(p, busca) {
   if (cepDigitos && digitosBusca.length >= 5
       && cepDigitos.startsWith(digitosBusca)) return true;
   const numeros = palavras.filter((palavra) => /^\d+$/.test(palavra));
+  // Ano de 4 dígitos sozinho ("2026") é busca por ano; dia/ano
+  // junto do nome do mês ("05 novembro", "novembro 26") conferem
+  // contra a data do pedido. Número curto sozinho continua sendo
+  // nº do pedido/item como antes ("11" não vira novembro inteiro).
+  const temNomeMes = palavrasTexto.some((palavra) =>
+    MESES_BUSCA_PEDIDO.some(([nome, abrev]) =>
+      palavra === nome || palavra === abrev));
   return numeros.every((n) => Number(n) === p.id
     || correspondePalavraBusca(texto, n, palavras.length)
-    || (cepDigitos && n.length >= 4 && cepDigitos.startsWith(n)));
+    || (cepDigitos && n.length >= 4 && cepDigitos.startsWith(n))
+    || (!!dataPedido && n.length === 4 && Number(n) === dataPedido.ano)
+    || (!!dataPedido && temNomeMes
+      && (Number(n) === dataPedido.dia || Number(n) === dataPedido.mes
+        || Number(n) === dataPedido.ano
+        || (n.length === 2 && Number(n) === dataPedido.ano % 100))));
 }
 
 // A busca normalizada (acento/plural/sinônimo) não cabe em SQL puro,
@@ -2928,6 +3150,7 @@ const COLUNAS_BUSCA_PEDIDO = [
   'id', 'cliente_nome', 'telefone', 'tipo_entrega', 'endereco',
   'numero', 'complemento', 'ponto_referencia', 'bairro', 'cidade',
   'cep', 'observacoes', 'pagamento', 'status', 'itens', 'previsao_recebimento',
+  'criado_em',
 ];
 let buscaPedidoNoSql = false;
 try {
@@ -4516,7 +4739,7 @@ app.get('/api/admin/pedidos/novos', exigirAdmin, (req, res) => {
 // rótulo — assim a devolução cai na opção certa. Produto ou variação
 // que não existe mais é ignorado na devolução; na baixa, falta de
 // estoque devolve a mensagem de erro e nada é alterado.
-function ajustarEstoquePedido(itens, sinal) {
+function ajustarEstoquePedido(itens, sinal, pedidoId = null) {
   const somas = new Map();
   for (const item of itens) {
     const chave = `${item.produto_id}|${item.variante_id || ''}|${item.variante_rotulo || ''}`;
@@ -4528,12 +4751,10 @@ function ajustarEstoquePedido(itens, sinal) {
     if (!item.quantidade) continue;
     let variante = null;
     if (item.variante_id || item.variante_rotulo) {
-      variante = (item.variante_id
-        ? db.prepare('SELECT * FROM variantes WHERE id = ? AND produto_id = ?').get(item.variante_id, item.produto_id)
-        : null)
-        || (item.variante_rotulo
-          ? db.prepare('SELECT * FROM variantes WHERE produto_id = ? AND rotulo = ?').get(item.produto_id, item.variante_rotulo)
-          : null);
+      // Pelo id e, se a opção foi removida/recriada (id novo), pelo
+      // rótulo guardado no pedido — mesmo remapeamento do carrinho.
+      variante = varianteDoCarrinho(
+        item.produto_id, item.variante_id || null, item.variante_rotulo || '');
       if (!variante) {
         // Legado: opção removida depois do pedido e produto hoje sem
         // opções — a devolução cai no estoque do produto, não some.
@@ -4570,6 +4791,20 @@ function ajustarEstoquePedido(itens, sinal) {
           return `Não dá para reativar o pedido: ${item.nome} não existe mais na loja.`;
         }
         continue; // produto excluído: na devolução, nada a ajustar
+      }
+      // Item sem opção de produto que GANHOU opções depois do
+      // pedido: baixar de novo (reabrir cancelado) mexeria no
+      // estoque base, que fica invisível enquanto há opções, sem
+      // baixar opção nenhuma — a loja entregaria sem o estoque da
+      // opção andar e poderia vender o que já saiu. Recusa
+      // nomeando produto e pedido, sem baixar nada (quem chamou
+      // desfaz a transação) e sem mudar o status. Na devolução
+      // (cancelar) continua devolvendo ao base, que foi de onde a
+      // unidade saiu quando o pedido foi feito.
+      if (sinal < 0
+          && db.prepare('SELECT 1 FROM variantes WHERE produto_id = ? LIMIT 1')
+            .get(item.produto_id)) {
+        return `Não dá para reabrir o pedido${pedidoId ? ` #${pedidoId}` : ''}: "${produto.nome}" ganhou opções depois desse pedido e o item não tem opção escolhida. Reabrir baixaria o estoque errado, sem mexer no estoque das opções. Confirme a opção com o cliente e crie um pedido novo com essa opção.`;
       }
       if (sinal < 0 && item.quantidade > produto.estoque) {
         return `Estoque insuficiente para reativar o pedido: ${item.nome}. Restam ${produto.estoque}.`;
@@ -4648,6 +4883,32 @@ app.patch('/api/admin/pedidos/:id', exigirAdmin, (req, res) => {
   // rebaixado para o id, e o próximo pedido colidia com marco já
   // visto); pendente -> pendente também mantém.
   const voltaPendente = status === 'pendente' && atual.status !== 'pendente';
+  // Reabrir cancelado de produto que ganhou opções depois do
+  // pedido, com item sem opção escolhida: recusa de cara, nomeando
+  // produto e pedido, antes de qualquer aviso/confirmação —
+  // reabrir baixaria o estoque base invisível sem mexer nas
+  // opções. Nada baixa e o status não muda. (ajustarEstoquePedido
+  // repete a trava dentro da transação, para qualquer transição
+  // que baixe estoque.)
+  if (baixa) {
+    let itensPedido = [];
+    try { itensPedido = JSON.parse(atual.itens); } catch { itensPedido = []; }
+    const semOpcao = [];
+    for (const item of Array.isArray(itensPedido) ? itensPedido : []) {
+      if (!item || item.variante_id || textoUmaLinha(item.variante_rotulo)) continue;
+      const produto = db.prepare(
+        'SELECT nome FROM produtos WHERE id = ?').get(item.produto_id);
+      if (produto
+          && db.prepare('SELECT 1 FROM variantes WHERE produto_id = ? LIMIT 1')
+            .get(item.produto_id)
+          && !semOpcao.includes(produto.nome)) {
+        semOpcao.push(produto.nome);
+      }
+    }
+    if (semOpcao.length) {
+      return erro(res, 400, `Não dá para reabrir o pedido #${atual.id}: ${semOpcao.map((nome) => `"${nome}"`).join(', ')} ${semOpcao.length > 1 ? 'ganharam' : 'ganhou'} opções depois desse pedido e o item não tem opção escolhida. Reabrir baixaria o estoque errado, sem mexer no estoque das opções. Confirme a opção com o cliente e crie um pedido novo com essa opção.`);
+    }
+  }
   // Reabrir cancelado cujo produto foi inativado depois: não é
   // proibido (o cliente pode ter voltado atrás), mas avisa
   // nomeando o produto e só baixa o estoque com a confirmação —
@@ -4675,7 +4936,8 @@ app.patch('/api/admin/pedidos/:id', exigirAdmin, (req, res) => {
   db.exec('BEGIN');
   try {
     if (devolve || baixa) {
-      const problema = ajustarEstoquePedido(JSON.parse(atual.itens), devolve ? 1 : -1);
+      const problema = ajustarEstoquePedido(
+        JSON.parse(atual.itens), devolve ? 1 : -1, atual.id);
       if (problema) {
         db.exec('ROLLBACK');
         return erro(res, 400, problema);
@@ -4894,22 +5156,48 @@ function prepararCarrinhoEsquecido(linha) {
   let itensSalvos = [];
   try { itensSalvos = JSON.parse(linha.itens); } catch { itensSalvos = []; }
   let totalCentavos = 0;
-  const itens = (Array.isArray(itensSalvos) ? itensSalvos : []).map((item) => {
+  // Opção removida e recriada com o mesmo rótulo (id novo) remapeia
+  // pelo rótulo guardado, igual ao espelho do cliente: o carrinho
+  // esquecido não morre porque o lojista editou as opções. Rótulo
+  // que não existe mais: o item sai da lista (não é oferecido nem
+  // entra no total/mensagem). Produto inativo continua no espelho,
+  // mas aqui entra só como indisponível (estoque 0 abaixo), nunca
+  // como disponível para lembrar. Dois itens que remapeiam para a
+  // mesma opção somam antes do teto de estoque, para a mensagem
+  // não prometer o estoque duas vezes.
+  const resolvidosPorChave = new Map();
+  for (const item of (Array.isArray(itensSalvos) ? itensSalvos : [])) {
+    if (!item || typeof item !== 'object') continue;
     const produto = db.prepare('SELECT * FROM produtos WHERE id = ?')
       .get(item.produto_id);
-    const variante = produto && item.variante_id
-      ? db.prepare('SELECT * FROM variantes WHERE id = ? AND produto_id = ?')
-        .get(item.variante_id, produto.id)
-      : null;
+    let variante = null;
+    if (produto && (item.variante_id || textoUmaLinha(item.variante_rotulo))) {
+      variante = varianteDoCarrinho(
+        produto.id, item.variante_id || null, item.variante_rotulo || '');
+      if (!variante) continue; // rótulo não existe mais: item sai
+    }
+    const chave = `${item.produto_id}|${variante ? variante.id : ''}`;
+    const existente = resolvidosPorChave.get(chave);
+    if (existente) {
+      existente.item = {
+        ...existente.item,
+        quantidade: (Number(existente.item.quantidade) || 0)
+          + (Number(item.quantidade) || 0),
+      };
+    } else {
+      resolvidosPorChave.set(chave, { item, produto, variante });
+    }
+  }
+  const itens = [...resolvidosPorChave.values()].map(({ item, produto, variante }) => {
     // Item antigo sem opção escolhida, de produto que ganhou opções:
     // o preço mostrado é o "a partir de" das opções com estoque e a
     // tela avisa que falta escolher — igual ao carrinho do cliente.
-    const opcoes = produto && !item.variante_id ? variantesDe(produto.id) : [];
+    const opcoes = produto && !variante ? variantesDe(produto.id) : [];
     const precisaOpcao = opcoes.length > 0;
     let preco = Number(item.preco) || 0;
     let estoque = 0;
     if (produto && produto.ativo === 1) {
-      if (item.variante_id) {
+      if (variante) {
         estoque = variante ? Math.max(0, variante.estoque || 0) : 0;
         if (variante) preco = precoVarianteVigente(produto, variante);
       } else if (precisaOpcao) {
@@ -4939,7 +5227,7 @@ function prepararCarrinhoEsquecido(linha) {
     totalCentavos += subtotalCentavos;
     return {
       produto_id: item.produto_id,
-      variante_id: item.variante_id || null,
+      variante_id: variante ? variante.id : null,
       nome: produto ? produto.nome : (item.nome || 'Produto'),
       variante_rotulo: variante ? variante.rotulo
         : (item.variante_rotulo || ''),
@@ -5092,7 +5380,7 @@ app.post('/api/admin/carrinhos-esquecidos/lembrar', exigirAdmin, (req, res) => {
 });
 
 // Clientes cadastrados (admin): lista para o lojista achar uma
-// pessoa pelo nome, telefone ou e-mail e abrir o histórico dela
+// pessoa pelo nome, telefone, e-mail ou cidade e abrir o histórico dela
 // (ex.: qual ração ela costuma levar). Só lojista logado — cliente
 // e convidado recebem 401 do exigirAdmin, igual às outras abas.
 // Senha/hash NUNCA entram na resposta: as consultas abaixo nomeiam
@@ -5139,17 +5427,46 @@ app.get('/api/admin/clientes', exigirAdmin, (req, res) => {
       total_gasto: Math.round((Number(c.total_gasto) || 0) * 100) / 100,
     }));
   const totalGeral = linhas.length;
-  // Busca sem depender de acento/caixa no nome, e-mail e cidade;
-  // telefone casa pelos dígitos, então "(32) 99138", "3299138" e
-  // "99138-2020" acham o mesmo cadastro.
+  // Busca palavra a palavra, em qualquer ordem, igual à de pedidos:
+  // "Silva Maria" e "maria teste" acham "Maria Silva Teste" (antes
+  // era a frase inteira e os dois davam zero). Vale para nome,
+  // e-mail e CIDADE (a tela anuncia a cidade na busca), sem
+  // depender de acento/caixa, por começo de palavra. Telefone casa
+  // pelos dígitos, então "(32) 99138", "3299138", "99138-2020" e
+  // "maria 99138" acham o mesmo cadastro.
   const termo = normalizarBusca(busca).trim().replace(/\s+/g, ' ');
-  const digitosBusca = busca.replace(/\D/g, '');
+  const palavras = palavrasDaBusca(busca);
+  const palavrasTexto = palavras.filter((palavra) => /[a-z]/.test(palavra));
+  // Telefone com hífen ("99138-2020") vira sequência numérica de
+  // um token só na tokenização da vitrine; aqui as partes voltam a
+  // ser os dígitos do telefone procurado.
+  const numerosBusca = palavras.flatMap((palavra) => {
+    if (/^\d+$/.test(palavra)) return [palavra];
+    if (/^\d+(?:-\d+)+$/.test(palavra)) return palavra.split('-');
+    return [];
+  });
+  const digitosNumericos = numerosBusca.join('');
   const filtrados = (termo
     ? linhas.filter((c) => {
       const texto = normalizarBusca(`${c.nome} ${c.email} ${c.cidade || ''}`);
       if (texto.includes(termo)) return true;
-      return digitosBusca.length >= 3
-        && String(c.telefone || '').replace(/\D/g, '').includes(digitosBusca);
+      // Só ligação/símbolo ("para", "!!!") não é busca: ninguém,
+      // em vez da lista inteira disfarçada de resultado.
+      if (!palavras.length) return false;
+      const tokens = tokensBuscaIndexados(
+        `${c.nome} ${c.email} ${c.cidade || ''}`);
+      if (!palavrasTexto.every((palavra) =>
+        correspondePalavraBusca(tokens, palavra, palavras.length))) {
+        return false;
+      }
+      if (!digitosNumericos) return palavrasTexto.length > 0;
+      // Número junto de palavra é telefone (ou número no e-mail):
+      // precisa casar também, não basta o nome.
+      const digitosTelefone = String(c.telefone || '').replace(/\D/g, '');
+      return (digitosNumericos.length >= 3
+          && digitosTelefone.includes(digitosNumericos))
+        || numerosBusca.every((numero) =>
+          correspondePalavraBusca(tokens, numero, palavras.length));
     })
     : linhas)
     .sort((a, b) => String(a.nome).localeCompare(String(b.nome), 'pt-BR',
