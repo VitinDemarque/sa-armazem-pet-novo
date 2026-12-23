@@ -924,6 +924,7 @@ legend { font-weight: 700; color: var(--azul); }
    rolando de lado. O respiro interno de cima do .tabs fica,
    então o hover continua sem cortar. */
 .tabs-admin { gap: 6px; scrollbar-width: thin; }
+.tabs-admin-lista { display: flex; gap: 6px; flex-wrap: nowrap; }
 .tabs-admin::-webkit-scrollbar { display: block; height: 5px; }
 .tabs-admin::-webkit-scrollbar-thumb { background: rgba(11, 11, 143, .35); border-radius: 999px; }
 .tabs-admin::-webkit-scrollbar-track { background: transparent; }
@@ -1504,6 +1505,8 @@ legend { padding: 0 6px; font-family: 'Baloo 2', 'Nunito', system-ui, sans-serif
   .produto-categoria { flex: 1 1 0; min-width: 0; }
   #lista-pedidos-admin .item-info,
   #lista-lembretes-admin .item-info,
+  #lista-carrinhos-admin .item-info,
+  #lista-clientes-admin .item-info,
   #lista-equipe .item-info,
   #lista-solicitacoes .item-info,
   #meus-pedidos .item-info { flex: 1 1 100%; }

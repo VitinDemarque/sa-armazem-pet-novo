@@ -151,7 +151,7 @@ function mascaraTelefoneBrasil(digitos) {
 }
 function aplicarMascaraTelefone(campo) {
   const seletor = seletorPaisDoCampo(campo.id);
-  const codigo = seletor ? seletor.value : '55';
+  let codigo = seletor ? seletor.value : '55';
   const bruto = campo.value.trim();
   let digitos = campo.value.replace(/\D/g, '');
   // "0055 32..." é +55: o 00 sai antes de qualquer máscara, senão
@@ -160,6 +160,28 @@ function aplicarMascaraTelefone(campo) {
   // Chile: número completo tem 11 dígitos e escapava do corte antigo).
   const internacionalColado = bruto.startsWith('+') || bruto.startsWith('00');
   if (digitos.startsWith('00')) digitos = digitos.slice(2);
+  // Número internacional de país FORA do seletor (ex.: +353 Irlanda)
+  // nunca cai na máscara brasileira cortando dígitos: o seletor vai
+  // para "Outro país" e o campo guarda o número completo com "+",
+  // do jeito que foi colado/digitado/guardado.
+  if (internacionalColado && codigo !== 'outro' && digitos
+      && !digitos.startsWith(codigo)
+      && !codigo.startsWith(digitos)) {
+    const pais = [...PAISES_TELEFONE].sort((a, b) => b[0].length - a[0].length)
+      .find(([c]) => digitos.startsWith(c) && digitos.length > c.length + 5);
+    if (pais && seletor) {
+      seletor.value = pais[0];
+      codigo = pais[0];
+    } else if (seletor) {
+      seletor.value = 'outro';
+      codigo = 'outro';
+    }
+  }
+  if (codigo === 'outro') {
+    campo.value = digitos ? `+${digitos.slice(0, 15)}` : '';
+    campo.placeholder = '+353 871234567 (código do país + número)';
+    return;
+  }
   if (digitos.startsWith(codigo)
       && (internacionalColado || digitos.length > 11)) {
     digitos = digitos.slice(codigo.length);
@@ -176,7 +198,10 @@ function montarSeletoresTelefone() {
   document.querySelectorAll('.pais-telefone').forEach((seletor) => {
     if (seletor.options.length) return;
     seletor.innerHTML = PAISES_TELEFONE
-      .map(([codigo, nome]) => `<option value="${codigo}">${nome} (+${codigo})</option>`).join('');
+      .map(([codigo, nome]) => `<option value="${codigo}">${nome} (+${codigo})</option>`).join('')
+      // País fora da lista: o número completo vai no campo, com o
+      // código do país (+353...), sem truncar nem virar brasileiro.
+      + '<option value="outro">Outro país (+código)</option>';
     seletor.value = '55'; // Brasil é o padrão
     const campo = document.getElementById(seletor.dataset.telefonePara);
     if (campo) {
@@ -197,10 +222,17 @@ function montarSeletoresTelefone() {
         if (digitos.startsWith('00')) digitos = digitos.slice(2);
         const pais = [...PAISES_TELEFONE].sort((a, b) => b[0].length - a[0].length)
           .find(([codigo]) => digitos.startsWith(codigo) && digitos.length > codigo.length + 5);
-        if (!pais) return;
         e.preventDefault();
-        seletor.value = pais[0];
-        campo.value = digitos.slice(pais[0].length);
+        if (pais) {
+          seletor.value = pais[0];
+          campo.value = digitos.slice(pais[0].length);
+        } else {
+          // País fora do seletor: preserva o número completo em
+          // "Outro país", em vez de colar na máscara brasileira e
+          // cortar o fim do número.
+          seletor.value = 'outro';
+          campo.value = `+${digitos}`;
+        }
         aplicarMascaraTelefone(campo);
         campo.dispatchEvent(new Event('input', { bubbles: true }));
       });
@@ -219,6 +251,8 @@ function telefoneDoCampo(idCampo) {
   if (!digitos) return '';
   const seletor = seletorPaisDoCampo(idCampo);
   const codigo = seletor ? seletor.value : '55';
+  // "Outro país": o campo já guarda código + número completos.
+  if (codigo === 'outro') return `+${digitos}`;
   // Estrangeiro vai com "+": sem ele, um número como Peru 51 + celular
   // de 9 dígitos parece brasileiro antigo (DDD 51) e o servidor
   // gravaria com 55 na frente, corrompendo o telefone ao salvar.
@@ -251,6 +285,12 @@ function preencherTelefone(idCampo, valor) {
   if (pais && seletor) {
     seletor.value = pais[0];
     campo.value = digitos.slice(pais[0].length);
+  } else if (seletor && (internacional || digitos.length > 11)) {
+    // País fora do seletor (ex.: +353 guardado): preserva o número
+    // completo em "Outro país". Cair no Brasil cortava o número na
+    // máscara e salvar regravava o telefone corrompido.
+    seletor.value = 'outro';
+    campo.value = `+${digitos}`;
   } else {
     if (seletor) seletor.value = '55';
     campo.value = digitos;
@@ -1536,6 +1576,64 @@ async function comBotaoCarregando(botao, texto, acao) {
   }
 }
 
+// Foco do teclado nas listas do lojista: redesenhar a lista
+// (mostrar mais, sanfona, ícone/posição, mover/renomear/excluir,
+// recarga de outro aparelho) não pode largar o foco no corpo da
+// página. Cada controle da lista tem data-foco-admin estável
+// (ação + id); antes de redesenhar captura, depois devolve para o
+// controle equivalente — se ele sumiu (excluiu, chegou na ponta),
+// vai para o controle na mesma posição da lista.
+function capturarFocoAdmin(raizId) {
+  const raiz = document.getElementById(raizId);
+  const ativo = document.activeElement;
+  if (!raiz || !ativo || !raiz.contains(ativo)
+      || !ativo.dataset || !ativo.dataset.focoAdmin) return null;
+  const controles = [...raiz.querySelectorAll('[data-foco-admin]')];
+  return {
+    raizId,
+    chave: ativo.dataset.focoAdmin,
+    indice: controles.indexOf(ativo),
+    inicio: typeof ativo.selectionStart === 'number'
+      ? ativo.selectionStart : null,
+    fim: typeof ativo.selectionEnd === 'number'
+      ? ativo.selectionEnd : null,
+  };
+}
+function restaurarFocoAdmin(estado) {
+  if (!estado) return;
+  const raiz = document.getElementById(estado.raizId);
+  if (!raiz) return;
+  const controles = [...raiz.querySelectorAll('[data-foco-admin]')];
+  let alvo = controles.find((c) => c.dataset.focoAdmin === estado.chave
+    && !c.disabled);
+  if (!alvo && estado.indice >= 0 && controles.length) {
+    // Equivalente sumiu/desabilitou: o controle que ficou no lugar
+    // dele (ou o último, se era o fim da lista).
+    alvo = controles[Math.min(estado.indice, controles.length - 1)];
+    if (alvo.disabled) {
+      alvo = controles.find((c) => !c.disabled) || null;
+    }
+  }
+  if (!alvo) return;
+  alvo.focus({ preventScroll: true });
+  if (estado.inicio != null && alvo.setSelectionRange) {
+    try { alvo.setSelectionRange(estado.inicio, estado.fim); } catch { /* campo sem seleção */ }
+  }
+}
+// Gravar e recarregar são coisas separadas: se gravou e só a
+// recarga da lista falhou, o aviso diz que SALVOU e que a lista
+// pode estar desatualizada — nunca vira "erro ao salvar" convidando
+// a repetir a ação (duplicar cadastro, excluir de novo...).
+async function recarregarAposGravacaoAdmin(recarregar, avisoFalha) {
+  try {
+    await recarregar();
+    return true;
+  } catch (e) {
+    toast(avisoFalha, false, 9000);
+    return false;
+  }
+}
+
 function botaoDoFormulario(event) {
   return (event && event.submitter)
     || (event && event.target && event.target.querySelector
@@ -2756,12 +2854,31 @@ function previsaoRecebimentoCliente(tipo, horarios, agora = new Date(), datasFec
     situacao = 'dentro_horario';
   } else {
     situacao = periodoHoje ? 'depois_fechamento' : 'fechado_hoje';
+    // Teto folgado igual ao servidor: entrega só no domingo + 100
+    // domingos fechados/especiais empurram o próximo dia para
+    // ~1.400 dias; o teto antigo de 400 quebrava a previsão.
     do {
       deslocamento += 1;
-    } while (!periodoNaData(dataDe(deslocamento)) && deslocamento < 400);
+    } while (!periodoNaData(dataDe(deslocamento)) && deslocamento < 1600);
   }
   const data = dataDe(deslocamento);
   const periodo = periodoNaData(data);
+  if (!periodo) {
+    // Configuração extrema além do teto: previsão "a combinar",
+    // igual ao servidor, nunca erro no checkout.
+    return {
+      tipo: rotulo,
+      situacao: 'sem_previsao',
+      prazo_entrega: null,
+      dentro_horario: false,
+      data: null,
+      chave: `${rotulo}:sem-previsao`,
+      texto: 'a combinar com a loja',
+      aviso: `Não consegui calcular o próximo dia de ${rotulo} com os horários e datas fechadas atuais da loja. Você pode confirmar o pedido agora e a loja combina o dia com você pelo WhatsApp.`,
+      especial_hoje: false,
+      fechamentos: [],
+    };
+  }
   const dataISO = data.iso;
   // Data ABSOLUTA com ano, nunca "hoje/amanhã": o texto fica gravado
   // no pedido e é relido dias depois — "amanhã" envelhecia mentindo.
@@ -2826,12 +2943,17 @@ function previsaoRecebimentoCliente(tipo, horarios, agora = new Date(), datasFec
     .filter((f) => f.motivo !== 'sem_tipo');
   const fechamentosSemTipo = fechamentosFuturos
     .filter((f) => f.motivo === 'sem_tipo');
+  // Lista de fechamentos nomeia só os primeiros dias, igual ao
+  // servidor: previsão distante listava centenas de dias no aviso.
+  const listarFechamentos = (lista) => (lista.length <= 6
+    ? lista.map(rotuloFechamento).join(' e ')
+    : `${lista.slice(0, 6).map(rotuloFechamento).join(', ')} e mais ${lista.length - 6} dia(s) sem ${rotulo} no caminho`);
   const textoFechamentos = fechamentosLoja.length && fechamentosSemTipo.length
-    ? ` No caminho, sem ${rotulo}: ${fechamentosFuturos.map(rotuloFechamento).join(' e ')}.`
+    ? ` No caminho, sem ${rotulo}: ${listarFechamentos(fechamentosFuturos)}.`
     : (fechamentosLoja.length
-      ? ` A loja estará fechada em ${fechamentosLoja.map(rotuloFechamento).join(' e ')}, sem entrega nem retirada.`
+      ? ` A loja estará fechada em ${listarFechamentos(fechamentosLoja)}, sem entrega nem retirada.`
       : '') + (fechamentosSemTipo.length
-      ? ` Sem ${rotulo} em ${fechamentosSemTipo.map(rotuloFechamento).join(' e ')}.`
+      ? ` Sem ${rotulo} em ${listarFechamentos(fechamentosSemTipo)}.`
       : '');
   const textoEspecialPrevisao = deslocamento > 0 && especialPrevisao
     ? ` Nesse dia vale horário especial de ${rotulo}, das ${textoPeriodoCliente(periodo)}.`
@@ -7187,6 +7309,11 @@ function telefoneClienteValido(idCampo) {
   // Outro país: mesma regra do servidor (código + número de 10 a 15
   // dígitos, número nacional com pelo menos 7) — checkout convidado
   // e cadastro aceitam e recusam exatamente os mesmos números.
+  // "Outro país": o campo já guarda o número completo com o código
+  // (ex.: +353...), então ele é o canônico inteiro, sem somar seletor.
+  if (codigo === 'outro') {
+    return nacional.length >= 10 && nacional.length <= 15;
+  }
   const canonico = codigo + nacional;
   return nacional.length >= 7 && canonico.length >= 10 && canonico.length <= 15;
 }
@@ -7368,6 +7495,22 @@ document.querySelector('.tabs-conta')?.addEventListener('keydown', (e) => {
     : e.key === 'End' ? abas.length - 1
       : (atual + (e.key === 'ArrowRight' ? 1 : -1) + abas.length) % abas.length;
   abaConta(abas[destino].dataset.abaConta);
+  abas[destino].focus();
+});
+// Teclado nas abas do painel do lojista (mesmo padrão tablist):
+// ←/→ andam entre as abas (com volta nas pontas), Home/End vão
+// para a primeira/última, ativando e focando a aba escolhida. O
+// Sair fica fora do tablist: é ação, não aba.
+document.querySelector('.tabs-admin-lista')?.addEventListener('keydown', (e) => {
+  if (!['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(e.key)) return;
+  const abas = [...document.querySelectorAll('.tab[data-tab]')];
+  const atual = abas.indexOf(document.activeElement);
+  if (atual < 0) return;
+  e.preventDefault();
+  const destino = e.key === 'Home' ? 0
+    : e.key === 'End' ? abas.length - 1
+      : (atual + (e.key === 'ArrowRight' ? 1 : -1) + abas.length) % abas.length;
+  abaAdmin(abas[destino].dataset.tab).catch(() => {});
   abas[destino].focus();
 });
 
@@ -8153,6 +8296,9 @@ async function abaAdmin(aba) {
   document.querySelectorAll('.tab[data-tab]').forEach((b) => {
     b.classList.toggle('active', b.dataset.tab === aba);
     b.setAttribute('aria-selected', b.dataset.tab === aba ? 'true' : 'false');
+    // Tabindex itinerante do tablist: Tab entra na aba ativa e as
+    // setas andam entre as abas (ver ouvinte abaixo).
+    b.tabIndex = b.dataset.tab === aba ? 0 : -1;
   });
   // No celular as abas rolam de lado: a ativa entra na vista sozinha
   // (Equipe/Perfil/Sair nasciam fora da tela sem pista nenhuma).
@@ -8429,7 +8575,23 @@ async function verificarPedidosNovos() {
       }
       carregarAdminLembretes().catch(() => {});
       carregarAdminCarrinhos().catch(() => {});
-      atualizarContadorClientesAdmin().catch(() => {});
+      // Pedidos filtrada/buscada aberta também acompanha o outro
+      // aparelho (sem marcar aviso como visto: filtrada, o pedido
+      // novo pode nem estar na lista). A recarga preserva
+      // busca/filtro/foco e só redesenha se algo mudou.
+      if (abaAdminAtual === 'pedidos'
+          && !document.getElementById('admin-panel').hidden
+          && pedidosAdminFiltrados()) {
+        recarregarAdminPedidosAbertos().catch(() => {});
+      }
+      // Clientes aberta acompanha lista/detalhe; fechada, só o
+      // contador.
+      if (abaAdminAtual === 'clientes'
+          && !document.getElementById('admin-panel').hidden) {
+        recarregarAdminClientesAbertos().catch(() => {});
+      } else {
+        atualizarContadorClientesAdmin().catch(() => {});
+      }
     }
     // Lista de Pedidos aberta acompanha o que outro aparelho faz:
     // sem isso o notebook mostrava Pendente com o contador em zero.
@@ -8862,6 +9024,7 @@ function produtosVisiveisAdmin() {
 }
 
 function renderAdminProdutos() {
+  const focoAdmin = capturarFocoAdmin('lista-produtos-admin');
   const visiveis = produtosAdminCarregados;
   const el = document.getElementById('lista-produtos-admin');
   atualizarBotaoFiltroSemFotoAdmin();
@@ -8886,7 +9049,7 @@ function renderAdminProdutos() {
   } else {
     el.innerHTML = visiveis.map((p) => `
       <div class="item-lista">
-        <input type="checkbox" class="selecao-produto" value="${p.id}" ${selecionadosAdmin.has(p.id) ? 'checked' : ''} onchange="atualizarBarraExclusao()" aria-label="Selecionar ${esc(p.nome)}">
+        <input type="checkbox" class="selecao-produto" value="${p.id}" data-foco-admin="selecionar-produto-${p.id}" ${selecionadosAdmin.has(p.id) ? 'checked' : ''} onchange="atualizarBarraExclusao()" aria-label="Selecionar ${esc(p.nome)}">
         ${p.imagem
           ? `<img class="mini-foto" data-produto-id="${p.id}" data-src="${esc(p.imagem)}" alt="" loading="lazy" decoding="async">`
           : `<div class="mini-foto sem-foto">Sem foto</div>`}
@@ -8896,17 +9059,18 @@ function renderAdminProdutos() {
           <small class="muted"> · ${esc(p.categoria_nome || 'Sem categoria')} · estoque ${(p.variantes || []).length ? (p.variantes.reduce((soma, v) => soma + Math.max(0, Number(v.estoque) || 0), 0)) : p.estoque} · ${p.ativo ? 'Ativo' : 'Inativo'}</small>${resumoOpcoesAdmin(p)}
         </div>
         <div class="acoes">
-          <button class="btn-small" type="button" onclick="editarProduto(${p.id})">Editar</button>
-          <button class="btn-small perigo" type="button" onclick="excluirProduto(${p.id}, this)">Excluir</button>
+          <button class="btn-small" type="button" data-foco-admin="editar-produto-${p.id}" onclick="editarProduto(${p.id})">Editar</button>
+          <button class="btn-small perigo" type="button" data-foco-admin="excluir-produto-${p.id}" onclick="excluirProduto(${p.id}, this)">Excluir</button>
         </div>
       </div>`).join('')
       + (visiveis.length < totalAdminProdutos
         ? `<div class="mostrar-mais"><p class="muted small">Mostrando ${visiveis.length} de ${totalAdminProdutos} produtos</p>
-           <button type="button" class="btn-ver-mais" onclick="mostrarMaisAdminProdutos(this)">Mostrar mais produtos</button></div>`
+           <button type="button" class="btn-ver-mais" data-foco-admin="mostrar-mais-produtos" onclick="mostrarMaisAdminProdutos(this)">Mostrar mais produtos</button></div>`
         : (totalAdminProdutos > LOTE_ADMIN
           ? `<div class="mostrar-mais"><p class="muted small">Mostrando todos os ${totalAdminProdutos} produtos</p></div>` : ''));
   }
   atualizarBarraExclusao();
+  restaurarFocoAdmin(focoAdmin);
   // As miniaturas usam o mesmo carregamento preguiçoso da vitrine:
   // só as desenhadas (e perto da tela) são conferidas.
   observarFotos();
@@ -9034,18 +9198,32 @@ function atualizarBarraExclusao() {
   todos.indeterminate = !todos.checked && selecionadosVisiveis > 0;
 }
 
-async function alternarSelecionarTodos(marcar) {
+async function alternarSelecionarTodos(marcar, checkbox = null) {
   // Vale para o filtro inteiro no servidor (ids leves), mesmo o que
-  // ainda não foi baixado pelo "mostrar mais".
+  // ainda não foi baixado pelo "mostrar mais". Se a busca/filtro
+  // trocar antes da resposta, a resposta velha é descartada:
+  // selecionar invisíveis do filtro anterior fazia a massa atingir
+  // produto que o lojista nem está vendo.
+  const filtroDaConsulta = JSON.stringify(corpoAdminProdutos({ ids: true }));
+  if (checkbox) checkbox.disabled = true;
   try {
     const r = await consultarAdminProdutos(corpoAdminProdutos({ ids: true }));
+    if (JSON.stringify(corpoAdminProdutos({ ids: true })) !== filtroDaConsulta) {
+      atualizarBarraExclusao();
+      return;
+    }
     for (const id of r.ids || []) {
       if (marcar) selecionadosAdmin.add(id);
       else selecionadosAdmin.delete(id);
     }
     document.querySelectorAll('.selecao-produto').forEach((c) => { c.checked = marcar; });
     atualizarBarraExclusao();
-  } catch (e) { toast('Não consegui selecionar todos agora. Tente de novo.'); }
+  } catch (e) {
+    atualizarBarraExclusao();
+    toast('Não consegui selecionar todos agora. Tente de novo.');
+  } finally {
+    if (checkbox) checkbox.disabled = false;
+  }
 }
 
 // Limpar a seleção inteira de uma vez (inclusive o que está fora do
@@ -9101,7 +9279,7 @@ async function conferirSelecionadosAdmin(ids, conjunto) {
 async function enviarMassaEmLotes(ids, enviarLote, botao, textoProgresso) {
   const agregado = {
     resultados: [], falhas: [], nao_encontrados: [],
-    alterados: 0, excluidos: 0, pulados_opcoes: 0,
+    alterados: 0, excluidos: 0, pulados_opcoes: 0, sem_mudanca: 0,
   };
   const TAMANHO_LOTE = 500;
   for (let i = 0; i < ids.length; i += TAMANHO_LOTE) {
@@ -9113,6 +9291,7 @@ async function enviarMassaEmLotes(ids, enviarLote, botao, textoProgresso) {
     agregado.alterados += r.alterados || 0;
     agregado.excluidos += r.excluidos || 0;
     agregado.pulados_opcoes += r.pulados_opcoes || 0;
+    agregado.sem_mudanca += r.sem_mudanca || 0;
     if (botao && ids.length > TAMANHO_LOTE) {
       botao.innerHTML = `<span class="spinner" aria-hidden="true"></span>`
         + `${esc(textoProgresso)} ${Math.min(i + TAMANHO_LOTE, ids.length)}/${ids.length}`;
@@ -9165,8 +9344,10 @@ async function excluirSelecionados() {
       + '. Continuam selecionados para tentar de novo.',
   false, falhas.length ? 12000 : 3500);
   tratarProdutoEditandoExcluido(agregado.resultados.map((r) => r.id));
-  await recarregarAdminProdutosAbertos();
-  await carregarProdutos();
+  await recarregarAposGravacaoAdmin(async () => {
+    await recarregarAdminProdutosAbertos();
+    await carregarProdutos();
+  }, 'A alteração foi salva! Só a lista não atualizou agora — ela pode estar desatualizada; toque na aba de novo para conferir. Não precisa repetir a ação.');
 }
 
 // ---------------------------------------------------------------------------
@@ -9297,6 +9478,7 @@ async function executarEdicaoMassa(ids, campos, botao) {
 }
 function relatorioMassa(agregado, falhas, nomes) {
   return `${agregado.alterados} produto(s) atualizado(s).`
+    + (agregado.sem_mudanca ? ` ${agregado.sem_mudanca} já estava(m) assim, sem mudança.` : '')
     + (agregado.pulados_opcoes ? ` ${agregado.pulados_opcoes} com opções: preço/estoque em massa pulados (vale cada opção).` : '')
     + (falhas.length
       ? ` Não aplicado em: ${falhas.slice(0, 5).map((f) => `${nomeFalhaMassa(f, nomes)} (${f.motivo})`).join(' · ')}`
@@ -9373,8 +9555,10 @@ async function aplicarEdicaoMassa() {
   } else {
     fecharEdicaoMassa();
   }
-  await recarregarAdminProdutosAbertos();
-  await carregarProdutos();
+  await recarregarAposGravacaoAdmin(async () => {
+    await recarregarAdminProdutosAbertos();
+    await carregarProdutos();
+  }, 'A alteração foi salva! Só a lista não atualizou agora — ela pode estar desatualizada; toque na aba de novo para conferir. Não precisa repetir a ação.');
 }
 
 let versaoProdutoEditando = null;
@@ -9513,18 +9697,25 @@ function lerVariantesForm() {
       || v.estoque > 0 || v.promo_inicio || v.promo_fim);
 }
 
+let seqEditarProdutoAdmin = 0;
 async function editarProduto(id, opcoes = {}) {
   // Rascunho não salvo não some calado ao abrir outro produto (nem
   // ao reabrir o mesmo): pergunta antes de descartar.
   if (!opcoes.descarteConfirmado
       && !confirmarDescarteFormProduto('Abrir outro produto')) return;
+  // Abrir dois produtos em seguida: a resposta atrasada do primeiro
+  // não sobrescreve o formulário do segundo (salvaria o produto
+  // errado por cima). Só a abertura mais recente vale.
+  const seq = ++seqEditarProdutoAdmin;
   // Busca a versão atual no servidor: a lista paginada pode não ter
   // este produto baixado, e a versão precisa ser a de agora.
   let p = produtosAdminCache.get(id);
   try {
     p = await api(`/api/admin/produtos/${id}`, { token: tokenAdmin() });
+    if (seq !== seqEditarProdutoAdmin) return;
     guardarProdutosAdminCache([p]);
   } catch (e) {
+    if (seq !== seqEditarProdutoAdmin) return;
     if (e && e.status === 404) {
       // Excluído em outro aparelho: não abre a cópia velha do cache
       // (salvar nela só daria 404) e sai da seleção fantasma.
@@ -9565,6 +9756,9 @@ async function editarProduto(id, opcoes = {}) {
   document.getElementById('form-produto-titulo').textContent = `Editar produto #${p.id}`;
   assinaturaBaseFormProduto = assinaturaFormProduto();
   window.scrollTo(0, 0);
+  // Teclado acompanha: Editar leva o foco para o formulário (nome),
+  // não só rola a página largando o foco na lista.
+  document.getElementById('prod-nome').focus({ preventScroll: true });
 }
 
 function marcarRemoverFotoProduto() {
@@ -9721,8 +9915,10 @@ async function salvarProdutoInterno(event, assinaturaSalva) {
     } else {
       toast('Produto salvo! O formulário já tinha outro cadastro começado, então ele foi mantido como está.', true, 9000);
     }
-    await recarregarAdminProdutosAbertos();
-    await carregarProdutos();
+    await recarregarAposGravacaoAdmin(async () => {
+      await recarregarAdminProdutosAbertos();
+      await carregarProdutos();
+    }, 'Produto salvo! Só a lista não atualizou agora — ela pode estar desatualizada; toque na aba Produtos de novo para conferir. Não precisa salvar de novo.');
   } catch (e) {
     if (id && e && e.status === 404) {
       // Excluído em outro aparelho com o formulário aberto: em vez
@@ -9781,11 +9977,12 @@ async function reduzirFoto(arquivo) {
     bitmap = await abrirFotoParaReduzir(arquivo);
   } catch (e) {
     if (ehFotoHeic(arquivo)) throw new Error(MENSAGEM_FOTO_HEIC);
-    if (arquivo.size > LIMITE_FOTO_BYTES) {
-      throw new Error('Esta foto é grande demais (máximo 5 MB) e o navegador não conseguiu reduzi-la. '
-        + 'Envie uma versão menor da foto (por exemplo, compartilhando em tamanho médio) e tente de novo.');
-    }
-    return arquivo;
+    // Foto que o navegador não consegue abrir (corrompida/cortada)
+    // NÃO sobe como está: ela viraria "sem foto" na vitrine. O
+    // servidor confere a estrutura de novo, mas aqui já recusa com
+    // o caminho para resolver.
+    throw new Error('Não consegui abrir esta foto — ela pode estar corrompida ou cortada, e assim ela não apareceria na loja. '
+      + 'Envie a foto de novo (se ela veio de outro aplicativo, abra a foto nele, compartilhe/salve uma cópia e envie a cópia).');
   }
   try {
     const largura = bitmap.width || bitmap.naturalWidth;
@@ -9829,8 +10026,10 @@ async function excluirProduto(id, botao) {
       selecionadosCategoriaAdmin.delete(id);
       toast('Produto excluído.');
       tratarProdutoEditandoExcluido([id]);
-      await recarregarAdminProdutosAbertos();
-      await carregarProdutos();
+      await recarregarAposGravacaoAdmin(async () => {
+        await recarregarAdminProdutosAbertos();
+        await carregarProdutos();
+      }, 'Produto excluído! Só a lista não atualizou agora — ela pode estar desatualizada; toque na aba Produtos de novo para conferir. Não precisa excluir de novo.');
     } catch (e) {
       if (e && e.status === 404) {
         selecionadosAdmin.delete(id);
@@ -9879,7 +10078,7 @@ function opcoesCategoriaDoProduto(p) {
 function linhaProdutoCategoriaAdmin(p) {
   return `
     <div class="item-lista produto-categoria-admin">
-      <input type="checkbox" class="selecao-produto-categoria" value="${p.id}" ${selecionadosCategoriaAdmin.has(p.id) ? 'checked' : ''} onchange="atualizarBarraCategoriaAdmin()" aria-label="Selecionar ${esc(p.nome)}">
+      <input type="checkbox" class="selecao-produto-categoria" value="${p.id}" data-foco-admin="selecionar-produto-categoria-${p.id}" ${selecionadosCategoriaAdmin.has(p.id) ? 'checked' : ''} onchange="atualizarBarraCategoriaAdmin()" aria-label="Selecionar ${esc(p.nome)}">
       ${p.imagem
         ? `<img class="mini-foto" data-produto-id="${p.id}" data-src="${esc(p.imagem)}" alt="" loading="lazy" decoding="async">`
         : `<div class="mini-foto sem-foto">Sem foto</div>`}
@@ -9889,11 +10088,11 @@ function linhaProdutoCategoriaAdmin(p) {
         <small class="muted"> · estoque ${(p.variantes || []).length ? (p.variantes.reduce((soma, v) => soma + Math.max(0, Number(v.estoque) || 0), 0)) : p.estoque} · ${p.ativo ? 'Ativo' : 'Inativo'}</small>${resumoOpcoesAdmin(p)}
       </div>
       <label class="produto-categoria">Categoria
-        <select onchange="alterarCategoriaProdutoAdmin(${p.id}, this)" aria-label="Categoria de ${esc(p.nome)}">${opcoesCategoriaDoProduto(p)}</select>
+        <select data-foco-admin="categoria-produto-${p.id}" onchange="alterarCategoriaProdutoAdmin(${p.id}, this)" aria-label="Categoria de ${esc(p.nome)}">${opcoesCategoriaDoProduto(p)}</select>
       </label>
       <div class="acoes">
-        <button class="btn-small" type="button" onclick="editarProdutoDaCategoriaAdmin(${p.id})">Editar</button>
-        <button class="btn-small perigo" type="button" onclick="excluirProdutoDaCategoriaAdmin(${p.id}, this)">Excluir</button>
+        <button class="btn-small" type="button" data-foco-admin="editar-produto-categoria-${p.id}" onclick="editarProdutoDaCategoriaAdmin(${p.id})">Editar</button>
+        <button class="btn-small perigo" type="button" data-foco-admin="excluir-produto-categoria-${p.id}" onclick="excluirProdutoDaCategoriaAdmin(${p.id}, this)">Excluir</button>
       </div>
     </div>`;
 }
@@ -9938,16 +10137,16 @@ function conteudoCategoriaAdmin(produtos) {
   }
   return `
     <div class="barra-exclusao barra-categoria-admin">
-      <label class="check"><input type="checkbox" id="selecionar-todos-categoria" onchange="alternarSelecionarTodosCategoriaAdmin(this.checked)"> Selecionar todos</label>
+      <label class="check"><input type="checkbox" id="selecionar-todos-categoria" data-foco-admin="selecionar-todos-categoria" onchange="alternarSelecionarTodosCategoriaAdmin(this.checked, this)"> Selecionar todos</label>
       <span id="contador-selecionados-categoria" class="muted"></span>
-      <button class="btn-small" type="button" id="btn-editar-selecionados-categoria" onclick="abrirEdicaoMassaCategoriaAdmin()" disabled>Editar selecionados</button>
-      <button class="btn-small" type="button" id="btn-limpar-selecao-categoria" onclick="limparSelecaoCategoriaAdmin()" disabled>Limpar seleção</button>
+      <button class="btn-small" type="button" id="btn-editar-selecionados-categoria" data-foco-admin="editar-selecionados-categoria" onclick="abrirEdicaoMassaCategoriaAdmin()" disabled>Editar selecionados</button>
+      <button class="btn-small" type="button" id="btn-limpar-selecao-categoria" data-foco-admin="limpar-selecao-categoria" onclick="limparSelecaoCategoriaAdmin()" disabled>Limpar seleção</button>
     </div>
     ${painelEdicaoMassaCategoriaAdmin()}
     ${produtos.map((p) => linhaProdutoCategoriaAdmin(p)).join('')}
     ${produtos.length < totalCategoriaAberta
       ? `<div class="mostrar-mais"><p class="muted small">Mostrando ${produtos.length} de ${totalCategoriaAberta} produtos</p>
-         <button type="button" class="btn-ver-mais" onclick="mostrarMaisCategoriaAdmin(this)">Mostrar mais produtos</button></div>`
+         <button type="button" class="btn-ver-mais" data-foco-admin="mostrar-mais-categoria" onclick="mostrarMaisCategoriaAdmin(this)">Mostrar mais produtos</button></div>`
       : ''}`;
 }
 
@@ -9958,18 +10157,18 @@ function blocoCategoriaAdmin({ chave, categoria, nome, produtos, total }) {
     ? ordenadas.findIndex((c) => String(c.id) === String(categoria.id)) : -1;
   const acoes = categoria
     ? `<span class="categoria-admin-controles">
-         <label>Ícone <select aria-label="Ícone da categoria ${esc(nome)}" onchange="alterarIconeCategoria(${categoria.id}, this)">${opcoesIconeCategoria(chaveIconeCategoria(categoria))}</select></label>
-         <label>Posição <input type="number" min="1" max="${ordenadas.length}" step="1" value="${posicao + 1}" aria-label="Posição da categoria ${esc(nome)} na vitrine (1 é a primeira)" onchange="alterarPosicaoCategoria(${categoria.id}, this)"></label>
-         <button class="btn-small" type="button" aria-label="Subir a categoria ${esc(nome)}" title="Subir na vitrine" ${posicao <= 0 ? 'disabled' : ''} onclick="moverCategoriaAdmin(${categoria.id}, -1, this)">↑ Subir</button>
-         <button class="btn-small" type="button" aria-label="Descer a categoria ${esc(nome)}" title="Descer na vitrine" ${posicao < 0 || posicao >= ordenadas.length - 1 ? 'disabled' : ''} onclick="moverCategoriaAdmin(${categoria.id}, 1, this)">↓ Descer</button>
-         <button class="btn-small" type="button" onclick="renomearCategoria(${categoria.id})">Renomear</button>
-         <button class="btn-small perigo" type="button" onclick="excluirCategoria(${categoria.id}, this)">Excluir</button>
+         <label>Ícone <select data-foco-admin="icone-categoria-${categoria.id}" aria-label="Ícone da categoria ${esc(nome)}" onchange="alterarIconeCategoria(${categoria.id}, this)">${opcoesIconeCategoria(chaveIconeCategoria(categoria))}</select></label>
+         <label>Posição <input type="number" min="1" max="${ordenadas.length}" step="1" value="${posicao + 1}" data-foco-admin="posicao-categoria-${categoria.id}" aria-label="Posição da categoria ${esc(nome)} na vitrine (1 é a primeira)" onchange="alterarPosicaoCategoria(${categoria.id}, this)"></label>
+         <button class="btn-small" type="button" data-foco-admin="subir-categoria-${categoria.id}" aria-label="Subir a categoria ${esc(nome)}" title="Subir na vitrine" ${posicao <= 0 ? 'disabled' : ''} onclick="moverCategoriaAdmin(${categoria.id}, -1, this)">↑ Subir</button>
+         <button class="btn-small" type="button" data-foco-admin="descer-categoria-${categoria.id}" aria-label="Descer a categoria ${esc(nome)}" title="Descer na vitrine" ${posicao < 0 || posicao >= ordenadas.length - 1 ? 'disabled' : ''} onclick="moverCategoriaAdmin(${categoria.id}, 1, this)">↓ Descer</button>
+         <button class="btn-small" type="button" data-foco-admin="renomear-categoria-${categoria.id}" onclick="renomearCategoria(${categoria.id})">Renomear</button>
+         <button class="btn-small perigo" type="button" data-foco-admin="excluir-categoria-${categoria.id}" onclick="excluirCategoria(${categoria.id}, this)">Excluir</button>
        </span>`
     : '<small class="muted">Produtos ainda sem categoria</small>';
   return `
     <section class="categoria-admin ${aberta ? 'aberta' : ''}">
       <div class="item-lista categoria-admin-cabecalho">
-        <button type="button" class="categoria-admin-toggle" onclick="alternarCategoriaAdmin('${chave}')" aria-expanded="${aberta}" aria-controls="produtos-categoria-admin-${chave}">
+        <button type="button" class="categoria-admin-toggle" data-foco-admin="alternar-categoria-${chave}" onclick="alternarCategoriaAdmin('${chave}')" aria-expanded="${aberta}" aria-controls="produtos-categoria-admin-${chave}">
           <span class="cat-icone">${iconeCategoria(categoria || { id: null, nome })}</span>
           <span class="categoria-admin-nome"><strong>${esc(nome)}</strong> <span class="cat-contagem">(${total})</span></span>
           <span class="cat-seta" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></span>
@@ -9983,6 +10182,7 @@ function blocoCategoriaAdmin({ chave, categoria, nome, produtos, total }) {
 }
 
 function renderAdminCategorias() {
+  const focoAdmin = capturarFocoAdmin('lista-categorias-admin');
   const semCategoriaTotal = semCategoriaTotalAdmin;
   if (categoriaAbertaAdmin === 'sem' && semCategoriaTotal === 0) categoriaAbertaAdmin = null;
   if (categoriaAbertaAdmin && categoriaAbertaAdmin !== 'sem' &&
@@ -10010,6 +10210,7 @@ function renderAdminCategorias() {
   if (contador) contador.textContent = categoriasAdmin.length ? `(${categoriasAdmin.length})` : '';
   atualizarBarraCategoriaAdmin();
   atualizarPreviasDinheiro();
+  restaurarFocoAdmin(focoAdmin);
   observarFotos();
 }
 
@@ -10126,10 +10327,19 @@ function atualizarBarraCategoriaAdmin() {
   if (aplicar) aplicar.disabled = totalSelecionados === 0;
 }
 
-async function alternarSelecionarTodosCategoriaAdmin(marcar) {
+async function alternarSelecionarTodosCategoriaAdmin(marcar, checkbox = null) {
   if (!categoriaAbertaAdmin) return;
+  // Trocar de categoria antes da resposta descarta a resposta:
+  // selecionar invisíveis da categoria anterior fazia a massa
+  // atingir outra categoria.
+  const categoriaDaConsulta = categoriaAbertaAdmin;
+  if (checkbox) checkbox.disabled = true;
   try {
-    const r = await consultarAdminProdutos({ ids: true, categoria: categoriaAbertaAdmin });
+    const r = await consultarAdminProdutos({ ids: true, categoria: categoriaDaConsulta });
+    if (categoriaAbertaAdmin !== categoriaDaConsulta) {
+      atualizarBarraCategoriaAdmin();
+      return;
+    }
     for (const id of r.ids || []) {
       if (marcar) selecionadosCategoriaAdmin.add(id);
       else selecionadosCategoriaAdmin.delete(id);
@@ -10137,7 +10347,12 @@ async function alternarSelecionarTodosCategoriaAdmin(marcar) {
     document.querySelectorAll('.selecao-produto-categoria')
       .forEach((c) => { c.checked = marcar; });
     atualizarBarraCategoriaAdmin();
-  } catch (e) { toast('Não consegui selecionar todos agora. Tente de novo.'); }
+  } catch (e) {
+    atualizarBarraCategoriaAdmin();
+    toast('Não consegui selecionar todos agora. Tente de novo.');
+  } finally {
+    if (checkbox && checkbox.isConnected) checkbox.disabled = false;
+  }
 }
 
 function abrirEdicaoMassaCategoriaAdmin() {
@@ -10225,8 +10440,10 @@ async function aplicarEdicaoMassaCategoriaAdmin() {
   const falhas = manterSelecionadosAposMassa(ids, agregado.falhas, selecionadosCategoriaAdmin);
   toast(relatorioMassa(agregado, falhas, nomes), false, falhas.length ? 12000 : 3500);
   if (!falhas.length) fecharEdicaoMassaCategoriaAdmin();
-  await carregarAdminCategorias();
-  await carregarProdutos();
+  await recarregarAposGravacaoAdmin(async () => {
+    await carregarAdminCategorias();
+    await carregarProdutos();
+  }, 'A alteração foi salva! Só a lista não atualizou agora — ela pode estar desatualizada; toque na aba de novo para conferir. Não precisa repetir a ação.');
 }
 
 async function alterarCategoriaProdutoAdmin(id, select) {
@@ -10256,8 +10473,13 @@ async function alterarCategoriaProdutoAdmin(id, select) {
   }
   selecionadosCategoriaAdmin.delete(id);
   toast(`Produto movido para ${nomeNova}.`, true);
-  await carregarAdminCategorias();
-  await carregarProdutos();
+  const recarregou = await recarregarAposGravacaoAdmin(async () => {
+    await carregarAdminCategorias();
+    await carregarProdutos();
+  }, 'Produto movido! Só a lista não atualizou agora — ela pode estar desatualizada; toque na aba Categorias de novo para conferir. Não precisa mover de novo.');
+  // Recarga falhou: o seletor antigo continua na tela e não pode
+  // ficar desabilitado para sempre.
+  if (!recarregou && select.isConnected) select.disabled = false;
 }
 
 async function editarProdutoDaCategoriaAdmin(id) {
@@ -10277,8 +10499,10 @@ async function excluirProdutoDaCategoriaAdmin(id, botao) {
       selecionadosAdmin.delete(id);
       toast('Produto excluído.');
       tratarProdutoEditandoExcluido([id]);
-      await carregarAdminCategorias();
-      await carregarProdutos();
+      await recarregarAposGravacaoAdmin(async () => {
+        await carregarAdminCategorias();
+        await carregarProdutos();
+      }, 'Produto excluído! Só a lista não atualizou agora — ela pode estar desatualizada; toque na aba Categorias de novo para conferir. Não precisa excluir de novo.');
     } catch (e) {
       if (e && e.status === 404) {
         selecionadosCategoriaAdmin.delete(id);
@@ -10317,17 +10541,24 @@ async function criarCategoriaInterno(event) {
   const posicaoTexto = document.getElementById('nova-categoria-ordem')?.value.trim();
   const corpo = { nome, icone };
   if (posicaoTexto) corpo.posicao = Number(posicaoTexto);
+  let criada;
   try {
-    const criada = await api('/api/admin/categorias', { metodo: 'POST', corpo, token: tokenAdmin() });
-    document.getElementById('nova-categoria').value = '';
-    const campoOrdem = document.getElementById('nova-categoria-ordem');
-    if (campoOrdem) campoOrdem.value = '';
-    // Recriar o nome antigo de categoria de tema renomeada entra
-    // como categoria separada, fora do banner: o servidor avisa.
-    toast(criada && criada.aviso ? criada.aviso : 'Categoria criada!',
-      !(criada && criada.aviso), criada && criada.aviso ? 12000 : 3500);
-    await recarregarCategoriasTela();
-  } catch (e) { toast(e.message); }
+    criada = await api('/api/admin/categorias', { metodo: 'POST', corpo, token: tokenAdmin() });
+  } catch (e) { toast(e.message); return; }
+  // Limpa só o que foi enviado: a próxima categoria já digitada
+  // durante o salvamento não some.
+  const campoNome = document.getElementById('nova-categoria');
+  if (campoNome.value === nome) campoNome.value = '';
+  const campoOrdem = document.getElementById('nova-categoria-ordem');
+  if (campoOrdem && campoOrdem.value.trim() === (posicaoTexto || '')) {
+    campoOrdem.value = '';
+  }
+  // Recriar o nome antigo de categoria de tema renomeada entra
+  // como categoria separada, fora do banner: o servidor avisa.
+  toast(criada && criada.aviso ? criada.aviso : 'Categoria criada!',
+    !(criada && criada.aviso), criada && criada.aviso ? 12000 : 3500);
+  await recarregarAposGravacaoAdmin(recarregarCategoriasTela,
+    'Categoria criada! Só a lista não atualizou agora — ela pode estar desatualizada; toque na aba Categorias de novo para conferir. Não precisa criar de novo.');
 }
 
 // Manda SÓ o campo mudado, junto do `esperado` (nome/ícone/posição
@@ -10352,12 +10583,16 @@ async function alterarIconeCategoria(id, select) {
   select.disabled = true;
   try {
     await salvarCategoriaAdmin(id, { icone: select.value });
-    toast('Ícone da categoria atualizado!', true);
-    await recarregarCategoriasTela();
   } catch (e) {
     toast(e.message);
     await carregarAdminCategorias().catch(() => {});
+    if (select.isConnected) select.disabled = false;
+    return;
   }
+  toast('Ícone da categoria atualizado!', true);
+  const recarregou = await recarregarAposGravacaoAdmin(recarregarCategoriasTela,
+    'Ícone atualizado! Só a lista não atualizou agora — ela pode estar desatualizada; toque na aba Categorias de novo para conferir.');
+  if (!recarregou && select.isConnected) select.disabled = false;
 }
 
 async function alterarPosicaoCategoria(id, campo) {
@@ -10371,12 +10606,16 @@ async function alterarPosicaoCategoria(id, campo) {
   campo.disabled = true;
   try {
     await salvarCategoriaAdmin(id, { posicao });
-    toast('Posição da categoria atualizada!', true);
-    await recarregarCategoriasTela();
   } catch (e) {
     toast(e.message);
     await carregarAdminCategorias().catch(() => {});
+    if (campo.isConnected) campo.disabled = false;
+    return;
   }
+  toast('Posição da categoria atualizada!', true);
+  const recarregou = await recarregarAposGravacaoAdmin(recarregarCategoriasTela,
+    'Posição atualizada! Só a lista não atualizou agora — ela pode estar desatualizada; toque na aba Categorias de novo para conferir.');
+  if (!recarregou && campo.isConnected) campo.disabled = false;
 }
 
 // Subir/descer manda SÓ "subir/descer esta categoria": o servidor
@@ -10397,7 +10636,8 @@ async function moverCategoriaAdmin(id, direcao, botao) {
     toast(r && r.movida === false
       ? 'A categoria já está na ponta da lista. A ordem foi recarregada.'
       : 'Ordem das categorias atualizada!', true);
-    await recarregarCategoriasTela();
+    await recarregarAposGravacaoAdmin(recarregarCategoriasTela,
+      'Ordem atualizada! Só a lista não atualizou agora — ela pode estar desatualizada; toque na aba Categorias de novo para conferir. Não precisa mover de novo.');
   } catch (e) {
     toast(e.message);
     await carregarAdminCategorias().catch(() => {});
@@ -10431,15 +10671,18 @@ async function renomearCategoria(id) {
     + `(os produtos desta categoria, com o nome novo).\n\n`
     + `O nome "${nomeAtual}" fica livre: se você recriar uma categoria com esse nome, `
     + `ela será uma categoria separada e NÃO entra no banner.\n\nRenomear mesmo assim?`)) return;
+  let salva;
   try {
-    const salva = await salvarCategoriaAdmin(id, { nome });
-    toast(salva && salva.aviso ? salva.aviso : 'Categoria atualizada!',
-      !(salva && salva.aviso), salva && salva.aviso ? 12000 : 3500);
-    await recarregarCategoriasTela();
+    salva = await salvarCategoriaAdmin(id, { nome });
   } catch (e) {
     toast(e.message);
     await carregarAdminCategorias().catch(() => {});
+    return;
   }
+  toast(salva && salva.aviso ? salva.aviso : 'Categoria atualizada!',
+    !(salva && salva.aviso), salva && salva.aviso ? 12000 : 3500);
+  await recarregarAposGravacaoAdmin(recarregarCategoriasTela,
+    'Categoria atualizada! Só a lista não atualizou agora — ela pode estar desatualizada; toque na aba Categorias de novo para conferir. Não precisa renomear de novo.');
 }
 
 async function excluirCategoria(id, botao) {
@@ -10447,9 +10690,10 @@ async function excluirCategoria(id, botao) {
   await comBotaoCarregando(botao, 'Excluindo…', async () => {
     try {
       await api(`/api/admin/categorias/${id}`, { metodo: 'DELETE', token: tokenAdmin() });
-      toast('Categoria excluída.');
-      await recarregarCategoriasTela();
-    } catch (e) { toast(e.message); }
+    } catch (e) { toast(e.message); return; }
+    toast('Categoria excluída.');
+    await recarregarAposGravacaoAdmin(recarregarCategoriasTela,
+      'Categoria excluída! Só a lista não atualizou agora — ela pode estar desatualizada; toque na aba Categorias de novo para conferir. Não precisa excluir de novo.');
   });
 }
 
@@ -10871,6 +11115,10 @@ async function abrirOfertaWhatsStatus(pedidoId, evento) {
   if (evento) evento.preventDefault();
   const oferta = ofertasWhatsStatus.find((o) => o.pedidoId === pedidoId);
   if (!oferta) return false;
+  // Duplo clique não abre dois WhatsApp: a primeira abertura trava
+  // a oferta até conferir e mandar a janela.
+  if (oferta.abrindo) return false;
+  oferta.abrindo = true;
   if (oferta.expiraEm && oferta.expiraEm <= Date.now()) {
     invalidarOfertaWhatsStatus(pedidoId);
     toast(`O aviso do pedido #${pedidoId} expirou e não foi aberto. Confira o andamento atual na lista antes de avisar o cliente.`, false, 9000);
@@ -10880,10 +11128,12 @@ async function abrirOfertaWhatsStatus(pedidoId, evento) {
   if (conhecido && conhecido.status !== oferta.status) {
     invalidarOfertaWhatsStatus(pedidoId);
     toast(`O aviso do pedido #${pedidoId} não vale mais: ele agora está ${rotuloStatusPedido(conhecido.status).toLowerCase()}. Nada foi aberto.`, false, 9000);
+    oferta.abrindo = false;
     return false;
   }
   const janela = window.open('', '_blank');
   if (!janela) {
+    oferta.abrindo = false;
     toast('O navegador bloqueou a janela do WhatsApp. Libere pop-ups para este site e toque no aviso de novo — ele continua aqui.', false, 9000);
     return false;
   }
@@ -10896,6 +11146,7 @@ async function abrirOfertaWhatsStatus(pedidoId, evento) {
     atual = (r.pedidos || []).find((p) => p.id === pedidoId) || null;
   } catch (e) {
     try { janela.close(); } catch { /* já fechou */ }
+    oferta.abrindo = false;
     toast(`Não consegui conferir o andamento atual do pedido #${pedidoId}, então não abri o WhatsApp. O aviso continua aqui; tente de novo.`, false, 9000);
     return false;
   }
@@ -11069,6 +11320,7 @@ async function carregarAdminLembretes() {
   const assinatura = JSON.stringify(lista);
   if (assinatura === assinaturaLembretesAdmin) return lista;
   assinaturaLembretesAdmin = assinatura;
+  const focoAdmin = capturarFocoAdmin('lista-lembretes-admin');
   document.getElementById('lista-lembretes-admin').innerHTML = lista.length === 0
     ? '<p class="empty empty-compact">Nenhum cliente para lembrar agora.<br><span class="small">Quem comprar e ficar 30 dias sem voltar aparece aqui.</span></p>'
     : lista.map((c) => `
@@ -11079,9 +11331,10 @@ async function carregarAdminLembretes() {
           ${c.itens && c.itens.length ? `<br><small>Comprou: ${c.itens.map((item) => `${item.quantidade}x ${esc(item.nome)}`).join(' · ')}</small>` : ''}
         </div>
         <div class="acoes">
-          <button class="btn-lembrete-whats" type="button" onclick="lembrarCliente('${esc(c.telefone_digitos || c.telefone)}', this)">Lembrar no WhatsApp</button>
+          <button class="btn-lembrete-whats" type="button" data-foco-admin="lembrar-cliente-${esc(c.chave || c.telefone_digitos || c.telefone)}" onclick="lembrarCliente('${esc(c.chave || c.telefone_digitos || c.telefone)}', this)">Lembrar no WhatsApp</button>
         </div>
       </div>`).join('');
+  restaurarFocoAdmin(focoAdmin);
   return lista;
 }
 
@@ -11102,11 +11355,25 @@ function mensagemLembreteCliente(c) {
   return `Olá, ${primeiroNome}! Aqui é da S/A Armazém Pet 🐾 ${tempo} Está precisando de ração ou de alguma coisa para o seu pet? É só chamar por aqui que a gente entrega aí!`;
 }
 
+const lembrandoClienteAdmin = new Set();
 async function lembrarCliente(chave, botao) {
-  // Pelo telefone, não pela posição: a lista se atualiza sozinha
-  // (~1x/min) e posição velha lembraria o cliente errado.
+  // Duplo clique não abre dois WhatsApp nem registra duas vezes.
+  if (lembrandoClienteAdmin.has(String(chave))) return;
+  lembrandoClienteAdmin.add(String(chave));
+  if (botao) botao.disabled = true;
+  try {
+    await lembrarClienteInterno(chave, botao);
+  } finally {
+    lembrandoClienteAdmin.delete(String(chave));
+    if (botao && botao.isConnected) botao.disabled = false;
+  }
+}
+async function lembrarClienteInterno(chave, botao) {
+  // Pela chave da conta/telefone, não pela posição: a lista se
+  // atualiza sozinha (~1x/min) e posição velha lembraria o errado.
   const lista = window._lembretesAdmin || [];
-  const c = lista.find((x) => String(x.telefone_digitos || x.telefone) === String(chave))
+  const c = lista.find((x) => String(x.chave || x.telefone_digitos || x.telefone) === String(chave))
+    || lista.find((x) => String(x.telefone_digitos || x.telefone) === String(chave))
     || lista[chave];
   if (!c) {
     toast('Este cliente não está mais na lista de lembretes. A lista foi recarregada.');
@@ -11122,13 +11389,18 @@ async function lembrarCliente(chave, botao) {
   // bloquear a aba nova). Registrar só depois que o lojista confirmar
   // que enviou: abrir a conversa não é ter lembrado o cliente, e
   // quem não enviou continua na lista.
+  // SEM 'noopener' no window.open: com ele o navegador devolve null
+  // mesmo abrindo a aba, e a confirmação de envio nunca aparecia —
+  // o lembrete nunca registrava. Abre, confere e corta o opener
+  // depois, igual à oferta de andamento.
   const janela = window.open(
-    `https://wa.me/${digitos}?text=${encodeURIComponent(mensagem)}`, '_blank', 'noopener');
+    `https://wa.me/${digitos}?text=${encodeURIComponent(mensagem)}`, '_blank');
   if (!janela) {
     // Pop-up bloqueado: não afirma que abriu nem pergunta se enviou.
     toast('O navegador bloqueou a janela do WhatsApp. Libere pop-ups para este site e toque em Lembrar de novo — o cliente continua na lista.', false, 9000);
     return;
   }
+  try { janela.opener = null; } catch { /* segue sem */ }
   const enviou = confirm(
     `O WhatsApp abriu com a mensagem pronta para ${primeiroNome || 'o cliente'}.\n\n`
     + 'Envie a mensagem por lá e depois confirme aqui: você enviou o lembrete?\n'
@@ -11147,7 +11419,11 @@ async function lembrarCliente(chave, botao) {
     try {
       await api('/api/admin/lembretes', {
         metodo: 'POST',
-        corpo: { telefone: c.telefone_digitos || c.telefone, nome: c.nome, confirmado: true },
+        corpo: {
+          cliente_id: c.cliente_id || null,
+          telefone: c.telefone_digitos || c.telefone,
+          nome: c.nome, confirmado: true,
+        },
         token: tokenAdmin(),
       });
       registrou = true;
@@ -11212,6 +11488,7 @@ async function carregarAdminCarrinhos() {
   const assinatura = JSON.stringify(lista);
   if (assinatura === assinaturaCarrinhosAdmin) return lista;
   assinaturaCarrinhosAdmin = assinatura;
+  const focoAdmin = capturarFocoAdmin('lista-carrinhos-admin');
   document.getElementById('lista-carrinhos-admin').innerHTML = lista.length === 0
     ? '<p class="empty empty-compact">Nenhum carrinho esquecido agora.<br><span class="small">Cliente logado que montar carrinho, não fechar e ficar 2 horas sem voltar aparece aqui.</span></p>'
     : lista.map((c) => {
@@ -11226,18 +11503,32 @@ async function carregarAdminCarrinhos() {
       <div class="item-lista">
         <div class="item-info">
           <strong>${esc(c.nome)}</strong> · ${esc(formatarTelefone(c.telefone))}<br>
-          <small class="muted">${esc(tempos)} (${fmtData(c.ultima_atividade_em || c.atualizado_em)}) · Total dos itens: ${fmt(c.total)} <span class="small">(sem a entrega)</span></small>
-          ${c.itens && c.itens.length ? `<br><small>${c.itens.map((item) => `${item.disponivel ? (item.quantidade_disponivel ?? item.quantidade) : item.quantidade}x ${esc(item.nome)}${item.variante_rotulo ? ` — ${esc(item.variante_rotulo)}` : ''}${item.precisa_opcao ? ' (opção a escolher)' : ''}${item.limitado_ao_estoque ? ` (só ${item.estoque} em estoque — no carrinho estavam ${item.quantidade})` : ''}${item.disponivel ? '' : ' (indisponível agora)'}`).join(' · ')}</small>` : ''}
+          <small class="muted">${esc(tempos)} (${fmtData(c.ultima_atividade_em || c.atualizado_em)}) · Total dos itens: ${c.total_a_partir_de ? 'a partir de ' : ''}${fmt(c.total)} <span class="small">(sem a entrega)</span></small>
+          ${c.itens && c.itens.length ? `<br><small>${c.itens.map((item) => `${item.disponivel ? (item.quantidade_disponivel ?? item.quantidade) : item.quantidade}x ${esc(item.nome)}${item.variante_rotulo ? ` — ${esc(item.variante_rotulo)}` : ''}${item.precisa_opcao ? ' (opção a escolher; preço a partir de)' : ''}${item.limitado_ao_estoque ? ` (só ${item.estoque} em estoque — no carrinho estavam ${item.quantidade})` : ''}${item.disponivel ? '' : ' (indisponível agora)'}`).join(' · ')}</small>` : ''}
         </div>
         <div class="acoes">
-          <button class="btn-lembrete-whats" type="button" ${temDisponivel ? '' : 'disabled title="Nenhum item deste carrinho está disponível agora"'} onclick="lembrarCarrinho(${Number(c.cliente_id)}, this)">Lembrar no WhatsApp</button>
+          <button class="btn-lembrete-whats" type="button" data-foco-admin="lembrar-carrinho-${Number(c.cliente_id)}" ${temDisponivel ? '' : 'disabled title="Nenhum item deste carrinho está disponível agora"'} onclick="lembrarCarrinho(${Number(c.cliente_id)}, this)">Lembrar no WhatsApp</button>
         </div>
       </div>`;
     }).join('');
+  restaurarFocoAdmin(focoAdmin);
   return lista;
 }
 
+const lembrandoCarrinhoAdmin = new Set();
 async function lembrarCarrinho(clienteId, botao) {
+  // Duplo clique não abre dois WhatsApp nem registra duas vezes.
+  if (lembrandoCarrinhoAdmin.has(Number(clienteId))) return;
+  lembrandoCarrinhoAdmin.add(Number(clienteId));
+  if (botao) botao.disabled = true;
+  try {
+    await lembrarCarrinhoInterno(clienteId, botao);
+  } finally {
+    lembrandoCarrinhoAdmin.delete(Number(clienteId));
+    if (botao && botao.isConnected) botao.disabled = false;
+  }
+}
+async function lembrarCarrinhoInterno(clienteId, botao) {
   // Pelo cliente, não pela posição: a lista se atualiza sozinha
   // (~1x/min) e posição velha lembraria a pessoa errada.
   const lista = window._carrinhosAdmin || [];
@@ -11252,13 +11543,16 @@ async function lembrarCarrinho(clienteId, botao) {
   const digitos = telefoneCanonicoCliente(c.telefone_digitos || c.telefone);
   // Abre o WhatsApp primeiro (ainda no clique); registrar só depois
   // que o lojista confirmar que enviou, igual aos Lembretes.
+  // SEM 'noopener' (devolve null mesmo abrindo, e a confirmação
+  // nunca aparecia): abre, confere e corta o opener depois.
   const janela = window.open(
     `https://wa.me/${digitos}?text=${encodeURIComponent(mensagem)}`,
-    '_blank', 'noopener');
+    '_blank');
   if (!janela) {
     toast('O navegador bloqueou a janela do WhatsApp. Libere pop-ups para este site e toque em Lembrar de novo — o carrinho continua na lista.', false, 9000);
     return;
   }
+  try { janela.opener = null; } catch { /* segue sem */ }
   const enviou = confirm(
     `O WhatsApp abriu com a mensagem pronta para ${primeiroNome || 'o cliente'}.\n\n`
     + 'Envie a mensagem por lá e depois confirme aqui: você enviou o lembrete do carrinho?\n'
@@ -11322,6 +11616,7 @@ let timerBuscaClientesAdmin = null;
 let clienteAbertoAdmin = null; // id do detalhe aberto (um por vez)
 let detalheClienteAdmin = null; // resposta do detalhe aberto
 let seqDetalheClienteAdmin = 0;
+let assinaturaClientesAdmin = ''; // última lista/detalhe desenhados (ciclo)
 
 function filtrarAdminClientes() {
   clearTimeout(timerBuscaClientesAdmin);
@@ -11381,9 +11676,84 @@ async function carregarAdminClientes(reiniciar = false, botao = null) {
       : listaClientesAdmin.length < totalClientesAdmin;
     atualizarContadorTabClientes(r.total_geral ?? r.total);
     renderAdminClientes();
+    assinaturaClientesAdmin = JSON.stringify([
+      document.getElementById('busca-clientes-admin')?.value.trim() || '',
+      totalClientesAdmin, r.total_geral ?? null, temMaisClientesAdmin,
+      listaClientesAdmin, clienteAbertoAdmin, detalheClienteAdmin]);
   } finally {
     if (restaurar) restaurar();
   }
+}
+
+// Aba Clientes aberta acompanha o outro aparelho no ciclo de
+// ~1min: recarrega as páginas já abertas e o detalhe aberto (com
+// as páginas de pedidos dele), preservando busca, rolagem e foco.
+// Sem mudança (assinatura), não redesenha nem engole clique.
+async function recarregarAdminClientesAbertos() {
+  const busca = document.getElementById('busca-clientes-admin')?.value.trim() || '';
+  const alvo = Math.max(LOTE_CLIENTES_ADMIN, listaClientesAdmin.length);
+  const novaLista = [];
+  let cursor = null;
+  let total = 0;
+  let totalGeral = null;
+  let temMais = false;
+  do {
+    const params = new URLSearchParams({ por_pagina: String(LOTE_CLIENTES_ADMIN) });
+    if (cursor) params.set('depois_de', cursor);
+    else params.set('pagina', '1');
+    if (busca) params.set('busca', busca);
+    const r = await api('/api/admin/clientes?' + params.toString(),
+      { token: tokenAdmin() });
+    const conhecidos = new Set(novaLista.map((c) => c.id));
+    novaLista.push(...(r.clientes || []).filter((c) => !conhecidos.has(c.id)));
+    total = r.total ?? novaLista.length;
+    totalGeral = r.total_geral ?? totalGeral;
+    cursor = r.proximo_cursor || null;
+    temMais = !!r.tem_mais && !!cursor;
+  } while (temMais && novaLista.length < alvo);
+  let novoDetalhe = detalheClienteAdmin;
+  if (clienteAbertoAdmin != null) {
+    const alvoPedidos = Math.max(1,
+      (detalheClienteAdmin?.pedidos || []).length);
+    try {
+      let detalhe = await api(`/api/admin/clientes/${clienteAbertoAdmin}`,
+        { token: tokenAdmin() });
+      while (detalhe.pedidos_tem_mais
+          && (detalhe.pedidos || []).length < alvoPedidos
+          && detalhe.pedidos_proximo_cursor != null) {
+        const mais = await api(
+          `/api/admin/clientes/${clienteAbertoAdmin}?pedidos_antes_de=${detalhe.pedidos_proximo_cursor}`,
+          { token: tokenAdmin() });
+        const conhecidos = new Set((detalhe.pedidos || []).map((p) => p.id));
+        detalhe = {
+          ...mais,
+          pedidos: (detalhe.pedidos || [])
+            .concat((mais.pedidos || []).filter((p) => !conhecidos.has(p.id))),
+        };
+      }
+      novoDetalhe = detalhe;
+    } catch (e) {
+      if (e && e.status === 404) {
+        // Cliente sumiu do cadastro: fecha o detalhe.
+        clienteAbertoAdmin = null;
+        novoDetalhe = null;
+        seqDetalheClienteAdmin++;
+      } else throw e;
+    }
+  }
+  const assinatura = JSON.stringify(
+    [busca, total, totalGeral, temMais, novaLista, clienteAbertoAdmin, novoDetalhe]);
+  atualizarContadorTabClientes(totalGeral ?? total);
+  if (assinatura === assinaturaClientesAdmin) return;
+  assinaturaClientesAdmin = assinatura;
+  const rolagem = window.scrollY;
+  listaClientesAdmin = novaLista;
+  totalClientesAdmin = total;
+  cursorClientesAdmin = cursor;
+  temMaisClientesAdmin = temMais;
+  detalheClienteAdmin = novoDetalhe;
+  renderAdminClientes();
+  window.scrollTo(0, rolagem);
 }
 
 async function mostrarMaisAdminClientes(botao) {
@@ -11443,6 +11813,7 @@ function renderDetalheClienteAdmin() {
 }
 
 function renderAdminClientes() {
+  const focoAdmin = capturarFocoAdmin('lista-clientes-admin');
   const contador = document.getElementById('contador-clientes-admin');
   if (contador) {
     contador.textContent = totalClientesAdmin
@@ -11460,6 +11831,7 @@ function renderAdminClientes() {
       <div class="item-lista cliente-admin-item">
         <div class="item-info">
           <button type="button" class="cliente-admin-cabecalho"
+            data-foco-admin="cliente-${c.id}"
             data-cliente-admin-id="${c.id}"
             aria-expanded="${aberto ? 'true' : 'false'}"
             aria-controls="detalhe-cliente-admin-${c.id}"
@@ -11471,7 +11843,7 @@ function renderAdminClientes() {
           <div class="cliente-admin-detalhe" id="detalhe-cliente-admin-${c.id}"${aberto ? '' : ' hidden'}>${aberto ? renderDetalheClienteAdmin() : ''}</div>
         </div>
         <div class="acoes">
-          <button type="button" class="btn-small" aria-expanded="${aberto ? 'true' : 'false'}"
+          <button type="button" class="btn-small" data-foco-admin="ver-cliente-${c.id}" aria-expanded="${aberto ? 'true' : 'false'}"
             aria-controls="detalhe-cliente-admin-${c.id}"
             onclick="abrirClienteAdmin(${Number(c.id)})">${aberto ? 'Fechar' : 'Ver pedidos'}</button>
         </div>
@@ -11479,8 +11851,9 @@ function renderAdminClientes() {
       }).join('')
       + (temMaisClientesAdmin
         ? `<div class="mostrar-mais"><p class="muted small">Mostrando ${listaClientesAdmin.length} de ${totalClientesAdmin} clientes</p>
-           <button type="button" class="btn-ver-mais" onclick="mostrarMaisAdminClientes(this)">Mostrar mais clientes</button></div>`
+           <button type="button" class="btn-ver-mais" data-foco-admin="mostrar-mais-clientes" onclick="mostrarMaisAdminClientes(this)">Mostrar mais clientes</button></div>`
         : '');
+  restaurarFocoAdmin(focoAdmin);
 }
 
 function focarCabecalhoClienteAdmin(id) {
@@ -11672,10 +12045,20 @@ function datasFechadasConfigDaTela() {
     return { erro: 'São no máximo 100 datas fechadas. Apague as que já passaram e tente de novo.' };
   }
   const datas = new Set();
+  const sp = partesSaoPauloCliente();
+  const p2 = (n) => String(n).padStart(2, '0');
+  const hojeISO = `${sp.ano}-${p2(sp.mes)}-${p2(sp.dia)}`;
+  const jaEstavam = new Set(configAdminLida?.datas_fechadas || []);
   for (const linha of linhas) {
     const iso = dataFechadaISOCliente(linha);
     if (!iso) {
       return { erro: `"${linha}" não é uma data válida. Use DD/MM/AAAA (ex.: 25/12/2026), uma data por linha.` };
+    }
+    // Data passada NOVA não entra em silêncio (25/12/2025 e a loja
+    // abre no Natal): nomeia e pede conferir o ano. A que já estava
+    // gravada e passou pode ficar ou sair, sem travar o salvar.
+    if (iso < hojeISO && !jaEstavam.has(iso)) {
+      return { erro: `A data fechada ${linha} já passou e não fecha dia nenhum daqui para frente. Confira o ano (feriado que se quer fechar é o próximo, não o do ano passado), tire ou corrija essa linha e salve de novo — nada foi salvo.` };
     }
     datas.add(iso);
   }
@@ -12069,6 +12452,7 @@ async function atualizarContadorEquipe() {
   atualizarContadorSolicitacoes(dados.total ?? (dados.solicitacoes || []).length);
 }
 function renderSolicitacoesAdmin() {
+  const focoAdmin = capturarFocoAdmin('lista-solicitacoes');
   const { itens, total, temMais } = solicitacoesAdmin;
   atualizarContadorSolicitacoes(total);
   document.getElementById('lista-solicitacoes').innerHTML = (total > 1
@@ -12081,8 +12465,8 @@ function renderSolicitacoesAdmin() {
         <div class="item-lista">
           <div class="item-info"><strong>${esc(s.nome)}</strong><br><small class="muted">${esc(s.email)}${s.telefone ? ` · ${esc(formatarTelefone(s.telefone))}` : ''}<br>Pedido em ${esc(fmtDataHora(s.criado_em))}</small></div>
           <div class="acoes">
-            <button class="btn-small" type="button" data-nome="${esc(s.nome)}" onclick="aprovarSolicitacao(${s.id}, this)">Aprovar</button>
-            <button class="btn-small perigo" type="button" data-nome="${esc(s.nome)}" onclick="recusarSolicitacao(${s.id}, this)">Recusar</button>
+            <button class="btn-small" type="button" data-foco-admin="aprovar-solicitacao-${s.id}" data-nome="${esc(s.nome)}" onclick="aprovarSolicitacao(${s.id}, this)">Aprovar</button>
+            <button class="btn-small perigo" type="button" data-foco-admin="recusar-solicitacao-${s.id}" data-nome="${esc(s.nome)}" onclick="recusarSolicitacao(${s.id}, this)">Recusar</button>
           </div>
         </div>`).join('')
       + (temMais
@@ -12090,6 +12474,7 @@ function renderSolicitacoesAdmin() {
           + '<div class="acoes"><button class="btn-small" type="button" '
           + 'onclick="mostrarMaisSolicitacoes(this)">Mostrar mais</button></div></div>'
         : ''));
+  restaurarFocoAdmin(focoAdmin);
 }
 async function mostrarMaisSolicitacoes(botao) {
   await comBotaoCarregando(botao, 'Carregando…', async () => {
@@ -12167,6 +12552,7 @@ async function carregarEquipe() {
   if (assinatura === assinaturaEquipeAdmin
       && document.getElementById('lista-equipe').innerHTML) return;
   assinaturaEquipeAdmin = assinatura;
+  const focoEquipeAdmin = capturarFocoAdmin('lista-equipe');
   equipeAdmin = equipe;
   document.getElementById('lista-equipe').innerHTML = equipe.map((a) => `
     <div class="item-lista">
@@ -12177,11 +12563,12 @@ async function carregarEquipe() {
       </div>
       <div class="acoes">
         ${ehTotal && a.id !== eu.id
-          ? `<button class="btn-small perigo" type="button" onclick="removerLojista(${a.id}, this)">Remover</button>`
+          ? `<button class="btn-small perigo" type="button" data-foco-admin="remover-lojista-${a.id}" onclick="removerLojista(${a.id}, this)">Remover</button>`
           : ''}
       </div>
     </div>`).join('');
 
+  restaurarFocoAdmin(focoEquipeAdmin);
   if (ehTotal) {
     solicitacoesAdmin = solicitacoes;
     renderSolicitacoesAdmin();
@@ -12225,9 +12612,21 @@ async function recusarTodasSolicitacoes(botao) {
   });
 }
 
+function identificacaoEquipeAdmin(pessoa) {
+  if (!pessoa) return '';
+  const partes = [pessoa.email,
+    pessoa.telefone ? formatarTelefone(pessoa.telefone) : '',
+    pessoa.papel ? (pessoa.papel === 'total'
+      ? 'Administrador total' : 'Lojista') : '']
+    .filter(Boolean);
+  return partes.length ? ` (${partes.join(' · ')})` : '';
+}
 async function aprovarSolicitacao(id, botao) {
-  const nome = (botao && botao.dataset.nome) || 'esta pessoa';
-  if (!confirm(`Aprovar o acesso de ${nome}? A pessoa passa a entrar como lojista.`)) return;
+  const solicitacao = solicitacoesAdmin.itens
+    .find((s) => String(s.id) === String(id));
+  const nome = (solicitacao && solicitacao.nome)
+    || (botao && botao.dataset.nome) || 'esta pessoa';
+  if (!confirm(`Aprovar o acesso de ${nome}${identificacaoEquipeAdmin(solicitacao)}? A pessoa passa a entrar como lojista.`)) return;
   await comBotaoCarregando(botao, 'Aprovando…', async () => {
     await acaoEquipeComRecarga(
       () => api(`/api/admin/solicitacoes/${id}/aprovar`,
@@ -12237,8 +12636,11 @@ async function aprovarSolicitacao(id, botao) {
 }
 
 async function recusarSolicitacao(id, botao) {
-  const nome = (botao && botao.dataset.nome) || 'esta pessoa';
-  if (!confirm(`Recusar o pedido de acesso de ${nome}?`)) return;
+  const solicitacao = solicitacoesAdmin.itens
+    .find((s) => String(s.id) === String(id));
+  const nome = (solicitacao && solicitacao.nome)
+    || (botao && botao.dataset.nome) || 'esta pessoa';
+  if (!confirm(`Recusar o pedido de acesso de ${nome}${identificacaoEquipeAdmin(solicitacao)}?`)) return;
   await comBotaoCarregando(botao, 'Recusando…', async () => {
     await acaoEquipeComRecarga(
       () => api(`/api/admin/solicitacoes/${id}/recusar`,
@@ -12251,8 +12653,9 @@ let equipeAdmin = [];
 async function removerLojista(id, botao) {
   // Só o id no onclick (nome ali era XSS armazenado); o nome para a
   // confirmação vem da lista da equipe já carregada.
-  const nome = equipeAdmin.find((a) => String(a.id) === String(id))?.nome || '';
-  if (!confirm(`Remover o lojista ${nome}? Ele não vai mais conseguir entrar.`)) return;
+  const pessoa = equipeAdmin.find((a) => String(a.id) === String(id));
+  const nome = pessoa?.nome || '';
+  if (!confirm(`Remover ${nome}${identificacaoEquipeAdmin(pessoa)} da equipe? Ele não vai mais conseguir entrar.`)) return;
   await comBotaoCarregando(botao, 'Removendo…', async () => {
     await acaoEquipeComRecarga(
       () => api(`/api/admin/equipe/${id}`,

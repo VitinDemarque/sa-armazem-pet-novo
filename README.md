@@ -287,7 +287,12 @@ WhatsApp da loja.
   inteira; cada tipo precisa de pelo menos um dia aberto, e dia
   todo fechado continua sendo data fechada. Horário especial em
   **data que já passou não entra novo** (o que já estava gravado e
-  passou pode ficar ou sair, sem travar salvar outra coisa). Banco que já existia ganha o
+  passou pode ficar ou sair, sem travar salvar outra coisa), e o
+  mesmo vale para **data fechada passada nova**. Configuração
+  extrema válida (ex.: entrega só no domingo com 100 domingos
+  fechados) não quebra a previsão: ela procura o próximo dia até
+  ~1.600 dias e, além disso, diz **"a combinar com a loja"** em vez
+  de dar erro no checkout. Banco que já existia ganha o
   31/12/2026 na subida; lista esvaziada de propósito fica vazia. A
   conta é sempre na hora de Muriaé (America/Sao_Paulo), mesmo com
   o aparelho do cliente em outro fuso.
@@ -353,7 +358,7 @@ WhatsApp da loja.
   checkout nunca é trocado em silêncio — o site oferece usar o do perfil.
 - **Minha conta em abas** — abre já em **Meus pedidos** (busca com a
   mesma esperteza da vitrine — plural vale, "pedido 2" acha o nº 2 e
-  data também acha: "05/11/2026", "05/11", "novembro" ou "2026" —,
+  data também acha: "05/11/2026", "05/11", "13-11-26", "novembro" ou "2026" (fórmula "10-10-10" continua achando o item) —,
   filtro por
   status e "mostrar mais" por cursor — pedido novo entrando entre uma
   página e outra não repete nem esconde nenhum —, sem ficar escondido
@@ -399,7 +404,10 @@ WhatsApp da loja.
   forma (código do país + número, estrangeiro com o sinal de + para
   nunca ser confundido com brasileiro antigo), então ninguém aparece
   duplicado e número de outro país não é corrompido ao exibir,
-  preencher, salvar ou abrir o WhatsApp. Colar o número completo
+  preencher, salvar ou abrir o WhatsApp — inclusive país **fora do
+  seletor** (ex.: +353 Irlanda): a opção **Outro país** guarda o
+  número completo com o código, sem cair na máscara brasileira nem
+  cortar dígitos ao colar, abrir a tela ou salvar. Colar o número completo
   (com +código ou 0055...) não duplica o código do país e escolhe o
   país certo; trocar o país limpa o campo; número estrangeiro curto
   demais é recusado igual no cadastro e no checkout convidado.
@@ -487,7 +495,10 @@ aberta, formulários e a aba aberta: o próximo lojista começa do zero.
   navegador ao enviar e fica guardada no servidor; foto do iPhone em HEIC
   é convertida para JPG no próprio envio e JPEG pesado em MB é
   recomprimido até caber — se o navegador não conseguir converter, a
-  mensagem explica o caminho no iPhone em vez de só recusar); lista paginada no
+  mensagem explica o caminho no iPhone em vez de só recusar; foto
+  **corrompida/cortada**, que o navegador não abre, não sobe, e o
+  servidor confere a **estrutura e as dimensões** da imagem — só o
+  cabeçalho válido não basta); lista paginada no
   servidor, busca sem depender de acento, filtro **"Sem foto"** com uma
   definição só no servidor — sem imagem, link inválido, link de rede
   social expirado (Facebook/Instagram) ou arquivo nosso sumido — igual
@@ -503,7 +514,9 @@ aberta, formulários e a aba aberta: o próximo lojista começa do zero.
   exclusão **em massa**, ativar/inativar e sanfona de categorias com troca de
   categoria direto na lista. Edição em massa e troca de categoria mudam só o
   campo escolhido, sem restaurar estoque/preço de uma tela aberta há muito
-  tempo; em produto com opções, preço/estoque em massa são pulados com aviso
+  tempo; aplicar em massa **o mesmo valor que já está** não grava nem
+  sobe a versão (sem conflito falso para outro lojista) e o relatório
+  diz quantos **já estavam assim, sem mudança**; em produto com opções, preço/estoque em massa são pulados com aviso
   (vale o preço e o estoque de cada opção). Edição e exclusão em massa
   vão em **lote** (uma requisição por lote de 500, transação no
   servidor, progresso no botão e relatório por item com id e nome —
@@ -524,7 +537,16 @@ aberta, formulários e a aba aberta: o próximo lojista começa do zero.
   valendo e precisa ser entregue ou cancelado; sem confirmar, nada
   é gravado.
   Salvar, excluir, editar em massa e voltar à aba **preservam as
-  páginas já abertas e a rolagem**. Foto PNG transparente ganha
+  páginas já abertas e a rolagem**; gravar e recarregar são
+  separados em produtos/categorias — se salvou e só a lista não
+  atualizou, o aviso diz que **salvou** e que a lista pode estar
+  desatualizada, sem convidar a repetir. **Selecionar todos**
+  descarta a resposta se a busca/filtro ou a categoria trocar antes
+  dela (massa nunca atinge invisível de outro filtro), abrir dois
+  produtos em seguida não mistura os formulários (resposta atrasada
+  é descartada e o foco vai para o formulário), criar categoria não
+  apaga a próxima já digitada e o **foco do teclado** volta para o
+  controle equivalente nos redesenhos das listas do painel. Foto PNG transparente ganha
   **fundo branco** ao virar JPG (não fundo preto), e salvar produto /
   criar categoria têm trava contra duplo clique. No formulário de
   produto, **Enter só avança de campo** (salvar é só no botão
@@ -553,7 +575,9 @@ aberta, formulários e a aba aberta: o próximo lojista começa do zero.
   tela e estoque fracionado é recusado sem arredondar. Categoria, produto ou
   opção repetidos só mudando caixa/acento/espaço/pontuação são
   recusados ("Produto!" ao lado de "Produto" e opção "15 kg" ao lado
-  de "15kg" são o mesmo), sem duplicar na vitrine, e nome/rótulo só
+  de "15kg" são o mesmo), sem duplicar na vitrine; nome em **outro
+  alfabeto** (chinês, árabe…) conta como nome de verdade e não
+  colide com outro nome fora do alfabeto latino, e nome/rótulo só
   de símbolos ("!!!") não vira produto, categoria nem opção. O
   formulário de produto **pergunta antes de descartar rascunho** não
   salvo (abrir outro produto ou cancelar), e se o produto aberto no
@@ -583,7 +607,8 @@ aberta, formulários e a aba aberta: o próximo lojista começa do zero.
   nascem em banco novo), nome parecido demais com outra categoria
   ("Pet-Shop" x "Pet Shop") é recusado explicando a colisão, e no
   celular as abas do painel têm pista de rolagem e a aba ativa entra
-  na vista sozinha. Renomear categoria **libera o nome antigo** (o
+  na vista sozinha; no teclado, as abas do painel respondem às
+  **setas** (tablist completo, com o **Sair** fora das abas). Renomear categoria **libera o nome antigo** (o
   endereço acompanha o nome novo; só as categorias dos botões dos
   banners mantêm o endereço, com aviso antes de renomear, e o nome
   antigo pode ser recriado como categoria separada, fora do banner),
@@ -682,7 +707,9 @@ aberta, formulários e a aba aberta: o próximo lojista começa do zero.
   seleção de texto, rolagem e clique ficam intactos; com mudança, os
   três são preservados no redesenho.
   Com a aba Pedidos **filtrada/buscada** ou a página em segundo
-  plano, o apito não é engolido; sem filtro e com a página visível, a
+  plano, o apito não é engolido — mas a lista filtrada aberta
+  **acompanha o outro aparelho** no ciclo de minuto em minuto,
+  preservando busca, filtro e foco; sem filtro e com a página visível, a
   lista se atualiza preservando as páginas abertas — e **voltar para
   a aba do navegador** com Pedidos aberta e sem filtro fecha o pop-up
   e marca como visto, igual a quem já estava olhando (com
@@ -714,7 +741,11 @@ aberta, formulários e a aba aberta: o próximo lojista começa do zero.
   elegível na hora (última entrega há 30+ dias, nenhum pedido em
   aberto, não lembrado depois dessa compra) e, senão, recusa com o
   motivo e a tela recarrega a lista; já lembrado em outro aparelho
-  volta como duplicado, sem linha nova. Contador e lista acompanham
+  volta como duplicado, sem linha nova. Pedido de cliente logado
+  agrupa **pela conta**, com nome e telefone **atuais do cadastro**:
+  quem trocou de número e comprou (ou tem pedido aberto) com o
+  número novo não recebe lembrete no antigo; convidado agrupa pelo
+  telefone do pedido. Contador e lista acompanham
   o painel aberto **de minuto em minuto** (só redesenha se mudou),
   para dois aparelhos não mandarem a mesma mensagem.
 - **Carrinhos esquecidos** — aba **Carrinhos** do lojista, no mesmo
@@ -760,7 +791,10 @@ aberta, formulários e a aba aberta: o próximo lojista começa do zero.
   também não, e item que saiu do ar/esgotou fica marcado como
   indisponível e fora do total; quantidade acima do estoque é
   **limitada ao estoque** na lista, no total e na mensagem, com o
-  aviso do corte (carrinho de 10x com estoque 1 promete 1).
+  aviso do corte (carrinho de 10x com estoque 1 promete 1). Item
+  **sem opção escolhida** de produto que ganhou opções promete só
+  a quantidade da **opção mais barata** (a do preço mostrado), com
+  preço e total **"a partir de"** na lista e na mensagem.
   Carrinho **só com item indisponível** sai da lista e do contador
   (se o item voltar ao estoque, ele reaparece) e o servidor recusa
   registrar lembrete dele. Registrar com lista velha
@@ -778,7 +812,10 @@ aberta, formulários e a aba aberta: o próximo lojista começa do zero.
   busca por **nome, telefone, e-mail ou cidade**, palavra a palavra
   em qualquer ordem ("Silva Maria" acha "Maria Silva"; sem depender
   de acento; telefone casa pelos dígitos). O contador da aba acompanha o
-  painel aberto de minuto em minuto, igual a Lembretes/Carrinhos.
+  painel aberto de minuto em minuto, igual a Lembretes/Carrinhos —
+  e com a aba **aberta**, lista e detalhe acompanham o outro
+  aparelho no mesmo ciclo, preservando busca, páginas, detalhe
+  aberto e foco (sem mudança, nada redesenha).
   Clicar num cliente abre, na própria lista, o **endereço
   completo** do cadastro e os **pedidos que ele fez com a conta**
   (número, data, andamento, itens com as opções escolhidas e
@@ -809,8 +846,9 @@ aberta, formulários e a aba aberta: o próximo lojista começa do zero.
   e-mail para o e-mail de um pedido pendente é recusado até aprovar
   ou recusar o pedido. A lista traz **só os pendentes** (histórico
   não baixa sempre), dá para **recusar todos** de uma vez, pedido
-  esquecido há mais de 90 dias expira sozinho, aprovar/recusar pede
-  confirmação **com o nome**, o contador da aba atualiza com o
+  esquecido há mais de 90 dias expira sozinho, aprovar/recusar/remover pede
+  confirmação **com nome, e-mail, telefone e papel** (homônimo não
+  confunde), o contador da aba atualiza com o
   painel aberto e o formulário de adicionar não é preenchido
   automaticamente com os dados de quem está logado. Com **mais de 100
   pedidos pendentes** ninguém some: a lista vem do **mais antigo
@@ -860,7 +898,9 @@ aberta, formulários e a aba aberta: o próximo lojista começa do zero.
   silêncio; endereço da loja precisa ser **de verdade** — "null"
   e só símbolos são recusados, vazio limpa), **datas fechadas** (feriados/recessos, uma por linha
   em DD/MM/AAAA, já com o Natal de 2026 e os feriados nacionais de
-  2027, com aviso quando a lista esvazia ou falta o ano seguinte) e
+  2027, com aviso quando a lista esvazia ou falta o ano seguinte;
+  data fechada **passada nova é recusada nomeando a data** — a já
+  gravada que passou pode ficar ou sair sem travar o salvar) e
   **horários especiais por data** (um por linha, ex.:
   `31/12/2026 entrega 08:00-14:00 retirada 08:00-14:00` — já
   preenchido com 31/12/2026 até as 14h nos dois; 24/12 é normal,
