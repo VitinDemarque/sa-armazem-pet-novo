@@ -174,8 +174,9 @@ db.exec(`
   -- comprar outra vez e sumir por mais 30 dias.
   CREATE TABLE IF NOT EXISTS lembretes_enviados (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    telefone TEXT NOT NULL, -- só dígitos, igual ao agrupamento dos pedidos
+    telefone TEXT NOT NULL, -- telefone para onde o lembrete foi (canônico)
     nome TEXT DEFAULT '',
+    cliente_id INTEGER, -- conta lembrada, quando o pedido era de cliente logado
     criado_em TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
   );
 
@@ -225,7 +226,7 @@ function chaveNomeSeed(nome) {
 }
 function slugCategoria(nome) {
   const base = String(nome || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+    .toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '');
   return base || 'categoria';
 }
 {
@@ -396,6 +397,16 @@ if (!colunasVariantes.includes('preco_promocional')) {
      WHERE preco_promocional IS NOT NULL
        AND EXISTS (SELECT 1 FROM variantes WHERE produto_id = produtos.id)`
   );
+}
+
+// ---- Migração: conta no lembrete registrado (bancos antigos) ----
+// O lembrete agrupa pela CONTA (cliente_id) quando o pedido era de
+// cliente logado: trocar de número no cadastro não faz o lembrete
+// ir para o número antigo nem ignora compra/pedido novo da conta.
+// Lembrete antigo, só com telefone, continua valendo pelo telefone.
+const colunasLembretes = db.prepare('PRAGMA table_info(lembretes_enviados)').all().map((c) => c.name);
+if (!colunasLembretes.includes('cliente_id')) {
+  db.exec(`ALTER TABLE lembretes_enviados ADD COLUMN cliente_id INTEGER`);
 }
 
 // ---- Migração: telefone na solicitação de acesso (bancos antigos) ----

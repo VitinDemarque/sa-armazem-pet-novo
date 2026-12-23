@@ -131,22 +131,188 @@ const upload = multer({
   limits: { fileSize: 5 * 1024 * 1024, files: 1 }, // 5 MB
 });
 
-function detectarTipoImagem(buffer) {
-  if (!buffer || buffer.length < 12) return null;
-  if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) return { ext: '.jpg' };
-  if (buffer.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) {
-    return { ext: '.png' };
-  }
-  const inicio = buffer.subarray(0, 6).toString('ascii');
-  if (inicio === 'GIF87a' || inicio === 'GIF89a') return { ext: '.gif' };
-  if (buffer.subarray(0, 4).toString('ascii') === 'RIFF'
-      && buffer.subarray(8, 12).toString('ascii') === 'WEBP') {
-    return { ext: '.webp' };
+// Dimensões sãs para foto de produto: arquivo com cabeçalho dizendo
+// 60000x60000 é bomba de descompressão no aparelho do cliente, não
+// foto da loja. O site reduz para 1200px antes de enviar; o teto
+// aqui é folgado para envio direto pela API.
+function dimensoesFotoValidas(largura, altura) {
+  return Number.isInteger(largura) && Number.isInteger(altura)
+    && largura > 0 && altura > 0
+    && largura <= 20000 && altura <= 20000
+    && largura * altura <= 100 * 1000 * 1000;
+}
+// JPEG de verdade: marcadores íntegros até o início da varredura
+// (SOS), quadro (SOF) com dimensões antes dela e fim de imagem
+// (FFD9) no fim do arquivo. Cabeçalho válido com lixo depois —
+// foto corrompida que nenhum navegador abre — é recusado, em vez
+// de virar "sem foto" disfarçado na vitrine.
+function validarJpeg(buffer) {
+  if (buffer.length < 4 || buffer[0] !== 0xff || buffer[1] !== 0xd8) return null;
+  if (buffer[buffer.length - 2] !== 0xff || buffer[buffer.length - 1] !== 0xd9) return null;
+  let pos = 2;
+  let dimensoes = null;
+  while (pos + 4 <= buffer.length) {
+    if (buffer[pos] !== 0xff) return null;
+    let marcador = buffer[pos + 1];
+    while (marcador === 0xff && pos + 2 < buffer.length) { pos++; marcador = buffer[pos + 1]; }
+    if (marcador === 0xd9) return null; // fim antes da varredura: sem imagem
+    if (marcador === 0x01 || (marcador >= 0xd0 && marcador <= 0xd8)) { pos += 2; continue; }
+    const tamanho = buffer.readUInt16BE(pos + 2);
+    if (tamanho < 2 || pos + 2 + tamanho > buffer.length) return null;
+    const ehSof = [0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7,
+      0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf].includes(marcador);
+    if (ehSof) {
+      if (tamanho < 8) return null;
+      dimensoes = {
+        altura: buffer.readUInt16BE(pos + 5),
+        largura: buffer.readUInt16BE(pos + 7),
+      };
+    }
+    if (marcador === 0xda) { // SOS: daqui em diante é o dado da imagem
+      if (!dimensoes || !dimensoesFotoValidas(dimensoes.largura, dimensoes.altura)) return null;
+      // Precisa sobrar dado de varredura entre o SOS e o FFD9 final.
+      if (pos + 2 + tamanho >= buffer.length - 2) return null;
+      return { ext: '.jpg', ...dimensoes };
+    }
+    pos += 2 + tamanho;
   }
   return null;
 }
+const TABELA_CRC32 = (() => {
+  const tabela = new Int32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    tabela[n] = c;
+  }
+  return tabela;
+})();
+function crc32(buffer) {
+  let c = 0xffffffff;
+  for (let i = 0; i < buffer.length; i++) {
+    c = TABELA_CRC32[(c ^ buffer[i]) & 0xff] ^ (c >>> 8);
+  }
+  return (c ^ 0xffffffff) >>> 0;
+}
+// PNG de verdade: pedaços (chunks) íntegros com CRC conferido,
+// IHDR com dimensões, pelo menos um IDAT (o dado da imagem) e IEND
+// no fim. Arquivo cortado/corrompido não passa.
+function validarPng(buffer) {
+  const assinatura = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  if (buffer.length < 8 || !buffer.subarray(0, 8).equals(assinatura)) return null;
+  let pos = 8;
+  let dimensoes = null;
+  let temIdat = false;
+  while (pos + 12 <= buffer.length) {
+    const tamanho = buffer.readUInt32BE(pos);
+    const tipo = buffer.subarray(pos + 4, pos + 8).toString('ascii');
+    if (tamanho > buffer.length || pos + 12 + tamanho > buffer.length) return null;
+    const crcLido = buffer.readUInt32BE(pos + 8 + tamanho);
+    if (crc32(buffer.subarray(pos + 4, pos + 8 + tamanho)) !== crcLido) return null;
+    if (!dimensoes && tipo !== 'IHDR') return null;
+    if (tipo === 'IHDR') {
+      if (tamanho !== 13) return null;
+      dimensoes = {
+        largura: buffer.readUInt32BE(pos + 8),
+        altura: buffer.readUInt32BE(pos + 12),
+      };
+      if (!dimensoesFotoValidas(dimensoes.largura, dimensoes.altura)) return null;
+    }
+    if (tipo === 'IDAT' && tamanho > 0) temIdat = true;
+    pos += 12 + tamanho;
+    if (tipo === 'IEND') {
+      return dimensoes && temIdat && pos === buffer.length
+        ? { ext: '.png', ...dimensoes } : null;
+    }
+  }
+  return null;
+}
+// GIF de verdade: cabeçalho, tela lógica com dimensões, pelo menos
+// um bloco de imagem (0x2C) e o terminador 0x3B no fim.
+function validarGif(buffer) {
+  const inicio = buffer.subarray(0, 6).toString('ascii');
+  if (inicio !== 'GIF87a' && inicio !== 'GIF89a') return null;
+  if (buffer.length < 14 || buffer[buffer.length - 1] !== 0x3b) return null;
+  const largura = buffer.readUInt16LE(6);
+  const altura = buffer.readUInt16LE(8);
+  if (!dimensoesFotoValidas(largura, altura)) return null;
+  let pos = 13;
+  if (buffer[10] & 0x80) pos += 3 * 2 ** ((buffer[10] & 0x07) + 1);
+  let temImagem = false;
+  const pularSubBlocos = () => {
+    while (pos < buffer.length) {
+      const tamanho = buffer[pos];
+      pos += 1 + tamanho;
+      if (tamanho === 0) return pos <= buffer.length;
+    }
+    return false;
+  };
+  while (pos < buffer.length) {
+    const bloco = buffer[pos];
+    if (bloco === 0x3b) {
+      return temImagem && pos === buffer.length - 1
+        ? { ext: '.gif', largura, altura } : null;
+    }
+    if (bloco === 0x21) { // extensão: rótulo + sub-blocos
+      pos += 2;
+      if (!pularSubBlocos()) return null;
+      continue;
+    }
+    if (bloco === 0x2c) { // imagem
+      if (pos + 10 > buffer.length) return null;
+      const larguraImagem = buffer.readUInt16LE(pos + 5);
+      const alturaImagem = buffer.readUInt16LE(pos + 7);
+      if (!dimensoesFotoValidas(larguraImagem, alturaImagem)) return null;
+      const campos = buffer[pos + 9];
+      pos += 10;
+      if (campos & 0x80) pos += 3 * 2 ** ((campos & 0x07) + 1);
+      pos += 1; // tamanho mínimo do código LZW
+      if (!pularSubBlocos()) return null;
+      temImagem = true;
+      continue;
+    }
+    return null;
+  }
+  return null;
+}
+// WebP de verdade: RIFF com tamanho batendo com o arquivo e pedaço
+// VP8/VP8L/VP8X com dimensões legíveis.
+function validarWebp(buffer) {
+  if (buffer.length < 21
+      || buffer.subarray(0, 4).toString('ascii') !== 'RIFF'
+      || buffer.subarray(8, 12).toString('ascii') !== 'WEBP') return null;
+  if (buffer.readUInt32LE(4) + 8 > buffer.length) return null;
+  const tipo = buffer.subarray(12, 16).toString('ascii');
+  const tamanhoPedaço = buffer.readUInt32LE(16);
+  if (20 + tamanhoPedaço > buffer.length) return null;
+  let largura = 0;
+  let altura = 0;
+  if (tipo === 'VP8X') {
+    if (tamanhoPedaço < 10 || buffer.length < 30) return null;
+    largura = buffer.readUIntLE(24, 3) + 1;
+    altura = buffer.readUIntLE(27, 3) + 1;
+  } else if (tipo === 'VP8L') {
+    if (tamanhoPedaço < 5 || buffer[20] !== 0x2f) return null;
+    const bits = buffer.readUInt32LE(21);
+    largura = (bits & 0x3fff) + 1;
+    altura = ((bits >> 14) & 0x3fff) + 1;
+  } else if (tipo === 'VP8 ') {
+    // Quadro-chave: marca de sincronia 9D 01 2A e dimensões em 14 bits.
+    if (tamanhoPedaço < 10 || buffer[23] !== 0x9d
+        || buffer[24] !== 0x01 || buffer[25] !== 0x2a) return null;
+    largura = buffer.readUInt16LE(26) & 0x3fff;
+    altura = buffer.readUInt16LE(28) & 0x3fff;
+  } else return null;
+  return dimensoesFotoValidas(largura, altura)
+    ? { ext: '.webp', largura, altura } : null;
+}
+function detectarTipoImagem(buffer) {
+  if (!buffer || buffer.length < 12) return null;
+  return validarJpeg(buffer) || validarPng(buffer)
+    || validarGif(buffer) || validarWebp(buffer);
+}
 
-const MENSAGEM_FOTO_INVALIDA = 'A foto do produto precisa ser uma imagem de verdade (JPG, PNG, WebP ou GIF).';
+const MENSAGEM_FOTO_INVALIDA = 'A foto do produto precisa ser uma imagem de verdade e íntegra (JPG, PNG, WebP ou GIF) — arquivo corrompido ou cortado, que o navegador não abre, é recusado. Envie a foto de novo.';
 // Foto do iPhone em HEIC/HEIF: o navegador do lojista converte para
 // JPEG antes de enviar; se ela chegar assim mesmo (navegador que não
 // converteu), a recusa explica o caminho em vez de só dizer inválida
@@ -349,7 +515,11 @@ const TROCO_ACIMA_DO_TOTAL_MAX = 500;
 // mesma que "15 kg" — pontuação/espaço não criam produto, categoria
 // nem opção nova na vitrine.
 function chaveNome(valor) {
-  return normalizarBusca(valor).replace(/[^a-z0-9]+/g, '');
+  // Letras/números de QUALQUER alfabeto contam (\p{L}/\p{N}): nome em
+  // chinês/árabe/cirílico não pode virar chave vazia e colidir com
+  // qualquer outro nome fora do alfabeto latino ("狗粮" x "猫粮" são
+  // produtos diferentes, não duplicados).
+  return normalizarBusca(valor).replace(/[^\p{L}\p{N}]+/gu, '');
 }
 // Nome só de símbolos ("!!!", "---") não identifica produto, categoria
 // nem opção: precisa ter pelo menos uma letra ou número.
@@ -3046,9 +3216,22 @@ function pedidoCasaBusca(p, busca) {
     ? { ano: Number(criado[1]), mes: Number(criado[2]), dia: Number(criado[3]) }
     : null;
   let textoBusca = textoBruto;
-  const dataEscrita = /\b(\d{4})-(\d{1,2})-(\d{1,2})\b/.exec(textoBusca)
+  let dataEscrita = /\b(\d{4})-(\d{1,2})-(\d{1,2})\b/.exec(textoBusca)
     || /\b(\d{1,2})\/(\d{1,2})(?:\/(\d{2}|\d{4}))?\b/.exec(textoBusca)
     || /\b(\d{1,2})-(\d{1,2})-(\d{4})\b/.exec(textoBusca);
+  if (!dataEscrita) {
+    // "13-11-26" também é data (dia-mês-ano curto), igual a
+    // "13/11/26". Só vale como data quando casa com a data DESTE
+    // pedido: fórmula de adubo "10-10-10" continua buscando o item,
+    // porque não é a data do pedido e cai na busca de texto abaixo.
+    const curta = /\b(\d{1,2})-(\d{1,2})-(\d{2})\b/.exec(textoBusca);
+    if (curta && dataPedido
+        && Number(curta[1]) === dataPedido.dia
+        && Number(curta[2]) === dataPedido.mes
+        && 2000 + Number(curta[3]) === dataPedido.ano) {
+      dataEscrita = curta;
+    }
+  }
   if (dataEscrita) {
     const iso = /^\d{4}-/.test(dataEscrita[0]);
     const dia = Number(iso ? dataEscrita[3] : dataEscrita[1]);
@@ -4377,7 +4560,10 @@ function aplicarCamposProduto(atual, corpo) {
     } else if (categoriaId != null
         && !db.prepare('SELECT 1 FROM categorias WHERE id = ?').get(categoriaId)) {
       recusados.push({ campo: 'categoria', motivo: 'a categoria escolhida não existe mais' });
-    } else {
+    } else if (categoriaId !== (atual.categoria_id ?? null)) {
+      // Mesmo valor não grava nem sobe a versão: aplicar em massa o
+      // que já está assim não pode gerar conflito falso para outro
+      // lojista editando o produto.
       sets.push('categoria_id = ?'); params.push(categoriaId);
     }
   }
@@ -4396,8 +4582,10 @@ function aplicarCamposProduto(atual, corpo) {
         const aviso = avisoInativarComPedidoAberto(atual);
         if (aviso) return { aviso };
       }
-      sets.push('ativo = ?');
-      params.push(ativoNovo);
+      if (ativoNovo !== (atual.ativo ? 1 : 0)) {
+        sets.push('ativo = ?');
+        params.push(ativoNovo);
+      }
     }
   }
   if (campos.includes('preco')) {
@@ -4407,6 +4595,8 @@ function aplicarCamposProduto(atual, corpo) {
       const preco = dinheiro(corpo.preco);
       if (preco == null || !(preco > 0)) {
         recusados.push({ campo: 'preco', motivo: 'preço precisa ser maior que zero' });
+      } else if (Math.round(preco * 100) === Math.round(atual.preco * 100)) {
+        // Preço igual ao atual: sem mudança, sem gravar/subir versão.
       } else if (atual.preco_promocional != null && atual.preco_promocional >= preco) {
         recusados.push({ campo: 'preco',
           motivo: `preço novo ficaria menor ou igual ao promocional atual (${atual.preco_promocional})` });
@@ -4428,7 +4618,7 @@ function aplicarCamposProduto(atual, corpo) {
       if (estoque == null) {
         recusados.push({ campo: 'estoque',
           motivo: `estoque precisa ser inteiro de 0 a ${LIMITES.estoque}` });
-      } else {
+      } else if (estoque !== atual.estoque) {
         sets.push('estoque = ?'); params.push(estoque);
       }
     }
@@ -4439,7 +4629,14 @@ function aplicarCamposProduto(atual, corpo) {
       `UPDATE produtos SET ${sets.join(', ')}, versao = versao + 1 WHERE id = ?`
     ).run(...params, atual.id);
   }
-  return { alterado: sets.length > 0, ignorados, recusados };
+  return {
+    alterado: sets.length > 0,
+    // Pediu campo válido e tudo já estava assim: não é falha nem
+    // alteração — a tela relata "já estava assim, sem mudança".
+    sem_mudanca: sets.length === 0 && recusados.length === 0
+      && ignorados.length === 0,
+    ignorados, recusados,
+  };
 }
 app.patch('/api/admin/produtos/:id/campos', exigirAdmin, (req, res) => {
   limparPromocoesVencidas();
@@ -4459,6 +4656,7 @@ app.patch('/api/admin/produtos/:id/campos', exigirAdmin, (req, res) => {
   res.json({
     ok: true,
     alterado: r.alterado,
+    sem_mudanca: !!r.sem_mudanca,
     ignorados: r.ignorados,
     recusados: r.recusados,
     aviso: r.ignorados.length
@@ -4565,6 +4763,7 @@ app.post('/api/admin/produtos/massa', exigirAdmin, (req, res) => {
       }
       resultados.push({
         id, nome: atual.nome, alterado: r.alterado,
+        sem_mudanca: !!r.sem_mudanca,
         ignorados: r.ignorados, recusados: r.recusados,
       });
       if (r.recusados.length) {
@@ -4584,6 +4783,7 @@ app.post('/api/admin/produtos/massa', exigirAdmin, (req, res) => {
     ok: true,
     total: ids.length,
     alterados: resultados.filter((r) => r.alterado).length,
+    sem_mudanca: resultados.filter((r) => r.sem_mudanca).length,
     pulados_opcoes: resultados.filter((r) => r.ignorados.length).length,
     resultados,
     falhas,
@@ -4974,7 +5174,8 @@ app.patch('/api/admin/pedidos/:id', exigirAdmin, (req, res) => {
 // QUALQUER pedido ainda em aberto segura o lembrete, tenha ele 2 ou
 // 35 dias: lembrar quem está com compra pendente esquecida na loja
 // (ou a caminho) não faz sentido — primeiro resolve o pedido.
-// Agrupa por telefone canônico e lista quem entregou há 30 dias ou
+// Agrupa pela conta (ou pelo telefone, no convidado) e lista quem
+// entregou há 30 dias ou
 // mais, sem pedido em aberto e ainda não lembrado depois dessa
 // compra. A MESMA regra vale na lista e no registro: registrar com
 // lista velha (cliente comprou de novo, abriu pedido ou já foi
@@ -4993,81 +5194,148 @@ function soDigitos(s) {
 function dataCompraPedido(p) {
   return p.entregue_em || p.criado_em;
 }
-// Mapa por telefone canônico (com e sem +55 é o mesmo cliente, uma
-// linha só): última compra entregue, pedido em aberto mais recente
-// (se houver) e último lembrete registrado.
+// Agrupamento do lembrete: pedido de cliente LOGADO agrupa pela
+// conta (cliente_id), com nome/telefone ATUAIS do cadastro — quem
+// trocou de número e comprou (ou tem pedido aberto) com o número
+// novo não recebe lembrete no número antigo, e a compra nova da
+// conta segura o lembrete velho. Pedido de convidado (sem conta)
+// agrupa pelo telefone canônico do pedido, como antes. Lembrete já
+// registrado vale pela conta (cliente_id gravado) ou, nos antigos
+// só com telefone, por qualquer telefone que a conta já usou nos
+// pedidos ou usa hoje no cadastro.
 function mapaLembretes() {
   const pedidos = db.prepare(
     "SELECT * FROM pedidos WHERE status <> 'cancelado' ORDER BY criado_em DESC, id DESC"
   ).all();
-  const ultimoLembrete = new Map();
-  for (const l of db.prepare(
-    'SELECT id, telefone, criado_em FROM lembretes_enviados ORDER BY criado_em DESC, id DESC'
-  ).all()) {
-    const canonico = telefoneCanonico(l.telefone) || soDigitos(l.telefone);
-    if (!ultimoLembrete.has(canonico)) ultimoLembrete.set(canonico, l);
-  }
-  const ultimaCompra = new Map();
-  const pedidoAberto = new Map();
+  const cadastros = new Map(db.prepare(
+    'SELECT id, nome, telefone FROM clientes').all()
+    .map((c) => [c.id, c]));
+  const grupos = new Map();
+  const grupoDe = (pedido) => {
+    const cadastro = pedido.cliente_id ? cadastros.get(pedido.cliente_id) : null;
+    const telefonePedido = telefoneCanonico(pedido.telefone)
+      || soDigitos(pedido.telefone);
+    const chave = cadastro
+      ? `cliente:${cadastro.id}` : `telefone:${telefonePedido}`;
+    if (!telefonePedido && !cadastro) return null;
+    if (!grupos.has(chave)) {
+      grupos.set(chave, {
+        chave,
+        cliente_id: cadastro ? cadastro.id : null,
+        // Nome/telefone de HOJE (cadastro) para conta; convidado usa
+        // os do pedido mais recente (preenchidos abaixo).
+        nome: cadastro ? cadastro.nome : null,
+        telefone: cadastro ? cadastro.telefone : null,
+        telefones: new Set(),
+        ultimaCompra: null,
+        pedidoAberto: null,
+        ultimoLembrete: null,
+      });
+    }
+    const grupo = grupos.get(chave);
+    if (telefonePedido) grupo.telefones.add(telefonePedido);
+    if (cadastro) {
+      const atual = telefoneCanonico(cadastro.telefone)
+        || soDigitos(cadastro.telefone);
+      if (atual) grupo.telefones.add(atual);
+    }
+    if (!cadastro && !grupo.nome) {
+      grupo.nome = pedido.cliente_nome;
+      grupo.telefone = pedido.telefone;
+    }
+    return grupo;
+  };
   for (const pedido of pedidos) {
-    const telefone = telefoneCanonico(pedido.telefone) || soDigitos(pedido.telefone);
-    if (!telefone) continue;
+    const grupo = grupoDe(pedido);
+    if (!grupo) continue;
     if (STATUS_PEDIDO_ABERTO.includes(pedido.status)
-        && !pedidoAberto.has(telefone)) {
-      pedidoAberto.set(telefone, pedido);
+        && !grupo.pedidoAberto) {
+      grupo.pedidoAberto = pedido;
     }
     if (pedido.status === 'entregue') {
-      const guardada = ultimaCompra.get(telefone);
+      const guardada = grupo.ultimaCompra;
       if (!guardada
           || dataCompraPedido(pedido) > dataCompraPedido(guardada)) {
-        ultimaCompra.set(telefone, pedido);
+        grupo.ultimaCompra = pedido;
       }
     }
   }
-  return { ultimaCompra, pedidoAberto, ultimoLembrete };
+  for (const l of db.prepare(
+    'SELECT id, telefone, cliente_id, criado_em FROM lembretes_enviados ORDER BY criado_em DESC, id DESC'
+  ).all()) {
+    const canonico = telefoneCanonico(l.telefone) || soDigitos(l.telefone);
+    for (const grupo of grupos.values()) {
+      if (grupo.ultimoLembrete) continue;
+      const daConta = l.cliente_id != null
+        && grupo.cliente_id === l.cliente_id;
+      const doTelefone = canonico && grupo.telefones.has(canonico);
+      if (daConta || doTelefone) grupo.ultimoLembrete = l;
+    }
+  }
+  return grupos;
 }
 // Elegível para lembrar AGORA? Devolve { elegivel, motivo, dias,
-// compra, aberto, lembrado } — motivo explica a recusa do registro
-// com lista velha em vez de gravar e sumir o cliente para sempre.
-function situacaoLembrete(mapa, telefone) {
-  const compra = mapa.ultimaCompra.get(telefone) || null;
-  const aberto = mapa.pedidoAberto.get(telefone) || null;
-  const lembrado = mapa.ultimoLembrete.get(telefone) || null;
-  if (!compra) {
-    return { elegivel: false, motivo: 'sem_compra_entregue', compra, aberto, lembrado };
+// compra, aberto, lembrado, grupo } — motivo explica a recusa do
+// registro com lista velha em vez de gravar e sumir o cliente para
+// sempre. Conta sem celular válido no cadastro não entra: não há
+// WhatsApp atual para lembrar (o número antigo do pedido não vale).
+function situacaoLembrete(grupo) {
+  const compra = grupo ? grupo.ultimaCompra : null;
+  const aberto = grupo ? grupo.pedidoAberto : null;
+  const lembrado = grupo ? grupo.ultimoLembrete : null;
+  if (!grupo || !compra) {
+    return { elegivel: false, motivo: 'sem_compra_entregue', compra, aberto, lembrado, grupo };
+  }
+  if (!telefoneCanonico(grupo.telefone)) {
+    return { elegivel: false, motivo: 'sem_telefone', compra, aberto, lembrado, grupo };
   }
   const dataCompra = new Date(String(dataCompraPedido(compra)).replace(' ', 'T'));
   if (Number.isNaN(dataCompra.getTime())) {
-    return { elegivel: false, motivo: 'sem_compra_entregue', compra, aberto, lembrado };
+    return { elegivel: false, motivo: 'sem_compra_entregue', compra, aberto, lembrado, grupo };
   }
   const dias = Math.floor((Date.now() - dataCompra.getTime()) / 86400000);
   if (lembrado && lembrado.criado_em >= dataCompraPedido(compra)) {
-    return { elegivel: false, motivo: 'ja_lembrado', dias, compra, aberto, lembrado };
+    return { elegivel: false, motivo: 'ja_lembrado', dias, compra, aberto, lembrado, grupo };
   }
   if (aberto) {
-    return { elegivel: false, motivo: 'pedido_aberto', dias, compra, aberto, lembrado };
+    return { elegivel: false, motivo: 'pedido_aberto', dias, compra, aberto, lembrado, grupo };
   }
   if (dias < DIAS_LEMBRETE) {
-    return { elegivel: false, motivo: 'compra_recente', dias, compra, aberto, lembrado };
+    return { elegivel: false, motivo: 'compra_recente', dias, compra, aberto, lembrado, grupo };
   }
-  return { elegivel: true, motivo: null, dias, compra, aberto, lembrado };
+  return { elegivel: true, motivo: null, dias, compra, aberto, lembrado, grupo };
+}
+// Acha o grupo do registro: pela conta (cliente_id mandado pela
+// tela) ou pelo telefone (convidado, ou tela antiga sem cliente_id)
+// casando com o telefone atual/qualquer telefone já usado.
+function grupoLembreteDoRegistro(grupos, corpo) {
+  const clienteId = lerInteiroEstrito(corpo && corpo.cliente_id, 1);
+  if (clienteId) return grupos.get(`cliente:${clienteId}`) || null;
+  const telefone = telefoneCanonico(corpo && corpo.telefone);
+  if (!telefone) return null;
+  return grupos.get(`telefone:${telefone}`)
+    || [...grupos.values()].find((g) => g.telefones.has(telefone))
+    || null;
 }
 
 app.get('/api/admin/lembretes', exigirAdmin, (_req, res) => {
-  const mapa = mapaLembretes();
+  const grupos = mapaLembretes();
   const lista = [];
-  for (const [telefone, p] of mapa.ultimaCompra) {
-    const situacao = situacaoLembrete(mapa, telefone);
+  for (const grupo of grupos.values()) {
+    const situacao = situacaoLembrete(grupo);
     if (!situacao.elegivel) continue;
+    const p = grupo.ultimaCompra;
     const dias = situacao.dias;
     const compra = new Date(String(dataCompraPedido(p)).replace(' ', 'T'));
     let itens = [];
     try { itens = JSON.parse(p.itens); } catch { itens = []; }
-    const primeiroNome = String(p.cliente_nome || '').trim().split(/\s+/)[0] || '';
+    const primeiroNome = String(grupo.nome || '').trim().split(/\s+/)[0] || '';
     lista.push({
-      nome: p.cliente_nome,
-      telefone: p.telefone,
-      telefone_digitos: telefone,
+      chave: grupo.chave,
+      cliente_id: grupo.cliente_id,
+      nome: grupo.nome,
+      telefone: grupo.telefone,
+      telefone_digitos: telefoneCanonico(grupo.telefone),
       ultima_compra: dataCompraPedido(p),
       ultima_compra_iso: compra.toISOString(),
       // Dias REAIS desde a última compra (não só "faz um mês"): a
@@ -5110,11 +5378,14 @@ app.post('/api/admin/lembretes', exigirAdmin, (req, res) => {
   }
   const telefone = telefoneCanonico(corpo.telefone);
   const nome = textoUmaLinha(corpo.nome);
-  if (!telefone) return erro(res, 400, 'Telefone inválido.');
+  if (!telefone && !lerInteiroEstrito(corpo.cliente_id, 1)) {
+    return erro(res, 400, 'Telefone inválido.');
+  }
   if (nome.length > LIMITES.nomePessoa) {
     return erro(res, 400, `O nome precisa ter no máximo ${LIMITES.nomePessoa} caracteres.`);
   }
-  const situacao = situacaoLembrete(mapaLembretes(), telefone);
+  const grupo = grupoLembreteDoRegistro(mapaLembretes(), corpo);
+  const situacao = situacaoLembrete(grupo);
   if (situacao.motivo === 'ja_lembrado') {
     return res.json({ ok: true, id: situacao.lembrado.id, duplicado: true });
   }
@@ -5131,8 +5402,9 @@ app.post('/api/admin/lembretes', exigirAdmin, (req, res) => {
     });
   }
   const r = db.prepare(
-    'INSERT INTO lembretes_enviados (telefone, nome) VALUES (?, ?)'
-  ).run(telefone, nome);
+    'INSERT INTO lembretes_enviados (telefone, nome, cliente_id) VALUES (?, ?, ?)'
+  ).run(telefoneCanonico(grupo.telefone), textoUmaLinha(grupo.nome) || nome,
+    grupo.cliente_id);
   res.status(201).json({ ok: true, id: r.lastInsertRowid });
 });
 
@@ -5202,14 +5474,17 @@ function prepararCarrinhoEsquecido(linha) {
         if (variante) preco = precoVarianteVigente(produto, variante);
       } else if (precisaOpcao) {
         const comEstoque = opcoes.filter((v) => v.estoque > 0);
-        // Sem opção escolhida, o que dá para prometer é o estoque
-        // da opção mais cheia: somar as opções prometeria uma
-        // quantidade que nenhuma opção sozinha entrega.
-        estoque = comEstoque.length
-          ? Math.max(...comEstoque.map((v) => v.estoque)) : 0;
         if (comEstoque.length) {
+          // O preço mostrado é o da opção mais barata ("a partir
+          // de"), então a quantidade prometida é o estoque DELA:
+          // prometer 10 pelo preço da opção que só tem 1 (porque
+          // outra opção, mais cara, tem 10) era promessa falsa.
           preco = Math.min(...comEstoque.map(
             (v) => precoVarianteVigente(produto, v)));
+          estoque = Math.max(...comEstoque
+            .filter((v) => Math.round(precoVarianteVigente(produto, v) * 100)
+              === Math.round(preco * 100))
+            .map((v) => v.estoque));
         }
       } else {
         estoque = Math.max(0, produto.estoque || 0);
@@ -5239,12 +5514,16 @@ function prepararCarrinhoEsquecido(linha) {
       subtotal: subtotalCentavos / 100,
       disponivel,
       precisa_opcao: precisaOpcao,
+      // Preço "a partir de": vale para a opção mais barata; outra
+      // opção pode custar mais, e a tela/mensagem dizem isso.
+      preco_a_partir_de: precisaOpcao && disponivel,
     };
   });
   const total = totalCentavos / 100;
   const primeiroNome = String(linha.nome || '').trim().split(/\s+/)[0] || '';
+  const temAPartirDe = itens.some((i) => i.disponivel && i.preco_a_partir_de);
   const linhasItens = itens.filter((i) => i.disponivel).map((i) =>
-    `• ${i.quantidade_disponivel}x ${i.nome}${i.variante_rotulo ? ` — ${i.variante_rotulo}` : ''}${i.precisa_opcao ? ' (escolher a opção)' : ''}${i.limitado_ao_estoque ? ` (só temos ${i.estoque} em estoque agora — no carrinho estavam ${i.quantidade})` : ''} — ${formatarReais(i.subtotal)}`);
+    `• ${i.quantidade_disponivel}x ${i.nome}${i.variante_rotulo ? ` — ${i.variante_rotulo}` : ''}${i.precisa_opcao ? ' (escolher a opção; preço a partir de)' : ''}${i.limitado_ao_estoque ? ` (só temos ${i.estoque} em estoque agora — no carrinho estavam ${i.quantidade})` : ''} — ${i.preco_a_partir_de ? 'a partir de ' : ''}${formatarReais(i.subtotal)}`);
   const criado = new Date(String(linha.criado_em || '').replace(' ', 'T'));
   const atualizado = new Date(
     String(linha.atualizado_em || '').replace(' ', 'T'));
@@ -5267,7 +5546,8 @@ function prepararCarrinhoEsquecido(linha) {
     ultima_atividade_em: linha.ultima_atividade_em || linha.atualizado_em,
     ultima_atividade_em_iso: Number.isNaN(ultimaAtividade.getTime())
       ? null : ultimaAtividade.toISOString(),
-    mensagem_sugerida: `Olá, ${primeiroNome}! Aqui é da S/A Armazém Pet 🐾 Vi que você montou um carrinho na nossa loja e não finalizou:\n${linhasItens.join('\n')}\nTotal dos itens: ${formatarReais(total)} (sem a entrega). Quer que eu separe para você ou prefere finalizar pelo site? É só chamar por aqui!`,
+    total_a_partir_de: temAPartirDe,
+    mensagem_sugerida: `Olá, ${primeiroNome}! Aqui é da S/A Armazém Pet 🐾 Vi que você montou um carrinho na nossa loja e não finalizou:\n${linhasItens.join('\n')}\nTotal dos itens: ${temAPartirDe ? 'a partir de ' : ''}${formatarReais(total)} (sem a entrega). Quer que eu separe para você ou prefere finalizar pelo site? É só chamar por aqui!`,
   };
 }
 
@@ -5868,6 +6148,24 @@ app.put('/api/admin/config', exigirAdminTotal, (req, res) => {
     if (passadaNova) {
       const dataBR = `${passadaNova.data.slice(8, 10)}/${passadaNova.data.slice(5, 7)}/${passadaNova.data.slice(0, 4)}`;
       return erro(res, 400, `O horário especial de ${dataBR} já passou e não vale para nenhum pedido. Tire essa linha (ou corrija a data) e salve de novo — nada foi salvo.`);
+    }
+  }
+  // Data fechada em dia que já passou não entra NOVA: entrava em
+  // silêncio (25/12/2025) e a loja abria no Natal achando que
+  // estava fechada. A que já estava gravada e passou pode ficar ou
+  // sair, sem travar salvar outra configuração — igual ao horário
+  // especial passado, logo acima.
+  if (novos.datas_fechadas != null) {
+    const sp = partesSaoPaulo();
+    const p2 = (n) => String(n).padStart(2, '0');
+    const hojeISO = `${sp.ano}-${p2(sp.mes)}-${p2(sp.dia)}`;
+    const datasAtuais = new Set(
+      normalizarDatasFechadas(atual.datas_fechadas));
+    const passadaNova = JSON.parse(novos.datas_fechadas)
+      .find((d) => d < hojeISO && !datasAtuais.has(d));
+    if (passadaNova) {
+      const dataBR = `${passadaNova.slice(8, 10)}/${passadaNova.slice(5, 7)}/${passadaNova.slice(0, 4)}`;
+      return erro(res, 400, `A data fechada ${dataBR} já passou e não fecha dia nenhum daqui para frente. Confira o ano (feriado que se quer fechar é o próximo, não o do ano passado), tire ou corrija essa linha e salve de novo — nada foi salvo.`);
     }
   }
   // Fechar só um tipo num dia (sábado sem entrega, especial sem
