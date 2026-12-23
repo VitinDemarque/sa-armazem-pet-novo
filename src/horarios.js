@@ -445,12 +445,32 @@ function previsaoRecebimento(tipo, horarios, agora = new Date(), datasFechadas,
     situacao = 'dentro_horario';
   } else {
     situacao = periodoHoje ? 'depois_fechamento' : 'fechado_hoje';
+    // Teto folgado: entrega só no domingo + 100 domingos em datas
+    // fechadas + 100 domingos em horários especiais sem entrega
+    // empurram o próximo dia para ~1.400 dias — o teto antigo de
+    // 400 parava num dia fechado e a previsão quebrava (TypeError).
     do {
       deslocamento += 1;
-    } while (!periodoNaData(dataDe(deslocamento)) && deslocamento < 400);
+    } while (!periodoNaData(dataDe(deslocamento)) && deslocamento < 1600);
   }
   const data = dataDe(deslocamento);
   const periodo = periodoNaData(data);
+  if (!periodo) {
+    // Configuração extrema além do teto (só editando o banco à
+    // mão): previsão "a combinar", nunca erro no checkout.
+    return {
+      tipo: rotulo,
+      situacao: 'sem_previsao',
+      prazo_entrega: null,
+      dentro_horario: false,
+      data: null,
+      chave: `${rotulo}:sem-previsao`,
+      texto: 'a combinar com a loja',
+      aviso: `Não consegui calcular o próximo dia de ${rotulo} com os horários e datas fechadas atuais da loja. Você pode confirmar o pedido agora e a loja combina o dia com você pelo WhatsApp.`,
+      especial_hoje: false,
+      fechamentos: [],
+    };
+  }
   const dataISO = data.iso;
   // Data ABSOLUTA com ano, nunca "hoje/amanhã": este texto fica
   // gravado no pedido e é relido dias depois (Meus pedidos, painel,
@@ -531,12 +551,17 @@ function previsaoRecebimento(tipo, horarios, agora = new Date(), datasFechadas,
   // Misturou loja fechada com dia sem este tipo: lista em ordem
   // de data (sábado sem entrega antes do domingo fechado), cada
   // dia com o seu motivo — nunca fora de ordem nem misturando.
+  // Lista de fechamentos nomeia só os primeiros dias: previsão a
+  // meses de distância listava centenas de dias no aviso.
+  const listarFechamentos = (lista) => (lista.length <= 6
+    ? lista.map(rotuloFechamento).join(' e ')
+    : `${lista.slice(0, 6).map(rotuloFechamento).join(', ')} e mais ${lista.length - 6} dia(s) sem ${rotulo} no caminho`);
   const textoFechamentos = fechamentosLoja.length && fechamentosSemTipo.length
-    ? ` No caminho, sem ${rotulo}: ${fechamentosFuturos.map(rotuloFechamento).join(' e ')}.`
+    ? ` No caminho, sem ${rotulo}: ${listarFechamentos(fechamentosFuturos)}.`
     : (fechamentosLoja.length
-      ? ` A loja estará fechada em ${fechamentosLoja.map(rotuloFechamento).join(' e ')}, sem entrega nem retirada.`
+      ? ` A loja estará fechada em ${listarFechamentos(fechamentosLoja)}, sem entrega nem retirada.`
       : '') + (fechamentosSemTipo.length
-      ? ` Sem ${rotulo} em ${fechamentosSemTipo.map(rotuloFechamento).join(' e ')}.`
+      ? ` Sem ${rotulo} em ${listarFechamentos(fechamentosSemTipo)}.`
       : '');
   // Previsão caindo numa data de horário especial (ex.: pedido
   // 30/12 à noite sai 31/12): o aviso diz a janela daquele dia,

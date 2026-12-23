@@ -380,20 +380,22 @@
             <button type="button" class="btn-som-pedidos" id="btn-som-pedidos" onclick="alternarSomPedidos()" aria-pressed="true"></button>
           </div>
         </div>
-        <div class="tabs tabs-admin" role="tablist" aria-label="Partes da área do lojista">
-          <button type="button" class="tab active" role="tab" aria-selected="true" data-tab="produtos" onclick="abaAdmin('produtos')"><span class="tab-icone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg></span> Produtos <span class="tab-contador" id="contador-tab-produtos"></span></button>
-          <button type="button" class="tab" role="tab" aria-selected="false" data-tab="categorias" onclick="abaAdmin('categorias')"><span class="tab-icone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12.6 2.6A2 2 0 0 0 11.2 2H4a2 2 0 0 0-2 2v7.2a2 2 0 0 0 .6 1.4l8.7 8.7a2.4 2.4 0 0 0 3.4 0l6.6-6.6a2.4 2.4 0 0 0 0-3.4Z"/><circle cx="7.5" cy="7.5" r="1.3"/></svg></span> Categorias <span class="tab-contador" id="contador-tab-categorias"></span></button>
-          <button type="button" class="tab" role="tab" aria-selected="false" data-tab="pedidos" onclick="abaAdmin('pedidos')"><span class="tab-icone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M9 12h6M9 16h6"/></svg></span> Pedidos <span class="tab-contador" id="contador-tab-pedidos"></span></button>
-          <button type="button" class="tab" role="tab" aria-selected="false" data-tab="lembretes" onclick="abaAdmin('lembretes')"><span class="tab-icone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg></span> Lembretes <span class="tab-contador" id="contador-tab-lembretes"></span></button>
-          <button type="button" class="tab" role="tab" aria-selected="false" data-tab="carrinhos" onclick="abaAdmin('carrinhos')"><span class="tab-icone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="21" r="1"/><circle cx="19" cy="21" r="1"/><path d="M2.05 2.05h2l2.66 12.42a2 2 0 0 0 2 1.58h9.78a2 2 0 0 0 1.95-1.57l1.65-7.43H5.12"/></svg></span> Carrinhos <span class="tab-contador" id="contador-tab-carrinhos"></span></button>
-          <button type="button" class="tab" role="tab" aria-selected="false" data-tab="clientes" onclick="abaAdmin('clientes')"><span class="tab-icone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg></span> Clientes <span class="tab-contador" id="contador-tab-clientes"></span></button>
-          <button type="button" class="tab" role="tab" aria-selected="false" data-tab="config" onclick="abaAdmin('config')"><span class="tab-icone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9 17 7M7 17l-2.1 2.1"/></svg></span> Configurações</button>
-          <button type="button" class="tab" role="tab" aria-selected="false" data-tab="equipe" onclick="abaAdmin('equipe')"><span class="tab-icone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></span> Equipe da loja <span class="tab-contador" id="contador-tab-equipe"></span></button>
-          <button type="button" class="tab" role="tab" aria-selected="false" data-tab="perfil" onclick="abaAdmin('perfil')"><span class="tab-icone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="10" r="3"/><path d="M7 20.7V19a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v1.7"/></svg></span> Meu perfil</button>
+        <div class="tabs tabs-admin">
+          <div class="tabs-admin-lista" role="tablist" aria-label="Partes da área do lojista">
+          <button type="button" class="tab active" role="tab" aria-selected="true" id="tab-admin-produtos" aria-controls="aba-produtos" tabindex="0" data-tab="produtos" onclick="abaAdmin('produtos')"><span class="tab-icone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg></span> Produtos <span class="tab-contador" id="contador-tab-produtos"></span></button>
+          <button type="button" class="tab" role="tab" aria-selected="false" id="tab-admin-categorias" aria-controls="aba-categorias" tabindex="-1" data-tab="categorias" onclick="abaAdmin('categorias')"><span class="tab-icone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12.6 2.6A2 2 0 0 0 11.2 2H4a2 2 0 0 0-2 2v7.2a2 2 0 0 0 .6 1.4l8.7 8.7a2.4 2.4 0 0 0 3.4 0l6.6-6.6a2.4 2.4 0 0 0 0-3.4Z"/><circle cx="7.5" cy="7.5" r="1.3"/></svg></span> Categorias <span class="tab-contador" id="contador-tab-categorias"></span></button>
+          <button type="button" class="tab" role="tab" aria-selected="false" id="tab-admin-pedidos" aria-controls="aba-pedidos" tabindex="-1" data-tab="pedidos" onclick="abaAdmin('pedidos')"><span class="tab-icone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="M9 12h6M9 16h6"/></svg></span> Pedidos <span class="tab-contador" id="contador-tab-pedidos"></span></button>
+          <button type="button" class="tab" role="tab" aria-selected="false" id="tab-admin-lembretes" aria-controls="aba-lembretes" tabindex="-1" data-tab="lembretes" onclick="abaAdmin('lembretes')"><span class="tab-icone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg></span> Lembretes <span class="tab-contador" id="contador-tab-lembretes"></span></button>
+          <button type="button" class="tab" role="tab" aria-selected="false" id="tab-admin-carrinhos" aria-controls="aba-carrinhos" tabindex="-1" data-tab="carrinhos" onclick="abaAdmin('carrinhos')"><span class="tab-icone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="21" r="1"/><circle cx="19" cy="21" r="1"/><path d="M2.05 2.05h2l2.66 12.42a2 2 0 0 0 2 1.58h9.78a2 2 0 0 0 1.95-1.57l1.65-7.43H5.12"/></svg></span> Carrinhos <span class="tab-contador" id="contador-tab-carrinhos"></span></button>
+          <button type="button" class="tab" role="tab" aria-selected="false" id="tab-admin-clientes" aria-controls="aba-clientes" tabindex="-1" data-tab="clientes" onclick="abaAdmin('clientes')"><span class="tab-icone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg></span> Clientes <span class="tab-contador" id="contador-tab-clientes"></span></button>
+          <button type="button" class="tab" role="tab" aria-selected="false" id="tab-admin-config" aria-controls="aba-config" tabindex="-1" data-tab="config" onclick="abaAdmin('config')"><span class="tab-icone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9 17 7M7 17l-2.1 2.1"/></svg></span> Configurações</button>
+          <button type="button" class="tab" role="tab" aria-selected="false" id="tab-admin-equipe" aria-controls="aba-equipe" tabindex="-1" data-tab="equipe" onclick="abaAdmin('equipe')"><span class="tab-icone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></span> Equipe da loja <span class="tab-contador" id="contador-tab-equipe"></span></button>
+          <button type="button" class="tab" role="tab" aria-selected="false" id="tab-admin-perfil" aria-controls="aba-perfil" tabindex="-1" data-tab="perfil" onclick="abaAdmin('perfil')"><span class="tab-icone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="10" r="3"/><path d="M7 20.7V19a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v1.7"/></svg></span> Meu perfil</button>
+          </div>
           <button type="button" class="tab sair" onclick="sairAdmin()"><span class="tab-icone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></svg></span> Sair</button>
         </div>
 
-        <div id="aba-produtos" class="aba">
+        <div id="aba-produtos" class="aba" role="tabpanel" aria-labelledby="tab-admin-produtos" tabindex="0">
           <div class="aba-cabecalho">
             <h3>Produtos da loja</h3>
             <p class="muted">Cadastre e organize os produtos. A lista está em ordem alfabética — use a busca para achar um produto e marque os quadradinhos para editar ou excluir vários de uma vez.</p>
@@ -439,7 +441,7 @@
             <span id="contador-admin-produtos" class="muted small"></span>
           </div>
           <div class="barra-exclusao" id="barra-exclusao" hidden>
-            <label class="check"><input type="checkbox" id="selecionar-todos" onchange="alternarSelecionarTodos(this.checked)"> Selecionar todos</label>
+            <label class="check"><input type="checkbox" id="selecionar-todos" onchange="alternarSelecionarTodos(this.checked, this)"> Selecionar todos</label>
             <span id="contador-selecionados" class="muted"></span>
             <button class="btn-small" type="button" id="btn-editar-selecionados" onclick="abrirEdicaoMassa()" disabled>Editar selecionados</button>
             <button class="btn-small perigo" type="button" id="btn-excluir-selecionados" onclick="excluirSelecionados()" disabled>Excluir selecionados</button>
@@ -464,7 +466,7 @@
           <div id="lista-produtos-admin"></div>
         </div>
 
-        <div id="aba-categorias" class="aba" hidden>
+        <div id="aba-categorias" class="aba" role="tabpanel" aria-labelledby="tab-admin-categorias" tabindex="0" hidden>
           <div class="aba-cabecalho">
             <h3>Categorias</h3>
             <p class="muted">As categorias organizam a vitrine da loja, na ordem daqui (a posição 1 é a primeira). O ícone de cada uma é o mesmo que o cliente vê no carrossel da página inicial — troque no seletor de cada categoria, e use as setas ou a posição para mudar a ordem. Clique na setinha de uma categoria para ver os produtos dela, trocar produtos de categoria e editar vários de uma vez.</p>
@@ -482,7 +484,7 @@
           <div id="lista-categorias-admin"></div>
         </div>
 
-        <div id="aba-pedidos" class="aba" hidden>
+        <div id="aba-pedidos" class="aba" role="tabpanel" aria-labelledby="tab-admin-pedidos" tabindex="0" hidden>
           <div class="aba-cabecalho">
             <h3>Pedidos</h3>
             <p class="muted">Pedidos dos clientes, os mais recentes primeiro. Toque no andamento de cada um conforme for preparando e entregando.</p>
@@ -504,7 +506,7 @@
           <div id="lista-pedidos-admin"></div>
         </div>
 
-        <div id="aba-lembretes" class="aba" hidden>
+        <div id="aba-lembretes" class="aba" role="tabpanel" aria-labelledby="tab-admin-lembretes" tabindex="0" hidden>
           <div class="aba-cabecalho">
             <h3>Clientes para lembrar</h3>
             <p class="muted">Quem comprou e ficou 30 dias ou mais sem voltar aparece aqui, do que está há mais tempo sem comprar para o mais recente. Clique em "Lembrar no WhatsApp": abre a conversa com a mensagem pronta (com os dias reais sem comprar). Envie por lá e confirme aqui que enviou — só depois da confirmação o cliente sai da lista, e só volta se comprar de novo e sumir por mais 30 dias. Se não enviar, cancele a confirmação e ele continua na lista.</p>
@@ -512,7 +514,7 @@
           <div id="lista-lembretes-admin"></div>
         </div>
 
-        <div id="aba-carrinhos" class="aba" hidden>
+        <div id="aba-carrinhos" class="aba" role="tabpanel" aria-labelledby="tab-admin-carrinhos" tabindex="0" hidden>
           <div class="aba-cabecalho">
             <h3>Carrinhos esquecidos</h3>
             <p class="muted">Cliente <strong>logado</strong> que montou carrinho, não fechou e ficou <strong>2 horas sem voltar ao site nem mexer no carrinho</strong> aparece aqui, do que está há mais tempo sem atividade para o mais recente — com os itens, o total dos itens (sem a entrega) e há quanto tempo montou/ficou sem voltar. Carrinho recém-montado não aparece; se o cliente voltar ou mexer, sai da lista e a contagem recomeça. Clique em "Lembrar no WhatsApp": abre a conversa com a mensagem pronta. Envie por lá e confirme aqui que enviou — só depois da confirmação o carrinho sai da lista, e só volta se o cliente mudar o carrinho e ficar outras 2 horas sem voltar. Se ele comprar ou esvaziar o carrinho, some daqui sozinho. Carrinho de visitante sem login não aparece: sem cadastro, não há telefone garantido para lembrar. Nada é enviado automaticamente.</p>
@@ -520,7 +522,7 @@
           <div id="lista-carrinhos-admin"></div>
         </div>
 
-        <div id="aba-clientes" class="aba" hidden>
+        <div id="aba-clientes" class="aba" role="tabpanel" aria-labelledby="tab-admin-clientes" tabindex="0" hidden>
           <div class="aba-cabecalho">
             <h3>Clientes cadastrados</h3>
             <p class="muted">Todo mundo que criou conta na loja, em ordem alfabética. Busque por nome, telefone, e-mail ou cidade e clique num cliente para ver o endereço completo e os pedidos que ele já fez com a conta — com os itens e as opções, para achar por exemplo qual ração ele costuma levar. O total gasto não conta pedido cancelado.</p>
@@ -532,7 +534,7 @@
           <div id="lista-clientes-admin"></div>
         </div>
 
-        <div id="aba-config" class="aba" hidden>
+        <div id="aba-config" class="aba" role="tabpanel" aria-labelledby="tab-admin-config" tabindex="0" hidden>
           <div class="aba-cabecalho">
             <h3>Entrega e pagamento</h3>
             <p class="muted">Taxa de entrega, frete grátis, formas de pagamento e o WhatsApp que recebe os pedidos da loja.</p>
@@ -589,7 +591,7 @@
           </div>
         </div>
 
-        <div id="aba-equipe" class="aba" hidden>
+        <div id="aba-equipe" class="aba" role="tabpanel" aria-labelledby="tab-admin-equipe" tabindex="0" hidden>
           <div class="aba-cabecalho">
             <h3>Equipe da loja</h3>
             <p class="muted">Quem pode mexer na loja e os pedidos de acesso esperando a aprovação do administrador total.</p>
@@ -615,7 +617,7 @@
           <div id="lista-equipe"></div>
         </div>
 
-        <div id="aba-perfil" class="aba" hidden>
+        <div id="aba-perfil" class="aba" role="tabpanel" aria-labelledby="tab-admin-perfil" tabindex="0" hidden>
           <div class="narrow">
             <div class="aba-cabecalho">
               <h3>Meu perfil</h3>
