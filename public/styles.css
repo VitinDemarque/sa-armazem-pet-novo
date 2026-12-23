@@ -1338,23 +1338,25 @@ legend { padding: 0 6px; font-family: 'Baloo 2', 'Nunito', system-ui, sans-serif
   font-family: 'Baloo 2', 'Nunito', system-ui, sans-serif;
   color: var(--azul); font-size: 19px; white-space: nowrap; flex: 0 0 auto;
 }
-/* Andamento do pedido: botõezinhos um embaixo do outro, cada status
-   com sua cor; o atual preenchido, os permitidos clicáveis e os fora
-   da sequência apagados. Coluna de largura fixa para todas as linhas
-   de pedido ficarem uniformes. */
+/* Andamento do pedido: botõezinhos em 2 colunas (4 fileiras na
+   entrega, 3 na retirada), cada status com sua cor; o atual
+   preenchido, os permitidos clicáveis e os fora da sequência
+   apagados. Largura fixa para todas as linhas ficarem uniformes
+   e o cartão não ficar alto demais. */
 .pedido-acoes { flex-direction: column; align-items: stretch; gap: 8px; }
 .pedido-acoes .pedido-total { text-align: right; }
 .status-pedido {
-  display: flex; flex-direction: column; gap: 5px; margin: 0;
-  width: 152px; flex: 0 0 auto;
+  display: grid; grid-template-columns: 1fr 1fr; gap: 5px; margin: 0;
+  width: 248px; flex: 0 0 auto;
 }
 .status-pedido-rotulo {
+  grid-column: 1 / -1;
   font-size: 12px; font-weight: 800; color: var(--muted);
   text-transform: uppercase; letter-spacing: .5px; text-align: right;
 }
 .btn-status-pedido {
   --status-cor: var(--azul); --status-fundo: #e0eaff;
-  width: 100%; min-height: 34px; padding: 6px 10px;
+  width: 100%; min-height: 34px; padding: 6px 4px;
   border: 2px solid var(--status-cor); border-radius: 999px;
   background: var(--status-fundo); color: var(--status-cor);
   font: inherit; font-size: 13.5px; font-weight: 800; line-height: 1.25;
@@ -1512,10 +1514,10 @@ legend { padding: 0 6px; font-family: 'Baloo 2', 'Nunito', system-ui, sans-serif
   #meus-pedidos .item-info { flex: 1 1 100%; }
   #meus-pedidos .pedido-total { margin-left: auto; }
   .pedido-acoes {
-    width: 100%; flex-direction: row; align-items: flex-start;
+    width: 100%; flex-direction: row; flex-wrap: wrap; align-items: flex-start;
     justify-content: space-between; margin-left: 0;
   }
-  .status-pedido { width: min(180px, 62%); }
+  .status-pedido { width: min(248px, 100%); }
   .status-pedido-rotulo { text-align: left; }
   .categoria-admin-corpo { padding: 8px; }
   .detalhe-compra { flex-direction: column; align-items: stretch; }
