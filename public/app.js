@@ -288,15 +288,38 @@ document.addEventListener('input', (e) => {
     e.target.value = formatarCepCliente(e.target.value);
   }
 });
-// Colar "CEP: 36880-000" inteiro: extrai os 8 dígitos em vez de o
-// campo cortar o texto colado e sobrar um CEP incompleto.
+// Colar "CEP: 36880-000" inteiro: extrai o padrão 5+3 do CEP em
+// vez de o campo cortar o texto colado e sobrar um CEP incompleto.
+// Dígito colado depois não entra: "36880-003 (32) 98853-2033" é o
+// CEP 36880-003, não os últimos 8 dígitos do telefone (88532-033).
+// O padrão precisa estar isolado (sem dígito grudado antes/depois),
+// senão telefone colado sozinho viraria um CEP inventado.
+function extrairCepColado(texto) {
+  const bruto = String(texto || '');
+  const padrao = /(\d{5})[-\s.]?(\d{3})/g;
+  let m;
+  while ((m = padrao.exec(bruto)) !== null) {
+    const antes = bruto[m.index - 1] || '';
+    const depois = bruto[m.index + m[0].length] || '';
+    if (!/\d/.test(antes) && !/\d/.test(depois)) return m[1] + m[2];
+    // Sobreposição: "98853-2033" recusa aqui, mas um CEP de verdade
+    // mais adiante no mesmo texto ainda pode ser achado.
+    padrao.lastIndex = m.index + 1;
+  }
+  // Sem padrão 5+3, só os 8 dígitos exatos valem (ex.: "36.880-003"):
+  // mais dígitos que isso sem padrão é outra coisa (telefone), e o
+  // campo fica como estava em vez de ganhar um CEP corrompido.
+  const digitos = bruto.replace(/\D/g, '');
+  return digitos.length === 8 ? digitos : '';
+}
 document.addEventListener('paste', (e) => {
   if (!(e.target.classList && e.target.classList.contains('campo-cep'))) return;
   const colado = (e.clipboardData || window.clipboardData)?.getData('text') || '';
-  const digitos = colado.replace(/\D/g, '');
-  if (digitos.length < 8) return;
+  if (colado.replace(/\D/g, '').length < 8) return;
   e.preventDefault();
-  e.target.value = formatarCepCliente(digitos.slice(-8));
+  const cep = extrairCepColado(colado);
+  if (!cep) return; // sem CEP no texto colado: campo não corrompe
+  e.target.value = formatarCepCliente(cep);
   e.target.dispatchEvent(new Event('input', { bubbles: true }));
 });
 
@@ -318,6 +341,11 @@ const cepCacheViaCep = new Map(); // CEP -> resposta interpretada
 // O que a última busca preencheu, por formulário: trocar de CEP limpa
 // só esses valores (se ainda estiverem lá).
 const cepEnderecoAplicado = {}; // prefixo -> { endereco, bairro, cidade }
+// Prefixo -> já houve busca bem-sucedida neste campo: o foco só
+// avança para rua/número na PRIMEIRA. Corrigir um dígito do CEP
+// depois (a rua muda, o número segue vazio) não rouba o foco de
+// quem ainda está editando o CEP.
+const cepBuscaBemSucedida = {};
 const enviosEnderecoEmAndamento = {}; // prefixo -> cadastro/perfil/pedido enviando
 
 function botaoEnvioEndereco(prefixo) {
@@ -471,6 +499,7 @@ function buscarEnderecoPorCep(prefixo, cep) {
   const token = (cepBuscaEmAndamento[prefixo] || 0) + 1;
   cepBuscaEmAndamento[prefixo] = token;
   cepUltimaBusca[prefixo] = cep;
+  const primeiraBuscaBemSucedida = !cepBuscaBemSucedida[prefixo];
   const registro = { cep, token, controle: null, promessa: null };
   cepBuscasPendentes[prefixo] = registro;
   mostrarStatusCep(prefixo, 'Buscando endereço pelo CEP…', true);
@@ -516,6 +545,7 @@ function buscarEnderecoPorCep(prefixo, cep) {
           : 'CEP não encontrado. Confira os números ou preencha o endereço na mão.', false);
         return resultado;
       }
+      cepBuscaBemSucedida[prefixo] = true;
       const preenchidos = aplicarEnderecoViaCep(prefixo, resultado, cep);
       if (prefixo === 'ck' && resultado.cidade && !cidadeEhMuriaeCliente(resultado.cidade)) {
         // CEP de outra cidade na entrega: preenche o endereço
@@ -549,11 +579,12 @@ function buscarEnderecoPorCep(prefixo, cep) {
       if (prefixo === 'perfil') atualizarFaltandoCliente('perfil', false);
       const numero = document.getElementById(`${prefixo}-numero`);
       const rua = document.getElementById(`${prefixo}-endereco`);
-      if (document.activeElement === campoCep && !resultado.endereco
+      if (primeiraBuscaBemSucedida
+        && document.activeElement === campoCep && !resultado.endereco
         && rua && !rua.value.trim()) {
         // CEP genérico: a rua ainda falta, o foco vai para ela.
         rua.focus();
-      } else if (preenchidos && numero && !numero.value.trim() && !semNumeroMarcado(prefixo)
+      } else if (primeiraBuscaBemSucedida && preenchidos && numero && !numero.value.trim() && !semNumeroMarcado(prefixo)
         && document.activeElement === campoCep
         && !(prefixo === 'ck' && resultado.cidade && !cidadeEhMuriaeCliente(resultado.cidade))) {
         numero.focus();
@@ -865,6 +896,8 @@ function limparConteudoPorId(ids) {
 // compartilhado, para quem abrisse a conta depois.
 function limparDadosClienteDOM(opcoes = {}) {
   const preservarCheckout = !!opcoes.preservarCheckout;
+  rascunhoPerfilCliente = null;
+  tokenPerfilClienteTela = '';
   listaMeusPedidos = [];
   totalMeusPedidos = 0;
   temMaisMeusPedidos = false;
@@ -905,6 +938,7 @@ function limparDadosClienteDOM(opcoes = {}) {
     ...(preservarCheckout ? [] : ['ck'])]) {
     cancelarBuscaCep(prefixo);
     cepUltimaBusca[prefixo] = '';
+    delete cepBuscaBemSucedida[prefixo];
     delete cepEnderecoAplicado[prefixo];
     mostrarStatusCep(prefixo, '', false);
     const numero = document.getElementById(`${prefixo}-numero`);
@@ -921,6 +955,8 @@ function limparDadosClienteDOM(opcoes = {}) {
   if (!preservarCheckout) {
     checkoutAguardandoLogin = false;
     checkoutAguardandoLoginDesde = 0;
+    // Só a memória desta aba: a chave guardada da compra continua
+    // valendo para outra aba confirmando a mesma compra.
     chavePedidoAtual = null;
     assinaturaPedidoAtual = '';
   }
@@ -935,6 +971,9 @@ function limparDadosClienteDOM(opcoes = {}) {
     try { sessionStorage.removeItem('rascunho_checkout_convidado'); } catch (e) { /* segue */ }
     const selPagamentoLimpeza = document.getElementById('ck-pagamento');
     if (selPagamentoLimpeza) selPagamentoLimpeza.value = '';
+    // Idem ao pós-pedido: a próxima pessoa neste aparelho não herda
+    // Retirada escolhida pela conta anterior.
+    voltarTipoRecebimentoParaEntrega();
   }
   document.getElementById('confirmacao-backdrop').hidden = true;
   if (!preservarCheckout) {
@@ -1112,7 +1151,8 @@ function encerrarSessaoCliente(revogar = false) {
   // carrinho fantasma no espelho: o que estava esperando a
   // esperinha (ou o retry) vai agora, com keepalive, antes de a
   // sessão fechar — cancelar o timer puro perdia a sincronização.
-  if (tinha && (timerSyncCarrinhoServidor || syncCarrinhoPendente
+  if (tinha && (timerSyncCarrinhoServidor || timerAtividadeCarrinhoServidor
+      || syncCarrinhoPendente || syncCarrinhoPendenteAtividade
       || timerRetrySyncCarrinho
       || (carrinhoMexidoNestaSessao
         && assinaturaComposicaoCarrinhoLocal()
@@ -1121,15 +1161,22 @@ function encerrarSessaoCliente(revogar = false) {
   }
   clearTimeout(timerSyncCarrinhoServidor);
   timerSyncCarrinhoServidor = null;
+  clearTimeout(timerAtividadeCarrinhoServidor);
+  timerAtividadeCarrinhoServidor = null;
+  clearTimeout(timerRenovacaoAtividadeCarrinho);
+  timerRenovacaoAtividadeCarrinho = null;
   clearTimeout(timerRetrySyncCarrinho);
   timerRetrySyncCarrinho = null;
   tentativasSyncCarrinho = 0;
+  tentativasAtividadeCarrinho = 0;
   restaurandoCarrinhoToken = '';
   carrinhoMexidoNestaSessao = false;
   ultimaAssinaturaCarrinhoSincronizada = null;
   tokenUltimaSyncCarrinho = '';
   syncCarrinhoPendenteAtividade = false;
   ultimaAtividadeCarrinhoAgendadaEm = 0;
+  ultimaPresencaCarrinhoEm = 0;
+  ultimaBuscaEspelhoAoVoltarEm = 0;
   if (revogar) revogarSessaoNoServidor('/api/auth/logout', tokenCliente());
   pararAvisoAndamentoCliente();
   localStorage.removeItem('token_cliente');
@@ -1151,15 +1198,22 @@ function encerrarSessaoCliente(revogar = false) {
 function encerrarSessaoClientePreservandoCheckout() {
   clearTimeout(timerSyncCarrinhoServidor);
   timerSyncCarrinhoServidor = null;
+  clearTimeout(timerAtividadeCarrinhoServidor);
+  timerAtividadeCarrinhoServidor = null;
+  clearTimeout(timerRenovacaoAtividadeCarrinho);
+  timerRenovacaoAtividadeCarrinho = null;
   clearTimeout(timerRetrySyncCarrinho);
   timerRetrySyncCarrinho = null;
   tentativasSyncCarrinho = 0;
+  tentativasAtividadeCarrinho = 0;
   restaurandoCarrinhoToken = '';
   carrinhoMexidoNestaSessao = false;
   ultimaAssinaturaCarrinhoSincronizada = null;
   tokenUltimaSyncCarrinho = '';
   syncCarrinhoPendenteAtividade = false;
   ultimaAtividadeCarrinhoAgendadaEm = 0;
+  ultimaPresencaCarrinhoEm = 0;
+  ultimaBuscaEspelhoAoVoltarEm = 0;
   pararAvisoAndamentoCliente();
   localStorage.removeItem('token_cliente');
   limparNomeCliente();
@@ -1188,6 +1242,8 @@ function entrarComoCliente(token, nome = '') {
   tokenUltimaSyncCarrinho = '';
   syncCarrinhoPendenteAtividade = false;
   ultimaAtividadeCarrinhoAgendadaEm = 0;
+  ultimaPresencaCarrinhoEm = 0;
+  ultimaBuscaEspelhoAoVoltarEm = 0;
   // Entrar é voltar ao site: busca o espelho do servidor e
   // restaura/mescla com o carrinho deste aparelho antes de
   // sincronizar — carrinho montado em outro aparelho volta aqui,
@@ -3637,7 +3693,7 @@ function precoSugestao(p) {
   if (resumo.esgotado) return '<span class="preco">Esgotado</span>';
   const prefixo = resumo.temVariantes ? '<small class="muted">A partir de </small>' : '';
   const outra = resumo.outraPromo
-    ? `<small class="promo-ate">Opção ${esc(resumo.outraPromo.rotulo)} em promoção (-${resumo.outraPromo.desconto}%)${resumo.outraPromo.fim ? ` · só até ${fmtDataHora(resumo.outraPromo.fim)}` : ''}</small>`
+    ? `<small class="promo-ate">Opção ${esc(resumo.outraPromo.rotulo)} em promoção${resumo.outraPromo.desconto > 0 ? ` (-${resumo.outraPromo.desconto}%)` : ''}${resumo.outraPromo.fim ? ` · só até ${fmtDataHora(resumo.outraPromo.fim)}` : ''}</small>`
     : (resumo.promocao && resumo.fim
       ? `<small class="promo-ate">Só até ${fmtDataHora(resumo.fim)}</small>` : '');
   return `${resumo.base != null ? `<span class="preco-antigo">${fmt(resumo.base)}</span> ` : ''}<span class="preco${resumo.promocao ? ' promo' : ''}">${prefixo}${fmt(resumo.preco)}</span>${outra ? `<br>${outra}` : ''}`;
@@ -3789,7 +3845,20 @@ campoBusca.addEventListener('keydown', (e) => {
     }
   } else if (e.key === 'Escape') {
     fecharSugestoes();
+  } else if (e.key === 'Tab') {
+    // Tab sai do campo: a lista fecha (sem segurar o foco — ele
+    // segue para o próximo elemento, como a pessoa espera).
+    fecharSugestoes();
   }
+});
+// Foco saindo da área de busca (campo + lista) fecha as sugestões:
+// vale para Tab, Shift+Tab e clique que move o foco para fora.
+// Foco indo para dentro da lista (botão de sugestão) não fecha.
+document.querySelector('.header-search')?.addEventListener('focusout', (e) => {
+  if (caixaSugestoes.hidden) return;
+  const destino = e.relatedTarget;
+  if (destino && e.currentTarget.contains(destino)) return;
+  fecharSugestoes();
 });
 // Tocar/clicar fora do campo e da lista fecha as sugestões.
 document.addEventListener('click', (e) => {
@@ -4096,7 +4165,7 @@ function cartaoProduto(p) {
     : resumo.promocao && resumo.fim
       ? `<small class="promo-ate">Só até ${fmtDataHora(resumo.fim)}</small>`
       : resumo.outraPromo
-        ? `<small class="promo-ate">Opção ${esc(resumo.outraPromo.rotulo)} em promoção (-${resumo.outraPromo.desconto}%)${resumo.outraPromo.fim ? ` · só até ${fmtDataHora(resumo.outraPromo.fim)}` : ''}</small>`
+        ? `<small class="promo-ate">Opção ${esc(resumo.outraPromo.rotulo)} em promoção${resumo.outraPromo.desconto > 0 ? ` (-${resumo.outraPromo.desconto}%)` : ''}${resumo.outraPromo.fim ? ` · só até ${fmtDataHora(resumo.outraPromo.fim)}` : ''}</small>`
         : '';
   return `
   <article class="produto" data-produto-id="${p.id}" tabindex="0"
@@ -4412,7 +4481,7 @@ function renderDetalhe() {
                       aria-label="${esc(x.rotulo)}, ${fmt(precoX)}${emPromoX ? `, em promoção, de ${fmt(x.preco)}` : ''}${x.estoque <= 0 ? ', esgotado' : `, ${x.estoque} em estoque`}"
                       onclick="escolherVariante(${x.id})">
                 <span class="variante-rotulo">${esc(x.rotulo)}</span>
-                <span class="variante-preco">${emPromoX ? `<span class="preco-antigo">${fmt(x.preco)}</span> ` : ''}${fmt(precoX)}${emPromoX ? ` <span class="variante-selo">-${promoX.desconto}%</span>` : ''}</span>
+                <span class="variante-preco">${emPromoX ? `<span class="preco-antigo">${fmt(x.preco)}</span> ` : ''}${fmt(precoX)}${emPromoX && promoX.desconto > 0 ? ` <span class="variante-selo">-${promoX.desconto}%</span>` : ''}</span>
                 <span class="variante-estoque">${x.estoque <= 0 ? 'Esgotado' : `${x.estoque} em estoque`}</span>
               </button>`;
             }).join('')}
@@ -4655,10 +4724,20 @@ function salvarCarrinho() {
 // sessão: abrir a loja logado num aparelho novo, com o carrinho
 // local vazio, não apaga o carrinho montado no outro aparelho —
 // manda só o sinal de atividade (atividade: true), que reinicia a
-// contagem das 2 horas sem tocar na composição guardada.
+// contagem das 2 horas sem tocar na composição guardada. Idem com
+// carrinho montado: sinal de atividade/retorno NUNCA manda a
+// composição local (que pode ser velha, de aparelho/aba antiga) por
+// cima do espelho novo de outro aparelho — composição só sincroniza
+// quando o cliente mexeu de verdade no carrinho nesta sessão (ou na
+// restauração/mescla ao entrar/voltar, que busca o espelho antes).
 // ---------------------------------------------------------------------------
 let carrinhoMexidoNestaSessao = false;
 let timerSyncCarrinhoServidor = null;
+let timerAtividadeCarrinhoServidor = null;
+let timerRenovacaoAtividadeCarrinho = null;
+let ultimaPresencaCarrinhoEm = 0;
+let ultimaRolagemPresencaEm = 0;
+let ultimaBuscaEspelhoAoVoltarEm = 0;
 let syncCarrinhoEmAndamento = false;
 let syncCarrinhoPendente = false;
 let syncCarrinhoPendenteAtividade = false;
@@ -4666,43 +4745,63 @@ let ultimaAssinaturaCarrinhoSincronizada = null;
 let tokenUltimaSyncCarrinho = '';
 let ultimaAtividadeCarrinhoAgendadaEm = 0;
 let tentativasSyncCarrinho = 0;
+let tentativasAtividadeCarrinho = 0;
 let timerRetrySyncCarrinho = null;
+let retrySyncCarrinhoAtividade = false;
 let restaurandoCarrinhoToken = '';
 function itensCarrinhoParaServidor() {
   return carrinho.map((i) => ({
     produto_id: i.produto_id,
     variante_id: i.variante_id || null,
+    // Rótulo junto: se a opção foi removida e recriada com o mesmo
+    // rótulo (id novo), o servidor remapeia pelo rótulo em vez de o
+    // item do carrinho esquecido morrer como indisponível.
+    variante_rotulo: i.variante_rotulo || '',
     quantidade: i.quantidade,
   }));
 }
 function assinaturaComposicaoCarrinhoLocal() {
   return JSON.stringify(itensCarrinhoParaServidor()
-    .map((i) => [i.produto_id, i.variante_id, i.quantidade])
+    .map((i) => [i.produto_id, i.variante_id, i.quantidade, i.variante_rotulo])
     .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))));
+}
+// Mudança real desta sessão ainda não confirmada no espelho:
+// esvaziar de propósito, compra fechada, item adicionado/tirado.
+// Só ela autoriza mandar composição fora da restauração/mescla.
+function mudancaCarrinhoNaoSincronizada(token = tokenCliente()) {
+  return carrinhoMexidoNestaSessao
+    && (assinaturaComposicaoCarrinhoLocal()
+        !== ultimaAssinaturaCarrinhoSincronizada
+      || token !== tokenUltimaSyncCarrinho);
 }
 function agendarSincronizacaoCarrinhoServidor(opcoes = {}) {
   if (!tokenCliente()) return;
   const forcarAtividade = !!opcoes.forcarAtividade;
   // Restauração do espelho em andamento: sincronizar agora
   // sobrescreveria o carrinho do outro aparelho antes de mesclar.
-  if (restaurandoCarrinhoToken
-      && restaurandoCarrinhoToken === tokenCliente()) {
-    syncCarrinhoPendente = true;
-    syncCarrinhoPendenteAtividade =
-      syncCarrinhoPendenteAtividade || forcarAtividade;
+  // Composição e atividade têm esperinha própria: uma não cancela
+  // a outra (atividade agendada não pode apagar a sincronização de
+  // uma mudança real esperando, e vice-versa).
+  if ((restaurandoCarrinhoToken
+        && restaurandoCarrinhoToken === tokenCliente())
+      || syncCarrinhoEmAndamento) {
+    if (forcarAtividade) syncCarrinhoPendenteAtividade = true;
+    else syncCarrinhoPendente = true;
     return;
   }
-  if (syncCarrinhoEmAndamento) {
-    syncCarrinhoPendente = true;
-    syncCarrinhoPendenteAtividade =
-      syncCarrinhoPendenteAtividade || forcarAtividade;
-    return;
+  if (forcarAtividade) {
+    clearTimeout(timerAtividadeCarrinhoServidor);
+    timerAtividadeCarrinhoServidor = setTimeout(() => {
+      timerAtividadeCarrinhoServidor = null;
+      sincronizarCarrinhoServidor({ forcarAtividade: true });
+    }, 800);
+  } else {
+    clearTimeout(timerSyncCarrinhoServidor);
+    timerSyncCarrinhoServidor = setTimeout(() => {
+      timerSyncCarrinhoServidor = null;
+      sincronizarCarrinhoServidor();
+    }, 800);
   }
-  clearTimeout(timerSyncCarrinhoServidor);
-  timerSyncCarrinhoServidor = setTimeout(() => {
-    timerSyncCarrinhoServidor = null;
-    sincronizarCarrinhoServidor({ forcarAtividade });
-  }, 800);
 }
 // Voltar ao site (abrir, entrar, voltar para a aba) conta como
 // atividade mesmo sem mexer no carrinho: a aba Carrinhos só recebe
@@ -4710,50 +4809,61 @@ function agendarSincronizacaoCarrinhoServidor(opcoes = {}) {
 function registrarAtividadeCarrinhoServidor() {
   if (!tokenCliente()) return;
   ultimaAtividadeCarrinhoAgendadaEm = Date.now();
+  ultimaPresencaCarrinhoEm = Date.now();
+  clearTimeout(timerRenovacaoAtividadeCarrinho);
+  timerRenovacaoAtividadeCarrinho = null;
   agendarSincronizacaoCarrinhoServidor({ forcarAtividade: true });
 }
 async function sincronizarCarrinhoServidor(opcoes = {}) {
   const token = tokenCliente();
   if (!token) return;
   const forcarAtividade = !!opcoes.forcarAtividade;
-  if (restaurandoCarrinhoToken && restaurandoCarrinhoToken === token) {
-    syncCarrinhoPendente = true;
-    syncCarrinhoPendenteAtividade =
-      syncCarrinhoPendenteAtividade || forcarAtividade;
-    return;
-  }
-  if (syncCarrinhoEmAndamento) {
-    syncCarrinhoPendente = true;
-    syncCarrinhoPendenteAtividade =
-      syncCarrinhoPendenteAtividade || forcarAtividade;
+  // Sinal de atividade/retorno é PURO: nunca manda a composição
+  // local, que pode ser velha (aparelho/aba antiga) e sobrescreveria
+  // o carrinho novo montado em outro aparelho. Só vira composição
+  // quando há mudança real desta sessão ainda não sincronizada
+  // (esvaziar de propósito, compra, item mexido) — aí quem manda é
+  // a mudança, e ela também conta como atividade no servidor.
+  const somenteAtividade = forcarAtividade
+    && !mudancaCarrinhoNaoSincronizada(token);
+  if ((restaurandoCarrinhoToken && restaurandoCarrinhoToken === token)
+      || syncCarrinhoEmAndamento) {
+    if (somenteAtividade) syncCarrinhoPendenteAtividade = true;
+    else syncCarrinhoPendente = true;
     return;
   }
   const itens = itensCarrinhoParaServidor();
-  if (!itens.length && !carrinhoMexidoNestaSessao && !forcarAtividade) return;
+  if (!somenteAtividade && !itens.length
+      && !carrinhoMexidoNestaSessao && !forcarAtividade) return;
   const assinatura = assinaturaComposicaoCarrinhoLocal();
-  if (!forcarAtividade
+  if (!somenteAtividade
       && assinatura === ultimaAssinaturaCarrinhoSincronizada
       && token === tokenUltimaSyncCarrinho) return;
-  // Sinal de atividade só quando o carrinho local está vazio SEM ter
-  // sido esvaziado nesta sessão: aí o servidor só reinicia a
-  // contagem do espelho de outro aparelho, sem apagar. Vazio mexido
-  // nesta sessão continua apagando o espelho, como sempre.
-  const corpo = { itens };
-  if (forcarAtividade && !itens.length && !carrinhoMexidoNestaSessao) {
-    corpo.atividade = true;
-  }
+  const corpo = somenteAtividade
+    ? { itens: [], atividade: true }
+    : { itens };
   syncCarrinhoEmAndamento = true;
   try {
     await api('/api/carrinho', { metodo: 'PUT', corpo, token });
     // Só marca como sincronizado se a conta não trocou no caminho:
-    // resposta da conta anterior não vale para a nova.
+    // resposta da conta anterior não vale para a nova. Atividade
+    // pura não marca composição nenhuma como sincronizada.
     if (tokenCliente() === token) {
-      ultimaAssinaturaCarrinhoSincronizada = assinatura;
-      tokenUltimaSyncCarrinho = token;
+      if (!somenteAtividade) {
+        ultimaAssinaturaCarrinhoSincronizada = assinatura;
+        tokenUltimaSyncCarrinho = token;
+        tentativasSyncCarrinho = 0;
+      } else {
+        tentativasAtividadeCarrinho = 0;
+      }
       ultimaAtividadeCarrinhoAgendadaEm = Date.now();
-      tentativasSyncCarrinho = 0;
-      clearTimeout(timerRetrySyncCarrinho);
-      timerRetrySyncCarrinho = null;
+      // Composição confirmada também é atividade: cancela retry de
+      // atividade. Atividade pura NÃO cancela retry de composição
+      // esperando — o espelho ainda precisa da mudança real.
+      if (!somenteAtividade || retrySyncCarrinhoAtividade) {
+        clearTimeout(timerRetrySyncCarrinho);
+        timerRetrySyncCarrinho = null;
+      }
     }
   } catch (e) {
     // Silencioso (ver comentário acima), inclusive sessão vencida:
@@ -4762,72 +4872,158 @@ async function sincronizarCarrinhoServidor(opcoes = {}) {
     // espera crescente (429 espera o minuto do limite), para o
     // espelho não ficar com a composição velha até a próxima
     // mudança — esvaziar o carrinho com a rede falhando não pode
-    // deixar carrinho fantasma na aba do lojista.
+    // deixar carrinho fantasma na aba do lojista. Retry de atividade
+    // continua puro (se no caminho houver mudança real, ele vira
+    // composição pela regra do topo desta função).
+    const tentativas = somenteAtividade
+      ? tentativasAtividadeCarrinho : tentativasSyncCarrinho;
     if (tokenCliente() === token && !(e && (e.status === 400
         || e.status === 401 || e.status === 403))
-        && tentativasSyncCarrinho < 5) {
-      tentativasSyncCarrinho += 1;
+        && tentativas < 5) {
+      if (somenteAtividade) tentativasAtividadeCarrinho += 1;
+      else tentativasSyncCarrinho += 1;
       const espera = e && e.status === 429 ? 65000
-        : [5000, 15000, 45000, 120000, 120000][tentativasSyncCarrinho - 1];
-      clearTimeout(timerRetrySyncCarrinho);
-      timerRetrySyncCarrinho = setTimeout(() => {
-        timerRetrySyncCarrinho = null;
-        if (tokenCliente() === token) {
-          sincronizarCarrinhoServidor({ forcarAtividade });
-        }
-      }, espera);
+        : [5000, 15000, 45000, 120000, 120000][tentativas];
+      // Retry de composição esperando não é substituído por retry de
+      // atividade: a mudança real continua devendo sincronização.
+      if (somenteAtividade && timerRetrySyncCarrinho
+          && !retrySyncCarrinhoAtividade) {
+        // mantém o retry de composição já agendado
+      } else {
+        clearTimeout(timerRetrySyncCarrinho);
+        retrySyncCarrinhoAtividade = somenteAtividade;
+        timerRetrySyncCarrinho = setTimeout(() => {
+          timerRetrySyncCarrinho = null;
+          if (tokenCliente() === token) {
+            sincronizarCarrinhoServidor(
+              { forcarAtividade: somenteAtividade });
+          }
+        }, espera);
+      }
     }
   } finally {
     syncCarrinhoEmAndamento = false;
     // Mudou durante o envio (ex.: fechou o pedido e o carrinho
     // esvaziou): sincroniza a composição atual, para o espelho não
-    // ficar com o carrinho de antes da compra.
+    // ficar com o carrinho de antes da compra. Composição pendente
+    // vai primeiro; atividade pendente vai depois dela.
     if (syncCarrinhoPendente) {
-      const forcarPendente = syncCarrinhoPendenteAtividade;
       syncCarrinhoPendente = false;
+      sincronizarCarrinhoServidor();
+    } else if (syncCarrinhoPendenteAtividade) {
       syncCarrinhoPendenteAtividade = false;
-      sincronizarCarrinhoServidor({ forcarAtividade: forcarPendente });
+      sincronizarCarrinhoServidor({ forcarAtividade: true });
     }
   }
 }
 // Página aberta e pessoa usando a loja sem mexer no carrinho também
-// é presença: interação de verdade (toque/clique/tecla) renova a
-// atividade no máximo a cada 30 minutos. Página esquecida aberta,
-// sem ninguém tocar, não renova sozinha — depois de 2 horas o
-// carrinho entra na aba do lojista, como o dono pediu. Voltar para
-// a aba/janela renova na hora.
+// é presença: interação de verdade (toque/clique/tecla/rolagem)
+// renova a atividade no máximo a cada 30 minutos. Página esquecida
+// aberta, sem ninguém tocar, não renova sozinha — depois de 2 horas
+// o carrinho entra na aba do lojista, como o dono pediu. Voltar para
+// a aba/janela busca o espelho do servidor e mescla/adota o mais
+// novo (sem mandar a composição velha por cima), e renova a
+// atividade se a trava de 30 minutos já venceu.
 const INTERVALO_ATIVIDADE_CARRINHO_MS = 30 * 60 * 1000;
+// Presença durante a trava não é ignorada: agenda a renovação para
+// quando a trava vencer. Sem isso, tocar/rolar aos 29 minutos não
+// contava e o carrinho entrava na aba do lojista até ~29 minutos
+// antes das 2 horas de ausência de verdade. A renovação agendada só
+// vale com presença recente (últimos 15 minutos) e página visível:
+// página esquecida aberta não renova sozinha.
+function agendarRenovacaoAtividadeCarrinho(restanteMs) {
+  if (timerRenovacaoAtividadeCarrinho || !tokenCliente()) return;
+  timerRenovacaoAtividadeCarrinho = setTimeout(() => {
+    timerRenovacaoAtividadeCarrinho = null;
+    if (!tokenCliente() || document.hidden) return;
+    if (Date.now() - ultimaPresencaCarrinhoEm > 15 * 60 * 1000) return;
+    const restante = INTERVALO_ATIVIDADE_CARRINHO_MS
+      - (Date.now() - ultimaAtividadeCarrinhoAgendadaEm);
+    if (restante <= 0) registrarAtividadeCarrinhoServidor();
+    else agendarRenovacaoAtividadeCarrinho(restante);
+  }, Math.max(0, restanteMs) + 50);
+}
 function renovarAtividadeCarrinhoSePreciso() {
   if (!tokenCliente()) return;
-  if (Date.now() - ultimaAtividadeCarrinhoAgendadaEm
-      < INTERVALO_ATIVIDADE_CARRINHO_MS) return;
-  registrarAtividadeCarrinhoServidor();
+  ultimaPresencaCarrinhoEm = Date.now();
+  const restante = INTERVALO_ATIVIDADE_CARRINHO_MS
+    - (Date.now() - ultimaAtividadeCarrinhoAgendadaEm);
+  if (restante > 0) {
+    agendarRenovacaoAtividadeCarrinho(restante);
+    return;
+  }
+  // Trava vencida e pessoa presente/tocando de novo: igual a voltar
+  // para a loja — busca o espelho e mescla antes de qualquer sinal,
+  // para a composição velha desta aba/aparelho não passar por cima
+  // do carrinho novo de outro aparelho.
+  aoVoltarParaLojaCarrinho();
 }
 document.addEventListener('pointerdown', renovarAtividadeCarrinhoSePreciso,
   { passive: true });
 document.addEventListener('keydown', renovarAtividadeCarrinhoSePreciso);
-// Voltar para a aba/janela também passa pela trava de 30 minutos:
-// alternar de aba sem parar não pode enxurrar sinal de atividade
-// (antes cada foco/visibilidade mandava um, sem limite, e a
-// enxurrada consumia o teto da sincronização de verdade). Quem
-// ficou fora de verdade (mais de 30 minutos) renova ao voltar,
-// igual ao toque/tecla.
+// Rolar a loja lendo também é presença (com trava de 5 segundos
+// entre conferências, para a rolagem não virar enxurrada).
+document.addEventListener('scroll', () => {
+  const agora = Date.now();
+  if (agora - ultimaRolagemPresencaEm < 5000) return;
+  ultimaRolagemPresencaEm = agora;
+  renovarAtividadeCarrinhoSePreciso();
+}, { passive: true, capture: true });
+// Voltar para a aba/janela: adota primeiro o carrinho mais novo do
+// mesmo navegador (outra aba), depois busca o espelho do servidor
+// e mescla/adota o mais novo — no máximo uma busca por minuto, para
+// alternar de aba sem parar não virar enxurrada. O sinal de
+// atividade continua passando pela trava de 30 minutos (com
+// renovação agendada ao vencer). Mudança real ainda não
+// sincronizada manda: ela sincroniza a composição em vez de a
+// mescla ressuscitar item que a pessoa acabou de tirar/esvaziar.
+// Checkout/confirmação abertos não mesclam por baixo da compra: só
+// o sinal de atividade puro.
+function aoVoltarParaLojaCarrinho() {
+  const token = tokenCliente();
+  if (!token) return;
+  sincronizarCarrinhoOutraAba();
+  ultimaPresencaCarrinhoEm = Date.now();
+  if (mudancaCarrinhoNaoSincronizada(token)) {
+    agendarSincronizacaoCarrinhoServidor();
+    return;
+  }
+  const restante = INTERVALO_ATIVIDADE_CARRINHO_MS
+    - (Date.now() - ultimaAtividadeCarrinhoAgendadaEm);
+  const compraAberta = !document.getElementById('checkout-backdrop')?.hidden
+    || !document.getElementById('confirmacao-backdrop')?.hidden;
+  if (compraAberta
+      || Date.now() - ultimaBuscaEspelhoAoVoltarEm < 60 * 1000) {
+    if (restante <= 0) registrarAtividadeCarrinhoServidor();
+    else agendarRenovacaoAtividadeCarrinho(restante);
+    return;
+  }
+  ultimaBuscaEspelhoAoVoltarEm = Date.now();
+  restaurarCarrinhoDoServidor(token, 0, null,
+    { aoVoltar: true, renovarAtividade: restante <= 0 });
+}
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden) renovarAtividadeCarrinhoSePreciso();
+  if (!document.hidden) aoVoltarParaLojaCarrinho();
 });
-window.addEventListener('focus', renovarAtividadeCarrinhoSePreciso);
-// Restaurar/mesclar o espelho ao entrar (ou abrir já logado):
-// item que só existe no servidor (montado em outro aparelho)
-// entra neste carrinho; item nos dois fica com a maior
+window.addEventListener('focus', aoVoltarParaLojaCarrinho);
+// Restaurar/mesclar o espelho ao entrar, abrir já logado ou voltar
+// para a loja: item que só existe no servidor (montado em outro
+// aparelho) entra neste carrinho; item nos dois fica com a maior
 // quantidade — mesclar somando dobraria o carrinho a cada novo
-// login no mesmo aparelho. Se a pessoa mexer no carrinho durante
-// a busca, a ação dela manda e a restauração desiste (esvaziar
-// não pode ressuscitar item). Falha de rede tenta de novo antes
-// de desistir e sincronizar o local como antes.
+// login no mesmo aparelho, e mesclar nunca apaga item do outro
+// aparelho. Ao VOLTAR, se o carrinho local é exatamente o último
+// sincronizado nesta sessão, ele está provadamente velho: o
+// espelho do servidor é o mais novo e é adotado como está (item
+// tirado/esvaziado/comprado no outro aparelho não ressuscita aqui).
+// Se a pessoa mexer no carrinho durante a busca, a ação dela manda
+// e a restauração desiste (esvaziar não pode ressuscitar item).
+// Falha de rede tenta de novo antes de desistir; ao voltar, desistir
+// manda só atividade pura, nunca a composição velha por cima.
 async function restaurarCarrinhoDoServidor(token, tentativa = 0,
-  assinaturaLocalInicio = null) {
+  assinaturaLocalInicio = null, opcoes = {}) {
   if (!token || tokenCliente() !== token) return;
   restaurandoCarrinhoToken = token;
+  ultimaBuscaEspelhoAoVoltarEm = Date.now();
   const assinaturaInicio = assinaturaLocalInicio
     ?? assinaturaComposicaoCarrinhoLocal();
   try {
@@ -4840,16 +5036,73 @@ async function restaurarCarrinhoDoServidor(token, tentativa = 0,
       agendarSincronizacaoCarrinhoServidor();
       return;
     }
+    const itensServidor = (r && r.itens) || [];
+    const assinaturaServidor = JSON.stringify(itensServidor
+      .map((i) => [i.produto_id, i.variante_id || null,
+        Math.min(999, i.quantidade || 1), i.variante_rotulo || ''])
+      .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))));
+    syncCarrinhoPendente = false;
+    syncCarrinhoPendenteAtividade = false;
+    if (opcoes.aoVoltar
+        && assinaturaInicio === ultimaAssinaturaCarrinhoSincronizada
+        && token === tokenUltimaSyncCarrinho
+        && assinaturaServidor !== assinaturaInicio) {
+      // Local velho provado, servidor mais novo: adota o espelho.
+      const idsAntes = new Set(carrinho.map((i) => i.produto_id));
+      carrinho = itensServidor.map((itemServidor) => ({
+        produto_id: itemServidor.produto_id,
+        variante_id: itemServidor.variante_id || null,
+        variante_rotulo: itemServidor.variante_rotulo || '',
+        nome: itemServidor.nome || '',
+        preco: Number(itemServidor.preco) || 0,
+        quantidade: Math.min(999, itemServidor.quantidade || 1),
+      }));
+      carrinhoConhecido = JSON.stringify(carrinho);
+      try { localStorage.setItem('carrinho', carrinhoConhecido); }
+      catch (e) { /* sem espaço/permissão: segue nesta aba */ }
+      atualizarCarrinho();
+      carrinhoMexidoNestaSessao = false;
+      ultimaAssinaturaCarrinhoSincronizada =
+        assinaturaComposicaoCarrinhoLocal();
+      tokenUltimaSyncCarrinho = token;
+      const ids = new Set([...idsAntes, ...carrinho.map((i) => i.produto_id)]);
+      for (const id of ids) atualizaAcaoCard(id);
+      conferirCarrinho().then((avisos) => {
+        if (avisos && avisos.length) toast(avisos.join(' '), false, 7000);
+      }).catch(() => {});
+      if (opcoes.renovarAtividade) registrarAtividadeCarrinhoServidor();
+      else {
+        const restante = INTERVALO_ATIVIDADE_CARRINHO_MS
+          - (Date.now() - ultimaAtividadeCarrinhoAgendadaEm);
+        if (restante > 0) agendarRenovacaoAtividadeCarrinho(restante);
+      }
+      return;
+    }
     let mudou = false;
-    for (const itemServidor of (r && r.itens) || []) {
+    for (const itemServidor of itensServidor) {
+      // Casa pelo id da opção ou, se a opção foi recriada com o
+      // mesmo rótulo (id novo), pelo rótulo — sem duplicar a linha.
       const existente = carrinho.find(
         (i) => i.produto_id === itemServidor.produto_id
-          && (i.variante_id || null) === (itemServidor.variante_id || null));
+          && ((i.variante_id || null) === (itemServidor.variante_id || null)
+            || (i.variante_id && itemServidor.variante_id
+              && i.variante_rotulo && itemServidor.variante_rotulo
+              && i.variante_rotulo === itemServidor.variante_rotulo)));
       if (existente) {
         const maior = Math.min(999, Math.max(
           existente.quantidade, itemServidor.quantidade || 0));
         if (maior !== existente.quantidade) {
           existente.quantidade = maior;
+          mudou = true;
+        }
+        if ((existente.variante_id || null)
+            !== (itemServidor.variante_id || null)) {
+          existente.variante_id = itemServidor.variante_id || null;
+          mudou = true;
+        }
+        if (itemServidor.variante_rotulo
+            && existente.variante_rotulo !== itemServidor.variante_rotulo) {
+          existente.variante_rotulo = itemServidor.variante_rotulo;
           mudou = true;
         }
       } else {
@@ -4864,8 +5117,6 @@ async function restaurarCarrinhoDoServidor(token, tentativa = 0,
         mudou = true;
       }
     }
-    syncCarrinhoPendente = false;
-    syncCarrinhoPendenteAtividade = false;
     if (mudou) {
       salvarCarrinho();
       // Preço/estoque do item restaurado conferem na hora: item
@@ -4873,6 +5124,16 @@ async function restaurarCarrinhoDoServidor(token, tentativa = 0,
       conferirCarrinho().then((avisos) => {
         if (avisos && avisos.length) toast(avisos.join(' '), false, 7000);
       }).catch(() => {});
+    } else if (opcoes.aoVoltar) {
+      // Voltou e nada mudou no espelho: só atividade pura (se a
+      // trava venceu) — composição local velha não vai por cima.
+      if (opcoes.renovarAtividade) registrarAtividadeCarrinhoServidor();
+      else {
+        const restante = INTERVALO_ATIVIDADE_CARRINHO_MS
+          - (Date.now() - ultimaAtividadeCarrinhoAgendadaEm);
+        if (restante > 0) agendarRenovacaoAtividadeCarrinho(restante);
+        else registrarAtividadeCarrinhoServidor();
+      }
     } else if (carrinho.length) {
       agendarSincronizacaoCarrinhoServidor();
     } else {
@@ -4883,23 +5144,30 @@ async function restaurarCarrinhoDoServidor(token, tentativa = 0,
     if (e && e.status === 401) { restaurandoCarrinhoToken = ''; return; }
     if (tentativa < 2) {
       setTimeout(() => restaurarCarrinhoDoServidor(
-        token, tentativa + 1, assinaturaInicio), 3000 * (tentativa + 1));
+        token, tentativa + 1, assinaturaInicio, opcoes), 3000 * (tentativa + 1));
       return;
     }
     restaurandoCarrinhoToken = '';
     syncCarrinhoPendente = false;
     syncCarrinhoPendenteAtividade = false;
-    if (carrinho.length) agendarSincronizacaoCarrinhoServidor();
+    if (opcoes.aoVoltar) {
+      // Sem conseguir buscar o espelho ao voltar: atividade pura,
+      // nunca a composição velha por cima do outro aparelho.
+      if (opcoes.renovarAtividade) registrarAtividadeCarrinhoServidor();
+    } else if (carrinho.length) agendarSincronizacaoCarrinhoServidor();
     else registrarAtividadeCarrinhoServidor();
   }
 }
 // Envio imediato com keepalive (sair da conta, fechar a página):
-// a composição atual vai mesmo com a tela fechando.
+// mudança real ainda não sincronizada vai como composição mesmo com
+// a tela fechando; sem mudança real, vai só o sinal de atividade
+// puro — fechar a aba velha não manda a composição velha por cima
+// do carrinho novo de outro aparelho.
 function enviarCarrinhoKeepalive(token) {
-  const itens = itensCarrinhoParaServidor();
   if (!token) return;
-  const corpo = { itens };
-  if (!itens.length && !carrinhoMexidoNestaSessao) corpo.atividade = true;
+  const corpo = mudancaCarrinhoNaoSincronizada(token)
+    ? { itens: itensCarrinhoParaServidor() }
+    : { itens: [], atividade: true };
   try {
     fetch('/api/carrinho', {
       method: 'PUT', keepalive: true,
@@ -4915,10 +5183,15 @@ function enviarCarrinhoKeepalive(token) {
 // (ou o retry): manda na hora com keepalive, para esvaziar o
 // carrinho e fechar a aba não deixar carrinho fantasma.
 window.addEventListener('pagehide', () => {
-  if (!timerSyncCarrinhoServidor && !timerRetrySyncCarrinho
-      && !syncCarrinhoPendente) return;
+  if (!timerSyncCarrinhoServidor && !timerAtividadeCarrinhoServidor
+      && !timerRetrySyncCarrinho
+      && !syncCarrinhoPendente && !syncCarrinhoPendenteAtividade) return;
   clearTimeout(timerSyncCarrinhoServidor);
   timerSyncCarrinhoServidor = null;
+  clearTimeout(timerAtividadeCarrinhoServidor);
+  timerAtividadeCarrinhoServidor = null;
+  clearTimeout(timerRenovacaoAtividadeCarrinho);
+  timerRenovacaoAtividadeCarrinho = null;
   clearTimeout(timerRetrySyncCarrinho);
   timerRetrySyncCarrinho = null;
   enviarCarrinhoKeepalive(tokenCliente());
@@ -5521,6 +5794,7 @@ function enderecoVazio(e) {
 function aplicarEnderecoPerfil(end) {
   cancelarBuscaCep('ck');
   cepUltimaBusca.ck = cepDigitosCliente(end.cep);
+  cepBuscaBemSucedida.ck = cepUltimaBusca.ck.length === 8;
   document.getElementById('ck-endereco').value = end.endereco;
   document.getElementById('ck-sem-numero').checked = !!end.semNumero;
   document.getElementById('ck-numero').value = end.semNumero ? '' : end.numero;
@@ -5644,6 +5918,7 @@ function restaurarRascunhoCheckoutConvidado() {
   // CEP restaurado já conta como buscado: reabrir não dispara busca
   // nova por cima do endereço que a pessoa já tinha conferido.
   cepUltimaBusca.ck = cepDigitosCliente(document.getElementById('ck-cep').value);
+  cepBuscaBemSucedida.ck = cepUltimaBusca.ck.length === 8;
   atualizarCampoTroco();
   atualizarContadoresCheckout();
 }
@@ -6087,16 +6362,111 @@ function alternarEndereco() {
 // pedido ainda não existe; se já existe, a mesma chave devolve ele.
 let chavePedidoAtual = null;
 let assinaturaPedidoAtual = '';
-function chaveParaPedido(corpo) {
+// A chave também mora no localStorage, compartilhada entre as abas
+// do mesmo navegador: duas abas confirmando a MESMA compra ao mesmo
+// tempo usam a MESMA chave (o servidor devolve o mesmo pedido, sem
+// duplicar nem baixar estoque duas vezes). Compra diferente tem
+// registro próprio e não bloqueia nem é bloqueada. Guardamos só o
+// resumo (hash) da assinatura — nome/telefone/endereço da compra
+// nunca vão para o localStorage. Registro velho (mais de 24h) ou
+// além dos 5 mais recentes sai: repetir a mesma compra no dia
+// seguinte é compra nova, com chave nova.
+const CHAVE_IDEMPOTENCIA_PEDIDO = 'pedido_idempotencia';
+function assinaturaPedido(corpo) {
   const { total_esperado, previsao_esperada, chave_idempotencia, ...dadosDaCompra } = corpo || {};
-  const assinatura = JSON.stringify(dadosDaCompra);
-  if (!chavePedidoAtual || assinatura !== assinaturaPedidoAtual) {
-    chavePedidoAtual = (window.crypto && crypto.randomUUID)
-      ? crypto.randomUUID()
-      : `pedido-${Date.now()}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
-    assinaturaPedidoAtual = assinatura;
+  return JSON.stringify(dadosDaCompra);
+}
+function resumoAssinaturaPedido(assinatura) {
+  // Dois hashes independentes + tamanho: colisão entre compras
+  // diferentes é desprezível e nenhuma compra bloqueia a outra.
+  let h1 = 0xdeadbeef;
+  let h2 = 0x41c6ce57;
+  for (let i = 0; i < assinatura.length; i++) {
+    const ch = assinatura.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
   }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return `${(h2 >>> 0).toString(36)}-${(h1 >>> 0).toString(36)}-${assinatura.length}`;
+}
+function lerChavesPedidoGuardadas() {
+  try {
+    const bruto = JSON.parse(localStorage.getItem(CHAVE_IDEMPOTENCIA_PEDIDO) || 'null');
+    if (!bruto || typeof bruto !== 'object' || Array.isArray(bruto)) return {};
+    const limite = Date.now() - 24 * 60 * 60 * 1000;
+    const validas = {};
+    for (const [resumo, registro] of Object.entries(bruto)) {
+      if (registro && typeof registro.chave === 'string' && registro.chave
+          && Number(registro.quando) >= limite) {
+        validas[resumo] = { chave: registro.chave, quando: Number(registro.quando) };
+      }
+    }
+    return validas;
+  } catch (e) { return {}; }
+}
+function guardarChavesPedido(registros) {
+  try {
+    const recentes = Object.fromEntries(Object.entries(registros)
+      .sort((a, b) => b[1].quando - a[1].quando).slice(0, 5));
+    if (Object.keys(recentes).length) {
+      localStorage.setItem(CHAVE_IDEMPOTENCIA_PEDIDO, JSON.stringify(recentes));
+    } else {
+      localStorage.removeItem(CHAVE_IDEMPOTENCIA_PEDIDO);
+    }
+  } catch (e) { /* sem armazenamento: vale a chave desta aba */ }
+}
+function chaveParaPedido(corpo) {
+  const assinatura = assinaturaPedido(corpo);
+  const resumo = resumoAssinaturaPedido(assinatura);
+  // Outra aba já criou a chave desta mesma compra: é ela que vale.
+  const guardadas = lerChavesPedidoGuardadas();
+  if (guardadas[resumo]) {
+    chavePedidoAtual = guardadas[resumo].chave;
+    assinaturaPedidoAtual = assinatura;
+    return chavePedidoAtual;
+  }
+  if (chavePedidoAtual && assinatura === assinaturaPedidoAtual) {
+    guardadas[resumo] = { chave: chavePedidoAtual, quando: Date.now() };
+    guardarChavesPedido(guardadas);
+    return chavePedidoAtual;
+  }
+  chavePedidoAtual = (window.crypto && crypto.randomUUID)
+    ? crypto.randomUUID()
+    : `pedido-${Date.now()}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
+  assinaturaPedidoAtual = assinatura;
+  guardadas[resumo] = { chave: chavePedidoAtual, quando: Date.now() };
+  guardarChavesPedido(guardadas);
   return chavePedidoAtual;
+}
+// Duas abas confirmando no mesmo instante: a trava do navegador
+// (Web Locks, quando existe) serializa a criação/leitura da chave
+// entre as abas, para nenhuma criar uma segunda chave da mesma
+// compra antes de a primeira guardar a dela. Sem a trava, a leitura
+// do localStorage logo antes de enviar já resolve o caso comum.
+async function obterChavePedido(corpo) {
+  if (navigator.locks && navigator.locks.request) {
+    try {
+      return await navigator.locks.request('pedido-idempotencia',
+        () => chaveParaPedido(corpo));
+    } catch (e) { /* trava indisponível: segue sem ela */ }
+  }
+  return chaveParaPedido(corpo);
+}
+// Pedido fechado (ou cancelado já conhecido): a chave DESTA compra
+// sai da memória e do armazenamento — sem apagar a chave de outra
+// compra que esteja em andamento em outra aba.
+function limparChavePedido(corpo, chaveUsada) {
+  const resumo = resumoAssinaturaPedido(assinaturaPedido(corpo));
+  const guardadas = lerChavesPedidoGuardadas();
+  if (guardadas[resumo] && guardadas[resumo].chave === chaveUsada) {
+    delete guardadas[resumo];
+    guardarChavesPedido(guardadas);
+  }
+  if (chavePedidoAtual === chaveUsada) {
+    chavePedidoAtual = null;
+    assinaturaPedidoAtual = '';
+  }
 }
 
 // Pedido fechado: observação e troco nunca repetem na próxima
@@ -6104,7 +6474,18 @@ function chaveParaPedido(corpo) {
 // telefone e endereço preenchidos no aparelho para a próxima pessoa
 // ver — limpa tudo do checkout. Quem está logado mantém os dados
 // (vêm do perfil e preenchem de novo na próxima compra).
+// Tipo de recebimento volta para Entrega (igual ao pagamento, que
+// volta a não nascer escolhido): quem retirou na loja não abre a
+// próxima compra em Retirada sem taxa, achando que é entrega.
+function voltarTipoRecebimentoParaEntrega() {
+  const radioEntrega = document.querySelector(
+    'input[name="tipo_entrega"][value="entrega"]');
+  if (!radioEntrega || radioEntrega.checked) return;
+  radioEntrega.checked = true;
+  alternarEndereco();
+}
 function limparCheckoutAposPedido() {
+  voltarTipoRecebimentoParaEntrega();
   limparCamposPorId(['ck-observacoes', 'ck-troco']);
   atualizarPreviasDinheiro();
   // Pagamento volta a não nascer escolhido na próxima compra e o
@@ -6123,6 +6504,7 @@ function limparCheckoutAposPedido() {
   if (seletor) seletor.value = '55';
   cancelarBuscaCep('ck');
   cepUltimaBusca.ck = '';
+  delete cepBuscaBemSucedida.ck;
   delete cepEnderecoAplicado.ck;
   mostrarStatusCep('ck', '', false);
   const numero = document.getElementById('ck-numero');
@@ -6346,12 +6728,11 @@ async function finalizarPedido(event) {
       quantidade: i.quantidade,
     })),
   };
-  corpo.chave_idempotencia = chaveParaPedido(corpo);
+  corpo.chave_idempotencia = await obterChavePedido(corpo);
   const tokenPedido = tokenCliente();
   try {
     const pedido = await api('/api/pedidos', { metodo: 'POST', corpo, token: tokenPedido });
-    chavePedidoAtual = null;
-    assinaturaPedidoAtual = '';
+    limparChavePedido(corpo, corpo.chave_idempotencia);
     // Tira do carrinho só o que entrou neste pedido: item que outra
     // aba adicionou durante o envio continua no carrinho.
     sincronizarCarrinhoOutraAba();
@@ -6370,8 +6751,7 @@ async function finalizarPedido(event) {
       // Envio repetido de pedido que a loja já cancelou: nada de
       // "confirmado" nem WhatsApp — carrinho fica, chave nova no
       // próximo confirmar se a pessoa quiser pedir de novo.
-      chavePedidoAtual = null;
-      assinaturaPedidoAtual = '';
+      limparChavePedido(corpo, corpo.chave_idempotencia);
       toast(e.message, false, 9000);
     } else if (e && e.status === 409 && e.dados && e.dados.previsao_mudou) {
       // Horário virou no envio: aviso novo na tela e confirmação de
@@ -6664,6 +7044,7 @@ function mostrarConfirmacao(pedido) {
     destinoHtml = `<div class="linha"><span>Entrega em</span><strong>${esc(endereco)}</strong></div>`;
   }
   document.getElementById('conf-resumo').innerHTML = `
+    ${textoUmaLinhaCliente(pedido.cliente_nome) ? `<div class="linha"><span>Nome</span><strong>${esc(textoUmaLinhaCliente(pedido.cliente_nome))}</strong></div>` : ''}
     ${itensHtml}
     ${destinoHtml}
     ${previsaoExibivelPedido(pedido) ? `<div class="linha"><span>${pedido.tipo_entrega === 'retirada' ? 'Previsão de retirada' : 'Previsão de entrega'}</span><strong>${esc(previsaoExibivelPedido(pedido))}</strong></div>` : ''}
@@ -6925,7 +7306,11 @@ for (const [formId, prefixo, incluirConta] of [
 ]) {
   const form = document.getElementById(formId);
   if (!form) continue;
-  const aoMexer = () => { form.dataset.interagiu = '1'; atualizarFaltandoCliente(prefixo, incluirConta); };
+  const aoMexer = () => {
+    form.dataset.interagiu = '1';
+    atualizarFaltandoCliente(prefixo, incluirConta);
+    if (prefixo === 'perfil') capturarRascunhoPerfilCliente();
+  };
   form.addEventListener('input', aoMexer);
   form.addEventListener('change', aoMexer);
   atualizarFaltandoCliente(prefixo, incluirConta);
@@ -6949,10 +7334,16 @@ function mostrarLoginCliente() {
 // só com dados pessoais/endereço e "Troca de senha" com e-mail e
 // senha, para o pedido não ficar escondido lá embaixo.
 function abaConta(aba, opcoes = {}) {
+  // Sair de Meus dados com edição não salva guarda o rascunho
+  // (igual ao lojista): voltar restaura o digitado, sem sumir em
+  // silêncio por cima dos dados do servidor.
+  capturarRascunhoPerfilCliente();
   document.querySelectorAll('[data-aba-conta]').forEach((b) => {
     const ativa = b.dataset.abaConta === aba;
     b.classList.toggle('active', ativa);
     b.setAttribute('aria-selected', ativa ? 'true' : 'false');
+    // Roving tabindex: Tab chega só na aba ativa; setas andam entre elas.
+    b.tabIndex = ativa ? 0 : -1;
   });
   document.getElementById('aba-conta-pedidos').hidden = aba !== 'pedidos';
   document.getElementById('aba-conta-dados').hidden = aba !== 'dados';
@@ -6964,12 +7355,101 @@ function abaConta(aba, opcoes = {}) {
     registrarRota(rotaConta(aba), true);
   }
 }
+// Teclado nas abas da conta (padrão tablist): ←/→ andam entre as
+// abas (com volta nas pontas), Home/End vão para a primeira/última,
+// ativando e focando a aba escolhida.
+document.querySelector('.tabs-conta')?.addEventListener('keydown', (e) => {
+  if (!['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(e.key)) return;
+  const abas = [...document.querySelectorAll('[data-aba-conta]')];
+  const atual = abas.indexOf(document.activeElement);
+  if (atual < 0) return;
+  e.preventDefault();
+  const destino = e.key === 'Home' ? 0
+    : e.key === 'End' ? abas.length - 1
+      : (atual + (e.key === 'ArrowRight' ? 1 : -1) + abas.length) % abas.length;
+  abaConta(abas[destino].dataset.abaConta);
+  abas[destino].focus();
+});
 
 // Foto dos dados do perfil como esta tela os viu ao abrir Meus
 // dados: vai junto ao salvar (`esperado`) para o servidor recusar
 // salvar por cima de alteração feita em outro aparelho, em vez de
 // desfazer o endereço novo em silêncio.
 let perfilClienteEsperado = null;
+let tokenPerfilClienteTela = '';
+// Edição de Meus dados ainda não salva, guardada igual ao perfil do
+// lojista: sair da conta/aba e voltar restaura o digitado (com o
+// `esperado` original, para o servidor recusar se outro aparelho
+// salvou no meio), em vez de a tela repovoar do servidor e a edição
+// sumir em silêncio. Senha nunca entra no rascunho.
+let rascunhoPerfilCliente = null;
+function valoresPerfilClienteDaTela() {
+  return {
+    nome: document.getElementById('perfil-nome').value,
+    telefone: telefoneDoCampo('perfil-telefone'),
+    cep: cepDigitosCliente(document.getElementById('perfil-cep').value),
+    endereco: document.getElementById('perfil-endereco').value,
+    numero: semNumeroMarcado('perfil') ? '' : document.getElementById('perfil-numero').value,
+    sem_numero: semNumeroMarcado('perfil'),
+    bairro: document.getElementById('perfil-bairro').value,
+    cidade: document.getElementById('perfil-cidade').value,
+    complemento: document.getElementById('perfil-complemento').value,
+    ponto_referencia: document.getElementById('perfil-referencia').value,
+  };
+}
+function capturarRascunhoPerfilCliente() {
+  if (!perfilClienteEsperado || !tokenCliente()
+      || tokenCliente() !== tokenPerfilClienteTela) return;
+  const valores = valoresPerfilClienteDaTela();
+  const esperado = perfilClienteEsperado;
+  const texto = (v) => String(v || '').trim();
+  const digitos = (v) => String(v || '').replace(/\D/g, '');
+  const semNumeroEsperado = /^s\/?n$/i.test(texto(esperado.numero));
+  const sujo = texto(valores.nome) !== texto(esperado.nome)
+    || digitos(valores.telefone) !== digitos(esperado.telefone)
+    || valores.cep !== cepDigitosCliente(esperado.cep)
+    || texto(valores.endereco) !== texto(esperado.endereco)
+    || valores.sem_numero !== semNumeroEsperado
+    || (!valores.sem_numero && texto(valores.numero) !== texto(esperado.numero))
+    || texto(valores.bairro) !== texto(esperado.bairro)
+    || texto(valores.cidade) !== texto(esperado.cidade)
+    || texto(valores.complemento) !== texto(esperado.complemento)
+    || texto(valores.ponto_referencia) !== texto(esperado.ponto_referencia);
+  rascunhoPerfilCliente = sujo
+    ? { valores, esperado, token: tokenCliente() } : null;
+}
+function restaurarRascunhoPerfilCliente() {
+  if (!rascunhoPerfilCliente) return false;
+  // Rascunho de outra conta (troca de login neste aparelho) nunca
+  // volta por cima dos dados de quem entrou depois. Token reemitido
+  // da mesma conta (troca de e-mail/senha) continua valendo.
+  if (!tokenCliente()
+      || (rascunhoPerfilCliente.token !== tokenCliente()
+        && !mesmoIdToken(rascunhoPerfilCliente.token, tokenCliente()))) {
+    rascunhoPerfilCliente = null;
+    return false;
+  }
+  const valores = rascunhoPerfilCliente.valores;
+  cancelarBuscaCep('perfil');
+  cepUltimaBusca.perfil = valores.cep;
+  cepBuscaBemSucedida.perfil = valores.cep.length === 8;
+  document.getElementById('perfil-nome').value = valores.nome;
+  preencherTelefone('perfil-telefone', valores.telefone);
+  document.getElementById('perfil-endereco').value = valores.endereco;
+  document.getElementById('perfil-sem-numero').checked = valores.sem_numero;
+  document.getElementById('perfil-numero').value = valores.sem_numero ? '' : valores.numero;
+  alternarSemNumero('perfil');
+  document.getElementById('perfil-bairro').value = valores.bairro;
+  document.getElementById('perfil-cidade').value = valores.cidade;
+  document.getElementById('perfil-cep').value = valores.cep
+    ? formatarCepCliente(valores.cep) : '';
+  document.getElementById('perfil-complemento').value = valores.complemento;
+  document.getElementById('perfil-referencia').value = valores.ponto_referencia;
+  perfilClienteEsperado = rascunhoPerfilCliente.esperado;
+  tokenPerfilClienteTela = tokenCliente();
+  atualizarFaltandoCliente('perfil', false);
+  return true;
+}
 function fotoPerfilClienteTela(c) {
   return {
     nome: c.nome || '', telefone: c.telefone || '',
@@ -6982,6 +7462,7 @@ function fotoPerfilClienteTela(c) {
 function preencherPerfilCliente(c) {
   cancelarBuscaCep('perfil');
   cepUltimaBusca.perfil = cepDigitosCliente(c.cep);
+  cepBuscaBemSucedida.perfil = cepUltimaBusca.perfil.length === 8;
   document.getElementById('perfil-nome').value = c.nome || '';
   preencherTelefone('perfil-telefone', c.telefone || '');
   document.getElementById('perfil-endereco').value = c.endereco || '';
@@ -6995,12 +7476,17 @@ function preencherPerfilCliente(c) {
   document.getElementById('perfil-referencia').value = c.ponto_referencia || c.referencia || '';
   document.getElementById('perfil-email-atual').textContent = c.email || '';
   perfilClienteEsperado = fotoPerfilClienteTela(c);
+  tokenPerfilClienteTela = tokenCliente();
   // Conta antiga incompleta: a lista já mostra o que falta completar
   // para conseguir salvar o perfil (entrar e ver pedidos segue normal).
   atualizarFaltandoCliente('perfil', false);
 }
 
 async function atualizarConta(abaDesejada = null) {
+  // Antes de repovoar do servidor, o que estiver digitado e não
+  // salvo em Meus dados vira rascunho (inclusive endereço que a
+  // busca de CEP preencheu sem evento de digitação).
+  capturarRascunhoPerfilCliente();
   const token = tokenCliente();
   const logado = !!token;
   document.getElementById('conta-login').hidden = logado;
@@ -7025,8 +7511,14 @@ async function atualizarConta(abaDesejada = null) {
     if (tokenCliente() !== token) return;
     document.getElementById('conta-titulo').textContent = `Olá, ${c.nome}!`;
     guardarNomeCliente(c.nome);
-    // Perfil pré-preenchido com os dados atuais da conta.
+    // Perfil pré-preenchido com os dados atuais da conta — e, se
+    // havia edição não salva desta conta, ela volta por cima (com
+    // aviso), em vez de sumir em silêncio ao sair e voltar.
     preencherPerfilCliente(c);
+    if (restaurarRascunhoPerfilCliente()
+        && !document.getElementById('aba-conta-dados').hidden) {
+      toast('Você tinha alterações não salvas em Meus dados. Restauramos o que você digitou — confira e toque em Salvar dados.', false, 7000);
+    }
     await carregarMeusPedidos(true);
   } catch (e) {
     if (tokenCliente() !== token) return; // resposta da conta anterior
@@ -7430,6 +7922,8 @@ async function salvarDadosCliente(event) {
     }, token });
     if (tokenCliente() !== token) return; // conta trocou: tela é da nova
     perfilClienteEsperado = fotoPerfilClienteTela(c);
+    tokenPerfilClienteTela = token;
+    capturarRascunhoPerfilCliente(); // salvou: rascunho some (ou guarda o que digitou durante)
     document.getElementById('conta-titulo').textContent = `Olá, ${c.nome}!`;
     guardarNomeCliente(c.nome);
     toast('Dados salvos!', true);
@@ -7438,6 +7932,7 @@ async function salvarDadosCliente(event) {
     if (e && e.status === 409 && e.dados && e.dados.perfil_atual) {
       // Outro aparelho alterou: formulário recarrega com os dados
       // atuais (nada foi gravado por cima) e a pessoa decide de novo.
+      rascunhoPerfilCliente = null;
       preencherPerfilCliente(e.dados.perfil_atual);
       document.getElementById('conta-titulo').textContent =
         `Olá, ${e.dados.perfil_atual.nome}!`;
@@ -7475,7 +7970,12 @@ async function trocarEmailCliente(event) {
     document.getElementById('perfil-email-atual').textContent = c.email;
     // Trocar o e-mail encerra as sessões dos outros aparelhos; esta
     // continua com o token novo que o servidor reemitiu.
-    if (c.token) localStorage.setItem('token_cliente', c.token);
+    if (c.token) {
+      localStorage.setItem('token_cliente', c.token);
+      // Mesma conta, token novo: rascunho de Meus dados continua valendo.
+      tokenPerfilClienteTela = c.token;
+      if (rascunhoPerfilCliente) rascunhoPerfilCliente.token = c.token;
+    }
     event.target.reset();
     fecharOlhosSenhaDoFormulario(event.target);
     toast(c.mensagem || 'E-mail trocado! Da próxima vez que entrar, use o e-mail novo.', true);
@@ -7504,7 +8004,11 @@ async function trocarSenhaCliente(event) {
     if (tokenCliente() !== token) return;
     // A troca encerra as sessões dos outros aparelhos; esta continua
     // com o token novo que o servidor reemitiu.
-    if (r.token) localStorage.setItem('token_cliente', r.token);
+    if (r.token) {
+      localStorage.setItem('token_cliente', r.token);
+      tokenPerfilClienteTela = r.token;
+      if (rascunhoPerfilCliente) rascunhoPerfilCliente.token = r.token;
+    }
     event.target.reset();
     fecharOlhosSenhaDoFormulario(event.target);
     toast(r.mensagem || 'Senha trocada!', true);

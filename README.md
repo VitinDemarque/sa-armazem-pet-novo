@@ -43,12 +43,16 @@ WhatsApp da loja.
   digitar), unidade sozinha acha qualquer medida dela ("areia kg"),
   unidade no plural vale ("15kgs"), quilo/litro por
   extenso vale ("15 quilos", "1 litro"), "comida" acha ração, marca
-  escrita junta acha ("royalcanin", "specialcat"), "cor"/"tamanho" não
+  escrita junta acha ("royalcanin", "specialcat"), nome com hífen
+  curto também ("kothrine", "azicox2", "ngf5"), fórmula com hífen é
+  termo único ("10-10-10" e "04-14-08" mostram só os fertilizantes
+  daquela fórmula, primeiro quem tem a fórmula no nome), "cor"/"tamanho" não
   atrapalham e pedaço no meio de palavra não casa. Busca só com
   palavra de ligação, símbolo ou uma letra não despeja o catálogo:
   nenhum resultado, com aviso do que digitar (uma letra só vale como
   tamanho exato). Fechar as sugestões
-  (Esc, clique fora, Enter) fecha de verdade, sem reabrir sozinha.
+  (Esc, clique fora, Enter, Tab ou foco saindo da busca) fecha de
+  verdade, sem reabrir sozinha.
   Apagar o texto da busca (inclusive pelo × do campo) volta para a
   vitrine, sem a grade ficar presa nos resultados antigos. Quem tem o termo no começo do nome vem
   primeiro, depois quem tem no nome, depois quem casou pela
@@ -75,7 +79,9 @@ WhatsApp da loja.
   vitrine nem na API pública (só o painel do lojista a vê). Produto com opções tem **promoção própria por opção** (preço e
   janela só daquela opção: dá para pôr só o saco de 15 kg em oferta), e
   cartão, sugestão da busca e detalhe mostram riscado, selo e "Só até" da
-  opção do preço exibido. "Melhores Promoções" mostra uma prévia de
+  opção do preço exibido (promoção de 1 centavo não mostra selo
+  "-0%": percentual que arredonda para zero fica escondido, o preço
+  riscado continua). "Melhores Promoções" mostra uma prévia de
   **8 produtos** na home (quem dá para comprar primeiro, esgotado no fim
   da seção — vale para todas as seções), vem ordenada pelo maior desconto,
   promoção já vencida ao salvar é apagada em silêncio (igual ao
@@ -194,9 +200,12 @@ WhatsApp da loja.
   (observações 0/500 etc.) e o que o **convidado** digitou no
   checkout **sobrevive ao F5** na mesma aba (rascunho da sessão, que
   some ao fechar a aba, ao fechar o pedido ou ao trocar de conta).
-  Depois do pedido, observação e troco são limpos e os dados
+  Depois do pedido, observação e troco são limpos, o tipo de
+  recebimento volta para **Entrega** e os dados
   do convidado não ficam expostos no aparelho para a próxima pessoa.
-  A confirmação mostra itens, endereço (ou retirada) e telefone, e
+  Confirmar o mesmo pedido em **duas abas ao mesmo tempo** não
+  duplica: as abas compartilham a chave daquela compra.
+  A confirmação mostra nome, itens, endereço (ou retirada) e telefone, e
   fechar sem enviar para o WhatsApp pede confirmação — o link fica
   guardado na sessão **por pedido** (fechar um segundo pedido não
   apaga o link do primeiro) e só sai quando a pessoa marca
@@ -324,7 +333,10 @@ WhatsApp da loja.
   o perfil ou confirmar o pedido durante a busca espera o endereço
   voltar antes de validar. CEP não encontrado ou falha de rede não
   trava nada — avisa e a digitação manual continua liberada, sem
-  apagar o que já foi digitado. CEP de outra cidade na entrega
+  apagar o que já foi digitado. Colar CEP com telefone junto extrai só o CEP ("36880-003
+  (32) 98853-2033" vira 36880-003), e corrigir um dígito depois da
+  primeira busca reaplica o endereço sem roubar o foco para o número
+  (o foco só avança na primeira busca bem-sucedida). CEP de outra cidade na entrega
   preenche rua, bairro e cidade no checkout e mostra um pop-up
   avisando que com esse endereço não entregamos, que a loja entrega
   somente em Muriaé, com o pedido bloqueado até um
@@ -340,7 +352,8 @@ WhatsApp da loja.
   a atualização sem perder o carrinho; endereço digitado à mão no
   checkout nunca é trocado em silêncio — o site oferece usar o do perfil.
 - **Minha conta em abas** — abre já em **Meus pedidos** (busca com a
-  mesma esperteza da vitrine — plural vale e "pedido 2" acha o nº 2 —,
+  mesma esperteza da vitrine — plural vale, "pedido 2" acha o nº 2 e
+  data também acha: "05/11/2026", "05/11", "novembro" ou "2026" —,
   filtro por
   status e "mostrar mais" por cursor — pedido novo entrando entre uma
   página e outra não repete nem esconde nenhum —, sem ficar escondido
@@ -350,6 +363,8 @@ WhatsApp da loja.
   telefone e observações** e há botão para **reenviar o pedido no
   WhatsApp** da loja); a aba
   **Meus dados** reúne editar nome, telefone e endereço de onde mora
+  (edição não salva é **restaurada ao sair e voltar**, com aviso, em
+  vez de sumir em silêncio; as abas respondem às setas do teclado)
   (tela aberta há muito tempo **não salva por cima** de alteração
   feita em outro aparelho: o servidor recusa e o formulário recarrega
   com os dados atuais), e a
@@ -378,7 +393,9 @@ WhatsApp da loja.
   digitado para entrar de novo ou fechar como convidado.
 - **Celular com seletor de país** — Brasil (+55) já vem escolhido e a pessoa
   digita só DDD + número, com máscara (32) 98853-2033; quem é de outro país
-  escolhe no seletor. Por trás, o número fica guardado sempre na mesma
+  escolhe no seletor. Celular brasileiro inválido (DDD inexistente,
+  fixo ou sem o 9) é recusado no cadastro, no perfil e no checkout —
+  número de outro país entra com o código do país (+). Por trás, o número fica guardado sempre na mesma
   forma (código do país + número, estrangeiro com o sinal de + para
   nunca ser confundido com brasileiro antigo), então ninguém aparece
   duplicado e número de outro país não é corrompido ao exibir,
@@ -621,7 +638,10 @@ aberta, formulários e a aba aberta: o próximo lojista começa do zero.
   clicar de novo. tela aberta há
   muito tempo não ressuscita pedido já atualizado em outro aparelho
   (o servidor recusa o andamento velho e a lista recarrega), e pedido
-  cancelado de produto excluído não reabre. Promoção extrema nunca
+  cancelado de produto excluído não reabre; cancelado de produto que
+  **ganhou opções depois** também não reabre baixando o estoque
+  errado — o painel avisa nomeando o produto e orienta criar um
+  pedido novo com a opção escolhida. Promoção extrema nunca
   deixa variação por R$ 0,00 — o preço vigente mínimo é R$ 0,01. Pedido já entregue
   não pode ser cancelado. Repetir o envio do mesmo pedido (rede caiu depois
   de gravar) devolve o pedido já criado, sem duplicar nem baixar estoque
@@ -718,8 +738,16 @@ aberta, formulários e a aba aberta: o próximo lojista começa do zero.
   página** em seguida manda a sincronização na hora (keepalive),
   sem carrinho fantasma, e falha de rede na sincronização
   **reagenda sozinha** com espera crescente. Voltar para a
-  aba/janela renova a atividade com a mesma trava de 30 minutos do
-  toque/tecla, e no servidor o limite de sinais de atividade é
+  aba/janela, tocar, teclar ou **rolar a página** conta presença e
+  renova a contagem (presença durante a trava de 30 minutos agenda a
+  renovação para quando ela vencer, sem página esquecida renovar
+  sozinha); voltar **nunca manda carrinho velho por cima** do montado
+  em outro aparelho — a tela busca o espelho do servidor e
+  mescla/adota o mais novo, e só mudança real de composição
+  sincroniza. Opção removida e recriada com o **mesmo nome** volta a
+  valer pelo nome no carrinho guardado; produto **inativo** fica
+  guardado e reaparece se for reativado, sem ser oferecido enquanto
+  inativo. No servidor o limite de sinais de atividade é
   **separado** do limite de composição, para enxurrada de foco não
   bloquear a sincronização de verdade. O botão abre o WhatsApp com
   a mensagem pronta (itens e total) e o lembrete **só registra
@@ -747,8 +775,9 @@ aberta, formulários e a aba aberta: o próximo lojista começa do zero.
   cancelado**), em ordem alfabética, paginada de 30 em 30 com
   **"Mostrar mais" por cursor** (nome+id do último mostrado:
   cadastro novo entre páginas não repete nem esconde ninguém) e
-  busca por **nome, telefone ou e-mail** (sem depender de acento;
-  telefone casa pelos dígitos). O contador da aba acompanha o
+  busca por **nome, telefone, e-mail ou cidade**, palavra a palavra
+  em qualquer ordem ("Silva Maria" acha "Maria Silva"; sem depender
+  de acento; telefone casa pelos dígitos). O contador da aba acompanha o
   painel aberto de minuto em minuto, igual a Lembretes/Carrinhos.
   Clicar num cliente abre, na própria lista, o **endereço
   completo** do cadastro e os **pedidos que ele fez com a conta**
