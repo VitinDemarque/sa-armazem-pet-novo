@@ -33,6 +33,19 @@ const { validarHorarios, normalizarHorarios, previsaoRecebimento,
   partesSaoPaulo } = require('./src/horarios');
 
 const app = express();
+// Rede de segurança das rotas async (Express 4 não encaminha
+// rejeição de rota async para o tratamento de erros): dois
+// cadastros simultâneos com o mesmo e-mail estouravam o UNIQUE e
+// derrubavam o processo inteiro — loja fora do ar até religar.
+// Toda rota passa a encaminhar erro para o handler final, que
+// responde 409/429/500 sem o servidor cair.
+for (const metodo of ['get', 'post', 'put', 'delete', 'patch']) {
+  const original = app[metodo].bind(app);
+  app[metodo] = (...args) => original(...args.map((a) => (
+    typeof a === 'function' && a.length < 4
+      ? (req, res, next) => Promise.resolve(a(req, res, next)).catch(next)
+      : a)));
+}
 const PORT = process.env.PORT || 3000;
 app.disable('x-powered-by');
 app.disable('etag'); // resposta autenticada não ganha ETag para cache reaproveitar
@@ -1405,7 +1418,12 @@ function singularizarPalavraBusca(palavra) {
 // e "cortador de unha" acha o "ALICATE PARA CORTE DE UNHAS".
 const SINONIMOS_BUSCA = {
   cachorro: 'cao', cachorra: 'cao', caozinho: 'cao', canino: 'cao', dog: 'cao',
+  cachorrinho: 'cao', cachorrinha: 'cao',
   gatinho: 'gato', gatinha: 'gato', felino: 'gato', cat: 'gato',
+  // Cor no gênero trocado é a mesma cor: "bota branco" acha a
+  // "BOTA BRANCA", "coleira roxa" acha a "ROXO".
+  branca: 'branco', preta: 'preto', vermelha: 'vermelho', roxa: 'roxo',
+  amarela: 'amarelo', dourada: 'dourado', prateada: 'prateado',
   xampu: 'shampoo', champu: 'shampoo',
   remedio: 'remedio', medicamento: 'remedio',
   comida: 'racao',
@@ -1457,6 +1475,14 @@ function normalizarNumeroBusca(token) {
 // catálogo escreve junto e o cliente, com hífen (e o contrário).
 function tokensParaBusca(s) {
   let texto = normalizarBusca(s);
+  // "p/" do catálogo é "para" (ligação), não tamanho P: "COLEIRA
+  // P/ CAES" não pode entrar na busca "coleira p".
+  texto = texto.replace(/\bp\/\s*/g, 'para ');
+  // Dimensão de qualquer grafia é o mesmo token: "50 x 65",
+  // "50x65cm" e "2em1"/"2 x 1" viram "50x65cm"/"2x1" dos dois lados.
+  texto = texto.replace(/\b(\d+)\s*em\s*(\d+)\b/g, '$1x$2');
+  texto = texto.replace(/\b(\d+)\s*x\s*(\d+)\s*(cm|mm|m)?\b/g,
+    (_t, a, b, u) => `${a}x${b}${u || ''}`);
   texto = texto.replace(/(\d)[.,](\d)/g, '$1,$2');
   texto = texto.replace(/\b(?:quilos?|kilos?)\b/g, 'kg');
   texto = texto.replace(
@@ -1552,7 +1578,7 @@ function juncoesVizinhasBusca(tokens) {
 // Tokens de um campo para o índice: os normalizados mais as junções
 // de vizinhas (sem repetir). É o que entra em nome/descrição/
 // categoria/opções do catálogo indexado.
-function tokensBuscaIndexados(s) {
+function tokensBuscaIndexados(s, comJuncoes = true) {
   const canonicos = tokensParaBusca(s);
   const brutos = normalizarBusca(s)
     .split(/[^a-z0-9]+/)
@@ -1564,6 +1590,16 @@ function tokensBuscaIndexados(s) {
     // achando o "10-10-10" — só a busca COM hífen é que exige a
     // sequência inteira e exata.
     ...canonicos.flatMap((t) => (t.includes('-') ? t.split('-') : [])),
+    ...(comJuncoes ? juncoesVizinhasBusca(canonicos) : []),
+    ...(comJuncoes ? juncoesVizinhasBusca(brutos) : []),
+  ])];
+}
+function juncoesBuscaDe(s) {
+  const canonicos = tokensParaBusca(s);
+  const brutos = normalizarBusca(s)
+    .split(/[^a-z0-9]+/)
+    .filter((t) => t && !PALAVRAS_LIGACAO_BUSCA.has(t));
+  return [...new Set([
     ...juncoesVizinhasBusca(canonicos),
     ...juncoesVizinhasBusca(brutos),
   ])];
@@ -1614,8 +1650,21 @@ function tokenCasaPalavraBusca(token, palavra, totalPalavras = 2) {
     const medida = partesMedidaBusca(token);
     return token === palavra || (!!medida && medida.numero === palavra);
   }
-  if (palavra.length === 1 || ehMedidaOuNumeroBusca(palavra)) {
-    return token === palavra;
+  if (palavra.length === 1) return token === palavra;
+  if (ehMedidaOuNumeroBusca(palavra)) {
+    if (token === palavra) return true;
+    // Medida equivalente em outra unidade é a mesma medida:
+    // "1000g" acha o "1kg", "0,5l" acha o "500ml", "2000ml" o "2l".
+    const a = partesMedidaBusca(palavra);
+    const b = partesMedidaBusca(token);
+    if (!a || !b) return false;
+    const base = { mg: 0.001, g: 1, kg: 1000, ml: 1, l: 1000 };
+    if (!(a.unidade in base) || !(b.unidade in base)) return false;
+    const familia = (u) => (u === 'ml' || u === 'l' ? 'volume' : 'peso');
+    if (familia(a.unidade) !== familia(b.unidade)) return false;
+    const va = parseFloat(a.numero.replace(',', '.')) * base[a.unidade];
+    const vb = parseFloat(b.numero.replace(',', '.')) * base[b.unidade];
+    return Math.abs(va - vb) < 0.001;
   }
   // Fórmula com hífen ("10-10-10") completa só casa exata:
   // "10-10-100" é outra fórmula, não o mesmo produto com dígito a
@@ -1708,19 +1757,26 @@ function catalogoIndexado() {
       // categoria/apelido. Cada campo leva as junções de palavras
       // vizinhas ("royalcanin" acha "ROYAL CANIN").
       const tokensNome = tokensBuscaIndexados(p.nome);
+      // Junção da DESCRIÇÃO só casa exata, nunca por prefixo:
+      // "ração ou água" virava "racaoou" e a busca "raçãoo"
+      // (erro de digitação) trazia comedouro em primeiro.
       const tokensDescricao = [...new Set([
-        ...tokensBuscaIndexados(p.descricao || ''),
+        ...tokensBuscaIndexados(p.descricao || '', false),
         ...(variantesPorProduto.get(p.id) || [])
           .flatMap((v) => tokensBuscaIndexados(v.rotulo)),
       ])];
-      const tokensCategoria = tokensBuscaIndexados(
+      const juncoesDescricao = juncoesBuscaDe(p.descricao || '');
+      const juncoesCategoria = juncoesBuscaDe(
         `${p.categoria_nome || ''} ${APELIDOS_BUSCA_CATEGORIA[p.categoria_nome] || ''}`);
+      const tokensCategoria = tokensBuscaIndexados(
+        `${p.categoria_nome || ''} ${APELIDOS_BUSCA_CATEGORIA[p.categoria_nome] || ''}`, false);
       return {
         p,
         variantes: variantesPorProduto.get(p.id) || [],
         inicioNomeJunto: inicioJuntoBusca(p.nome),
         tokensNome,
         tokensDescricao,
+        juncoesDescricao: [...juncoesDescricao, ...juncoesCategoria],
         tokensCategoria,
         tokensBusca: [...tokensNome, ...tokensDescricao, ...tokensCategoria],
       };
@@ -1798,10 +1854,71 @@ function ordenarPorRelevancia(entradas, palavras, desempate = null) {
     .map(({ entrada }) => entrada);
 }
 
+// Correção de digitação a 1 edição (troca, falta, sobra ou
+// transposição de letras vizinhas) contra o vocabulário do
+// catálogo ativo. Só sugere se a busca corrigida acha produto.
+function distanciaEdicao1(a, b) {
+  if (Math.abs(a.length - b.length) > 1) return false;
+  if (a === b) return false;
+  let i = 0; let j = 0; let diferencas = 0;
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) { i++; j++; continue; }
+    diferencas++;
+    if (diferencas > 1) return false;
+    if (a.length === b.length) {
+      // Transposição de vizinhas conta como 1 erro ("rcao"/"racao"
+      // já é falta; "coleirra" é sobra; "goldem" é troca).
+      if (a[i + 1] === b[j] && a[i] === b[j + 1]) { i += 2; j += 2; continue; }
+      i++; j++;
+    } else if (a.length > b.length) i++;
+    else j++;
+  }
+  return diferencas + (a.length - i) + (b.length - j) <= 1;
+}
+function sugerirCorrecaoBusca(palavras) {
+  const ativas = catalogoIndexado().filter((e) => e.p.ativo === 1);
+  const vocabulario = new Map(); // palavra -> quantos produtos
+  for (const e of ativas) {
+    for (const t of new Set([...e.tokensNome, ...e.tokensDescricao])) {
+      if (/^[a-z]{4,}$/.test(t)) vocabulario.set(t, (vocabulario.get(t) || 0) + 1);
+    }
+  }
+  const corrigidas = [];
+  let mudou = false;
+  for (const palavra of palavras) {
+    if (!/^[a-z]{4,}$/.test(palavra) || vocabulario.has(palavra)) {
+      corrigidas.push(palavra); continue;
+    }
+    let melhor = null; let melhorNota = -1;
+    for (const [candidata, frequencia] of vocabulario) {
+      if (Math.abs(candidata.length - palavra.length) > 2) continue;
+      const perto = distanciaEdicao1(palavra, candidata)
+        // "pedigri" -> "pedigree": fim trocado em palavra longa.
+        || (palavra.length >= 6 && candidata.startsWith(palavra.slice(0, -1)));
+      if (!perto) continue;
+      // Mesma inicial e palavra comum do catálogo vencem:
+      // "rcao" sugere "racao" (não "acao"), "goldem" -> "golden".
+      let prefixo = 0;
+      while (prefixo < Math.min(palavra.length, candidata.length)
+        && palavra[prefixo] === candidata[prefixo]) prefixo++;
+      const nota = prefixo * 100000 + Math.min(frequencia, 9999);
+      if (nota > melhorNota) { melhorNota = nota; melhor = candidata; }
+    }
+    if (!melhor) return null;
+    corrigidas.push(melhor); mudou = true;
+  }
+  if (!mudou) return null;
+  const acha = ativas.some((e) => corrigidas
+    .every((p) => correspondePalavraBusca(e.tokensBusca, p, corrigidas.length)
+      || (e.juncoesDescricao || []).includes(p)));
+  return acha ? corrigidas.join(' ') : null;
+}
+
 app.get('/api/produtos', (req, res) => {
   limparPromocoesVencidas();
-  const { busca = '', categoria = '', promocao = '', limite = '', secoes = '' } = req.query;
-  if (![busca, categoria, promocao, limite, secoes].every(ehTexto)
+  const { busca = '', categoria = '', promocao = '', limite = '', secoes = '', depois_de = '' } = req.query;
+  if (![busca, categoria, promocao, limite, secoes, depois_de].every(ehTexto)
+      || (depois_de !== '' && !/^\d+$/.test(depois_de))
       || busca.length > 200
       || !['', '1'].includes(promocao) || !['', '1'].includes(secoes)) {
     return erro(res, 400, 'Busca inválida. Encurte o termo e tente de novo.');
@@ -1843,7 +1960,8 @@ app.get('/api/produtos', (req, res) => {
     entradas = [];
   } else if (palavras.length) {
     entradas = entradas.filter((e) => palavras
-      .every((palavra) => correspondePalavraBusca(e.tokensBusca, palavra, palavras.length)));
+      .every((palavra) => correspondePalavraBusca(e.tokensBusca, palavra, palavras.length)
+        || (e.juncoesDescricao || []).includes(palavra)));
   }
   // promocao=1: só os produtos em promoção neste momento (a janela
   // agendada é respeitada aqui, no servidor).
@@ -1918,10 +2036,31 @@ app.get('/api/produtos', (req, res) => {
   // Sem página pedida, vem a primeira página — o catálogo inteiro
   // nunca é a resposta padrão.
   const pag = lerPaginacao(req, 48) || { pagina: 1, porPagina: 48 };
+  // Cursor do "Mostrar mais": continua DEPOIS do último produto
+  // mostrado, não por deslocamento — se o lojista inativar um item
+  // da página anterior, o deslocamento pulava um produto em
+  // silêncio. Cursor que sumiu da lista cai no deslocamento antigo.
+  let fatia = fatiarPagina(entradas, pag);
+  if (depois_de) {
+    const idx = entradas.findIndex((e) => e.p.id === Number(depois_de));
+    if (idx >= 0) fatia = entradas.slice(idx + 1, idx + 1 + pag.porPagina);
+  }
+  // Erro de digitação de 1 letra não pode zerar a busca sem saída:
+  // sem resultado, sugere a palavra do catálogo a 1 edição de
+  // distância ("rcao" -> "racao", "wiskas" -> "whiskas") quando a
+  // busca corrigida encontra produto. A tela mostra "Você quis
+  // dizer?" clicável; nada é trocado em silêncio.
+  let sugestaoBusca = null;
+  if (!entradas.length && palavras.length && !buscaSemPalavraValida) {
+    sugestaoBusca = sugerirCorrecaoBusca(palavras);
+  }
   return res.json(envelopePagina(
-    'produtos', entradasComOpcoes(fatiarPagina(entradas, pag), agora, true),
+    'produtos', entradasComOpcoes(fatia, agora, true),
     entradas.length, pag,
-    buscaSemPalavraValida ? { busca_sem_palavra_valida: true } : {}));
+    {
+      ...(buscaSemPalavraValida ? { busca_sem_palavra_valida: true } : {}),
+      ...(sugestaoBusca ? { voce_quis_dizer: sugestaoBusca } : {}),
+    }));
 });
 
 app.get('/api/produtos/:id', (req, res) => {
@@ -1951,10 +2090,13 @@ app.post('/api/produtos/lote', (req, res) => {
     return erro(res, 400, 'Lista de produtos inválida para conferência.');
   }
   const ids = [...new Set(idsBrutos)];
+  // Inativo volta MARCADO (ativo=0), não some: o item do espelho do
+  // carrinho fica indisponível e reaparece se reativar, em vez de a
+  // conferência apagar o espelho. Só id inexistente é nao_encontrado.
   const linhas = db.prepare(
     `SELECT p.*, c.nome AS categoria_nome
      FROM produtos p LEFT JOIN categorias c ON c.id = p.categoria_id
-     WHERE p.ativo = 1 AND p.id IN (${ids.map(() => '?').join(',')})`
+     WHERE p.id IN (${ids.map(() => '?').join(',')})`
   ).all(...ids);
   const porId = new Map(linhas.map((linha) => [linha.id, linha]));
   const variantes = variantesDeProdutos(ids.filter((id) => porId.has(id)));
@@ -2196,8 +2338,21 @@ async function trocarEmail(req, tabela, id, corpo, mensagemJaExiste) {
         .get(emailNormalizado)) {
     return { status: 409, mensagem: 'Este e-mail tem um pedido de acesso de lojista pendente. O administrador total precisa aprovar ou recusar o pedido antes de você usar este e-mail.' };
   }
-  db.prepare(`UPDATE ${tabela} SET email = ?, token_versao = token_versao + 1 WHERE id = ?`)
-    .run(emailNormalizado, id);
+  // UPDATE condicionado à versão lida: trocar em duas abas ao mesmo
+  // tempo — a segunda recebe 409 em vez de "trocado" com token morto.
+  let r;
+  try {
+    r = db.prepare(`UPDATE ${tabela} SET email = ?, token_versao = token_versao + 1 WHERE id = ? AND token_versao = ?`)
+      .run(emailNormalizado, id, conta.token_versao || 0);
+  } catch (e) {
+    if (/UNIQUE constraint failed/i.test(e.message || '')) {
+      return { status: 409, mensagem: mensagemJaExiste };
+    }
+    throw e;
+  }
+  if (!r.changes) {
+    return { status: 409, mensagem: 'Seu e-mail ou senha foi alterado em outro aparelho enquanto esta tela estava aberta. Nada foi trocado agora — entre de novo com os dados atuais e confira.' };
+  }
   const atualizada = db.prepare(`SELECT token_versao FROM ${tabela} WHERE id = ?`).get(id);
   return { tokenVersao: atualizada.token_versao };
 }
@@ -2235,8 +2390,11 @@ async function trocarSenha(req, tabela, id, corpo) {
   if (nova_senha === senha_atual) {
     return { status: 400, mensagem: 'A nova senha precisa ser diferente da senha atual. A senha não foi trocada.' };
   }
-  db.prepare(`UPDATE ${tabela} SET senha_hash = ?, token_versao = token_versao + 1 WHERE id = ?`)
-    .run(await hashSenha(nova_senha), id);
+  const r = db.prepare(`UPDATE ${tabela} SET senha_hash = ?, token_versao = token_versao + 1 WHERE id = ? AND token_versao = ?`)
+    .run(await hashSenha(nova_senha), id, conta.token_versao || 0);
+  if (!r.changes) {
+    return { status: 409, mensagem: 'Sua senha ou e-mail foi alterado em outro aparelho enquanto esta tela estava aberta. Nada foi trocado agora — entre de novo com os dados atuais e confira.' };
+  }
   const atualizada = db.prepare(`SELECT token_versao FROM ${tabela} WHERE id = ?`).get(id);
   return { tokenVersao: atualizada.token_versao };
 }
@@ -6490,6 +6648,12 @@ app.use((err, _req, res, _next) => {
   if (/foto do produto/i.test(err.message || '')) {
     return erro(res, 400, err.message);
   }
+  // Conflito de unicidade (dois cadastros/pedidos simultâneos com o
+  // mesmo e-mail): 409 claro, nunca processo derrubado.
+  if (/UNIQUE constraint failed/i.test(err.message || '')) {
+    return erro(res, 409, 'Já existe um registro com esses dados. Confira e tente de novo.');
+  }
+  if (err && err.filaCheia) return erro(res, 429, err.message);
   console.error(err);
   erro(res, 500, 'Erro interno do servidor.');
 });

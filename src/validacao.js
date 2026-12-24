@@ -36,8 +36,14 @@ function senhaNovaValida(senha) {
   if (!ehTexto(senha) || senha.length < 6 || senha.length > LIMITE_SENHA_NOVA
       || senha !== senha.trim() || senha.trim().length < 6) return false;
   const fraca = senha.toLowerCase().replace(/[^a-z0-9]/g, '');
-  if (/^(123456|1234567|12345678|123456789|654321|111111|000000|senha|senha123|loja123|armazem|pet123|qwerty|abc123|admin|admin123)$/.test(fraca)) return false;
+  if (/^(123456|1234567|12345678|123456789|1234567890|123123|654321|111111|000000|senha|senha1|senha123|loja123|loja1234|armazem|pet123|qwerty|qwerty123|abc123|admin|admin123)$/.test(fraca)) return false;
   if (/^(.)\1+$/.test(fraca)) return false;
+  // Repetição vale para a senha INTEIRA, não só letras/números:
+  // "!!!!!!", "......" e emoji repetido também são senha óbvia.
+  const caracteres = [...senha.toLowerCase()];
+  if (new Set(caracteres).size <= 2) return false;
+  if (/^(.{1,3})\1+$/u.test(senha.toLowerCase())) return false;
+  if (fraca && /^(.{1,3})\1+$/.test(fraca)) return false;
   return true;
 }
 const MENSAGEM_SENHA_NOVA = `A senha precisa ter de 6 a ${LIMITE_SENHA_NOVA} caracteres, sem espaço no começo ou no fim e não pode ser uma senha óbvia (ex.: 123456 ou loja123).`;

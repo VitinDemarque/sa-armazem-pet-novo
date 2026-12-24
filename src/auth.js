@@ -38,7 +38,16 @@ function resumoSenha(senha) {
 // máximo 2 conferências ao mesmo tempo; o resto espera na fila —
 // senha certa continua entrando, só não tudo de uma vez.
 let bcryptAtivos = 0; const bcryptFila = [];
+// Teto da fila: sem ele, 40 senhas erradas simultâneas faziam a
+// senha certa esperar 11s atrás delas (e ~120 passavam do prazo da
+// tela). Excedente recebe 429 genérico na hora, sem pagar bcrypt.
+const MAX_FILA_BCRYPT = 20;
 function comFilaBcrypt(fn) {
+  if (bcryptAtivos >= 2 && bcryptFila.length >= MAX_FILA_BCRYPT) {
+    const e = new Error('Muitas tentativas ao mesmo tempo. Tente de novo em instantes.');
+    e.status = 429; e.filaCheia = true;
+    return Promise.reject(e);
+  }
   return new Promise((resolve, reject) => {
     const rodar = () => { bcryptAtivos++;
       Promise.resolve().then(fn).then(resolve, reject).finally(() => {
