@@ -70,7 +70,7 @@ app.use((req, res, next) => {
     ].join('; '),
   });
   // HSTS só faz sentido com HTTPS (direto ou atrás do proxy).
-  if (req.secure || req.headers['x-forwarded-proto'] === 'https') {
+  if (req.secure) { // req.secure já considera X-Forwarded-Proto só com TRUST_PROXY
     res.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
   }
   next();
@@ -128,7 +128,7 @@ app.use(express.static(path.join(__dirname, 'public'), { index: false, dotfiles:
 // gravada vem do tipo detectado, nunca do nome que a pessoa mandou.
 const upload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 5 * 1024 * 1024, files: 1 }, // 5 MB
+  limits: { fileSize: 5 * 1024 * 1024, files: 1, fields: 30, fieldSize: 64 * 1024, parts: 32, headerPairs: 100 },
 });
 
 // Dimensões sãs para foto de produto: arquivo com cabeçalho dizendo
@@ -404,7 +404,7 @@ const LIMITES = {
   // aperta nada que já existe.
   nomeProduto: 120,
   descricaoProduto: 2000,
-  nomeCategoria: 60,
+  nomeCategoria: 80,
   rotuloVariante: 60,
   variantesPorProduto: 50,
   preco: 1000000,
@@ -598,7 +598,7 @@ function telefoneCanonico(valor) {
   // sem país nenhum. Estrangeiro de verdade vem com "+" (ramo
   // internacional acima) ou, do seletor, com código do país e
   // 12+ dígitos no total (ex.: Argentina 54 + 11 dígitos).
-  if (digitos.length >= 12) return digitos;
+  if (digitos.length >= 12) return `+${digitos}`; // mesmo canônico com ou sem +
   return null;
 }
 const MENSAGEM_TELEFONE = 'Informe um celular válido: escolha o país e digite o número completo, com DDD e 9 dígitos (ex.: (32) 98853-2033). Telefone fixo não recebe WhatsApp.';
@@ -980,7 +980,7 @@ function precoVarianteVigente(p, v, agora) {
 }
 function descontoPercentual(preco, precoPromocional) {
   if (!(preco > 0) || precoPromocional == null) return 0;
-  return Math.max(0, Math.round((1 - precoPromocional / preco) * 100));
+  return Math.min(99, Math.max(0, Math.round((1 - precoPromocional / preco) * 100))); // nunca -100% cobrando
 }
 // Opção pronta para a API: preço vigente e desconto já calculados no
 // servidor, para cartão, sugestão de busca, detalhe e carrinho
@@ -2046,7 +2046,7 @@ function mensagemCamposFaltando(inicio, faltando) {
   return `${inicio} falta preencher: ${lista}.`;
 }
 
-app.post('/api/auth/registro', (req, res) => {
+app.post('/api/auth/registro', async (req, res) => {
   const { nome, email, senha, telefone = '', endereco = '', numero = '', sem_numero = false, complemento = '', ponto_referencia = '', bairro = '', cidade = '', cep = '', uf = '' } = req.body;
   // Teto de cadastros que deram certo nesta rede, conferido antes de
   // olhar e-mail ou formulário: rede estourada recebe sempre o mesmo
@@ -2082,7 +2082,7 @@ app.post('/api/auth/registro', (req, res) => {
   }
   const r = db.prepare(
     'INSERT INTO clientes (nome, email, senha_hash, telefone, endereco, numero, complemento, ponto_referencia, bairro, cidade, cep) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
-  ).run(textoUmaLinha(nome), emailNormalizado, hashSenha(senha), telefoneCanonico(telefone) || '', textoUmaLinha(endereco), numeroEnderecoParaGuardar(req.body), textoUmaLinha(textoPerfil(complemento)), textoUmaLinha(textoPerfil(ponto_referencia)), textoUmaLinha(bairro), textoUmaLinha(cidade), cepDigitos(cep));
+  ).run(textoUmaLinha(nome), emailNormalizado, await hashSenha(senha), telefoneCanonico(telefone) || '', textoUmaLinha(endereco), numeroEnderecoParaGuardar(req.body), textoUmaLinha(textoPerfil(complemento)), textoUmaLinha(textoPerfil(ponto_referencia)), textoUmaLinha(bairro), textoUmaLinha(cidade), cepDigitos(cep));
   // Sucesso limpa só o contador daquele e-mail (a conta acabou de
   // nascer); o da rede fica, e o sucesso entra no teto da rede.
   limparTentativas(req, 'registro-cliente', email);
@@ -2094,9 +2094,9 @@ app.post('/api/auth/registro', (req, res) => {
   });
 });
 
-app.post('/api/auth/login', (req, res) => {
+app.post('/api/auth/login', async (req, res) => {
   const { email, senha } = req.body;
-  if (!textoLimpo(email) || !ehTexto(senha) || !senha || senha.length > 1024
+  if (!textoLimpo(email) || !ehTexto(senha) || !senha || senha.length > 1000
       || textoLimpo(email).length > LIMITES.email) {
     return erro(res, 400, 'Informe e-mail e senha.');
   }
@@ -2104,8 +2104,8 @@ app.post('/api/auth/login', (req, res) => {
   // Confere sempre (hash falso se não existe): tempo igual, sem
   // revelar se o e-mail está cadastrado. Senha certa entra mesmo
   // depois de erros repetidos; o bloqueio só barra senha errada.
-  const senhaClienteOk = !!cliente && confereSenha(senha, cliente.senha_hash);
-  if (!cliente) confereSenha(senha, null);
+  const senhaClienteOk = !!cliente && await confereSenha(senha, cliente.senha_hash);
+  if (!cliente) await confereSenha(senha, null);
   if (loginSenhaErradaBloqueado(req, res, 'login-cliente', email, senhaClienteOk)) return;
   if (!cliente || !senhaClienteOk) {
     registrarFalhaLogin(req, 'login-cliente', email);
@@ -2150,10 +2150,10 @@ function emailValido(email) {
 // { tokenVersao } — trocar o e-mail encerra as sessões dos outros
 // aparelhos igual à troca de senha, porque sessão aberta com o
 // e-mail antigo não pode continuar valendo depois da troca.
-function trocarEmail(req, tabela, id, corpo, mensagemJaExiste) {
+async function trocarEmail(req, tabela, id, corpo, mensagemJaExiste) {
   const { novo_email, confirmar_novo_email, senha_atual } = corpo;
   if (!textoLimpo(novo_email) || !ehTexto(senha_atual) || !senha_atual
-      || senha_atual.length > 1024) {
+      || senha_atual.length > 1000) {
     return { status: 400, mensagem: 'Informe o novo e-mail e a sua senha atual.' };
   }
   const emailNormalizado = String(novo_email).trim().toLowerCase();
@@ -2175,7 +2175,7 @@ function trocarEmail(req, tabela, id, corpo, mensagemJaExiste) {
   const escopo = `trocar-email-${tabela}-${id}`;
   const registro = tentativas.get(chaveTentativaConta(escopo, conta.email));
   // Senha atual certa sempre passa e limpa; bloqueio só barra senha errada.
-  if (!confereSenha(senha_atual, conta.senha_hash)) {
+  if (!(await confereSenha(senha_atual, conta.senha_hash))) {
     if (registro && registro.bloqueadoAte > Date.now()) {
       return { status: 429, mensagem: 'Muitas tentativas com a senha atual errada. Tente de novo em alguns minutos.' };
     }
@@ -2206,9 +2206,9 @@ function trocarEmail(req, tabela, id, corpo, mensagemJaExiste) {
 // Devolve { status, mensagem } se não trocou; se trocou, devolve
 // { tokenVersao } com a versão nova para reemitir o token desta sessão
 // (os tokens dos outros aparelhos param de valer na hora).
-function trocarSenha(req, tabela, id, corpo) {
+async function trocarSenha(req, tabela, id, corpo) {
   const { senha_atual, nova_senha } = corpo;
-  if (!ehTexto(senha_atual) || !senha_atual || senha_atual.length > 1024
+  if (!ehTexto(senha_atual) || !senha_atual || senha_atual.length > 1000
       || !ehTexto(nova_senha) || !nova_senha) {
     return { status: 400, mensagem: 'Informe a senha atual e a nova senha.' };
   }
@@ -2221,7 +2221,7 @@ function trocarSenha(req, tabela, id, corpo) {
   // só senha atual errada conta, a certa sempre passa e limpa.
   const escopo = `trocar-senha-${tabela}-${id}`;
   const registro = tentativas.get(chaveTentativaConta(escopo, conta.email));
-  if (!confereSenha(senha_atual, conta.senha_hash)) {
+  if (!(await confereSenha(senha_atual, conta.senha_hash))) {
     if (registro && registro.bloqueadoAte > Date.now()) {
       return { status: 429, mensagem: 'Muitas tentativas com a senha atual errada. Tente de novo em alguns minutos.' };
     }
@@ -2236,7 +2236,7 @@ function trocarSenha(req, tabela, id, corpo) {
     return { status: 400, mensagem: 'A nova senha precisa ser diferente da senha atual. A senha não foi trocada.' };
   }
   db.prepare(`UPDATE ${tabela} SET senha_hash = ?, token_versao = token_versao + 1 WHERE id = ?`)
-    .run(hashSenha(nova_senha), id);
+    .run(await hashSenha(nova_senha), id);
   const atualizada = db.prepare(`SELECT token_versao FROM ${tabela} WHERE id = ?`).get(id);
   return { tokenVersao: atualizada.token_versao };
 }
@@ -2326,8 +2326,8 @@ app.put('/api/auth/perfil', exigirCliente, (req, res) => {
   res.json(clientePublico(cliente));
 });
 
-app.put('/api/auth/email', exigirCliente, (req, res) => {
-  const r = trocarEmail(req, 'clientes', req.cliente.id, req.body, 'Já existe uma conta com este e-mail.');
+app.put('/api/auth/email', exigirCliente, async (req, res) => {
+  const r = await trocarEmail(req, 'clientes', req.cliente.id, req.body, 'Já existe uma conta com este e-mail.');
   if (r.status) return erro(res, r.status, r.mensagem);
   const cliente = db.prepare('SELECT * FROM clientes WHERE id = ?').get(req.cliente.id);
   res.json({
@@ -2337,8 +2337,8 @@ app.put('/api/auth/email', exigirCliente, (req, res) => {
   });
 });
 
-app.put('/api/auth/senha', exigirCliente, (req, res) => {
-  const r = trocarSenha(req, 'clientes', req.cliente.id, req.body);
+app.put('/api/auth/senha', exigirCliente, async (req, res) => {
+  const r = await trocarSenha(req, 'clientes', req.cliente.id, req.body);
   if (r.status) return erro(res, r.status, r.mensagem);
   const cliente = db.prepare('SELECT * FROM clientes WHERE id = ?').get(req.cliente.id);
   res.json({
@@ -2447,7 +2447,8 @@ function itemEspelhoResolvido(item) {
   if (item.variante_id || textoUmaLinha(item.variante_rotulo)) {
     variante = varianteDoCarrinho(
       produto.id, item.variante_id || null, item.variante_rotulo || '');
-    if (!variante) return null; // rótulo não existe mais: item sai
+    if (!variante && variantesDe(produto.id).length) return null;
+    // Sem opções hoje: item volta a valer pelo estoque base.
   }
   return {
     produto_id: produto.id,
@@ -2666,11 +2667,11 @@ const STATUS_VALIDOS = ['pendente', 'confirmado', 'preparando', 'pronto', 'a_cam
 // mesma chave, o servidor devolve o pedido já criado — sem criar
 // outro nem baixar o estoque de novo. A chave vale por 30 minutos;
 // depois disso, a mesma chave pode gerar um pedido novo.
-const VALIDADE_CHAVE_PEDIDO_MIN = 30;
+const VALIDADE_CHAVE_PEDIDO_MIN = 24 * 60; // igual ao guardado na tela
 function lerChaveIdempotencia(req) {
   const bruta = req.headers['idempotency-key'] ?? (req.body && req.body.chave_idempotencia);
-  if (bruta == null || bruta === '') return { chave: null, erro: null };
-  if (!ehTexto(bruta) || !/^[A-Za-z0-9_-]{8,128}$/.test(bruta.trim())) {
+  if (bruta == null || bruta === '') return { chave: null, erro: 'Chave do pedido ausente. Recarregue a página e tente de novo.' };
+  if (!ehTexto(bruta) || !/^[A-Za-z0-9_-]{16,128}$/.test(bruta.trim())) {
     return { chave: null, erro: 'Chave do pedido inválida. Recarregue a página e tente de novo.' };
   }
   return { chave: bruta.trim(), erro: null };
@@ -2851,7 +2852,7 @@ function responderPedidoRepetido(req, res, pedidoExistente) {
           ? esperado
           : resumoPedidoGravado(pedidoExistente, opcoes))));
   if (!confere) {
-    return erro(res, 409, 'Este envio já foi usado para outro pedido. Recarregue a página e tente de novo.');
+    return res.status(409).json({ erro: 'Este envio já foi usado para outro pedido (ex.: conta trocada entre tentativas). Confira e confirme de novo.', chave_conflito: true });
   }
   // Pedido já cancelado pela loja não volta como "confirmado": avisa e
   // a tela mantém o carrinho para a pessoa decidir se pede de novo.
@@ -3014,11 +3015,15 @@ app.post('/api/pedidos', (req, res) => {
         && db.prepare('SELECT 1 FROM variantes WHERE produto_id = ? LIMIT 1').get(produto.id)) {
       return erro(res, 400, `Escolha uma opção de ${produto.nome} (ex.: tamanho ou peso) para continuar.`);
     }
-    if (item.variante_id != null && item.variante_id !== '') {
-      variante = db.prepare('SELECT * FROM variantes WHERE id = ? AND produto_id = ?')
-        .get(item.variante_id, produto.id);
-      if (!variante) return erro(res, 400, `Variação ${item.variante_id} não encontrada para o produto ${produto.nome}.`);
-      varianteRotulo = variante.rotulo;
+    if (item.variante_id != null && item.variante_id !== ''
+        || textoUmaLinha(item.variante_rotulo)) {
+      variante = varianteDoCarrinho(produto.id,
+        item.variante_id || null, item.variante_rotulo || '');
+      if (!variante) {
+        const temOpcoes = db.prepare('SELECT 1 FROM variantes WHERE produto_id = ? LIMIT 1').get(produto.id);
+        if (temOpcoes) return erro(res, 400, `A opção escolhida de ${produto.nome} não existe mais. Escolha outra opção e tente de novo.`);
+        // Opções removidas: vende pelo estoque base.
+      } else varianteRotulo = variante.rotulo;
     }
     // O preço é o vigente na hora do pedido: promocional só quando a
     // promoção está dentro da janela agendada; fora dela, o normal.
@@ -3027,6 +3032,9 @@ app.post('/api/pedidos', (req, res) => {
     const chaveItem = `${produto.id}|${variante ? variante.id : ''}`;
     const totalPedidoItem = (pedidoPorItem.get(chaveItem) || 0) + quantidade;
     pedidoPorItem.set(chaveItem, totalPedidoItem);
+    if (totalPedidoItem > LIMITES.quantidadePorItem) {
+      return erro(res, 400, `A quantidade de cada item precisa ser no máximo ${LIMITES.quantidadePorItem}, somando repetições.`);
+    }
     if (totalPedidoItem > disponivel) {
       return erro(res, 400, `Estoque insuficiente para ${produto.nome}${varianteRotulo ? ` (${varianteRotulo})` : ''}. Restam ${disponivel}.`);
     }
@@ -3485,7 +3493,7 @@ function problemaFiltroPedidos(req) {
 app.get('/api/pedidos', exigirCliente, (req, res) => {
   const problema = problemaFiltroPedidos(req);
   if (problema) return erro(res, 400, problema);
-  const pag = lerPaginacao(req, 20);
+  const pag = lerPaginacao(req, 20) || { pagina: 1, porPagina: 20 };
   const { pedidos, total, temMais } =
     consultarPedidos(req, ['cliente_id = ?'], [req.cliente.id], pag);
   if (pag) {
@@ -3530,7 +3538,7 @@ app.get('/api/pedidos/andamento', exigirCliente, (req, res) => {
 
 // Pedido de acesso de lojista: só grava o pedido como pendente. Quem
 // pediu NÃO consegue fazer login enquanto o administrador total não aprovar.
-app.post('/api/admin/solicitar-acesso', (req, res) => {
+app.post('/api/admin/solicitar-acesso', async (req, res) => {
   const { nome, email, senha, confirmar_senha, telefone = '' } = req.body;
   // Teto de sucessos da rede primeiro, antes de qualquer olhar no
   // e-mail: rede estourada recebe sempre o mesmo 429 genérico, sem
@@ -3589,12 +3597,12 @@ app.post('/api/admin/solicitar-acesso', (req, res) => {
     db.prepare(
       `UPDATE solicitacoes_acesso SET nome = ?, senha_hash = ?, telefone = ?, status = 'pendente',
        criado_em = datetime('now', 'localtime') WHERE id = ?`
-    ).run(textoUmaLinha(nome), hashSenha(senha), telefoneCanonico(telefone) || '', pedido.id);
+    ).run(textoUmaLinha(nome), await hashSenha(senha), telefoneCanonico(telefone) || '', pedido.id);
   } else {
     db.prepare(
       `INSERT INTO solicitacoes_acesso (nome, email, senha_hash, telefone, status)
        VALUES (?, ?, ?, ?, 'pendente')`
-    ).run(textoUmaLinha(nome), emailNormalizado, hashSenha(senha), telefoneCanonico(telefone) || '');
+    ).run(textoUmaLinha(nome), emailNormalizado, await hashSenha(senha), telefoneCanonico(telefone) || '');
   }
   // Sucesso limpa só o contador de falhas daquele e-mail; o da rede
   // NÃO é limpo (limpar deixava alternar sucesso e sondagem de
@@ -3605,15 +3613,15 @@ app.post('/api/admin/solicitar-acesso', (req, res) => {
   res.status(201).json({ ok: true, mensagem: 'Pedido enviado. O administrador total precisa aprovar seu acesso antes de você entrar.' });
 });
 
-app.post('/api/admin/login', (req, res) => {
+app.post('/api/admin/login', async (req, res) => {
   const { email, senha } = req.body;
-  if (!textoLimpo(email) || !ehTexto(senha) || !senha || senha.length > 1024
+  if (!textoLimpo(email) || !ehTexto(senha) || !senha || senha.length > 1000
       || textoLimpo(email).length > LIMITES.email) {
     return erro(res, 400, 'Informe e-mail e senha.');
   }
   const emailNormalizado = String(email).trim().toLowerCase();
   const admin = db.prepare('SELECT * FROM admins WHERE email = ?').get(emailNormalizado);
-  const senhaAdminOk = !!admin && confereSenha(senha, admin.senha_hash);
+  const senhaAdminOk = !!admin && await confereSenha(senha, admin.senha_hash);
   // Pedido de acesso ainda pendente: com a senha CERTA do pedido, a
   // pessoa ouve que aguarda aprovação (antes ouvia "incorretos" e
   // achava que tinha esquecido a senha). Com senha errada, continua
@@ -3623,8 +3631,8 @@ app.post('/api/admin/login', (req, res) => {
                   WHERE email = ? AND status = 'pendente'`).get(emailNormalizado)
     : null;
   const senhaPendenteOk = !!pedidoPendente
-    && confereSenha(senha, pedidoPendente.senha_hash);
-  if (!admin && !pedidoPendente) confereSenha(senha, null);
+    && await confereSenha(senha, pedidoPendente.senha_hash);
+  if (!admin && !pedidoPendente) await confereSenha(senha, null);
   if (loginSenhaErradaBloqueado(req, res, 'login-lojista', email,
     senhaAdminOk || senhaPendenteOk)) return;
   if (senhaPendenteOk) {
@@ -3659,7 +3667,7 @@ app.get('/api/admin/eu', exigirAdmin, (req, res) => {
 // Perfil do lojista: trocar o próprio nome, e-mail e senha. O papel
 // (administrador total ou lojista) nunca muda pelo perfil — quem cuida
 // disso é o administrador total, na aba Equipe da loja.
-app.put('/api/admin/perfil', exigirAdmin, (req, res) => {
+app.put('/api/admin/perfil', exigirAdmin, async (req, res) => {
   const { nome, telefone, esperado } = req.body;
   if (!textoPerfil(nome)) return erro(res, 400, 'Informe o seu nome.');
   if (!nomeEquipeValido(nome)) return erro(res, 400, MENSAGEM_NOME_EQUIPE);
@@ -3704,8 +3712,8 @@ app.put('/api/admin/perfil', exigirAdmin, (req, res) => {
   res.json(adminPublico(admin));
 });
 
-app.put('/api/admin/email', exigirAdmin, (req, res) => {
-  const r = trocarEmail(req, 'admins', req.admin.id, req.body, 'Já existe um lojista com este e-mail.');
+app.put('/api/admin/email', exigirAdmin, async (req, res) => {
+  const r = await trocarEmail(req, 'admins', req.admin.id, req.body, 'Já existe um lojista com este e-mail.');
   if (r.status) return erro(res, r.status, r.mensagem);
   const admin = db.prepare('SELECT * FROM admins WHERE id = ?').get(req.admin.id);
   res.json({
@@ -3715,8 +3723,8 @@ app.put('/api/admin/email', exigirAdmin, (req, res) => {
   });
 });
 
-app.put('/api/admin/senha', exigirAdmin, (req, res) => {
-  const r = trocarSenha(req, 'admins', req.admin.id, req.body);
+app.put('/api/admin/senha', exigirAdmin, async (req, res) => {
+  const r = await trocarSenha(req, 'admins', req.admin.id, req.body);
   if (r.status) return erro(res, r.status, r.mensagem);
   const admin = db.prepare('SELECT * FROM admins WHERE id = ?').get(req.admin.id);
   res.json({
@@ -4126,7 +4134,7 @@ function consultarAdminProdutos({ busca, categoria, semFoto, idsQuebradas, soIds
 }
 app.get('/api/admin/produtos', exigirAdmin, (req, res) => {
   const { busca = '', categoria = '', sem_foto = '', quebradas = '', ids = '' } = req.query;
-  if (![busca, categoria, sem_foto, quebradas, ids].every(ehTexto) || busca.length > 5000
+  if (![busca, categoria, sem_foto, quebradas, ids].every(ehTexto) || busca.length > 120
       || !['', '1'].includes(sem_foto) || !['', '1'].includes(ids)
       || (categoria && categoria !== 'sem' && !/^\d+$/.test(categoria))) {
     return erro(res, 400, 'Busca inválida. Encurte o termo e tente de novo.');
@@ -4148,9 +4156,9 @@ app.post('/api/admin/produtos/consulta', exigirAdmin, (req, res) => {
   const busca = corpo.busca == null ? '' : corpo.busca;
   const categoria = corpo.categoria == null ? '' : String(corpo.categoria);
   const quebradas = corpo.quebradas == null ? [] : corpo.quebradas;
-  if (!ehTexto(busca) || busca.length > 5000
+  if (!ehTexto(busca) || busca.length > 120
       || (categoria && categoria !== 'sem' && !/^\d+$/.test(categoria))
-      || !Array.isArray(quebradas) || quebradas.length > 20000
+      || !Array.isArray(quebradas) || quebradas.length > 50000
       || quebradas.some((id) => !inteiroValido(id, 1))) {
     return erro(res, 400, 'Busca inválida. Encurte o termo e tente de novo.');
   }
@@ -4393,10 +4401,10 @@ app.post('/api/admin/produtos', exigirAdmin, uploadFotoProduto, (req, res) => {
 // produto, com os itens dele em cada pedido: excluir, remover/
 // renomear opção e inativar mexem com a devolução de estoque ou
 // com a entrega desses pedidos, então essas ações conferem aqui.
-function pedidosAbertosComProduto(produtoId) {
+function pedidosAbertosComProduto(produtoId, incluirCancelados = false) {
   const abertos = db.prepare(
-    `SELECT id, itens FROM pedidos
-      WHERE status NOT IN ('entregue', 'cancelado') ORDER BY id`).all();
+    `SELECT id, itens, status FROM pedidos
+      WHERE status NOT IN ('entregue'${incluirCancelados ? '' : ", 'cancelado'"}) ORDER BY id`).all();
   const resultado = [];
   for (const pedido of abertos) {
     let itens = [];
@@ -4473,16 +4481,16 @@ app.put('/api/admin/produtos/:id', exigirAdmin, uploadFotoProduto, (req, res) =>
         ? [{ ...v, rotuloNovo: nova.rotulo }] : [];
     });
     if (removidas.length || ganhouOpcoes || renomeadas.length) {
-      for (const { pedido, itens: doProduto } of pedidosAbertosComProduto(atual.id)) {
+      for (const { pedido, itens: doProduto } of pedidosAbertosComProduto(atual.id, true)) {
         const itemDaOpcao = (v) => doProduto.some((i) =>
           Number(i.variante_id) === Number(v.id)
           || (i.variante_rotulo && chaveNome(i.variante_rotulo) === chaveNome(v.rotulo)));
         const renomeadaAfetada = renomeadas.find(itemDaOpcao);
         if (renomeadaAfetada) {
           apagarUploadNovo(req);
-          return erro(res, 409, `Não dá para renomear a opção "${renomeadaAfetada.rotulo}" para "${renomeadaAfetada.rotuloNovo}" de "${atual.nome}" agora: o pedido #${pedido.id} ainda está em aberto com essa opção e, se ele for cancelado, a devolução de estoque cairia na opção renomeada. Entregue ou cancele esse pedido primeiro, ou mantenha o nome da opção e edite só preço/estoque.`);
+          return erro(res, 409, `Não dá para renomear a opção "${renomeadaAfetada.rotulo}" para "${renomeadaAfetada.rotuloNovo}" de "${atual.nome}" agora: o pedido #${pedido.id} ${pedido.status === 'cancelado' ? 'está cancelado e pode ser reaberto' : 'ainda está em aberto'} com essa opção e a baixa/devolução de estoque cairia na opção renomeada. Mantenha o nome da opção e edite só preço/estoque.`);
         }
-        const afeta = ganhouOpcoes || removidas.some(itemDaOpcao);
+        const afeta = pedido.status !== 'cancelado' && (ganhouOpcoes || removidas.some(itemDaOpcao));
         if (afeta) {
           apagarUploadNovo(req);
           return erro(res, 409, `Não dá para ${ganhouOpcoes ? 'adicionar opções a' : 'remover opções de'} "${atual.nome}" agora: o pedido #${pedido.id} ainda está em aberto com este produto e a devolução de estoque dele depende das opções atuais. Entregue ou cancele esse pedido primeiro, ou edite só preço/estoque das opções que já existem.`);
@@ -4629,7 +4637,13 @@ function aplicarCamposProduto(atual, corpo) {
       `UPDATE produtos SET ${sets.join(', ')}, versao = versao + 1 WHERE id = ?`
     ).run(...params, atual.id);
   }
+  const avisos = [];
+  if (sets.some((x) => x.startsWith('preco')) && atual.preco_promocional != null
+      && emPromocao(atual)) {
+    avisos.push(`promoção mantida: continua vendendo por R$ ${Number(atual.preco_promocional).toFixed(2).replace('.', ',')}${atual.promo_fim ? ` até ${atual.promo_fim}` : ''} (desconto sobre o preço novo)`);
+  }
   return {
+    avisos,
     alterado: sets.length > 0,
     // Pediu campo válido e tudo já estava assim: não é falha nem
     // alteração — a tela relata "já estava assim, sem mudança".
@@ -4659,7 +4673,8 @@ app.patch('/api/admin/produtos/:id/campos', exigirAdmin, (req, res) => {
     sem_mudanca: !!r.sem_mudanca,
     ignorados: r.ignorados,
     recusados: r.recusados,
-    aviso: r.ignorados.length
+    avisos: r.avisos || [],
+    aviso: (r.avisos && r.avisos.length) ? r.avisos.join('; ') : r.ignorados.length
       ? 'Produto com opções: preço e estoque em massa não foram aplicados, porque quem vale na venda é o preço e o estoque de cada opção.'
       : null,
     produto,
@@ -4764,7 +4779,7 @@ app.post('/api/admin/produtos/massa', exigirAdmin, (req, res) => {
       resultados.push({
         id, nome: atual.nome, alterado: r.alterado,
         sem_mudanca: !!r.sem_mudanca,
-        ignorados: r.ignorados, recusados: r.recusados,
+        ignorados: r.ignorados, recusados: r.recusados, avisos: r.avisos || [],
       });
       if (r.recusados.length) {
         falhas.push({
@@ -4866,7 +4881,7 @@ app.delete('/api/admin/produtos/:id', exigirAdmin, (req, res) => {
 app.get('/api/admin/pedidos', exigirAdmin, (req, res) => {
   const problema = problemaFiltroPedidos(req);
   if (problema) return erro(res, 400, problema);
-  const pag = lerPaginacao(req, 30);
+  const pag = lerPaginacao(req, 30) || { pagina: 1, porPagina: 30 };
   const { pedidos, total, temMais } =
     consultarPedidos(req, ['1 = 1'], [], pag);
   // Contador de pendentes enxerga TODOS os pedidos, não só a página.
@@ -5144,14 +5159,21 @@ app.patch('/api/admin/pedidos/:id', exigirAdmin, (req, res) => {
       }
     }
     const novoMarco = voltaPendente ? proximoMarcoAvisoPedido() : null;
+    let novaPrevisao = null;
+    if (baixa) {
+      const cfg = getAllConfig();
+      novaPrevisao = previsaoRecebimento(atual.tipo_entrega, cfg.horarios,
+        new Date(), cfg.datas_fechadas, cfg.horarios_especiais).texto;
+    }
     const upd = db.prepare(
       `UPDATE pedidos SET status = ?,
+         previsao_recebimento = COALESCE(?, previsao_recebimento),
          entregue_em = CASE WHEN ? = 'entregue' AND entregue_em IS NULL
            THEN datetime('now', 'localtime') ELSE entregue_em END,
          aviso_seq = CASE WHEN ? IS NOT NULL THEN ?
            ELSE COALESCE(aviso_seq, id) END
        WHERE id = ? AND status = ?`)
-      .run(status, status, novoMarco, novoMarco, req.params.id, atual.status);
+      .run(status, novaPrevisao, status, novoMarco, novoMarco, req.params.id, atual.status);
     if (upd.changes === 0) {
       db.exec('ROLLBACK');
       return res.status(409).json({
@@ -5446,7 +5468,7 @@ function prepararCarrinhoEsquecido(linha) {
     if (produto && (item.variante_id || textoUmaLinha(item.variante_rotulo))) {
       variante = varianteDoCarrinho(
         produto.id, item.variante_id || null, item.variante_rotulo || '');
-      if (!variante) continue; // rótulo não existe mais: item sai
+      if (!variante && variantesDe(produto.id).length) continue;
     }
     const chave = `${item.produto_id}|${variante ? variante.id : ''}`;
     const existente = resolvidosPorChave.get(chave);
@@ -6368,7 +6390,7 @@ app.get('/api/admin/equipe', exigirAdmin, (req, res) => {
   res.json(linhas);
 });
 
-app.post('/api/admin/equipe', exigirAdminTotal, (req, res) => {
+app.post('/api/admin/equipe', exigirAdminTotal, async (req, res) => {
   const { nome, email, senha, confirmar_senha, telefone = '' } = req.body;
   if (!textoLimpo(nome) || !textoLimpo(email) || !ehTexto(senha) || !senha) {
     return erro(res, 400, 'Informe nome, e-mail e senha.');
@@ -6402,7 +6424,7 @@ app.post('/api/admin/equipe', exigirAdminTotal, (req, res) => {
     return erro(res, 409, 'Este e-mail tem um pedido de acesso pendente. Aprove ou recuse o pedido na lista acima em vez de adicionar direto, para o pedido não ficar órfão.');
   }
   const r = db.prepare('INSERT INTO admins (nome, email, senha_hash, telefone, papel) VALUES (?, ?, ?, ?, \'lojista\')')
-    .run(textoUmaLinha(nome), emailNormalizado, hashSenha(senha), telefoneLimpo ? telefoneCanonico(telefoneLimpo) : '');
+    .run(textoUmaLinha(nome), emailNormalizado, await hashSenha(senha), telefoneLimpo ? telefoneCanonico(telefoneLimpo) : '');
   res.status(201).json(db.prepare('SELECT id, nome, email, telefone, papel, criado_em FROM admins WHERE id = ?').get(r.lastInsertRowid));
 });
 
@@ -6464,7 +6486,8 @@ app.use((err, _req, res, _next) => {
   if (err && (err.type === 'entity.parse.failed' || err instanceof SyntaxError)) {
     return erro(res, 400, 'Os dados enviados vieram em formato inválido. Recarregue a página e tente de novo.');
   }
-  if (err instanceof multer.MulterError || /foto do produto/i.test(err.message || '')) {
+  if (err instanceof multer.MulterError) return erro(res, 400, err.code === 'LIMIT_FILE_SIZE' ? 'A foto passa de 5 MB. Envie uma foto menor.' : 'O envio veio grande demais ou com campos demais. Recarregue e tente de novo.');
+  if (/foto do produto/i.test(err.message || '')) {
     return erro(res, 400, err.message);
   }
   console.error(err);
@@ -6472,7 +6495,7 @@ app.use((err, _req, res, _next) => {
 });
 
 limparPromocoesVencidas();
-app.listen(PORT, () => {
+app.listen(PORT, process.env.HOST || undefined, () => {
   console.log(`S/A Armazém Pet rodando em http://localhost:${PORT}`);
   console.log(`Banco SQLite: ${DB_PATH}`);
   console.log(`Fotos dos produtos: ${PASTA_UPLOADS}`);

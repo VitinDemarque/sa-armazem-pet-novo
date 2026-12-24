@@ -33,10 +33,14 @@ function senhaNovaValida(senha) {
   // Espaço no começo/fim (ou senha só de espaços) é recusado: a pessoa
   // cadastra " senha1 " sem perceber e depois não entra digitando
   // "senha1" — sem recuperação de senha, a conta ficaria trancada.
-  return ehTexto(senha) && senha.length >= 6 && senha.length <= LIMITE_SENHA_NOVA
-    && senha === senha.trim() && senha.trim().length >= 6;
+  if (!ehTexto(senha) || senha.length < 6 || senha.length > LIMITE_SENHA_NOVA
+      || senha !== senha.trim() || senha.trim().length < 6) return false;
+  const fraca = senha.toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (/^(123456|1234567|12345678|123456789|654321|111111|000000|senha|senha123|loja123|armazem|pet123|qwerty|abc123|admin|admin123)$/.test(fraca)) return false;
+  if (/^(.)\1+$/.test(fraca)) return false;
+  return true;
 }
-const MENSAGEM_SENHA_NOVA = `A senha precisa ter de 6 a ${LIMITE_SENHA_NOVA} caracteres, sem espaço no começo ou no fim.`;
+const MENSAGEM_SENHA_NOVA = `A senha precisa ter de 6 a ${LIMITE_SENHA_NOVA} caracteres, sem espaço no começo ou no fim e não pode ser uma senha óbvia (ex.: 123456 ou loja123).`;
 
 // Nome de verdade para a equipe (solicitar acesso, adicionar lojista,
 // perfil do lojista e administrador total no terminal): pelo menos

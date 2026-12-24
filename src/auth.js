@@ -7,13 +7,20 @@ const bcrypt = require('bcryptjs');
 const crypto = require('node:crypto');
 const jwt = require('jsonwebtoken');
 
-const JWT_SECRET = process.env.JWT_SECRET || (() => {
+const JWT_SECRET = (() => {
+  const definido = process.env.JWT_SECRET;
+  if (definido) {
+    const fraco = definido.length < 32 || new Set(definido).size < 10
+      || /^(segredo|secret|senha|password|loja|armazem|123456)/i.test(definido);
+    if (fraco) {
+      const msg = 'JWT_SECRET fraco demais: use pelo menos 32 caracteres aleatórios (ex.: openssl rand -hex 32). Segredo curto pode ser quebrado e virar acesso de administrador total.';
+      if (process.env.NODE_ENV === 'production') throw new Error(msg);
+      console.warn('[aviso] ' + msg + ' Em produção (NODE_ENV=production) o servidor não sobe assim.');
+    }
+    return definido;
+  }
   const gerado = crypto.randomBytes(32).toString('hex');
-  console.warn(
-    '[aviso] JWT_SECRET não definido: usando um segredo aleatório só para esta execução.\n' +
-    '         Defina JWT_SECRET no arquivo .env em produção, senão todo mundo\n' +
-    '         é deslogado a cada reinício do servidor.'
-  );
+  console.warn('[aviso] JWT_SECRET não definido: usando segredo aleatório só desta execução; defina no .env em produção.');
   return gerado;
 })();
 
@@ -26,24 +33,33 @@ function resumoSenha(senha) {
   return crypto.createHash('sha256').update(String(senha), 'utf8').digest('base64');
 }
 
-function hashSenha(senha) {
-  return bcrypt.hashSync(resumoSenha(senha), 10);
+// Bcrypt assíncrono com fila curta: login errado não congela a
+// vitrine/checkout (compareSync travava o processo inteiro). No
+// máximo 2 conferências ao mesmo tempo; o resto espera na fila —
+// senha certa continua entrando, só não tudo de uma vez.
+let bcryptAtivos = 0; const bcryptFila = [];
+function comFilaBcrypt(fn) {
+  return new Promise((resolve, reject) => {
+    const rodar = () => { bcryptAtivos++;
+      Promise.resolve().then(fn).then(resolve, reject).finally(() => {
+        bcryptAtivos--; const prox = bcryptFila.shift(); if (prox) prox();
+      }); };
+    if (bcryptAtivos < 2) rodar(); else bcryptFila.push(rodar);
+  });
 }
-
-// Hash falso para e-mail que não existe: o login confere a senha do
-// mesmo jeito (mesmo custo) exista ou não a conta, então o TEMPO da
-// resposta não entrega quais e-mails estão cadastrados.
+const bcryptHash = (v) => new Promise((res, rej) =>
+  bcrypt.hash(v, 10, (e, h) => e ? rej(e) : res(h)));
+const bcryptCompare = (v, h) => new Promise((res) =>
+  bcrypt.compare(v, h, (e, ok) => res(!e && !!ok)));
+function hashSenha(senha) { return comFilaBcrypt(() => bcryptHash(resumoSenha(senha))); }
 const HASH_FALSO = bcrypt.hashSync(resumoSenha(crypto.randomBytes(24).toString('hex')), 10);
-function confereSenha(senha, hash) {
+async function confereSenha(senha, hash) {
   const alvo = hash || HASH_FALSO;
-  try {
-    if (bcrypt.compareSync(resumoSenha(senha), alvo)) return !!hash;
-  } catch { return false; }
-  // Conta antiga, de antes do resumo: o hash guardado é da senha
-  // direto. Confere do jeito velho para ninguém ficar trancado fora;
-  // ao trocar a senha, o hash novo já nasce com o resumo. Senha velha
-  // com mais de 72 bytes continua valendo pelo começo até a troca.
-  try { const okAntigo = bcrypt.compareSync(String(senha), alvo); return !!hash && okAntigo; } catch { return false; }
+  return comFilaBcrypt(async () => {
+    if (await bcryptCompare(resumoSenha(senha), alvo)) return !!hash;
+    if (!hash) return false; // e-mail inexistente: 1 conferência só
+    return bcryptCompare(String(senha), alvo); // conta antiga sem resumo
+  });
 }
 
 // Duração da sessão (etapa 4): cliente fica conectado por 30 dias,
