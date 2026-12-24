@@ -435,7 +435,7 @@
             </form>
           </div>
           <div class="busca-admin">
-            <input type="search" id="busca-admin" placeholder="Buscar produto por nome..." aria-label="Buscar produto por nome" oninput="filtrarAdminProdutos()">
+            <input type="search" id="busca-admin" placeholder="Buscar produto por nome..." aria-label="Buscar produto por nome" maxlength="120" oninput="filtrarAdminProdutos()">
             <button class="btn-filtro-sem-foto" id="btn-filtro-sem-foto" type="button" aria-pressed="false" title="Mostrar produtos sem foto ou com a foto quebrada" onclick="alternarFiltroSemFotoAdmin()">Sem foto</button>
             <button class="btn-filtro-sem-foto" id="btn-verificar-fotos" type="button" title="Conferir todos os links de foto externos e marcar os quebrados" onclick="verificarTodasFotosAdmin(this)">Verificar todas as fotos</button>
             <span id="contador-admin-produtos" class="muted small"></span>
@@ -474,7 +474,7 @@
           <div class="card">
             <h3>Nova categoria</h3>
             <form onsubmit="criarCategoria(event)" class="inline-form form-nova-categoria">
-              <input type="text" id="nova-categoria" placeholder="Ex.: Brinquedos" maxlength="60" required aria-label="Nome da nova categoria">
+              <input type="text" id="nova-categoria" placeholder="Ex.: Brinquedos" maxlength="80" required aria-label="Nome da nova categoria">
               <label class="campo-categoria-nova">Ícone <select id="nova-categoria-icone" aria-label="Ícone da nova categoria"></select></label>
               <label class="campo-categoria-nova">Posição <input type="number" id="nova-categoria-ordem" min="1" max="9999" step="1" placeholder="Automática" aria-label="Posição da nova categoria na vitrine, 1 é a primeira (opcional)"></label>
               <button class="btn-primary" type="submit">Adicionar</button>

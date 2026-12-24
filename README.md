@@ -512,10 +512,11 @@ aberta, formulários e a aba aberta: o próximo lojista começa do zero.
   tela viu quebrada ao carregar, com nova tentativa, soma na mesma
   definição nos dois; o botão **"Verificar todas as fotos"** confere
   todos os links externos de uma vez e marca os quebrados, igual ao
-  protótipo; os ids das fotos quebradas e a busca vão no corpo da
-  consulta, nunca na URL — milhares de quebradas ou busca colada
-  longa não estouram a consulta nem são cortadas, e se a lista não
-  atualizar a tela avisa em vez de manter a lista velha calada),
+  protótipo; as fotos quebradas (id + endereço que quebrou, para a
+  marca cair na hora em que a foto é trocada) e a busca — cortada
+  em 120 caracteres, o teto do servidor — vão no corpo da consulta,
+  nunca na URL, e se a lista não atualizar a tela avisa em vez de
+  manter a lista velha calada),
   edição e
   exclusão **em massa**, ativar/inativar e sanfona de categorias com troca de
   categoria direto na lista. Edição em massa e troca de categoria mudam só o
@@ -699,8 +700,15 @@ aberta, formulários e a aba aberta: o próximo lojista começa do zero.
   apitando — se houver outro pendente, continua apitando só por ele.
   Falha de rede ao abrir o painel não desloga o lojista (só sessão
   vencida desloga) e o aviso liga mesmo se a lista falhar; abrir a
-  aba Pedidos só marca como visto depois que a lista carrega, e com
-  ela aberta a lista se atualiza sozinha ao chegar pedido novo. O
+  aba Pedidos só marca como visto depois que a lista **válida é
+  desenhada com a aba ainda na frente e sem filtro** — tocar em
+  Pedidos e ir para outra aba na rede lenta, ou um segundo toque
+  cuja carga falha, não para o apito por pedido que ninguém viu —
+  e com ela aberta a lista se atualiza sozinha ao chegar pedido
+  novo. Pelo teclado, mudar o andamento ou tocar em **"Mostrar
+  mais"** não larga o foco no corpo da página: ele volta para o
+  próximo botão habilitado do mesmo cartão (o novo andamento fica
+  desabilitado) ou para o novo "Mostrar mais". O
   pop-up de pedido novo e o cartão de WhatsApp empilham sem se
   cobrirem (no máximo 3 ofertas de WhatsApp na tela, com contador das
   que aguardam), e fila grande de pendentes não para de apitar
@@ -753,7 +761,9 @@ aberta, formulários e a aba aberta: o próximo lojista começa do zero.
   número novo não recebe lembrete no antigo; convidado agrupa pelo
   telefone do pedido. Contador e lista acompanham
   o painel aberto **de minuto em minuto** (só redesenha se mudou),
-  para dois aparelhos não mandarem a mesma mensagem.
+  para dois aparelhos não mandarem a mesma mensagem; resposta
+  atrasada do ciclo não **ressuscita** quem já foi lembrado (idem
+  Carrinhos) nem repovoa o painel depois do **Sair**.
 - **Carrinhos esquecidos** — aba **Carrinhos** do lojista, no mesmo
   espírito dos Lembretes (nada automático, sem API): o carrinho de
   cliente **logado** é espelhado no servidor a cada mudança
@@ -821,7 +831,10 @@ aberta, formulários e a aba aberta: o próximo lojista começa do zero.
   painel aberto de minuto em minuto, igual a Lembretes/Carrinhos —
   e com a aba **aberta**, lista e detalhe acompanham o outro
   aparelho no mesmo ciclo, preservando busca, páginas, detalhe
-  aberto e foco (sem mudança, nada redesenha).
+  aberto e foco (sem mudança, nada redesenha); se o lojista trocar
+  de cliente, fechar o detalhe, mudar a busca ou sair durante a
+  recarga, a resposta velha é descartada — o detalhe de um cliente
+  nunca aparece embaixo do nome de outro.
   Clicar num cliente abre, na própria lista, o **endereço
   completo** do cadastro e os **pedidos que ele fez com a conta**
   (número, data, andamento, itens com as opções escolhidas e
@@ -851,8 +864,18 @@ aberta, formulários e a aba aberta: o próximo lojista começa do zero.
   pedido pendente nunca fica órfão: adicionar direto ou trocar o
   e-mail para o e-mail de um pedido pendente é recusado até aprovar
   ou recusar o pedido. A lista traz **só os pendentes** (histórico
-  não baixa sempre), dá para **recusar todos** de uma vez, pedido
-  esquecido há mais de 90 dias expira sozinho, aprovar/recusar/remover pede
+  não baixa sempre), dá para **recusar os mostrados** de uma vez —
+  a confirmação diz **quantos são** e só recusa os pedidos que
+  estavam **na tela**: quem chegou depois da lista aberta (ou além
+  do "Mostrar mais") não é recusado sem o total ter visto. Pedido
+  esquecido há mais de 90 dias **expira sozinho em todo caminho**
+  (não só ao abrir a lista): aprovar um vencido não cria lojista,
+  quem tenta entrar com a senha certa ouve que o pedido **expirou
+  e precisa pedir de novo**, e pedir de novo/adicionar direto não
+  fica bloqueado pelo pendente vencido. A lista da equipe vem em
+  **ordem alfabética de verdade** (total primeiro; "Álvaro" antes
+  de "Zeca", sem o acento jogar o nome para o fim).
+  Aprovar/recusar/remover pede
   confirmação **com nome, e-mail, telefone e papel** (homônimo não
   confunde), o contador da aba atualiza com o
   painel aberto e o formulário de adicionar não é preenchido
@@ -877,7 +900,9 @@ aberta, formulários e a aba aberta: o próximo lojista começa do zero.
   confirmação da senha atual; trocar e-mail ou senha encerra as
   sessões dos outros aparelhos. Edição **não salva** de Meu perfil (e
   de Configurações) **não some ao trocar de aba**: o digitado volta ao
-  retornar (senha nunca fica guardada). E tela velha não desfaz outro
+  retornar (senha nunca fica guardada); **Sair com edição não
+  salva** em Configurações/Meu perfil avisa na confirmação,
+  nomeando a aba, que o digitado é perdido. E tela velha não desfaz outro
   aparelho: salvar manda os valores lidos ao abrir (`esperado`) e, se
   perfil ou configurações mudaram no meio, o servidor **recusa (409)**,
   a tela avisa e recarrega com os valores atuais, sem sobrescrever. Se a consulta de quem está logado
@@ -922,7 +947,11 @@ aberta, formulários e a aba aberta: o próximo lojista começa do zero.
   com os dígitos, nunca o sinal de +) — um dígito errado não manda os
   pedidos para outra pessoa. **Taxa de entrega maior que o limite do
   frete grátis** (ex.: taxa R$ 200,00 e grátis a partir de R$ 100,00)
-  pede confirmação explicando o efeito. Pela API, os **três
+  pede confirmação explicando o efeito. As confirmações (WhatsApp,
+  taxa e fechamento parcial) só aparecem **depois de validar tudo**
+  (valores, WhatsApp, endereço, horários, datas e especiais), uma
+  vez cada: data inválida não faz confirmar a troca, corrigir e
+  confirmar tudo de novo. Pela API, os **três
   interruptores de pagamento são explícitos** (objeto parcial não
   desliga forma em silêncio) e **PUT vazio/sem campo válido é recusado**,
   nunca 200 fingindo que salvou. Salvar **fica no painel** (não joga para a vitrine),
@@ -1074,8 +1103,8 @@ de produtos.
 | --- | --- |
 | `scripts/criar-admin-total.js` | Criar o administrador total (terminal do servidor) |
 | `scripts/trocar-senha-admin.js` | Trocar a senha de um lojista pelo terminal |
-| `scripts/importar-produtos.js` | Prévia da importação/reimportação do catálogo do seed (sem `--confirmar` não grava nada), **nomeando os novos com preço, estoque, ativo/inativo e categoria**, os excluídos que não voltam, os renomeados e os inválidos, e listando **por produto cada campo que muda, de → para** (preço, ativo/inativo, estoque, categoria, descrição, foto, promoção encerrada); produto com opções é marcado — preço/estoque do seed só mudam a base e **não valem na venda**, e o contador separa o que vale do que é só base; com `--confirmar` faz backup do banco antes e sincroniza preço, categoria, descrição e foto sem duplicar, **sem nem tocar a coluna de estoque** (venda feita durante a importação não ressuscita; `--sincronizar-estoque` é que sobrescreve) e encerrando promoção que ficaria acima do preço novo. Categoria do seed só com **caixa/acento diferente** da que já existe ("RACOES PARA CAES") resolve para ela pelo slug, sem criar outra nem derrubar a importação — vale também para o seed inicial. Produto excluído no painel **não ressuscita** e renomeado não duplica (mapa do seed); seed defeituoso (nome repetido, estoque negativo, **preço que arredonda para R$ 0,00** como 0,004, **`ativo` sem vir explícito** — sem o campo não nasce inativo nem inativa quem existe —, categoria com slug colidindo) é relatado e pulado item a item |
-| `scripts/atualizar-fotos.js` | Atualizar só as fotos no banco local a partir do seed, sem tocar em preço, estoque nem nas edições do lojista |
+| `scripts/importar-produtos.js` | Prévia da importação/reimportação do catálogo do seed (sem `--confirmar` não grava nada), **nomeando os novos com preço, estoque, ativo/inativo e categoria**, os excluídos que não voltam, os renomeados e os inválidos, e listando **por produto cada campo que muda, de → para** (preço, ativo/inativo, estoque, categoria, descrição, foto, promoção encerrada); produto com opções é marcado — preço/estoque do seed só mudam a base e **não valem na venda**, e o contador separa o que vale do que é só base; com `--confirmar` faz backup do banco antes e sincroniza preço, categoria, descrição e foto sem duplicar (categoria/descrição **vazias no seed limpam** as do banco; campo ausente mantém; categoria de até 80 caracteres, o mesmo teto do painel; subir o preço avisa a promoção mantida, **inclusive a agendada para o futuro**, com datas legíveis), **sem nem tocar a coluna de estoque** (venda feita durante a importação não ressuscita; `--sincronizar-estoque` é que sobrescreve) e encerrando promoção que ficaria acima do preço novo. Categoria do seed só com **caixa/acento diferente** da que já existe ("RACOES PARA CAES") resolve para ela pelo slug, sem criar outra nem derrubar a importação — vale também para o seed inicial. Produto excluído no painel **não ressuscita** e renomeado não duplica (mapa do seed); seed defeituoso (nome repetido, estoque negativo, **preço que arredonda para R$ 0,00** como 0,004, **`ativo` sem vir explícito** — sem o campo não nasce inativo nem inativa quem existe —, categoria com slug colidindo) é relatado e pulado item a item |
+| `scripts/atualizar-fotos.js` | Atualizar só as fotos no banco local a partir do seed, sem tocar em preço, estoque nem nas edições do lojista; usa a **mesma definição de "sem foto" do servidor** (link de Facebook/Instagram expirado e arquivo `/uploads/` sumido contam como sem foto, no banco e no seed) |
 | `scripts/pedido-teste-lembrete.js` | Criar um pedido de teste antigo para exercitar a aba Lembretes (`--apagar` remove o teste) |
 | `scripts/pedido-teste-som.js` | Criar um pedido de teste de entrega agora para ouvir o aviso sonoro de pedido novo e testar os andamentos, incluindo o A caminho, com o painel do lojista aberto ou ao abrir o painel depois (`--apagar` remove o teste) |
 | `scripts/deploy.sh` | Atualizar o site na VPS sem apagar dados e fotos: backup prévio, atualização e conferência de que o site respondeu |
@@ -1132,8 +1161,8 @@ de outra pasta.
 | `GET/POST /api/admin/lembretes` | Clientes para lembrar após 30 dias da entrega, sem pedido em aberto (dias reais e mensagem sugerida); registrar exige a confirmação de envio (`confirmado: true`) e elegibilidade atual — lista velha recebe `409 lembrete_nao_elegivel` com o motivo, sem gravar — só lojista |
 | `GET/PUT /api/admin/config` | Taxa de entrega, frete grátis, interruptores Pix/Dinheiro/Cartão (`pagamentos: {pix, dinheiro, cartao}` — os três explícitos; lista antiga migra para os três), WhatsApp, endereço, horários, datas fechadas (`datas_fechadas`: lista ISO, padrão Natal de 2026 + feriados nacionais de 2027; vazia abre em todo feriado e o texto de horário perde o "feriados fechado") e horários especiais por data (`horarios_especiais`: lista `{data, entrega, retirada}` com abertura/fechamento, padrão 31/12/2026 das 8h às 14h nos dois e 24/12 normal; vazia é sem especial; data também fechada é recusada nomeando a data) — ver: lojista; alterar: só o administrador total. PUT vazio é recusado; `esperado` com os valores lidos recusa (409 `config_alterada`) se outro aparelho salvou no meio; trocar o WhatsApp pede `confirmar_troca_whatsapp`, taxa maior que o limite do frete grátis pede `confirmar_taxa_maior_que_frete_gratis` e fechar só um tipo num dia (sábado/especial sem entrega) pede `confirmar_fechamento_parcial`; horário especial em data passada nova e endereço "null"/só símbolos são recusados |
 | `PUT /api/admin/perfil` · `/email` · `/senha` | Perfil do lojista (e-mail/senha exigem a senha atual; nome/celular aceitam `esperado` e recusam 409 `perfil_alterado` se outro aparelho salvou no meio) |
-| `GET/POST/DELETE /api/admin/equipe` | Equipe da loja — e-mail/telefone e adicionar/remover só o administrador total; ao adicionar, celular é opcional |
-| `GET /api/admin/solicitacoes` · `POST .../aprovar` · `POST .../recusar` | Pedidos de acesso — só o administrador total; lista do mais antigo primeiro, paginada pelo cursor `?depois_de=` (criado_em+id, devolvido em `proximo_cursor`; `?limite=&deslocamento=` antigo continua aceito), com `{solicitacoes, total, limite, tem_mais, proximo_cursor}` e data de cada pedido; `?status=` aceita `pendente` (padrão), `aprovado`, `recusado` ou `todas` — outro valor é 400, nunca pendentes disfarçado |
+| `GET/POST/DELETE /api/admin/equipe` | Equipe da loja em ordem alfabética pt-BR (total primeiro, acento não joga "Álvaro" para o fim) — e-mail/telefone e adicionar/remover só o administrador total; ao adicionar, celular é opcional e pedido de acesso vencido (90+ dias) não bloqueia |
+| `GET /api/admin/solicitacoes` · `POST .../aprovar` · `POST .../recusar` · `POST .../recusar-pendentes` | Pedidos de acesso — só o administrador total; lista do mais antigo primeiro, paginada pelo cursor `?depois_de=` (criado_em+id, devolvido em `proximo_cursor`; `?limite=&deslocamento=` antigo continua aceito), com `{solicitacoes, total, limite, tem_mais, proximo_cursor}` e data de cada pedido; `?status=` aceita `pendente` (padrão), `aprovado`, `recusado` ou `todas` — outro valor é 400, nunca pendentes disfarçado. `recusar-pendentes` exige `{ids: [...]}` (só os pedidos mostrados na tela; sem ids é 400 e nada é recusado) e devolve `{recusados, expirados}`. Pendente com mais de 90 dias expira em todo caminho: aprovar vencido é 409 sem criar lojista, login com a senha certa recebe 403 `pedido_expirado` pedindo para solicitar de novo |
 
 Os valores de cada pedido (subtotal, entrega e total) são calculados **no
 servidor**, a partir dos preços do banco — o navegador nunca define o valor.

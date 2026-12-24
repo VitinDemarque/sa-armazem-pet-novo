@@ -1161,6 +1161,10 @@ function limparDadosAdminDOM() {
   assinaturaPedidosAdmin = '';
   assinaturaLembretesAdmin = '';
   assinaturaCarrinhosAdmin = '';
+  // Carga em voo de antes do Sair não repovoa o painel oculto.
+  seqPedidosAdmin++;
+  seqLembretesAdmin++;
+  seqCarrinhosAdmin++;
   renderOfertasWhatsStatus();
 }
 function revogarSessaoNoServidor(caminho, token) {
@@ -2082,11 +2086,17 @@ function promoDoItemCliente(item, agora = new Date()) {
   // janela. Sem campo de estoque (objeto montado na tela), não trava.
   const estoque = Number(item.estoque);
   const temEstoque = item.estoque == null || !Number.isFinite(estoque) || estoque > 0;
-  const ativa = temEstoque && (temJanela
+  // `vigente` é só a janela (sem datas, vale na hora); `ativa` é
+  // vendável agora (janela + estoque). Esgotado dentro da janela é
+  // "promoção vigente, mas esgotado" no painel — nunca "encerrada".
+  const vigente = temJanela
     ? janelaPromoAtivaCliente(item.promo_inicio, item.promo_fim, agora)
+    : true;
+  const ativa = temEstoque && (temJanela
+    ? vigente
     : item.em_promocao != null ? !!item.em_promocao : true);
   return {
-    ativa, base, preco: promo,
+    ativa, vigente, base, preco: promo,
     desconto: Math.min(99, Math.round((1 - promo / base) * 100)),
     inicio: item.promo_inicio || null, fim: item.promo_fim || null,
   };
@@ -8292,7 +8302,24 @@ async function loginAdmin(event) {
 }
 
 function sairAdmin() {
-  if (!confirm('Sair da área do lojista? A sessão deste aparelho é encerrada.')) return;
+  // Edição não salva de Configurações/Meu perfil (a da aba aberta
+  // captura agora; a de outra aba já está no rascunho) é perdida ao
+  // sair: a confirmação avisa nomeando a aba, em vez de apagar o
+  // digitado em silêncio. Senha digitada no perfil também conta.
+  if (abaAdminAtual === 'config') capturarRascunhoConfigAdmin();
+  if (abaAdminAtual === 'perfil') capturarRascunhoPerfilAdmin();
+  const senhaPerfilDigitada = ['perfil-admin-email-senha',
+    'perfil-admin-senha-atual', 'perfil-admin-nova-senha',
+    'perfil-admin-confirmar-senha']
+    .some((id) => (document.getElementById(id)?.value || '') !== '');
+  const edicoes = [
+    ...(rascunhoConfigAdmin ? ['Configurações'] : []),
+    ...(rascunhoPerfilAdmin || senhaPerfilDigitada ? ['Meu perfil'] : []),
+  ];
+  const aviso = edicoes.length
+    ? ` Você tem edição não salva em ${edicoes.join(' e ')}: ao sair, ela é perdida.`
+    : '';
+  if (!confirm(`Sair da área do lojista? A sessão deste aparelho é encerrada.${aviso}`)) return;
   encerrarSessaoAdmin(true);
   mostrarAdmin();
 }
@@ -8431,10 +8458,14 @@ async function abaAdmin(aba) {
   // apito continuam, em vez de parar por pedido que ninguém viu.
   if (aba === 'pedidos') {
     try {
-      await carregarAdminPedidos(true);
-      // Com busca/filtro, o pedido novo pode nem estar na lista:
-      // só marca como visto (para o apito) sem filtro nenhum.
-      if (!pedidosAdminFiltrados()) fecharAvisoPedidoNovo();
+      const desenhou = await carregarAdminPedidos(true);
+      // Só marca como visto com lista válida DESENHADA e a aba
+      // ainda na frente, sem busca/filtro (filtrada, o pedido novo
+      // pode nem estar na lista): tocar Pedidos e ir para outra aba
+      // na rede lenta, ou carga velha descartada por um 2º toque
+      // (cuja falha avisa que o aviso continua), não para o apito
+      // por pedido que ninguém viu.
+      if (desenhou && vendoPedidosSemFiltro()) fecharAvisoPedidoNovo();
     } catch (e) {
       toast('Não consegui carregar os pedidos agora. O aviso continua até a lista abrir.');
       throw e;
@@ -8698,7 +8729,8 @@ async function verificarPedidosNovos() {
       // visto, igual a quem já estava na tela. Com filtro/busca o
       // pedido novo pode nem aparecer na lista, então o apito
       // continua como antes (vendoPedidos é falso nesse caso).
-      if (recarregou && estadoAvisoPedidos.pendentesAviso.length) {
+      if (recarregou && vendoPedidosSemFiltro()
+          && estadoAvisoPedidos.pendentesAviso.length) {
         fecharAvisoPedidoNovo();
       }
     }
@@ -8724,9 +8756,13 @@ async function verificarPedidosNovos() {
       // pop-up. Filtrada/buscada ou página em segundo plano NÃO
       // engole o apito: o pedido novo pode nem aparecer na lista.
       try {
-        await recarregarAdminPedidosAbertos();
-        fecharAvisoPedidoNovo();
-        return;
+        const desenhou = await recarregarAdminPedidosAbertos();
+        // Recarga descartada (busca/filtro novo) ou aba trocada
+        // durante a rede não é "ver": segue para o aviso abaixo.
+        if (desenhou && vendoPedidosSemFiltro()) {
+          fecharAvisoPedidoNovo();
+          return;
+        }
       } catch (e) { /* segue para o aviso abaixo */ }
     }
     if (primeiraVerificacao && estadoAvisoPedidos.suprimirPrimeiroAviso) {
@@ -8922,14 +8958,14 @@ function textoPromoAdmin(p) {
       return ` <span class="etiqueta">EM PROMOÇÃO</span> <small class="muted">opção(ões): ${esc(ativas.map((v) => v.rotulo).join(', '))}</small>`;
     }
     const vigentesEsgotadas = variantes.filter((v) => {
-      const pr = promoDoItemCliente(v); return pr && pr.ativa && !(v.estoque > 0);
+      const pr = promoDoItemCliente(v); return pr && pr.vigente && !(v.estoque > 0);
     });
     if (vigentesEsgotadas.length) {
       return ` <small class="muted">· promoção vigente, mas esgotado (opção ${esc(vigentesEsgotadas.map((v) => v.rotulo).join(', '))}) — volta ao repor estoque</small>`;
     }
     const agendadas = variantes
       .map((v) => ({ v, promo: promoDoItemCliente(v) }))
-      .filter((x) => x.promo && !x.promo.ativa && x.promo.inicio
+      .filter((x) => x.promo && !x.promo.vigente && x.promo.inicio
         && normalizarDataPromoCliente(x.promo.inicio) > agoraLocalCliente());
     if (agendadas.length) {
       const x = agendadas[0];
@@ -8939,7 +8975,7 @@ function textoPromoAdmin(p) {
   }
   if (p.preco_promocional == null) return '';
   const promo = promoDoItemCliente(p);
-  if (promo && promo.ativa) return p.estoque > 0
+  if (promo && promo.vigente) return p.estoque > 0
     ? ' <span class="etiqueta">EM PROMOÇÃO</span>'
     : ' <small class="muted">· promoção vigente, mas esgotado — volta ao repor estoque</small>';
   if (p.promo_inicio && normalizarDataPromoCliente(p.promo_inicio) > agoraLocalCliente()) {
@@ -8960,7 +8996,7 @@ function resumoOpcoesAdmin(p) {
   const opcoes = variantes.map((v) => {
     const promo = promoDoItemCliente(v);
     const emPromo = !!(promo && promo.ativa);
-    const promoVigente = !!(promo && promo.ativa);
+    const promoVigente = !!(promo && promo.vigente);
     return `${esc(v.rotulo)}: ${promoVigente ? `<span class="preco-antigo">${fmt(v.preco)}</span> ${fmt(v.preco_promocional)}` : fmt(precoVarianteVigente(p, v))} · estoque ${v.estoque}${emPromo ? ' · em promoção' : promoVigente ? ' · promoção vigente, esgotado' : ''}`;
   }).join(' · ');
   return `<br><small class="muted opcoes-admin">${variantes.length} opção(ões) · estoque total ${estoqueTotal} — ${opcoes}</small>`;
@@ -8997,18 +9033,22 @@ function guardarProdutosAdminCache(lista) {
 // (10 minutos). Vão no CORPO da consulta, nunca na URL: com
 // milhares de quebradas, os ids na URL passavam de 10.000
 // caracteres, o servidor recusava e a lista velha ficava sem aviso.
-function idsFotosQuebradasAdmin() {
+function fotosQuebradasAdminConsulta() {
   const agora = Date.now();
-  return [...fotosQuebradasAdmin.keys()]
-    .filter((id) => agora - (fotosQuebradasQuando.get(id) || 0) <= VALIDADE_FOTO_QUEBRADA_MS);
+  // Id + endereço que quebrou: o servidor só conta se a foto atual
+  // ainda é esse endereço — trocar a foto tira do "Sem foto" na
+  // hora, sem esperar a marca de 10 minutos vencer.
+  return [...fotosQuebradasAdmin.entries()]
+    .filter(([id]) => agora - (fotosQuebradasQuando.get(id) || 0) <= VALIDADE_FOTO_QUEBRADA_MS)
+    .map(([id, imagem]) => ({ id, imagem }));
 }
 // Filtros da lista do lojista para o POST /consulta: busca (colada
 // longa inclusive, sem estourar URL nem teto de 200), "sem foto" e
 // TODAS as quebradas conhecidas — também fora do filtro, para o
 // contador do botão enxergar as mesmas que o filtro mostraria.
 function corpoAdminProdutos(extra = {}) {
-  const corpo = { ...extra, quebradas: idsFotosQuebradasAdmin() };
-  if (buscaAdmin.trim()) corpo.busca = buscaAdmin.trim().slice(0, 2000);
+  const corpo = { ...extra, quebradas: fotosQuebradasAdminConsulta() };
+  if (buscaAdmin.trim()) corpo.busca = buscaAdmin.trim().slice(0, 120);
   if (filtroSemFotoAdmin) corpo.sem_foto = true;
   return corpo;
 }
@@ -10330,7 +10370,7 @@ async function carregarProdutosCategoriaAberta(reiniciar = true, botao = null) {
     const r = await consultarAdminProdutos({
       categoria: categoriaAbertaAdmin,
       pagina: paginaCategoriaAberta, por_pagina: LOTE_ADMIN,
-      quebradas: idsFotosQuebradasAdmin(),
+      quebradas: fotosQuebradasAdminConsulta(),
     });
     if (seq !== seqCategoriaAberta || categoriaDaConsulta !== categoriaAbertaAdmin) return;
     const novos = (r.produtos || [])
@@ -10362,7 +10402,7 @@ async function carregarAdminCategorias() {
   const [cats, r] = await Promise.all([
     api('/api/categorias'),
     // Uma página mínima só para trazer contagens e totais.
-    consultarAdminProdutos({ pagina: 1, por_pagina: 1, quebradas: idsFotosQuebradasAdmin() }),
+    consultarAdminProdutos({ pagina: 1, por_pagina: 1, quebradas: fotosQuebradasAdminConsulta() }),
   ]);
   categoriasAdmin = cats;
   const seletorNova = document.getElementById('nova-categoria-icone');
@@ -10788,7 +10828,26 @@ async function renomearCategoria(id) {
 }
 
 async function excluirCategoria(id, botao) {
-  if (!confirm('Excluir esta categoria? Os produtos dela ficam sem categoria.')) return;
+  const categoria = categoriasAdmin.find((c) => String(c.id) === String(id));
+  const nome = categoria?.nome || 'esta categoria';
+  const total = contagensCategoriasAdmin[id] || 0;
+  const botaoBanner = categoria ? BANNER_DA_CATEGORIA_TEMA[categoria.slug] : null;
+  const outrasDoTema = botaoBanner
+    ? categoriasAdmin.filter((c) => String(c.id) !== String(id)
+      && BANNER_DA_CATEGORIA_TEMA[c.slug] === botaoBanner).length
+    : 0;
+  const avisoBanner = botaoBanner
+    ? `\n\n"${nome}" é uma categoria do banner da página inicial: ao excluir, o botão "${botaoBanner}" `
+      + (outrasDoTema
+        ? 'continua abrindo as outras categorias do tema, mas sem os produtos desta.'
+        : 'passa a abrir um tema vazio, sem produtos.')
+    : '';
+  if (!confirm(
+    `Excluir a categoria "${nome}"?\n\n`
+    + (total
+      ? `${total} ${total === 1 ? 'produto dela fica' : 'produtos dela ficam'} sem categoria (nenhum produto é excluído).`
+      : 'Ela não tem produtos.')
+    + avisoBanner)) return;
   await comBotaoCarregando(botao, 'Excluindo…', async () => {
     try {
       await api(`/api/admin/categorias/${id}`, { metodo: 'DELETE', token: tokenAdmin() });
@@ -10874,10 +10933,13 @@ async function carregarAdminPedidos(reiniciar = false, botao = null) {
     temMaisPedidosAdmin = false; seqPedidosAdmin++;
   }
   const seq = seqPedidosAdmin;
+  const token = tokenAdmin();
   const restaurar = botao ? botaoCarregando(botao, 'Carregando…') : null;
   try {
     const r = await buscarPaginaPedidosAdmin(paginaPedidosAdmin, listaPedidosAdmin);
-    if (seq !== seqPedidosAdmin) return; // filtro trocou no meio: página velha fora
+    // Filtro trocou (ou saiu da conta) no meio: página velha fora.
+    // Devolve false para quem chamou não tratar como lista vista.
+    if (seq !== seqPedidosAdmin || tokenAdmin() !== token) return false;
     const novos = (r.pedidos || []).filter((p) => !listaPedidosAdmin.some((x) => x.id === p.id));
     listaPedidosAdmin = listaPedidosAdmin.concat(novos);
     totalPedidosAdmin = r.total ?? listaPedidosAdmin.length;
@@ -10886,6 +10948,7 @@ async function carregarAdminPedidos(reiniciar = false, botao = null) {
       : novos.length > 0 && listaPedidosAdmin.length < totalPedidosAdmin;
     atualizarContadorPedidosAdmin(r.pendentes_total);
     renderAdminPedidos();
+    return true;
   } finally {
     if (restaurar) restaurar();
   }
@@ -10893,12 +10956,25 @@ async function carregarAdminPedidos(reiniciar = false, botao = null) {
 async function mostrarMaisAdminPedidos(botao) {
   if (!temMaisPedidosAdmin) return;
   const seq = seqPedidosAdmin;
+  // Desabilitar o botão focado larga o foco no corpo: guarda se o
+  // teclado estava nele para devolver ao novo "Mostrar mais".
+  const tinhaFoco = !!botao && document.activeElement === botao;
   paginaPedidosAdmin++;
   try { await carregarAdminPedidos(false, botao); }
   catch (e) {
     if (seq === seqPedidosAdmin) {
       paginaPedidosAdmin--;
       toast('Não consegui carregar mais pedidos agora. Tente de novo.');
+    }
+  } finally {
+    // Sem roubar foco de quem já foi para outro lugar na espera.
+    if (tinhaFoco && (!document.activeElement
+        || document.activeElement === document.body)) {
+      const alvo = document.querySelector('#lista-pedidos-admin .btn-ver-mais')
+        || document.querySelector(
+          '#lista-pedidos-admin .btn-status-pedido:not([disabled])')
+        || document.getElementById('busca-pedidos-admin');
+      if (alvo) alvo.focus({ preventScroll: true });
     }
   }
 }
@@ -10981,9 +11057,17 @@ function restaurarEstadoListaPedidos(estado) {
   if (!estado) return;
   window.scrollTo(0, estado.rolagem);
   if (estado.focoPedido && estado.focoStatus) {
-    document.querySelector(
-      `.btn-status-pedido[data-pedido-id="${estado.focoPedido}"][data-novo-status="${estado.focoStatus}"]`)
-      ?.focus({ preventScroll: true });
+    // O botão focado pode ter virado o andamento atual (desabilitado)
+    // no redesenho: focar desabilitado larga o teclado no corpo.
+    // Vai para o próximo habilitado do mesmo cartão (ou o anterior).
+    const botoes = [...document.querySelectorAll(
+      `.btn-status-pedido[data-pedido-id="${estado.focoPedido}"]`)];
+    const indice = botoes.findIndex(
+      (b) => b.dataset.novoStatus === estado.focoStatus);
+    const alvo = botoes.slice(Math.max(0, indice)).find((b) => !b.disabled)
+      || [...botoes].reverse().find((b) => !b.disabled)
+      || document.querySelector('#lista-pedidos-admin .btn-ver-mais');
+    if (alvo) alvo.focus({ preventScroll: true });
   } else if (estado.focoMostrarMais) {
     document.querySelector('#lista-pedidos-admin .btn-ver-mais')
       ?.focus({ preventScroll: true });
@@ -11025,6 +11109,7 @@ function restaurarEstadoListaPedidos(estado) {
 async function recarregarAdminPedidosAbertos() {
   const paginasAbertas = Math.max(1, paginaPedidosAdmin);
   const seq = ++seqPedidosAdmin;
+  const token = tokenAdmin();
   // Busca as páginas abertas para uma lista temporária, sem tocar
   // na tela: redesenhar página a página a cada 10s era o que
   // perdia foco/seleção e engolia clique mesmo sem nada mudar.
@@ -11035,7 +11120,8 @@ async function recarregarAdminPedidosAbertos() {
   let paginasBuscadas = 0;
   for (let pagina = 1; pagina <= paginasAbertas; pagina++) {
     const r = await buscarPaginaPedidosAdmin(pagina, novaLista);
-    if (seq !== seqPedidosAdmin) return false; // busca/filtro novo manda na tela
+    // Busca/filtro novo (ou Sair) manda na tela: recarga velha fora.
+    if (seq !== seqPedidosAdmin || tokenAdmin() !== token) return false;
     const novos = (r.pedidos || [])
       .filter((p) => !novaLista.some((x) => x.id === p.id));
     novaLista = novaLista.concat(novos);
@@ -11349,6 +11435,9 @@ async function mudarStatusPedido(id, status, botao) {
   const grupo = botao.closest('.status-pedido');
   const botoes = grupo ? [...grupo.querySelectorAll('.btn-status-pedido')] : [botao];
   const estavamDesabilitados = botoes.map((b) => b.disabled);
+  // Desabilitar o botão focado larga o foco no corpo (teclado):
+  // guarda para devolver ao mesmo cartão quando terminar.
+  const tinhaFoco = !!botao && document.activeElement === botao;
   botoes.forEach((b) => { b.disabled = true; });
   const restaurar = botaoCarregando(botao, 'Salvando…');
   try {
@@ -11403,6 +11492,27 @@ async function mudarStatusPedido(id, status, botao) {
   } finally {
     if (restaurar) restaurar();
     botoes.forEach((b, i) => { b.disabled = estavamDesabilitados[i]; });
+    // Devolve o foco sem roubar de quem já foi para outro lugar:
+    // sem redesenho, o próprio botão; com redesenho, o próximo
+    // habilitado do mesmo cartão (o novo andamento fica
+    // desabilitado), senão o anterior, o WhatsApp do cartão ou o
+    // "Mostrar mais".
+    if (tinhaFoco && (!document.activeElement
+        || document.activeElement === document.body)) {
+      let alvo = botao && botao.isConnected && !botao.disabled ? botao : null;
+      if (!alvo) {
+        const novos = [...document.querySelectorAll(
+          `.btn-status-pedido[data-pedido-id="${id}"]`)];
+        const indice = novos.findIndex((b) => b.dataset.novoStatus === status);
+        alvo = novos.slice(Math.max(0, indice)).find((b) => !b.disabled)
+          || [...novos].reverse().find((b) => !b.disabled)
+          || novos[0]?.closest('.item-lista')
+            ?.querySelector('a.btn-whats-cliente')
+          || document.querySelector('#lista-pedidos-admin .btn-ver-mais')
+          || document.getElementById('busca-pedidos-admin');
+      }
+      if (alvo) alvo.focus({ preventScroll: true });
+    }
   }
 }
 
@@ -11412,8 +11522,26 @@ async function mudarStatusPedido(id, status, botao) {
 // confirma aqui, e só então o lembrete é registrado e a pessoa sai
 // da lista até comprar de novo e sumir por mais 30 dias.
 let assinaturaLembretesAdmin = '';
+let seqLembretesAdmin = 0; // resposta velha não ressuscita lembrado
 async function carregarAdminLembretes() {
-  const lista = await api('/api/admin/lembretes', { token: tokenAdmin() });
+  const seq = ++seqLembretesAdmin;
+  const token = tokenAdmin();
+  let lista;
+  try {
+    lista = await api('/api/admin/lembretes', { token });
+  } catch (e) {
+    // Falha de carga já superada (ou de antes do Sair) não vira aviso.
+    if (seq !== seqLembretesAdmin || tokenAdmin() !== token) {
+      return window._lembretesAdmin || [];
+    }
+    throw e;
+  }
+  // Resposta atrasada (ciclo de ~1min) depois de registrar um
+  // lembrete — ou depois do Sair — não volta lista/contador nem
+  // repovoa o painel oculto com nome/telefone.
+  if (seq !== seqLembretesAdmin || tokenAdmin() !== token) {
+    return window._lembretesAdmin || [];
+  }
   window._lembretesAdmin = lista;
   const contador = document.getElementById('contador-tab-lembretes');
   if (contador) contador.textContent = lista.length ? `(${lista.length})` : '';
@@ -11562,6 +11690,7 @@ async function lembrarClienteInterno(chave, botao) {
 // no carrinho (regra do dono): carrinho recém-montado não aparece, e
 // voltar/mexer tira da lista e reinicia a contagem.
 let assinaturaCarrinhosAdmin = '';
+let seqCarrinhosAdmin = 0; // resposta velha não ressuscita lembrado
 // "há 5 minutos", "há 3 horas", "há 2 dias" a partir do ISO do servidor.
 function tempoDesdeTexto(iso) {
   const quando = new Date(iso || '');
@@ -11577,8 +11706,22 @@ function tempoDesdeTexto(iso) {
   return `há ${meses} ${meses === 1 ? 'mês' : 'meses'}`;
 }
 async function carregarAdminCarrinhos() {
-  const lista = await api('/api/admin/carrinhos-esquecidos',
-    { token: tokenAdmin() });
+  const seq = ++seqCarrinhosAdmin;
+  const token = tokenAdmin();
+  let lista;
+  try {
+    lista = await api('/api/admin/carrinhos-esquecidos', { token });
+  } catch (e) {
+    if (seq !== seqCarrinhosAdmin || tokenAdmin() !== token) {
+      return window._carrinhosAdmin || [];
+    }
+    throw e;
+  }
+  // Idem Lembretes: resposta atrasada não ressuscita carrinho já
+  // lembrado (Lembrar duplicaria o WhatsApp) nem repovoa após Sair.
+  if (seq !== seqCarrinhosAdmin || tokenAdmin() !== token) {
+    return window._carrinhosAdmin || [];
+  }
   window._carrinhosAdmin = lista;
   const contador = document.getElementById('contador-tab-carrinhos');
   if (contador) contador.textContent = lista.length ? `(${lista.length})` : '';
@@ -11736,8 +11879,9 @@ function atualizarContadorTabClientes(totalGeral) {
 // Contador da aba na entrada do painel, sem baixar a lista toda:
 // uma página de 1 já traz o total geral de cadastrados.
 async function atualizarContadorClientesAdmin() {
-  const r = await api('/api/admin/clientes?pagina=1&por_pagina=1',
-    { token: tokenAdmin() });
+  const token = tokenAdmin();
+  const r = await api('/api/admin/clientes?pagina=1&por_pagina=1', { token });
+  if (tokenAdmin() !== token) return; // resposta de antes do Sair
   atualizarContadorTabClientes(r.total_geral ?? r.total);
 }
 
@@ -11754,6 +11898,7 @@ async function carregarAdminClientes(reiniciar = false, botao = null) {
     seqClientesAdmin++;
   }
   const seq = seqClientesAdmin;
+  const token = tokenAdmin();
   const restaurar = botao ? botaoCarregando(botao, 'Carregando…') : null;
   try {
     // "Mostrar mais" vai pelo cursor (nome+id do último mostrado):
@@ -11765,9 +11910,8 @@ async function carregarAdminClientes(reiniciar = false, botao = null) {
     else params.set('pagina', '1');
     const busca = document.getElementById('busca-clientes-admin')?.value.trim();
     if (busca) params.set('busca', busca);
-    const r = await api('/api/admin/clientes?' + params.toString(),
-      { token: tokenAdmin() });
-    if (seq !== seqClientesAdmin) return; // busca trocou no meio
+    const r = await api('/api/admin/clientes?' + params.toString(), { token });
+    if (seq !== seqClientesAdmin || tokenAdmin() !== token) return; // busca trocou/Sair
     const novos = (r.clientes || [])
       .filter((c) => !listaClientesAdmin.some((x) => x.id === c.id));
     listaClientesAdmin = listaClientesAdmin.concat(novos);
@@ -11792,7 +11936,27 @@ async function carregarAdminClientes(reiniciar = false, botao = null) {
 // as páginas de pedidos dele), preservando busca, rolagem e foco.
 // Sem mudança (assinatura), não redesenha nem engole clique.
 async function recarregarAdminClientesAbertos() {
+  // Captura o estado que esta recarga representa: se no meio da rede
+  // o lojista abrir/fechar outro cliente, mudar a busca, abrir mais
+  // páginas/pedidos ou sair da conta, a resposta velha é descartada
+  // — sem isso o detalhe de um cliente aparecia embaixo do nome de
+  // outro (e lista/contador voltavam) até o próximo ciclo.
+  const token = tokenAdmin();
   const busca = document.getElementById('busca-clientes-admin')?.value.trim() || '';
+  const abertoId = clienteAbertoAdmin;
+  const detalheCapturado = detalheClienteAdmin;
+  const seqLista = seqClientesAdmin;
+  const seqDetalhe = seqDetalheClienteAdmin;
+  const cursorCapturado = cursorClientesAdmin;
+  const tamanhoCapturado = listaClientesAdmin.length;
+  const aindaVale = () => tokenAdmin() === token
+    && seqClientesAdmin === seqLista
+    && seqDetalheClienteAdmin === seqDetalhe
+    && clienteAbertoAdmin === abertoId
+    && detalheClienteAdmin === detalheCapturado
+    && cursorClientesAdmin === cursorCapturado
+    && listaClientesAdmin.length === tamanhoCapturado
+    && (document.getElementById('busca-clientes-admin')?.value.trim() || '') === busca;
   const alvo = Math.max(LOTE_CLIENTES_ADMIN, listaClientesAdmin.length);
   const novaLista = [];
   let cursor = null;
@@ -11804,8 +11968,8 @@ async function recarregarAdminClientesAbertos() {
     if (cursor) params.set('depois_de', cursor);
     else params.set('pagina', '1');
     if (busca) params.set('busca', busca);
-    const r = await api('/api/admin/clientes?' + params.toString(),
-      { token: tokenAdmin() });
+    const r = await api('/api/admin/clientes?' + params.toString(), { token });
+    if (!aindaVale()) return false;
     const conhecidos = new Set(novaLista.map((c) => c.id));
     novaLista.push(...(r.clientes || []).filter((c) => !conhecidos.has(c.id)));
     total = r.total ?? novaLista.length;
@@ -11813,19 +11977,20 @@ async function recarregarAdminClientesAbertos() {
     cursor = r.proximo_cursor || null;
     temMais = !!r.tem_mais && !!cursor;
   } while (temMais && novaLista.length < alvo);
-  let novoDetalhe = detalheClienteAdmin;
-  if (clienteAbertoAdmin != null) {
+  let novoDetalhe = detalheCapturado;
+  if (abertoId != null) {
     const alvoPedidos = Math.max(1,
-      (detalheClienteAdmin?.pedidos || []).length);
+      (detalheCapturado?.pedidos || []).length);
     try {
-      let detalhe = await api(`/api/admin/clientes/${clienteAbertoAdmin}`,
-        { token: tokenAdmin() });
+      let detalhe = await api(`/api/admin/clientes/${abertoId}`, { token });
+      if (!aindaVale()) return false;
       while (detalhe.pedidos_tem_mais
           && (detalhe.pedidos || []).length < alvoPedidos
           && detalhe.pedidos_proximo_cursor != null) {
         const mais = await api(
-          `/api/admin/clientes/${clienteAbertoAdmin}?pedidos_antes_de=${detalhe.pedidos_proximo_cursor}`,
-          { token: tokenAdmin() });
+          `/api/admin/clientes/${abertoId}?pedidos_antes_de=${detalhe.pedidos_proximo_cursor}`,
+          { token });
+        if (!aindaVale()) return false;
         const conhecidos = new Set((detalhe.pedidos || []).map((p) => p.id));
         detalhe = {
           ...mais,
@@ -11835,6 +12000,7 @@ async function recarregarAdminClientesAbertos() {
       }
       novoDetalhe = detalhe;
     } catch (e) {
+      if (!aindaVale()) return false;
       if (e && e.status === 404) {
         // Cliente sumiu do cadastro: fecha o detalhe.
         clienteAbertoAdmin = null;
@@ -11843,10 +12009,11 @@ async function recarregarAdminClientesAbertos() {
       } else throw e;
     }
   }
+  if (!aindaVale() && clienteAbertoAdmin !== null) return false;
   const assinatura = JSON.stringify(
     [busca, total, totalGeral, temMais, novaLista, clienteAbertoAdmin, novoDetalhe]);
   atualizarContadorTabClientes(totalGeral ?? total);
-  if (assinatura === assinaturaClientesAdmin) return;
+  if (assinatura === assinaturaClientesAdmin) return true;
   assinaturaClientesAdmin = assinatura;
   const rolagem = window.scrollY;
   listaClientesAdmin = novaLista;
@@ -11856,6 +12023,7 @@ async function recarregarAdminClientesAbertos() {
   detalheClienteAdmin = novoDetalhe;
   renderAdminClientes();
   window.scrollTo(0, rolagem);
+  return true;
 }
 
 async function mostrarMaisAdminClientes(botao) {
@@ -12377,7 +12545,20 @@ async function salvarConfig(event) {
   event.preventDefault();
   const taxa = parseDinheiroCliente(document.getElementById('cfg-taxa').value);
   const gratis = parseDinheiroCliente(document.getElementById('cfg-gratis').value);
-  if (gratis != null && !(gratis > 0)) {
+  // Valida TUDO antes de qualquer confirmação (WhatsApp/taxa/
+  // fechamento parcial): confirmar a troca e só depois ouvir que
+  // uma data está inválida fazia confirmar tudo de novo ao corrigir.
+  if (taxa == null || taxa > 10000) {
+    toast('Taxa de entrega inválida. Use um valor de R$ 0,00 a R$ 10.000, com vírgula (ex.: 7,00).', false, 9000);
+    document.getElementById('cfg-taxa').focus();
+    return;
+  }
+  if (gratis == null || gratis > 1000000) {
+    toast('Valor do frete grátis inválido. Confira o valor, com vírgula (ex.: 100,00).', false, 9000);
+    document.getElementById('cfg-gratis').focus();
+    return;
+  }
+  if (!(gratis > 0)) {
     toast('Frete grátis a partir de R$ 0,00 deixaria TODA entrega grátis. Informe um valor maior que zero (ex.: 100,00) — para entrega sempre grátis, deixe a taxa de entrega em R$ 0,00.', false, 9000);
     document.getElementById('cfg-gratis').focus();
     return;
@@ -12392,37 +12573,30 @@ async function salvarConfig(event) {
   const whatsappLoja = telefoneDoCampo('cfg-whatsapp');
   const digitosWhats = String(whatsappLoja || '').replace(/\D/g, '');
   const estrangeiro = !digitosWhats.startsWith('55');
-  const whatsappAntigo = configAdminLida ? configAdminLida.whatsapp : '';
-  const trocouWhatsapp = digitosWhats !== whatsappAntigo.replace(/\D/g, '');
-  // Trocar o WhatsApp da loja sempre confirma antigo → novo, brasileiro
-  // ou não: um dígito errado manda todos os pedidos para outra pessoa.
-  if (trocouWhatsapp && !confirm(
-    `Trocar o WhatsApp da loja de ${formatarTelefone(whatsappAntigo) || whatsappAntigo} `
-    + `para ${formatarTelefone(whatsappLoja) || whatsappLoja}? `
-    + 'Todos os pedidos vão para o número novo.'
-    + (estrangeiro ? ' Atenção: o número novo não é brasileiro.' : ''))) {
+  if (!telefoneCanonicoCliente(whatsappLoja)
+      || (estrangeiro && digitosWhats.length < 10)) {
+    toast('Informe um celular válido para o WhatsApp da loja, com DDD e 9 dígitos (ex.: (32) 98853-2033). Telefone fixo não recebe WhatsApp.', false, 9000);
     document.getElementById('cfg-whatsapp').focus();
     return;
   }
+  const whatsappAntigo = configAdminLida ? configAdminLida.whatsapp : '';
+  const trocouWhatsapp = digitosWhats !== whatsappAntigo.replace(/\D/g, '');
   // Taxa maior que o limite do frete grátis pede confirmação com o
   // efeito explicado (só quando a taxa ou o limite estão mudando).
   const mexeuTaxaOuLimite = !configAdminLida
-    || (taxa != null && Math.round(taxa * 100)
-      !== Math.round(configAdminLida.taxa_entrega * 100))
-    || (gratis != null && Math.round(gratis * 100)
-      !== Math.round(configAdminLida.frete_gratis_acima * 100));
-  const confirmarTaxaMaior = taxa != null && gratis != null
-    && taxa > gratis && mexeuTaxaOuLimite;
-  if (confirmarTaxaMaior && !confirm(
-    `A taxa de entrega (${fmt(taxa)}) ficou maior que o limite do frete grátis (${fmt(gratis)}). `
-    + `Na prática: compra abaixo de ${fmt(gratis)} paga ${fmt(taxa)} de entrega `
-    + `e, a partir de ${fmt(gratis)}, a entrega sai grátis de uma vez. É isso mesmo?`)) {
-    document.getElementById('cfg-taxa').focus();
-    return;
-  }
+    || Math.round(taxa * 100)
+      !== Math.round(configAdminLida.taxa_entrega * 100)
+    || Math.round(gratis * 100)
+      !== Math.round(configAdminLida.frete_gratis_acima * 100);
+  const confirmarTaxaMaior = taxa > gratis && mexeuTaxaOuLimite;
   // Endereço da loja de verdade: "null" e só símbolos não vão para
   // o cliente na retirada (o servidor recusa igual). Vazio pode.
   const enderecoLoja = document.getElementById('cfg-endereco-loja').value.trim();
+  if (enderecoLoja.length > 200) {
+    toast('O endereço da loja precisa ter no máximo 200 caracteres.', false, 9000);
+    document.getElementById('cfg-endereco-loja').focus();
+    return;
+  }
   if (enderecoLoja && (/^(null|undefined)$/i.test(enderecoLoja)
       || !/[\p{L}\p{N}]/u.test(enderecoLoja))) {
     toast('Informe o endereço da loja de verdade (ex.: Avenida Constantino Pinto 265, Centro, Muriaé/MG) — ou deixe vazio para não mostrar endereço.', false, 9000);
@@ -12479,6 +12653,25 @@ async function salvarConfig(event) {
     const dataBR = `${conflitoEspecial.data.slice(8, 10)}/${conflitoEspecial.data.slice(5, 7)}/${conflitoEspecial.data.slice(0, 4)}`;
     toast(`A data ${dataBR} está ao mesmo tempo nas datas fechadas e nos horários especiais: ou a loja fecha o dia todo, ou abre em horário especial. Tire a data de uma das duas listas e salve de novo — nada foi salvo.`, false, 9000);
     document.getElementById('cfg-horarios-especiais').focus();
+    return;
+  }
+  // Só agora, com tudo validado, as confirmações — uma vez cada:
+  // trocar o WhatsApp (antigo → novo, brasileiro ou não: um dígito
+  // errado manda todos os pedidos para outra pessoa) e taxa maior
+  // que o limite do frete grátis, com o efeito explicado.
+  if (trocouWhatsapp && !confirm(
+    `Trocar o WhatsApp da loja de ${formatarTelefone(whatsappAntigo) || whatsappAntigo} `
+    + `para ${formatarTelefone(whatsappLoja) || whatsappLoja}? `
+    + 'Todos os pedidos vão para o número novo.'
+    + (estrangeiro ? ' Atenção: o número novo não é brasileiro.' : ''))) {
+    document.getElementById('cfg-whatsapp').focus();
+    return;
+  }
+  if (confirmarTaxaMaior && !confirm(
+    `A taxa de entrega (${fmt(taxa)}) ficou maior que o limite do frete grátis (${fmt(gratis)}). `
+    + `Na prática: compra abaixo de ${fmt(gratis)} paga ${fmt(taxa)} de entrega `
+    + `e, a partir de ${fmt(gratis)}, a entrega sai grátis de uma vez. É isso mesmo?`)) {
+    document.getElementById('cfg-taxa').focus();
     return;
   }
   // Fechar só um tipo num dia (sábado sem entrega, especial sem
@@ -12560,7 +12753,7 @@ function renderSolicitacoesAdmin() {
   document.getElementById('lista-solicitacoes').innerHTML = (total > 1
     ? `<div class="item-lista"><div class="item-info"><strong>${total} pedidos pendentes</strong></div>`
       + '<div class="acoes"><button class="btn-small perigo" type="button" '
-      + 'onclick="recusarTodasSolicitacoes(this)">Recusar todos</button></div></div>'
+      + `onclick="recusarTodasSolicitacoes(this)">${itens.length < total ? `Recusar os ${itens.length} mostrados` : 'Recusar todos'}</button></div></div>`
     : '') + (total === 0
     ? '<p class="empty empty-compact">Nenhum pedido de acesso pendente.<br><span class="small">Novos pedidos aparecem aqui para o administrador total aprovar ou recusar.</span></p>'
     : itens.map((s) => `
@@ -12705,12 +12898,31 @@ async function acaoEquipeComRecarga(acao, mensagemSucesso, aoSucesso = null) {
 }
 
 async function recusarTodasSolicitacoes(botao) {
-  if (!confirm('Recusar TODOS os pedidos de acesso pendentes? Quem quiser entrar precisa pedir de novo.')) return;
+  // Só os pedidos que estão na tela, com a quantidade na confirmação:
+  // pedido que chegou depois da lista aberta (ou além do "Mostrar
+  // mais") não é recusado sem o total ter visto.
+  const ids = solicitacoesAdmin.itens.map((s) => s.id);
+  if (!ids.length) {
+    toast('Nenhum pedido na tela para recusar. Recarregue a lista e tente de novo.');
+    return;
+  }
+  const naoMostrados = Math.max(0,
+    (solicitacoesAdmin.total || ids.length) - ids.length);
+  if (!confirm(`Recusar os ${ids.length} pedido(s) de acesso pendentes que estão na tela? Quem quiser entrar precisa pedir de novo.`
+    + (naoMostrados
+      ? ` Pedido que não está na tela (${naoMostrados} além destes, ou que chegar agora) NÃO é recusado.`
+      : ' Pedido que chegar depois desta confirmação não é recusado.'))) return;
   await comBotaoCarregando(botao, 'Recusando…', async () => {
     await acaoEquipeComRecarga(
       () => api('/api/admin/solicitacoes/recusar-pendentes',
-        { metodo: 'POST', token: tokenAdmin() }),
-      (r) => `${r.recusados} pedido(s) recusado(s).`);
+        { metodo: 'POST', corpo: { ids }, token: tokenAdmin() }),
+      (r) => `${r.recusados} pedido(s) recusado(s).`
+        + (r.expirados
+          ? ` ${r.expirados} já tinha(m) expirado (mais de 90 dias aguardando).`
+          : '')
+        + (r.recusados + (r.expirados || 0) < ids.length
+          ? ' Algum já tinha sido decidido em outro aparelho.'
+          : ''));
   });
 }
 
