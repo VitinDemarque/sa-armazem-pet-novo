@@ -10,7 +10,7 @@
 #   2. Baixa o código novo do GitHub (git pull --ff-only: se o
 #      servidor tiver alteração local divergente, ele para em vez
 #      de criar merge no servidor).
-#   3. Instala as dependências (npm install --omit=dev).
+#   3. Instala as dependências (npm ci --omit=dev).
 #   4. Reinicia o site (pm2, se estiver instalado).
 #   5. Confere se o site responde (GET /api/config na porta do
 #      .env, tentando por cerca de 30 segundos). Se não responder,
@@ -106,7 +106,7 @@ echo "==> Baixando o código novo do GitHub..."
 git pull --ff-only
 
 echo "==> Instalando dependências..."
-npm install --omit=dev
+npm ci --omit=dev
 
 echo "==> Reiniciando o site..."
 if command -v pm2 >/dev/null 2>&1; then

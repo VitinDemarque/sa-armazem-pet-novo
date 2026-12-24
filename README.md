@@ -1018,13 +1018,25 @@ No `.env` dá para mudar a porta, o WhatsApp da loja, os caminhos do banco
 (segredo dos logins — gere um valor longo e aleatório; sem ele, todo mundo
 é deslogado a cada reinício do servidor). O servidor lê o `.env` sozinho ao
 iniciar; variável já definida no ambiente tem prioridade sobre a do arquivo.
-Atrás de proxy reverso (Nginx), defina também `TRUST_PROXY=1` para o limite
-de tentativas de login enxergar o IP real de cada visitante. O arquivo
-`.env` nunca vai para o Git.
+Atrás de proxy reverso (Nginx), defina também `TRUST_PROXY=1` **e**
+`HOST=127.0.0.1` (a porta do Node fica só local, atrás do Nginx — exposta,
+ela permitiria falsificar IP/HTTPS e furar os limites por rede), feche a
+porta do Node no firewall e rode com `NODE_ENV=production`: nesse modo,
+`JWT_SECRET` fraco (menos de 32 caracteres aleatórios) impede a subida.
+O arquivo `.env` nunca vai para o Git.
 As promoções agendadas seguem sempre a hora da loja
 (America/Sao_Paulo) por conta própria, mesmo com o servidor em outro
 fuso; `TZ=America/Sao_Paulo` continua recomendado para os registros
 do servidor saírem na hora da loja.
+
+Correções da varredura da noite de 23/12: login errado não congela mais o
+servidor (bcrypt assíncrono com fila), chave anti-duplicado do pedido é
+obrigatória e separa convidado de conta, opção recriada com o mesmo nome
+remapeia no carrinho/checkout, renomear opção de pedido cancelado
+reabrível é bloqueado, reabrir recalcula a previsão, selo de desconto tem
+teto de 99%, promoção vigente de produto esgotado é nomeada assim, subir
+preço em massa/reimport avisa a promoção mantida, listas de pedidos sempre
+paginadas, senha óbvia recusada e upload com teto de campos.
 
 ## 📸 As fotos não somem ao atualizar
 
@@ -1034,7 +1046,7 @@ só baixar o código novo e reiniciar, **sem apagar essas pastas**:
 
 ```bash
 git pull
-npm install --production
+npm ci --omit=dev
 # reinicie o servidor (ex.: pm2 restart armazem-pet)
 ```
 
@@ -1126,7 +1138,7 @@ servidor**, a partir dos preços do banco — o navegador nunca define o valor.
 rode Node.js serve. O caminho recomendado é uma **VPS**:
 
 1. Instale o Node.js 22+ no servidor e clone o repositório.
-2. `npm install`, crie o `.env` com `PORT`, `JWT_SECRET` e `TZ=America/Sao_Paulo`.
+2. `npm ci --omit=dev`, crie o `.env` com `PORT`, `HOST=127.0.0.1`, `TRUST_PROXY=1`, `NODE_ENV=production`, `JWT_SECRET` longo/aleatório (32+ caracteres) e `TZ=America/Sao_Paulo`; feche a porta do Node no firewall (só o Nginx fala com ela).
 3. Rode com um gerenciador de processos:
    `npm install -g pm2 && pm2 start server.js --name armazem-pet`
 4. Aponte o domínio **saarmazempet.com.br** para o IP do servidor e coloque

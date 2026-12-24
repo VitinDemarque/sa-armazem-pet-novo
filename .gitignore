@@ -20,3 +20,6 @@ backups/
 
 # Sistema
 .DS_Store
+
+*.backup-antes-importar-*
+*.db.backup*
