@@ -65,9 +65,11 @@ if (db.prepare('SELECT 1 FROM admins WHERE email = ?').get(emailNormalizado)) {
   process.exit(1);
 }
 
-const r = db.prepare(
-  `INSERT INTO admins (nome, email, senha_hash, papel) VALUES (?, ?, ?, 'total')`
-).run(nome, emailNormalizado, hashSenha(senha));
-
-console.log(`Administrador total criado: ${nome} <${emailNormalizado}> (id ${r.lastInsertRowid}).`);
-console.log('Guarde bem a senha. Novos lojistas só entram após a sua aprovação na aba "Equipe da loja".');
+(async () => {
+  const hash = await hashSenha(senha);
+  const r = db.prepare(
+    `INSERT INTO admins (nome, email, senha_hash, papel) VALUES (?, ?, ?, 'total')`
+  ).run(nome, emailNormalizado, hash);
+  console.log(`Administrador total criado: ${nome} <${emailNormalizado}> (id ${r.lastInsertRowid}).`);
+  console.log('Guarde bem a senha. Novos lojistas só entram após a sua aprovação na aba "Equipe da loja".');
+})();

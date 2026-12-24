@@ -86,7 +86,7 @@ console.log(confirmar
 
 // Produtos do banco por chave de nome normalizada + mapa do seed.
 const produtosBanco = db.prepare(
-  `SELECT id, nome, categoria_id, descricao, preco, preco_promocional, estoque, ativo, imagem
+  `SELECT id, nome, categoria_id, descricao, preco, preco_promocional, promo_fim, estoque, ativo, imagem
    FROM produtos`).all();
 const bancoPorChave = new Map();
 for (const prod of produtosBanco) {
@@ -261,6 +261,9 @@ for (const p of produtos) {
   if (fotoMudou) {
     linhas.push(`foto: ${fmtTexto(atual.imagem, '(sem foto)')} -> ${fmtTexto(img, '(sem foto)')}`);
   }
+  if (!encerrarPromocao && precoMudou && atual.preco_promocional != null && !temOpcoes) {
+    linhas.push(`promoção mantida: continua vendendo por ${fmtReais(atual.preco_promocional)}${atual.promo_fim ? ` até ${atual.promo_fim}` : ''} (desconto sobre o preço novo)`);
+  }
   if (encerrarPromocao) {
     linhas.push(`promoção encerrada: preço promocional ${fmtReais(atual.preco_promocional)} apagado (fica maior ou igual ao preço novo ${fmtReais(preco)})${temOpcoes ? ' (só a base; opções intactas)' : ''}`);
   }
@@ -384,6 +387,7 @@ const agora = new Date();
 const carimbo = `${agora.toISOString().replace(/[:.]/g, '-').slice(0, 23)}-${process.pid}`;
 const caminhoBackup = `${DB_PATH}.backup-antes-importar-${carimbo}`;
 db.exec(`VACUUM INTO '${caminhoBackup.replace(/'/g, "''")}'`);
+try { require('node:fs').chmodSync(caminhoBackup, 0o600); } catch { /* sem chmod */ }
 console.log(`Backup do banco criado: ${caminhoBackup}`);
 
 const inserirStmt = db.prepare(

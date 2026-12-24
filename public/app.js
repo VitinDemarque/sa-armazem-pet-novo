@@ -2086,7 +2086,7 @@ function promoDoItemCliente(item, agora = new Date()) {
     : item.em_promocao != null ? !!item.em_promocao : true);
   return {
     ativa, base, preco: promo,
-    desconto: Math.round((1 - promo / base) * 100),
+    desconto: Math.min(99, Math.round((1 - promo / base) * 100)),
     inicio: item.promo_inicio || null, fim: item.promo_fim || null,
   };
 }
@@ -5685,12 +5685,18 @@ async function executarConferenciaCarrinho() {
       const idxCache = produtos.findIndex((x) => x.id === p.id);
       if (idxCache >= 0) produtos[idxCache] = p;
       else produtos.push(p);
-      const v = item.variante_id
+      let v = item.variante_id
         ? (p.variantes || []).find((x) => x.id === item.variante_id) : null;
-      if (item.variante_id && !v) {
+      if (!v && item.variante_rotulo) {
+        const chave = normalizarBusca(item.variante_rotulo);
+        v = (p.variantes || []).find((x) => normalizarBusca(x.rotulo) === chave) || null;
+        if (v) item.variante_id = v.id; // opção recriada: remapeia
+      }
+      if (item.variante_id && !v && (p.variantes || []).length) {
         avisos.push(`A opção escolhida de "${nome}" não existe mais e saiu do carrinho.`);
         continue;
       }
+      if (!v) { item.variante_id = null; item.variante_rotulo = ''; }
       // Item antigo sem opção, de produto que ganhou opções depois:
       // fica no carrinho com seletor de opção (ver atualizarCarrinho),
       // em vez de só falhar no checkout sem caminho de correção.
@@ -6496,7 +6502,14 @@ let assinaturaPedidoAtual = '';
 const CHAVE_IDEMPOTENCIA_PEDIDO = 'pedido_idempotencia';
 function assinaturaPedido(corpo) {
   const { total_esperado, previsao_esperada, chave_idempotencia, ...dadosDaCompra } = corpo || {};
-  return JSON.stringify(dadosDaCompra);
+  // Identidade entra: convidado x conta são envios diferentes para o
+  // servidor; mesma chave nos dois travava em loop de 409.
+  let identidade = 'convidado';
+  try {
+    const t = tokenCliente();
+    if (t) identidade = 'cliente:' + (JSON.parse(atob(t.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).id || 'logado');
+  } catch (e) { identidade = tokenCliente() ? 'cliente:logado' : 'convidado'; }
+  return JSON.stringify({ identidade, ...dadosDaCompra });
 }
 function resumoAssinaturaPedido(assinatura) {
   // Dois hashes independentes + tamanho: colisão entre compras
@@ -6847,6 +6860,7 @@ async function finalizarPedido(event) {
     itens: carrinho.map((i) => ({
       produto_id: i.produto_id,
       variante_id: i.variante_id || undefined,
+      variante_rotulo: i.variante_rotulo || undefined,
       quantidade: i.quantidade,
     })),
   };
@@ -6869,7 +6883,10 @@ async function finalizarPedido(event) {
     fecharCheckout(true);
     mostrarConfirmacao(pedido);
   } catch (e) {
-    if (e && e.status === 409 && e.dados && e.dados.pedido_cancelado) {
+    if (e && e.status === 409 && e.dados && e.dados.chave_conflito) {
+      limparChavePedido(corpo, corpo.chave_idempotencia);
+      toast(e.message, false, 9000);
+    } else if (e && e.status === 409 && e.dados && e.dados.pedido_cancelado) {
       // Envio repetido de pedido que a loja já cancelou: nada de
       // "confirmado" nem WhatsApp — carrinho fica, chave nova no
       // próximo confirmar se a pessoa quiser pedir de novo.
@@ -8830,6 +8847,12 @@ function textoPromoAdmin(p) {
     if (ativas.length) {
       return ` <span class="etiqueta">EM PROMOÇÃO</span> <small class="muted">opção(ões): ${esc(ativas.map((v) => v.rotulo).join(', '))}</small>`;
     }
+    const vigentesEsgotadas = variantes.filter((v) => {
+      const pr = promoDoItemCliente(v); return pr && pr.ativa && !(v.estoque > 0);
+    });
+    if (vigentesEsgotadas.length) {
+      return ` <small class="muted">· promoção vigente, mas esgotado (opção ${esc(vigentesEsgotadas.map((v) => v.rotulo).join(', '))}) — volta ao repor estoque</small>`;
+    }
     const agendadas = variantes
       .map((v) => ({ v, promo: promoDoItemCliente(v) }))
       .filter((x) => x.promo && !x.promo.ativa && x.promo.inicio
@@ -8842,7 +8865,9 @@ function textoPromoAdmin(p) {
   }
   if (p.preco_promocional == null) return '';
   const promo = promoDoItemCliente(p);
-  if (promo && promo.ativa) return ' <span class="etiqueta">EM PROMOÇÃO</span>';
+  if (promo && promo.ativa) return p.estoque > 0
+    ? ' <span class="etiqueta">EM PROMOÇÃO</span>'
+    : ' <small class="muted">· promoção vigente, mas esgotado — volta ao repor estoque</small>';
   if (p.promo_inicio && normalizarDataPromoCliente(p.promo_inicio) > agoraLocalCliente()) {
     return ` <small class="muted">· promoção agendada: ${fmtDataHora(p.promo_inicio)}${p.promo_fim ? ' até ' + fmtDataHora(p.promo_fim) : ''}</small>`;
   }
@@ -8861,7 +8886,8 @@ function resumoOpcoesAdmin(p) {
   const opcoes = variantes.map((v) => {
     const promo = promoDoItemCliente(v);
     const emPromo = !!(promo && promo.ativa);
-    return `${esc(v.rotulo)}: ${emPromo ? `<span class="preco-antigo">${fmt(v.preco)}</span> ` : ''}${fmt(precoVarianteVigente(p, v))} · estoque ${v.estoque}${emPromo ? ' · em promoção' : ''}`;
+    const promoVigente = !!(promo && promo.ativa);
+    return `${esc(v.rotulo)}: ${promoVigente ? `<span class="preco-antigo">${fmt(v.preco)}</span> ${fmt(v.preco_promocional)}` : fmt(precoVarianteVigente(p, v))} · estoque ${v.estoque}${emPromo ? ' · em promoção' : promoVigente ? ' · promoção vigente, esgotado' : ''}`;
   }).join(' · ');
   return `<br><small class="muted opcoes-admin">${variantes.length} opção(ões) · estoque total ${estoqueTotal} — ${opcoes}</small>`;
 }
@@ -9480,6 +9506,8 @@ function relatorioMassa(agregado, falhas, nomes) {
   return `${agregado.alterados} produto(s) atualizado(s).`
     + (agregado.sem_mudanca ? ` ${agregado.sem_mudanca} já estava(m) assim, sem mudança.` : '')
     + (agregado.pulados_opcoes ? ` ${agregado.pulados_opcoes} com opções: preço/estoque em massa pulados (vale cada opção).` : '')
+    + ((agregado.resultados || []).flatMap((r) => (r.avisos || []).map((av) => `${r.nome}: ${av}`)).slice(0, 3).length
+      ? ` Atenção: ${(agregado.resultados || []).flatMap((r) => (r.avisos || []).map((av) => `${r.nome}: ${av}`)).slice(0, 3).join(' · ')}.` : '')
     + (falhas.length
       ? ` Não aplicado em: ${falhas.slice(0, 5).map((f) => `${nomeFalhaMassa(f, nomes)} (${f.motivo})`).join(' · ')}`
         + (falhas.length > 5 ? ` e mais ${falhas.length - 5}` : '')
