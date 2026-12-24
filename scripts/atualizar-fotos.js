@@ -4,10 +4,13 @@
 //   node scripts/atualizar-fotos.js [caminho-do-seed]
 // Padrão: data/produtos-seed.json (ao lado de data/loja.db).
 //
-// O que faz: para cada produto do banco cuja foto atual está vazia ou
-// é um link temporário do Facebook (fbcdn — links que expiram e param
-// de carregar), troca a foto pela que está no seed, se o seed tiver
-// uma foto válida para esse produto. Também troca http:// por
+// O que faz: para cada produto do banco cuja foto atual está "sem
+// foto" na MESMA definição do servidor (vazia, link inválido, link
+// temporário de rede social — Facebook/fbcdn/Instagram/cdninstagram,
+// que expira e para de carregar — ou arquivo nosso /uploads/ que
+// sumiu do servidor), troca a foto pela que está no seed, se o seed
+// tiver uma foto válida para esse produto (foto de rede social ou
+// arquivo local sumido no seed também não conta como válida). Também troca http:// por
 // https:// quando é exatamente o mesmo endereço da foto do seed
 // (foto http pode ser bloqueada pelo navegador quando o site
 // hospedado abrir em https). É o jeito seguro de receber as
@@ -36,11 +39,26 @@ if (!Array.isArray(produtosSeed)) {
 }
 
 const { db, DB_PATH } = require('../src/db');
+const { caminhoDoProjeto } = require('../src/env');
 console.log(`Banco: ${DB_PATH}`);
 
-const ehFacebook = (url) => /fbcdn|facebook/i.test(url || '');
-const fotoValida = (url) =>
-  typeof url === 'string' && url.trim() !== '' && !ehFacebook(url);
+const PASTA_UPLOADS = caminhoDoProjeto(
+  process.env.UPLOADS_DIR, path.join(__dirname, '..', 'uploads'));
+// Mesma definição de "sem foto" do servidor (imagemEhSemFoto).
+function imagemEhSemFoto(imagem) {
+  const valor = String(imagem || '').trim();
+  if (!valor) return true;
+  if (valor.startsWith('/uploads/')) {
+    return !fs.existsSync(path.join(PASTA_UPLOADS, path.basename(valor)));
+  }
+  let url;
+  try { url = new URL(valor); } catch { return true; }
+  if (!['http:', 'https:'].includes(url.protocol)) return true;
+  const host = url.hostname.toLowerCase();
+  return /(^|\.)(facebook\.com|fbcdn\.net|instagram\.com|cdninstagram\.com)$/.test(host)
+    || host.includes('fbcdn') || host.includes('cdninstagram');
+}
+const fotoValida = (url) => typeof url === 'string' && !imagemEhSemFoto(url);
 
 // Foto válida do seed por nome do produto.
 const fotoDoSeed = new Map();
@@ -69,7 +87,7 @@ try {
       atualizados++;
       continue;
     }
-    if (atual !== '' && !ehFacebook(atual)) continue; // já tem foto válida
+    if (!imagemEhSemFoto(atual)) continue; // já tem foto válida
     if (nova) {
       atualizar.run(nova, p.id);
       atualizados++;

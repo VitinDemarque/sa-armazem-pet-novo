@@ -373,6 +373,14 @@ function uploadFotoProduto(req, res, next) {
 // apaga nada no disco — só arquivo nosso sai daqui.
 function apagarArquivo(caminho) {
   if (!caminho || !String(caminho).startsWith('/uploads/')) return;
+  // Foto compartilhada (dois produtos apontando para o mesmo
+  // arquivo, ex.: vinda do seed): só apaga se nenhum produto ainda
+  // aponta para ela — excluir/trocar um não deixa o outro sem foto.
+  // Quem chama já gravou a troca/exclusão, então o próprio produto
+  // não conta mais aqui.
+  const aindaUsada = db.prepare(
+    'SELECT 1 FROM produtos WHERE TRIM(imagem) = ? LIMIT 1').get(String(caminho).trim());
+  if (aindaUsada) return;
   const absoluto = path.join(PASTA_UPLOADS, path.basename(caminho));
   fs.unlink(absoluto, () => {});
 }
@@ -979,6 +987,33 @@ function imagemEhSemFoto(imagem) {
     return true;
   }
   return false;
+}
+
+// Data de promoção ("2027-01-20T18:00") do jeito que a pessoa lê.
+function fmtDataHoraPromo(s) {
+  const [data, hora = ''] = String(s || '').split('T');
+  const partes = data.split('-');
+  if (partes.length !== 3) return String(s || '');
+  return `${partes[2]}/${partes[1]}/${partes[0]}${hora ? ` às ${hora.slice(0, 5)}` : ''}`;
+}
+// Aviso de promoção mantida ao subir o preço (massa): vale para a
+// vigente E para a agendada para o futuro — subir o preço muda o
+// desconto das duas, então nenhuma fica calada. Esgotado não está
+// "vendendo": volta a vender ao repor o estoque.
+function avisoPromocaoMantida(atual, precoNovo, estoqueAtual) {
+  if (!atual || atual.preco_promocional == null) return null;
+  const agora = agoraLocal();
+  const precoPromo = `R$ ${Number(atual.preco_promocional).toFixed(2).replace('.', ',')}`;
+  const desconto = descontoPercentual(precoNovo, atual.preco_promocional);
+  const janela = atual.promo_fim
+    ? ` até ${fmtDataHoraPromo(atual.promo_fim)}` : '';
+  if (atual.promo_inicio && agora < atual.promo_inicio) {
+    return `promoção agendada mantida: vai vender por ${precoPromo} de ${fmtDataHoraPromo(atual.promo_inicio)}${janela} (desconto de ${desconto}% sobre o preço novo)`;
+  }
+  if (atual.promo_fim && agora > atual.promo_fim) return null;
+  return estoqueAtual > 0
+    ? `promoção mantida: continua vendendo por ${precoPromo}${janela} (desconto de ${desconto}% sobre o preço novo)`
+    : `promoção mantida, mas o produto está esgotado: volta a vender por ${precoPromo} ao repor o estoque${janela} (desconto de ${desconto}% sobre o preço novo)`;
 }
 
 // Preço vigente de uma opção: o preço promocional PRÓPRIO dela quando
@@ -2333,6 +2368,7 @@ async function trocarEmail(req, tabela, id, corpo, mensagemJaExiste) {
   }
   // Lojista trocando para o e-mail de um pedido de acesso pendente
   // deixaria o pedido impossível de aprovar: recusa igual ao protótipo.
+  if (tabela === 'admins') expirarSolicitacoesAcesso();
   if (tabela === 'admins'
       && db.prepare("SELECT 1 FROM solicitacoes_acesso WHERE email = ? AND status = 'pendente'")
         .get(emailNormalizado)) {
@@ -3694,6 +3730,25 @@ app.get('/api/pedidos/andamento', exigirCliente, (req, res) => {
 // administrador total aprovar. O administrador total é criado pelo dono
 // da loja no terminal do servidor: node scripts/criar-admin-total.js
 
+// Pedido pendente esquecido há mais de 90 dias expira sozinho, para
+// a aba Equipe não virar depósito de solicitação antiga. A idade é
+// conferida em TODO caminho que usa um pendente (lista, aprovar,
+// recusar, login de quem pediu, pedir de novo, adicionar direto,
+// trocar e-mail) — antes só abrir a lista expirava, e um pedido de
+// 100 dias ainda era aprovado direto e ouvia "aguarda aprovação".
+// criado_em é gravado em horário local: o corte usa localtime igual.
+function expirarSolicitacoesAcesso() {
+  return db.prepare(`UPDATE solicitacoes_acesso SET status = 'recusado'
+    WHERE status = 'pendente'
+      AND criado_em < datetime('now', 'localtime', '-90 days')`).run().changes;
+}
+function solicitacaoAcessoExpirada(pedido) {
+  if (!pedido || pedido.status !== 'pendente') return false;
+  const criado = Date.parse(String(pedido.criado_em || '').replace(' ', 'T'));
+  return Number.isFinite(criado)
+    && criado < Date.now() - 90 * 24 * 60 * 60 * 1000;
+}
+
 // Pedido de acesso de lojista: só grava o pedido como pendente. Quem
 // pediu NÃO consegue fazer login enquanto o administrador total não aprovar.
 app.post('/api/admin/solicitar-acesso', async (req, res) => {
@@ -3734,6 +3789,8 @@ app.post('/api/admin/solicitar-acesso', async (req, res) => {
     registrarFalhaTentativa(req, 'solicitar-acesso-ip', '', 20, 15 * 60 * 1000);
   };
   const emailNormalizado = String(email).trim().toLowerCase();
+  // Pendente vencido (90+ dias) não bloqueia pedir de novo para sempre.
+  expirarSolicitacoesAcesso();
   if (db.prepare('SELECT 1 FROM admins WHERE email = ?').get(emailNormalizado)) {
     registrarFalhaSolicitacao();
     return erro(res, 409, 'Já existe um lojista com este e-mail.');
@@ -3785,7 +3842,8 @@ app.post('/api/admin/login', async (req, res) => {
   // achava que tinha esquecido a senha). Com senha errada, continua
   // o genérico — existência do pedido não se revela sem a senha.
   const pedidoPendente = !admin
-    ? db.prepare(`SELECT senha_hash FROM solicitacoes_acesso
+    ? db.prepare(`SELECT id, senha_hash, status, criado_em
+                  FROM solicitacoes_acesso
                   WHERE email = ? AND status = 'pendente'`).get(emailNormalizado)
     : null;
   const senhaPendenteOk = !!pedidoPendente
@@ -3793,6 +3851,18 @@ app.post('/api/admin/login', async (req, res) => {
   if (!admin && !pedidoPendente) await confereSenha(senha, null);
   if (loginSenhaErradaBloqueado(req, res, 'login-lojista', email,
     senhaAdminOk || senhaPendenteOk)) return;
+  if (senhaPendenteOk && solicitacaoAcessoExpirada(pedidoPendente)) {
+    // Senha certa, mas o pedido venceu (90+ dias): encerra e diz o
+    // caminho (pedir de novo), em vez de "aguarda aprovação" eterno.
+    // Senha errada continua no genérico, sem revelar o pedido.
+    db.prepare(`UPDATE solicitacoes_acesso SET status = 'recusado'
+                WHERE id = ?`).run(pedidoPendente.id);
+    registrarSucessoLogin(req, 'login-lojista', email);
+    return res.status(403).json({
+      erro: 'Seu pedido de acesso expirou (ficou mais de 90 dias aguardando aprovação) e foi encerrado. Peça acesso de novo para o administrador total aprovar.',
+      pedido_expirado: true,
+    });
+  }
   if (senhaPendenteOk) {
     registrarSucessoLogin(req, 'login-lojista', email);
     return res.status(403).json({
@@ -4230,7 +4300,7 @@ app.delete('/api/admin/categorias/:id', exigirAdmin, (req, res) => {
 // 10.000 caracteres, a consulta era recusada e a lista velha ficava
 // na tela sem aviso; busca colada longa idem. No corpo não há esse
 // teto de URL nem corte nos 500 primeiros ids quebrados.
-function consultarAdminProdutos({ busca, categoria, semFoto, idsQuebradas, soIds, pag }) {
+function consultarAdminProdutos({ busca, categoria, semFoto, quebradas, soIds, pag }) {
   limparPromocoesVencidas();
   const agora = agoraLocal();
   // "Sem foto" é a definição única do servidor (sem imagem, link
@@ -4239,7 +4309,13 @@ function consultarAdminProdutos({ busca, categoria, semFoto, idsQuebradas, soIds
   // carregar (link com cara de válido que respondeu erro) somam na
   // mesma definição, nos dois lugares ao mesmo tempo — todas elas,
   // sem corte.
-  const ehSemFoto = (p) => imagemEhSemFoto(p.imagem) || idsQuebradas.has(p.id);
+  // Marca quebrada vale só para o endereço que quebrou: foto já
+  // trocada não conta mais (mapa id -> endereço; null = marca
+  // antiga só com id, da consulta GET legada).
+  const ehSemFoto = (p) => imagemEhSemFoto(p.imagem)
+    || (quebradas.has(p.id)
+      && (quebradas.get(p.id) == null
+        || quebradas.get(p.id) === String(p.imagem || '').trim()));
   // Mesmo índice leve da vitrine (ordem alfabética pt-BR, texto de
   // busca pronto): contadores enxergam o catálogo inteiro sem baixar
   // nem varrer o banco a cada página.
@@ -4299,10 +4375,10 @@ app.get('/api/admin/produtos', exigirAdmin, (req, res) => {
   }
   const problemaPag = problemaPaginacao(req);
   if (problemaPag) return erro(res, 400, problemaPag);
-  const idsQuebradas = new Set(String(quebradas).split(',').map(Number)
-    .filter((n) => Number.isInteger(n) && n > 0));
+  const mapaQuebradas = new Map(String(quebradas).split(',').map(Number)
+    .filter((n) => Number.isInteger(n) && n > 0).map((id) => [id, null]));
   return res.json(consultarAdminProdutos({
-    busca, categoria, semFoto: sem_foto === '1', idsQuebradas,
+    busca, categoria, semFoto: sem_foto === '1', quebradas: mapaQuebradas,
     soIds: ids === '1', pag: lerPaginacao(req, 60),
   }));
 });
@@ -4314,10 +4390,13 @@ app.post('/api/admin/produtos/consulta', exigirAdmin, (req, res) => {
   const busca = corpo.busca == null ? '' : corpo.busca;
   const categoria = corpo.categoria == null ? '' : String(corpo.categoria);
   const quebradas = corpo.quebradas == null ? [] : corpo.quebradas;
+  const quebradaValida = (q) => inteiroValido(q, 1)
+    || (q && typeof q === 'object' && !Array.isArray(q)
+      && inteiroValido(q.id, 1) && ehTexto(q.imagem) && q.imagem.length <= 4000);
   if (!ehTexto(busca) || busca.length > 120
       || (categoria && categoria !== 'sem' && !/^\d+$/.test(categoria))
       || !Array.isArray(quebradas) || quebradas.length > 50000
-      || quebradas.some((id) => !inteiroValido(id, 1))) {
+      || quebradas.some((q) => !quebradaValida(q))) {
     return erro(res, 400, 'Busca inválida. Encurte o termo e tente de novo.');
   }
   let pag = null;
@@ -4332,7 +4411,8 @@ app.post('/api/admin/produtos/consulta', exigirAdmin, (req, res) => {
   return res.json(consultarAdminProdutos({
     busca, categoria,
     semFoto: corpo.sem_foto === true || corpo.sem_foto === '1' || corpo.sem_foto === 1,
-    idsQuebradas: new Set(quebradas),
+    quebradas: new Map(quebradas.map((q) => (typeof q === 'object'
+      ? [q.id, q.imagem.trim()] : [q, null]))),
     soIds: corpo.ids === true || corpo.ids === '1' || corpo.ids === 1,
     pag,
   }));
@@ -4796,9 +4876,12 @@ function aplicarCamposProduto(atual, corpo) {
     ).run(...params, atual.id);
   }
   const avisos = [];
-  if (sets.some((x) => x.startsWith('preco')) && atual.preco_promocional != null
-      && emPromocao(atual)) {
-    avisos.push(`promoção mantida: continua vendendo por R$ ${Number(atual.preco_promocional).toFixed(2).replace('.', ',')}${atual.promo_fim ? ` até ${atual.promo_fim}` : ''} (desconto sobre o preço novo)`);
+  const indicePreco = sets.findIndex((x) => x.startsWith('preco'));
+  if (indicePreco >= 0 && atual.preco_promocional != null) {
+    const indiceEstoque = sets.findIndex((x) => x.startsWith('estoque'));
+    const aviso = avisoPromocaoMantida(atual, params[indicePreco],
+      indiceEstoque >= 0 ? params[indiceEstoque] : atual.estoque);
+    if (aviso) avisos.push(aviso);
   }
   return {
     avisos,
@@ -6420,10 +6503,7 @@ app.put('/api/admin/config', exigirAdminTotal, (req, res) => {
 
 // Pedidos de acesso (só o administrador total vê e decide)
 app.get('/api/admin/solicitacoes', exigirAdminTotal, (req, res) => {
-  // Pedido pendente esquecido há mais de 90 dias expira sozinho, para
-  // a aba Equipe não virar depósito de solicitação antiga.
-  db.prepare(`UPDATE solicitacoes_acesso SET status = 'recusado'
-    WHERE status = 'pendente' AND criado_em < datetime('now', '-90 days')`).run();
+  expirarSolicitacoesAcesso();
   // Só pendentes por padrão (histórico inteiro não baixa sempre);
   // ?status=todas traz o histórico, ?status=aprovado/recusado só
   // aquele status — status fora desses é erro claro, nunca cai em
@@ -6499,10 +6579,31 @@ app.get('/api/admin/solicitacoes', exigirAdminTotal, (req, res) => {
   });
 });
 
-app.post('/api/admin/solicitacoes/recusar-pendentes', exigirAdminTotal, (_req, res) => {
+// "Recusar todos" recusa SÓ os ids que a tela mandou (os que o
+// administrador total viu e confirmou com a quantidade): pedido que
+// chegou depois da lista aberta — ou que está além do "Mostrar
+// mais" — não é recusado sem ele ter visto. Sem ids é erro claro,
+// nunca recusa a fila inteira em silêncio.
+app.post('/api/admin/solicitacoes/recusar-pendentes', exigirAdminTotal, (req, res) => {
+  const idsBrutos = req.body && req.body.ids;
+  if (!Array.isArray(idsBrutos) || !idsBrutos.length
+      || idsBrutos.length > 10000
+      || idsBrutos.some((id) => !Number.isInteger(id) || id < 1)) {
+    return erro(res, 400, 'Informe os pedidos que estão na tela para recusar. Recarregue a lista e tente de novo — nada foi recusado.');
+  }
+  const ids = [...new Set(idsBrutos)];
+  const marcadores = ids.map(() => '?').join(',');
+  // Dos mostrados, o vencido (90+ dias) conta como expirado, não
+  // como recusado agora — a tela avisa a diferença.
+  const expirados = db.prepare(
+    `UPDATE solicitacoes_acesso SET status = 'recusado'
+     WHERE status = 'pendente' AND id IN (${marcadores})
+       AND criado_em < datetime('now', 'localtime', '-90 days')`)
+    .run(...ids).changes;
   const r = db.prepare(
-    `UPDATE solicitacoes_acesso SET status = 'recusado' WHERE status = 'pendente'`).run();
-  res.json({ ok: true, recusados: r.changes });
+    `UPDATE solicitacoes_acesso SET status = 'recusado'
+     WHERE status = 'pendente' AND id IN (${marcadores})`).run(...ids);
+  res.json({ ok: true, recusados: r.changes, expirados });
 });
 
 // Aprovar: cria a conta de lojista ativa a partir do pedido.
@@ -6510,6 +6611,10 @@ app.post('/api/admin/solicitacoes/:id/aprovar', exigirAdminTotal, (req, res) => 
   const pedido = db.prepare('SELECT * FROM solicitacoes_acesso WHERE id = ?').get(req.params.id);
   if (!pedido) return erro(res, 404, 'Pedido não encontrado.');
   if (pedido.status !== 'pendente') return erro(res, 409, 'Este pedido já foi decidido.');
+  if (solicitacaoAcessoExpirada(pedido)) {
+    db.prepare(`UPDATE solicitacoes_acesso SET status = 'recusado' WHERE id = ?`).run(pedido.id);
+    return erro(res, 409, 'Este pedido expirou (ficou mais de 90 dias aguardando) e foi encerrado — ninguém virou lojista. A pessoa precisa pedir acesso de novo.');
+  }
   if (db.prepare('SELECT 1 FROM admins WHERE email = ?').get(pedido.email)) {
     // Pedido órfão (conta criada por outro caminho): fecha o pedido
     // em vez de deixar pendente impossível de aprovar para sempre.
@@ -6533,15 +6638,24 @@ app.post('/api/admin/solicitacoes/:id/recusar', exigirAdminTotal, (req, res) => 
   const pedido = db.prepare('SELECT * FROM solicitacoes_acesso WHERE id = ?').get(req.params.id);
   if (!pedido) return erro(res, 404, 'Pedido não encontrado.');
   if (pedido.status !== 'pendente') return erro(res, 409, 'Este pedido já foi decidido.');
+  const expirado = solicitacaoAcessoExpirada(pedido);
   db.prepare(`UPDATE solicitacoes_acesso SET status = 'recusado' WHERE id = ?`).run(pedido.id);
-  res.json({ ok: true });
+  res.json({ ok: true, expirado });
 });
 
 // Equipe da loja (admin): listar quem tem acesso todos os lojistas
 // veem (nome e papel, como aprovado); e-mail e telefone da equipe
 // só o administrador total vê. Adicionar e remover: só o total.
 app.get('/api/admin/equipe', exigirAdmin, (req, res) => {
-  const linhas = db.prepare('SELECT id, nome, email, telefone, papel, criado_em FROM admins ORDER BY papel DESC, nome').all();
+  // Total primeiro e depois ordem alfabética de verdade (pt-BR, sem
+  // acento/caixa): a ordenação binária do SQLite jogava "Álvaro"
+  // para depois de "Zeca".
+  const linhas = db.prepare(
+    'SELECT id, nome, email, telefone, papel, criado_em FROM admins').all()
+    .sort((a, b) => (a.papel === 'total' ? 0 : 1) - (b.papel === 'total' ? 0 : 1)
+      || String(a.nome).localeCompare(String(b.nome), 'pt-BR',
+        { sensitivity: 'base' })
+      || a.id - b.id);
   if (req.admin.papel !== 'total') {
     return res.json(linhas.map(({ email, telefone, ...resto }) => resto));
   }
@@ -6576,7 +6690,9 @@ app.post('/api/admin/equipe', exigirAdminTotal, async (req, res) => {
     return erro(res, 409, 'Já existe um lojista com este e-mail.');
   }
   // Adicionar direto quem tem pedido pendente deixaria o pedido órfão:
-  // aprova ou recusa o pedido primeiro (igual ao protótipo).
+  // aprova ou recusa o pedido primeiro (igual ao protótipo). Pedido
+  // vencido (90+ dias) expira antes e não bloqueia para sempre.
+  expirarSolicitacoesAcesso();
   if (db.prepare("SELECT 1 FROM solicitacoes_acesso WHERE email = ? AND status = 'pendente'")
     .get(emailNormalizado)) {
     return erro(res, 409, 'Este e-mail tem um pedido de acesso pendente. Aprove ou recuse o pedido na lista acima em vez de adicionar direto, para o pedido não ficar órfão.');

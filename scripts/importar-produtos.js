@@ -86,7 +86,7 @@ console.log(confirmar
 
 // Produtos do banco por chave de nome normalizada + mapa do seed.
 const produtosBanco = db.prepare(
-  `SELECT id, nome, categoria_id, descricao, preco, preco_promocional, promo_fim, estoque, ativo, imagem
+  `SELECT id, nome, categoria_id, descricao, preco, preco_promocional, promo_inicio, promo_fim, estoque, ativo, imagem
    FROM produtos`).all();
 const bancoPorChave = new Map();
 for (const prod of produtosBanco) {
@@ -117,6 +117,39 @@ function fmtReais(valor) {
 function trecho(valor, maximo = 60) {
   const texto = String(valor || '').replace(/\s+/g, ' ').trim();
   return texto.length > maximo ? `${texto.slice(0, maximo - 3)}...` : texto;
+}
+function fmtDataHoraPromo(s) {
+  const [data, hora = ''] = String(s || '').split('T');
+  const partes = data.split('-');
+  if (partes.length !== 3) return String(s || '');
+  return `${partes[2]}/${partes[1]}/${partes[0]}${hora ? ` às ${hora.slice(0, 5)}` : ''}`;
+}
+// Hora da loja (America/Sao_Paulo) no formato das datas de promoção.
+function agoraLocalPromo() {
+  const partes = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit',
+    day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }).formatToParts(new Date());
+  const pegar = (tipo) => partes.find((parte) => parte.type === tipo).value;
+  const hora = String(Number(pegar('hour')) % 24).padStart(2, '0');
+  return `${pegar('year')}-${pegar('month')}-${pegar('day')}T${hora}:${pegar('minute')}`;
+}
+// Promoção mantida ao mudar o preço: a vigente E a agendada para o
+// futuro mudam de desconto — as duas são avisadas, com datas
+// legíveis; esgotado não está "vendendo".
+function avisoPromocaoMantida(atual, precoNovo, estoqueAtual) {
+  if (atual.preco_promocional == null) return null;
+  const agora = agoraLocalPromo();
+  const desconto = Math.min(99, Math.max(0,
+    Math.round((1 - atual.preco_promocional / precoNovo) * 100)));
+  const janela = atual.promo_fim ? ` até ${fmtDataHoraPromo(atual.promo_fim)}` : '';
+  if (atual.promo_inicio && agora < atual.promo_inicio) {
+    return `promoção agendada mantida: vai vender por ${fmtReais(atual.preco_promocional)} de ${fmtDataHoraPromo(atual.promo_inicio)}${janela} (desconto de ${desconto}% sobre o preço novo)`;
+  }
+  if (atual.promo_fim && agora > atual.promo_fim) return null;
+  return estoqueAtual > 0
+    ? `promoção mantida: continua vendendo por ${fmtReais(atual.preco_promocional)}${janela} (desconto de ${desconto}% sobre o preço novo)`
+    : `promoção mantida, mas o produto está esgotado: volta a vender por ${fmtReais(atual.preco_promocional)} ao repor o estoque${janela} (desconto de ${desconto}% sobre o preço novo)`;
 }
 function fmtTexto(valor, vazio) {
   const texto = trecho(valor);
@@ -157,7 +190,7 @@ for (const p of produtos) {
       || p.estoque < 0 || p.estoque > 1000000) {
     invalido(`estoque inválido (${p.estoque}) — precisa ser de 0 a 1.000.000`); continue;
   }
-  if (p.categoria != null && (typeof p.categoria !== 'string' || p.categoria.trim().length > 60)) {
+  if (p.categoria != null && (typeof p.categoria !== 'string' || p.categoria.trim().length > 80)) {
     invalido('categoria inválida'); continue;
   }
   const chave = chaveNomeSeed(p.nome);
@@ -205,11 +238,17 @@ for (const p of produtos) {
   }
   const ativo = ativoSeed;
   const categoriaNova = !!(categoriaResolvida && categoriaResolvida.id == null);
+  // Categoria/descrição vazias EXPLÍCITAS no seed limpam as do
+  // banco (prévia mostra de -> sem categoria/(vazia)); campo
+  // ausente ou null mantém o que está. Foto vazia continua
+  // mantendo a do banco, como documentado no topo.
   const catId = categoriaResolvida
     ? (categoriaResolvida.id != null ? categoriaResolvida.id : atual.categoria_id)
-    : (categoriaColidiu ? null : atual.categoria_id);
-  const desc = (typeof p.descricao === 'string' && p.descricao.trim())
-    ? p.descricao.slice(0, 2000) : (atual.descricao || '');
+    : (categoriaColidiu || typeof p.categoria === 'string'
+      ? null : atual.categoria_id);
+  const desc = typeof p.descricao === 'string'
+    ? (p.descricao.trim() ? p.descricao.slice(0, 2000) : '')
+    : (atual.descricao || '');
   const img = (typeof p.imagem === 'string' && p.imagem.trim())
     ? p.imagem : (atual.imagem || '');
   const encerrarPromocao = atual.preco_promocional != null && atual.preco_promocional >= preco;
@@ -262,7 +301,9 @@ for (const p of produtos) {
     linhas.push(`foto: ${fmtTexto(atual.imagem, '(sem foto)')} -> ${fmtTexto(img, '(sem foto)')}`);
   }
   if (!encerrarPromocao && precoMudou && atual.preco_promocional != null && !temOpcoes) {
-    linhas.push(`promoção mantida: continua vendendo por ${fmtReais(atual.preco_promocional)}${atual.promo_fim ? ` até ${atual.promo_fim}` : ''} (desconto sobre o preço novo)`);
+    const aviso = avisoPromocaoMantida(atual, preco,
+      sincronizarEstoque ? estoqueSeed : atual.estoque);
+    if (aviso) linhas.push(aviso);
   }
   if (encerrarPromocao) {
     linhas.push(`promoção encerrada: preço promocional ${fmtReais(atual.preco_promocional)} apagado (fica maior ou igual ao preço novo ${fmtReais(preco)})${temOpcoes ? ' (só a base; opções intactas)' : ''}`);
