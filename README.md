@@ -47,7 +47,13 @@ WhatsApp da loja.
   curto também ("kothrine", "azicox2", "ngf5"), fórmula com hífen é
   termo único ("10-10-10" e "04-14-08" mostram só os fertilizantes
   daquela fórmula, primeiro quem tem a fórmula no nome), "cor"/"tamanho" não
-  atrapalham e pedaço no meio de palavra não casa. Busca só com
+  atrapalham e pedaço no meio de palavra não casa. "Cachorrinho"
+  acha cão, cor no gênero trocado vale ("bota branco" acha a branca),
+  medida equivalente vale ("1000g" acha o 1kg, "0,5l" o 500ml),
+  dimensão vale de qualquer grafia ("50 x 65", "2em1"), "p/" do
+  catálogo é "para" (não tamanho P) e erro de digitação de uma letra
+  sugere "Você quis dizer?" clicável em vez de zerar sem saída.
+  Busca só com
   palavra de ligação, símbolo ou uma letra não despeja o catálogo:
   nenhum resultado, com aviso do que digitar (uma letra só vale como
   tamanho exato). Fechar as sugestões

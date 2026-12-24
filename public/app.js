@@ -587,7 +587,7 @@ function buscarEnderecoPorCep(prefixo, cep) {
       }
       cepBuscaBemSucedida[prefixo] = true;
       const preenchidos = aplicarEnderecoViaCep(prefixo, resultado, cep);
-      if (prefixo === 'ck' && resultado.cidade && !cidadeEhMuriaeCliente(resultado.cidade)) {
+      if (prefixo === 'ck' && tipoEntregaCheckout() === 'entrega' && resultado.cidade && !cidadeEhMuriaeCliente(resultado.cidade)) {
         // CEP de outra cidade na entrega: preenche o endereço
         // normalmente para a pessoa ver de onde é, mas avisa com
         // clareza que a loja entrega somente em Muriaé. O pedido
@@ -749,6 +749,7 @@ let filtroGradeAtual = null;
 // nenhum resultado com este aviso, para a tela explicar em vez de
 // só dizer que não achou nada.
 let buscaSemPalavraValida = false;
+let voceQuisDizerBusca = '';
 // Grade já carregada por endereço: voltar do produto devolve as
 // páginas do "Mostrar mais" e a posição, em vez de recarregar só a
 // primeira página e perder onde a pessoa estava.
@@ -3438,6 +3439,9 @@ async function mostrarMaisGrade(botao) {
   try {
     const busca = document.getElementById('busca').value.trim();
     const params = new URLSearchParams({ pagina: String(paginaGrade + 1), por_pagina: String(LOTE_GRADE) });
+    // Cursor: continua depois do último mostrado (inativar item da
+    // página anterior não pula produto, como o deslocamento fazia).
+    if (produtos.length) params.set('depois_de', String(produtos[produtos.length - 1].id));
     if (busca) params.set('busca', busca);
     if (categoriaFiltro) params.set('categoria', categoriaFiltro);
     if (somenteOfertas) params.set('promocao', '1');
@@ -3557,6 +3561,7 @@ async function carregarProdutos(opcoes = {}) {
   }
   filtroGradeAtual = filtroDestaCarga;
   buscaSemPalavraValida = !!resposta.busca_sem_palavra_valida;
+  voceQuisDizerBusca = resposta.voce_quis_dizer || '';
   carregandoProdutos = false;
   erroCarregarProdutos = false;
   renderProdutos();
@@ -3751,6 +3756,11 @@ window.addEventListener('focus', () => {
 });
 setInterval(conferirViradaPromocaoLocal, INTERVALO_RECARGA_VITRINE_MS);
 
+function buscarSugerido() {
+  if (!voceQuisDizerBusca) return;
+  document.getElementById('busca').value = voceQuisDizerBusca;
+  buscar();
+}
 function buscar() {
   fecharSugestoes();
   sairModoOfertas();
@@ -3823,7 +3833,11 @@ function precoSugestao(p) {
 
 function renderSugestoes(termo) {
   if (!sugestoesAtuais.length) {
-    caixaSugestoes.innerHTML = `<p class="sugestao-vazia">Nenhum produto encontrado para “${esc(termo)}”.</p>`;
+    caixaSugestoes.innerHTML = `<p class="sugestao-vazia">Nenhum produto encontrado para “${esc(termo)}”.`
+      + (voceQuisDizerBusca
+        ? ` Você quis dizer <button type="button" class="btn-ver-mais" onclick="buscarSugerido()">${esc(voceQuisDizerBusca)}</button>?`
+        : '')
+      + '</p>';
   } else {
     caixaSugestoes.innerHTML = sugestoesAtuais.map((p, i) => `
       <button type="button" class="sugestao${i === sugestaoSelecionada ? ' ativa' : ''}" id="sugestao-${i}"
@@ -3865,6 +3879,15 @@ async function atualizarSugestoes() {
   // Uma digitação mais nova já começou, ou o texto mudou: descarta.
   if (seq !== seqSugestoes || campoBusca.value.trim() !== termo) return;
   if (lista === null) { fecharSugestoes(); return; }
+  if (!lista.length) {
+    // Sem sugestão: pode ser erro de digitação — pergunta ao
+    // servidor a correção ("você quis dizer?") uma vez.
+    try {
+      const r = await api('/api/produtos?pagina=1&por_pagina=1&busca=' + encodeURIComponent(termo));
+      if (seq !== seqSugestoes || campoBusca.value.trim() !== termo) return;
+      voceQuisDizerBusca = (r && r.voce_quis_dizer) || '';
+    } catch (e) { voceQuisDizerBusca = ''; }
+  }
   sugestoesAtuais = lista;
   sugestaoSelecionada = -1;
   renderSugestoes(termo);
@@ -4405,6 +4428,9 @@ function renderProdutos() {
     // Só ligação/símbolo ("para", "!!!"): explica o que digitar, em
     // vez de fingir que procurou e não achou.
     vazio.textContent = 'Digite o nome de um produto para buscar — palavras como "para" ou "de" sozinhas não encontram nada.';
+  } else if (busca && voceQuisDizerBusca) {
+    vazio.innerHTML = 'Nenhum produto encontrado para a sua busca. Você quis dizer '
+      + `<button type="button" class="btn-ver-mais" onclick="buscarSugerido()">${esc(voceQuisDizerBusca)}</button>?`;
   } else if (busca) {
     vazio.textContent = 'Nenhum produto encontrado para a sua busca. Tente outra palavra.';
   } else if (tokenAdmin()) {
@@ -4448,7 +4474,9 @@ let detalheVarianteId = null;
 let detalheQtd = 1;
 
 let seqDetalhe = 0;
+let elementoAntesDetalhe = null;
 async function abrirDetalhe(id, elemento) {
+  if (elemento) elementoAntesDetalhe = elemento;
   registrarRota(`#/produto/${id}`);
   const seq = ++seqDetalhe;
   // Feedback imediato do clique: o cartão/sugestão marca que está
@@ -4474,6 +4502,10 @@ async function abrirDetalhe(id, elemento) {
       ? ((p.variantes.find((v) => v.estoque > 0) || p.variantes[0]).id) : null;
     detalheQtd = 1;
     renderDetalhe();
+    // Teclado/leitor de tela: o foco entra no detalhe (título),
+    // não fica perdido no cartão que sumiu da tela.
+    const tituloDetalhe = document.querySelector('#detalhe-conteudo h2');
+    if (tituloDetalhe) { tituloDetalhe.tabIndex = -1; tituloDetalhe.focus({ preventScroll: true }); }
   } catch (e) {
     if (seq !== seqDetalhe) return;
     document.getElementById('detalhe-conteudo').innerHTML =
@@ -4488,6 +4520,11 @@ async function abrirDetalhe(id, elemento) {
 }
 
 function fecharDetalhe() {
+  const voltarFoco = elementoAntesDetalhe;
+  elementoAntesDetalhe = null;
+  setTimeout(() => {
+    if (voltarFoco && voltarFoco.isConnected) voltarFoco.focus({ preventScroll: true });
+  }, 50);
   // Veio de uma lista da própria loja: voltar do navegador e este
   // botão fazem a mesma coisa, devolvendo a lista de origem.
   if (/^#\/produto\/\d+$/.test(location.hash) && history.state && history.state.interno) {
@@ -4541,12 +4578,16 @@ function alterarQtdDetalhe(delta) {
   // função for chamada mesmo assim, avisa esgotado em vez do
   // confuso "Só temos 0 em estoque".
   if (r && r.estoque <= 0) { toast('Produto esgotado no momento.'); return; }
-  const teto = r ? Math.max(1, r.restante) : Infinity;
-  detalheQtd = Math.min(teto, Math.max(1, detalheQtd + delta));
-  if (delta > 0 && r && detalheQtd >= teto) {
-    toast(r.noCarrinho > 0
-      ? `Você já tem ${r.noCarrinho} no carrinho e só temos ${r.estoque} em estoque.`
-      : `Só temos ${r.estoque} em estoque.`);
+  // Teto de 999 por item igual ao servidor, além do estoque.
+  const tetoEstoque = r ? Math.max(1, r.restante) : Infinity;
+  const teto = Math.min(999 - (r ? r.noCarrinho : 0), tetoEstoque);
+  detalheQtd = Math.min(Math.max(1, teto), Math.max(1, detalheQtd + delta));
+  if (delta > 0 && detalheQtd >= Math.max(1, teto)) {
+    toast(teto < tetoEstoque
+      ? 'O máximo por item no carrinho é 999.'
+      : (r && r.noCarrinho > 0
+        ? `Você já tem ${r.noCarrinho} no carrinho e só temos ${r.estoque} em estoque.`
+        : `Só temos ${r ? r.estoque : detalheQtd} em estoque.`));
   }
   const el = document.getElementById('detalhe-qtd');
   if (el) el.textContent = detalheQtd;
@@ -4651,7 +4692,7 @@ function adicionarDetalheAoCarrinho() {
     return;
   }
   // Nunca passa do estoque: se pediu mais do que resta, entra só o resto.
-  const quantidade = Math.min(detalheQtd, estoque - jaNoCarrinho);
+  const quantidade = Math.min(detalheQtd, estoque - jaNoCarrinho, 999 - jaNoCarrinho);
   if (existente) existente.quantidade += quantidade;
   else {
     carrinho.push({
@@ -5552,14 +5593,14 @@ function selecionarOpcaoCarrinho(produtoId, varianteId) {
   const existente = carrinho.find((i) => i.produto_id === produtoId && i.variante_id === vid);
   const quantidadeAntes = item.quantidade + (existente ? existente.quantidade : 0);
   if (existente) {
-    existente.quantidade = Math.min(v.estoque, existente.quantidade + item.quantidade);
+    existente.quantidade = Math.min(v.estoque, 999, existente.quantidade + item.quantidade);
     existente.estoque_conhecido = v.estoque;
     carrinho = carrinho.filter((i) => i !== item);
   } else {
     item.variante_id = vid;
     item.variante_rotulo = v.rotulo;
     item.preco = precoVarianteVigente(p || item, v);
-    item.quantidade = Math.min(v.estoque, item.quantidade);
+    item.quantidade = Math.min(v.estoque, 999, item.quantidade);
     item.estoque_conhecido = v.estoque;
     delete item.opcoes_disponiveis;
     delete item.precisa_opcao;
@@ -5569,8 +5610,10 @@ function selecionarOpcaoCarrinho(produtoId, varianteId) {
   // Cortou pelo estoque da opção: avisa na hora, em vez de só
   // "Opção escolhida!" com a quantidade menor em silêncio.
   if (quantidadeDepois < quantidadeAntes) {
-    toast(`Opção escolhida! Só temos ${v.estoque} dessa opção em estoque, `
-      + `então a quantidade ficou em ${quantidadeDepois}.`, true, 6000);
+    toast(quantidadeDepois >= 999
+      ? `Opção escolhida! O máximo por item é 999, então a quantidade ficou em ${quantidadeDepois}.`
+      : `Opção escolhida! Só temos ${v.estoque} dessa opção em estoque, `
+        + `então a quantidade ficou em ${quantidadeDepois}.`, true, 6000);
   } else {
     toast('Opção escolhida!', true);
   }
@@ -5669,6 +5712,18 @@ async function executarConferenciaCarrinho() {
       const resultado = atuais.get(item.produto_id) || {};
       const p = resultado.produto;
       const nome = (p && p.nome) || item.nome || 'Um produto';
+      if (p && p.ativo === 0) {
+        // Inativo fica no carrinho como indisponível (espelho
+        // preservado): se reativar, reaparece; checkout bloqueia
+        // pelo servidor enquanto estiver fora do ar.
+        if (!item.indisponivel) {
+          item.indisponivel = true;
+          avisos.push(`"${nome}" está fora do ar no momento e ficou guardado no carrinho.`);
+        }
+        novoCarrinho.push(item);
+        continue;
+      }
+      if (item.indisponivel) delete item.indisponivel;
       if (!p) {
         if (resultado.saiuDoAr) {
           avisos.push(`"${nome}" não está mais disponível e saiu do carrinho.`);
@@ -5722,6 +5777,10 @@ async function executarConferenciaCarrinho() {
       if (estoque <= 0) {
         avisos.push(`"${nome}" esgotou e saiu do carrinho.`);
         continue;
+      }
+      if (item.quantidade > 999) {
+        avisos.push(`O máximo de "${nome}" por item é 999; ajustei a quantidade.`);
+        item.quantidade = 999;
       }
       if (item.quantidade > estoque) {
         avisos.push(`Só temos ${estoque} de "${nome}" em estoque; ajustei a quantidade.`);
@@ -5933,6 +5992,11 @@ function aplicarEnderecoPerfil(end) {
   if (ckComplemento) ckComplemento.value = end.complemento || '';
   const ckReferencia = document.getElementById('ck-referencia');
   if (ckReferencia) ckReferencia.value = end.referencia || '';
+  // Cidade do checkout é sempre Muriaé (entrega só aqui): aplicar
+  // o perfil limpa cidade/status velhos de um CEP de outra cidade.
+  const ckCidade = document.getElementById('ck-cidade');
+  if (ckCidade) ckCidade.value = 'Muriaé';
+  mostrarStatusCep('ck', '', false);
   enderecoPerfilAplicado = { ...end };
   enderecoPerfilPendente = null;
   const aviso = document.getElementById('ck-aviso-endereco');
@@ -6501,7 +6565,17 @@ let assinaturaPedidoAtual = '';
 // seguinte é compra nova, com chave nova.
 const CHAVE_IDEMPOTENCIA_PEDIDO = 'pedido_idempotencia';
 function assinaturaPedido(corpo) {
-  const { total_esperado, previsao_esperada, chave_idempotencia, ...dadosDaCompra } = corpo || {};
+  // Observação/complemento/referência fora da assinatura e opção
+  // pelo rótulo (não pelo id): editar a observação ou a opção ser
+  // remapeada entre resposta perdida e nova tentativa é a MESMA
+  // compra — chave nova duplicaria pedido e baixa de estoque.
+  const { total_esperado, previsao_esperada, chave_idempotencia,
+    observacoes, complemento, ponto_referencia, itens, ...dadosDaCompra } = corpo || {};
+  dadosDaCompra.itens = (itens || []).map((i) => ({
+    produto_id: i.produto_id,
+    variante_rotulo: String(i.variante_rotulo || '').trim().toLowerCase(),
+    quantidade: i.quantidade,
+  }));
   // Identidade entra: convidado x conta são envios diferentes para o
   // servidor; mesma chave nos dois travava em loop de 409.
   let identidade = 'convidado';
