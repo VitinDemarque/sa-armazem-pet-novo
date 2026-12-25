@@ -1360,13 +1360,13 @@ function fatiarPagina(lista, pag) {
 function configPublica() {
   const agora = agoraLocal();
   const candidatos = db.prepare(
-    `SELECT preco_promocional, promo_inicio, promo_fim FROM produtos
-     WHERE ativo = 1 AND preco_promocional IS NOT NULL AND estoque > 0
+    `SELECT preco_promocional, promo_inicio, promo_fim, estoque FROM produtos
+     WHERE ativo = 1 AND preco_promocional IS NOT NULL
        AND NOT EXISTS (SELECT 1 FROM variantes WHERE produto_id = produtos.id)
      UNION ALL
-     SELECT v.preco_promocional, v.promo_inicio, v.promo_fim
+     SELECT v.preco_promocional, v.promo_inicio, v.promo_fim, v.estoque
      FROM variantes v JOIN produtos p ON p.id = v.produto_id
-     WHERE p.ativo = 1 AND v.preco_promocional IS NOT NULL AND v.estoque > 0`
+     WHERE p.ativo = 1 AND v.preco_promocional IS NOT NULL`
   ).all();
   const config = getAllConfig();
   return {
@@ -1375,10 +1375,12 @@ function configPublica() {
     // (para a tela distinguir do brasileiro antigo) ganha aqui a
     // forma do link, sem sinal nenhum.
     whatsapp_digitos: String(config.whatsapp || '').replace(/\D/g, ''),
-    tem_promocao_ativa: candidatos.some((p) => emPromocao(p, agora)),
+    tem_promocao_ativa: candidatos.some((p) => p.estoque > 0 && emPromocao(p, agora)),
     // Só o INSTANTE da próxima virada (começo ou fim de promoção),
     // sem preço nem produto: a página aberta recarrega a vitrine
     // quando a promoção agendada acende, sem revelar nada antes.
+    // Esgotado entra na virada: se repuser antes do início, a
+    // página aberta ainda acende na hora certa.
     proxima_virada_promocao: candidatos
       .flatMap((p) => [p.promo_inicio, p.promo_fim])
       .filter((d) => d && d > agora)
@@ -1518,12 +1520,14 @@ const UNIDADE_BUSCA_POR_EXTENSO = {
   gr: 'g', grs: 'g', gs: 'g', grama: 'g', gramas: 'g',
   litro: 'l', litros: 'l', ls: 'l',
   mililitro: 'ml', mililitros: 'ml',
+  metro: 'm', metros: 'm',
+  comprimido: 'comp', comprimidos: 'comp', comp: 'comp',
 };
 // Unidades de medida que valem sozinhas na busca ("areia kg" acha a
 // areia de 4kg, "shampoo ml" acha o de 500ml): a palavra é a unidade
 // e casa com qualquer medida daquela unidade, não só com quem diz a
 // unidade solta no texto.
-const UNIDADES_BUSCA = new Set(['kg', 'mg', 'ml', 'cm', 'mm', 'un', 'g', 'l']);
+const UNIDADES_BUSCA = new Set(['kg', 'mg', 'ml', 'cm', 'mm', 'un', 'g', 'l', 'comp']);
 // Número/medida na forma única: "02L" e "2 litros" são o mesmo "2l",
 // "1,50kg" é "1,5kg" e "2,0kg" é "2kg" — zero à esquerda e zero
 // sobrando depois da vírgula não podem esconder o produto.
@@ -1550,12 +1554,12 @@ function tokensParaBusca(s) {
   // Dimensão de qualquer grafia é o mesmo token: "50 x 65",
   // "50x65cm" e "2em1"/"2 x 1" viram "50x65cm"/"2x1" dos dois lados.
   texto = texto.replace(/\b(\d+)\s*em\s*(\d+)\b/g, '$1x$2');
-  texto = texto.replace(/\b(\d+)\s*x\s*(\d+)\s*(cm|mm|m)?\b/g,
-    (_t, a, b, u) => `${a}x${b}${u || ''}`);
+  texto = texto.replace(/\b(\d+(?:[.,]\d+)?)\s*x\s*(\d+(?:[.,]\d+)?)(?:\s*(cm|mm|m)\b)?/g,
+    (_t, a, b, u) => `${a.replace('.', ',')}x${b.replace('.', ',')}${u || ''}`);
   texto = texto.replace(/(\d)[.,](\d)/g, '$1,$2');
   texto = texto.replace(/\b(?:quilos?|kilos?)\b/g, 'kg');
   texto = texto.replace(
-    /(\d(?:,\d+)?)\s*(kgs|kg|mgs|mg|mls|ml|mililitros?|litros?|gramas?|grs|gr|gs|g|ls|l|uns|un|cms|cm|mms|mm)\b/g,
+    /(\d(?:,\d+)?)\s*(kgs|kg|mgs|mg|mls|ml|mililitros?|litros?|gramas?|grs|gr|gs|g|ls|l|uns|un|cms|cm|mms|mm|comprimidos?|comp|metros?|m)\b/g,
     (_tudo, numero, unidade) => numero
       + (UNIDADE_BUSCA_POR_EXTENSO[unidade] || unidade.replace(/s$/, '')));
   texto = texto.replace(/\banti\s+/g, 'anti');
@@ -1631,7 +1635,11 @@ function podeJuntarBusca(a, b) {
   if (letra.test(a)) {
     return palavra.test(b) || numero.test(b) || letraNumero.test(b);
   }
-  if (numero.test(a)) return letra.test(b); // "3 m" é "3m"
+  // Número+letra não junta: medida de verdade já vira token único
+  // ("3 m" é "3m" pelo tokensParaBusca) e juntar aqui criava "1m"
+  // falso do "2 em 1 tamanho M" (o "tamanho" de ligação some e o
+  // 1 grudava no M).
+  if (numero.test(a)) return false;
   if (letraNumero.test(a)) return palavra.test(b); // "b12 glicoton"
   return false;
 }
@@ -1688,12 +1696,12 @@ function inicioJuntoBusca(s) {
     .map((tokens) => tokens[0] + tokens[1]))];
 }
 function ehMedidaOuNumeroBusca(palavra) {
-  return /^\d+(,\d+)?(kg|mg|ml|g|l|un|cm|mm)?$/.test(palavra);
+  return /^\d+(,\d+)?(kg|mg|ml|g|l|un|cm|mm|m|comp)?$/.test(palavra);
 }
 // Partes de uma medida do índice ("15kg" -> 15 + kg, "1,5l" ->
 // 1,5 + l); token que não é medida devolve null.
 function partesMedidaBusca(token) {
-  const m = String(token).match(/^(\d+(?:,\d+)?)(kg|mg|ml|cm|mm|un|g|l)$/);
+  const m = String(token).match(/^(\d+(?:,\d+)?)(kg|mg|ml|cm|mm|un|g|l|m|comp)$/);
   return m ? { numero: m[1], unidade: m[2] } : null;
 }
 // Um token do índice casa com a palavra procurada: por começo de
@@ -1709,6 +1717,28 @@ function partesMedidaBusca(token) {
 // "85g" é unidade "g", "15kg" não é). "g"/"l" sozinhos na busca
 // inteira continuam tamanho exato; junto de outra palavra
 // ("sachê g", "shampoo l") valem como unidade.
+function partesDimensaoBusca(token) {
+  const m = String(token).match(/^(\d+(?:,\d+)?)x(\d+(?:,\d+)?)(cm|mm|m)?$/);
+  return m ? { a: m[1], b: m[2], unidade: m[3] || '' } : null;
+}
+const BASE_COMPRIMENTO_BUSCA = { mm: 1, cm: 10, m: 1000 };
+function valorComprimentoBusca(numero, unidade) {
+  return parseFloat(String(numero).replace(',', '.'))
+    * (BASE_COMPRIMENTO_BUSCA[unidade] || 1);
+}
+function dimensaoCasaBusca(token, palavra) {
+  const a = partesDimensaoBusca(palavra);
+  const b = partesDimensaoBusca(token);
+  if (!a || !b) return false;
+  // Com/sem unidade é a mesma dimensão ("50x65" acha "50x65cm" e o
+  // contrário); com unidade dos dois lados, converte ("50x65cm" é
+  // "500x650mm").
+  if (!a.unidade || !b.unidade) return a.a === b.a && a.b === b.b;
+  return Math.abs(valorComprimentoBusca(a.a, a.unidade)
+      - valorComprimentoBusca(b.a, b.unidade)) < 0.001
+    && Math.abs(valorComprimentoBusca(a.b, a.unidade)
+      - valorComprimentoBusca(b.b, b.unidade)) < 0.001;
+}
 function tokenCasaPalavraBusca(token, palavra, totalPalavras = 2) {
   if (UNIDADES_BUSCA.has(palavra)) {
     if (palavra.length === 1 && totalPalavras <= 1) return token === palavra;
@@ -1720,16 +1750,36 @@ function tokenCasaPalavraBusca(token, palavra, totalPalavras = 2) {
     return token === palavra || (!!medida && medida.numero === palavra);
   }
   if (palavra.length === 1) return token === palavra;
+  if (partesDimensaoBusca(palavra)) {
+    return dimensaoCasaBusca(token, palavra);
+  }
   if (ehMedidaOuNumeroBusca(palavra)) {
     if (token === palavra) return true;
+    // Medida de comprimento casa com o lado da dimensão: "50cm"
+    // acha "3,5x50cm", "500mm" acha "50x65cm", "1cm" acha "10mm"
+    // (pela equivalência abaixo) e o lado sem unidade vale cru.
+    const dim = partesDimensaoBusca(token);
+    const medidaPalavra = partesMedidaBusca(palavra);
+    if (dim && medidaPalavra && BASE_COMPRIMENTO_BUSCA[medidaPalavra.unidade]) {
+      const alvo = valorComprimentoBusca(medidaPalavra.numero, medidaPalavra.unidade);
+      const lados = dim.unidade
+        ? [valorComprimentoBusca(dim.a, dim.unidade),
+          valorComprimentoBusca(dim.b, dim.unidade)]
+        // Dimensão sem unidade no catálogo é cm ("40x50" do tapete):
+        // "50cm"/"500mm" casam o lado, "1m" não casa o "2em1".
+        : [valorComprimentoBusca(dim.a, 'cm'),
+          valorComprimentoBusca(dim.b, 'cm')];
+      if (lados.some((lado) => Math.abs(lado - alvo) < 0.001)) return true;
+    }
     // Medida equivalente em outra unidade é a mesma medida:
     // "1000g" acha o "1kg", "0,5l" acha o "500ml", "2000ml" o "2l".
     const a = partesMedidaBusca(palavra);
     const b = partesMedidaBusca(token);
     if (!a || !b) return false;
-    const base = { mg: 0.001, g: 1, kg: 1000, ml: 1, l: 1000 };
+    const base = { mg: 0.001, g: 1, kg: 1000, ml: 1, l: 1000, mm: 1, cm: 10, m: 1000 };
     if (!(a.unidade in base) || !(b.unidade in base)) return false;
-    const familia = (u) => (u === 'ml' || u === 'l' ? 'volume' : 'peso');
+    const familia = (u) => (u === 'ml' || u === 'l' ? 'volume'
+      : (u === 'mm' || u === 'cm' || u === 'm' ? 'comprimento' : 'peso'));
     if (familia(a.unidade) !== familia(b.unidade)) return false;
     const va = parseFloat(a.numero.replace(',', '.')) * base[a.unidade];
     const vb = parseFloat(b.numero.replace(',', '.')) * base[b.unidade];
@@ -1825,7 +1875,12 @@ function catalogoIndexado() {
       // também é achável: "15kg", "Amarela 37") e só então a
       // categoria/apelido. Cada campo leva as junções de palavras
       // vizinhas ("royalcanin" acha "ROYAL CANIN").
-      const tokensNome = tokensBuscaIndexados(p.nome);
+      // Junção do nome só casa EXATA (igual à da descrição): por
+      // prefixo, "coleiraa" (letra sobrando) casava com a junção
+      // "coleiraazul" e trazia 2 produtos em vez de sugerir a
+      // correção. Marca junta digitada inteira continua achando.
+      const tokensNome = tokensBuscaIndexados(p.nome, false);
+      const juncoesNome = juncoesBuscaDe(p.nome);
       // Junção da DESCRIÇÃO só casa exata, nunca por prefixo:
       // "ração ou água" virava "racaoou" e a busca "raçãoo"
       // (erro de digitação) trazia comedouro em primeiro.
@@ -1844,6 +1899,7 @@ function catalogoIndexado() {
         variantes: variantesPorProduto.get(p.id) || [],
         inicioNomeJunto: inicioJuntoBusca(p.nome),
         tokensNome,
+        juncoesNome,
         tokensDescricao,
         juncoesDescricao: [...juncoesDescricao, ...juncoesCategoria],
         tokensCategoria,
@@ -1895,12 +1951,13 @@ function relevanciaBusca(entrada, palavras) {
     && (tokenCasaPalavraBusca(tokensNome[0], palavras[0], palavras.length)
       // Marca junta abrindo o nome: "royalcanin" em "ROYAL CANIN ...".
       || (palavras[0].length >= 4
-        && entrada.inicioNomeJunto.some((junto) => junto.startsWith(palavras[0]))))
+        && entrada.inicioNomeJunto.some((junto) => junto === palavras[0])))
     && palavras.slice(1).every((palavra) =>
       correspondePalavraBusca(tokensNome, palavra, palavras.length));
   if (comecaComTermo) return 0;
   if (palavras.every((palavra) =>
-    correspondePalavraBusca(tokensNome, palavra, palavras.length))) return 1;
+    correspondePalavraBusca(tokensNome, palavra, palavras.length)
+      || (entrada.juncoesNome || []).includes(palavra))) return 1;
   // Nome + descrição/opções fecham a busca sem precisar da
   // categoria: é quem fala do assunto, antes de quem só está
   // pendurado na categoria certa.
@@ -1944,6 +2001,24 @@ function distanciaEdicao1(a, b) {
   }
   return diferencas + (a.length - i) + (b.length - j) <= 1;
 }
+function distanciaEdicaoMax2(a, b) {
+  // Levenshtein com teto 2, só para palavra longa ("cachoroo" ->
+  // "cachorro" são 2 edições: falta um r e sobra um o).
+  if (Math.abs(a.length - b.length) > 2) return false;
+  let anterior = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const atual = [i];
+    let minimo = i;
+    for (let j = 1; j <= b.length; j++) {
+      atual[j] = Math.min(anterior[j] + 1, atual[j - 1] + 1,
+        anterior[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      minimo = Math.min(minimo, atual[j]);
+    }
+    if (minimo > 2) return false;
+    anterior = atual;
+  }
+  return anterior[b.length] <= 2 && anterior[b.length] > 0;
+}
 function sugerirCorrecaoBusca(palavras) {
   const ativas = catalogoIndexado().filter((e) => e.p.ativo === 1);
   const vocabulario = new Map(); // palavra -> quantos produtos
@@ -1952,16 +2027,30 @@ function sugerirCorrecaoBusca(palavras) {
       if (/^[a-z]{4,}$/.test(t)) vocabulario.set(t, (vocabulario.get(t) || 0) + 1);
     }
   }
+  // Apelido de sinônimo também é candidata: o índice guarda "cao",
+  // mas quem digita "cachoroo" precisa ouvir "cachorro".
+  const tokensTodos = new Set(ativas.flatMap(
+    (e) => [...e.tokensNome, ...e.tokensDescricao]));
+  for (const [apelido, canonico] of Object.entries(SINONIMOS_BUSCA)) {
+    // Canônico curto ("cao") não entra no vocabulário de 4+ letras,
+    // mas o apelido ("cachorro") precisa ser candidata mesmo assim.
+    if (tokensTodos.has(canonico) && !vocabulario.has(apelido)) {
+      vocabulario.set(apelido, vocabulario.get(canonico) || 1);
+    }
+  }
   const corrigidas = [];
   let mudou = false;
   for (const palavra of palavras) {
-    if (!/^[a-z]{4,}$/.test(palavra) || vocabulario.has(palavra)) {
+    const casaExata = ativas.some((e) => (e.juncoesNome || []).includes(palavra)
+      || (e.juncoesDescricao || []).includes(palavra));
+    if (!/^[a-z]{3,}$/.test(palavra) || vocabulario.has(palavra) || casaExata) {
       corrigidas.push(palavra); continue;
     }
     let melhor = null; let melhorNota = -1;
     for (const [candidata, frequencia] of vocabulario) {
       if (Math.abs(candidata.length - palavra.length) > 2) continue;
       const perto = distanciaEdicao1(palavra, candidata)
+        || (palavra.length >= 8 && distanciaEdicaoMax2(palavra, candidata))
         // "pedigri" -> "pedigree": fim trocado em palavra longa.
         || (palavra.length >= 6 && candidata.startsWith(palavra.slice(0, -1)));
       if (!perto) continue;
@@ -1977,8 +2066,10 @@ function sugerirCorrecaoBusca(palavras) {
     corrigidas.push(melhor); mudou = true;
   }
   if (!mudou) return null;
-  const acha = ativas.some((e) => corrigidas
-    .every((p) => correspondePalavraBusca(e.tokensBusca, p, corrigidas.length)
+  const corrigidasBusca = palavrasDaBusca(corrigidas.join(' '));
+  const acha = ativas.some((e) => corrigidasBusca
+    .every((p) => correspondePalavraBusca(e.tokensBusca, p, corrigidasBusca.length)
+      || (e.juncoesNome || []).includes(p)
       || (e.juncoesDescricao || []).includes(p)));
   return acha ? corrigidas.join(' ') : null;
 }
@@ -1987,7 +2078,9 @@ app.get('/api/produtos', (req, res) => {
   limparPromocoesVencidas();
   const { busca = '', categoria = '', promocao = '', limite = '', secoes = '', depois_de = '' } = req.query;
   if (![busca, categoria, promocao, limite, secoes, depois_de].every(ehTexto)
-      || (depois_de !== '' && !/^\d+$/.test(depois_de))
+      || (depois_de !== '' && depois_de.length > 500
+        || (depois_de !== '' && !/^\d+$/.test(depois_de)
+          && !/^[A-Za-z0-9_-]+$/.test(depois_de)))
       || busca.length > 200
       || !['', '1'].includes(promocao) || !['', '1'].includes(secoes)) {
     return erro(res, 400, 'Busca inválida. Encurte o termo e tente de novo.');
@@ -2030,6 +2123,7 @@ app.get('/api/produtos', (req, res) => {
   } else if (palavras.length) {
     entradas = entradas.filter((e) => palavras
       .every((palavra) => correspondePalavraBusca(e.tokensBusca, palavra, palavras.length)
+        || (e.juncoesNome || []).includes(palavra)
         || (e.juncoesDescricao || []).includes(palavra)));
   }
   // promocao=1: só os produtos em promoção neste momento (a janela
@@ -2109,24 +2203,76 @@ app.get('/api/produtos', (req, res) => {
   // mostrado, não por deslocamento — se o lojista inativar um item
   // da página anterior, o deslocamento pulava um produto em
   // silêncio. Cursor que sumiu da lista cai no deslocamento antigo.
+  // Chave de ordenação da lista como ela está ordenada agora: o
+  // cursor guarda a POSIÇÃO (grupo/esgotado/desconto/nome/id) do
+  // último mostrado, não só o id — se ele sair do ar entre uma
+  // página e outra, a próxima continua depois daquela posição,
+  // sem pular o primeiro da página seguinte.
+  const chaveCursor = (e) => {
+    if (promocao === '1' && !palavras.length) {
+      return [-descontoEntrada(e), -e.p.id];
+    }
+    if (palavras.length) {
+      return [relevanciaBusca(e, palavras),
+        produtoEsgotado(e.p, e.variantes) ? 1 : 0,
+        promocao === '1' ? -descontoEntrada(e) : 0,
+        promocao === '1' ? -e.p.id : 0,
+        String(e.p.nome), e.p.id];
+    }
+    return [produtoEsgotado(e.p, e.variantes) ? 1 : 0, String(e.p.nome), e.p.id];
+  };
+  const comparadorCursor = new Intl.Collator('pt-BR',
+    { sensitivity: 'base', numeric: true });
+  const compararChaves = (a, b) => {
+    for (let i = 0; i < Math.max(a.length, b.length); i++) {
+      const x = a[i]; const y = b[i];
+      if (x === y) continue;
+      if (typeof x === 'string' && typeof y === 'string') {
+        const c = comparadorCursor.compare(x, y);
+        if (c) return c;
+        continue;
+      }
+      return (Number(x) || 0) - (Number(y) || 0);
+    }
+    return 0;
+  };
   let fatia = fatiarPagina(entradas, pag);
-  if (depois_de) {
+  if (depois_de && /^\d+$/.test(depois_de)) {
     const idx = entradas.findIndex((e) => e.p.id === Number(depois_de));
     if (idx >= 0) fatia = entradas.slice(idx + 1, idx + 1 + pag.porPagina);
+  } else if (depois_de) {
+    let chave = null;
+    try {
+      chave = JSON.parse(Buffer.from(depois_de, 'base64url').toString('utf8'));
+    } catch (e) { chave = null; }
+    if (Array.isArray(chave) && chave.length && chave.length <= 6
+        && chave.every((v) => typeof v === 'number' || typeof v === 'string')) {
+      fatia = entradas.filter((e) => compararChaves(chaveCursor(e), chave) > 0)
+        .slice(0, pag.porPagina);
+    }
   }
+  const ultimoFatia = fatia[fatia.length - 1];
+  const cursorProxima = ultimoFatia
+    ? Buffer.from(JSON.stringify(chaveCursor(ultimoFatia))).toString('base64url')
+    : null;
   // Erro de digitação de 1 letra não pode zerar a busca sem saída:
   // sem resultado, sugere a palavra do catálogo a 1 edição de
   // distância ("rcao" -> "racao", "wiskas" -> "whiskas") quando a
   // busca corrigida encontra produto. A tela mostra "Você quis
   // dizer?" clicável; nada é trocado em silêncio.
   let sugestaoBusca = null;
-  if (!entradas.length && palavras.length && !buscaSemPalavraValida) {
+  if (entradas.length <= 2 && palavras.length && !buscaSemPalavraValida) {
+    // Pouquíssimo resultado também pode ser letra sobrando
+    // ("coleiraa" achando 1-2): sugere a correção junto, sem
+    // esconder o que achou.
     sugestaoBusca = sugerirCorrecaoBusca(palavras);
+    if (sugestaoBusca === palavras.join(' ')) sugestaoBusca = null;
   }
   return res.json(envelopePagina(
     'produtos', entradasComOpcoes(fatia, agora, true),
     entradas.length, pag,
     {
+      ...(cursorProxima ? { cursor_proxima: cursorProxima } : {}),
       ...(buscaSemPalavraValida ? { busca_sem_palavra_valida: true } : {}),
       ...(sugestaoBusca ? { voce_quis_dizer: sugestaoBusca } : {}),
     }));
@@ -2296,9 +2442,22 @@ app.post('/api/auth/registro', async (req, res) => {
     registrarFalhaTentativa(req, 'registro-cliente-ip', '', 20, 15 * 60 * 1000);
     return erro(res, 409, 'Já existe uma conta com este e-mail.');
   }
-  const r = db.prepare(
-    'INSERT INTO clientes (nome, email, senha_hash, telefone, endereco, numero, complemento, ponto_referencia, bairro, cidade, cep) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
-  ).run(textoUmaLinha(nome), emailNormalizado, await hashSenha(senha, ipDaRequisicao(req)), telefoneCanonico(telefone) || '', textoUmaLinha(endereco), numeroEnderecoParaGuardar(req.body), textoUmaLinha(textoPerfil(complemento)), textoUmaLinha(textoPerfil(ponto_referencia)), textoUmaLinha(bairro), textoUmaLinha(cidade), cepDigitos(cep));
+  const senhaHashRegistro = await hashSenha(senha, ipDaRequisicao(req));
+  let r;
+  try {
+    r = db.prepare(
+      'INSERT INTO clientes (nome, email, senha_hash, telefone, endereco, numero, complemento, ponto_referencia, bairro, cidade, cep) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    ).run(textoUmaLinha(nome), emailNormalizado, senhaHashRegistro, telefoneCanonico(telefone) || '', textoUmaLinha(endereco), numeroEnderecoParaGuardar(req.body), textoUmaLinha(textoPerfil(complemento)), textoUmaLinha(textoPerfil(ponto_referencia)), textoUmaLinha(bairro), textoUmaLinha(cidade), cepDigitos(cep));
+  } catch (e) {
+    // Dois cadastros simultâneos com o mesmo e-mail: quem perde a
+    // corrida ouve que é o e-mail, não um genérico.
+    if (/UNIQUE constraint failed/i.test(e.message || '')) {
+      registrarFalhaTentativa(req, 'registro-cliente', email, 5, 15 * 60 * 1000);
+      registrarFalhaTentativa(req, 'registro-cliente-ip', '', 20, 15 * 60 * 1000);
+      return erro(res, 409, 'Já existe uma conta com este e-mail.');
+    }
+    throw e;
+  }
   // Sucesso limpa só o contador daquele e-mail (a conta acabou de
   // nascer); o da rede fica, e o sucesso entra no teto da rede.
   limparTentativas(req, 'registro-cliente', email);
@@ -3855,19 +4014,50 @@ app.post('/api/admin/solicitar-acesso', async (req, res) => {
     registrarFalhaSolicitacao();
     return erro(res, 409, 'Este e-mail já teve o acesso aprovado. Faça login.');
   }
-  if (pedido) {
+  // Hash ANTES e reconferência síncrona depois, sem await no meio:
+  // adicionar lojista/trocar e-mail/solicitar ao mesmo tempo não
+  // cria pedido órfão nem apaga a senha da primeira solicitação —
+  // quem perde a corrida recebe 409 nomeando o que já existe.
+  const senhaHashPedido = await hashSenha(senha, ipDaRequisicao(req));
+  expirarSolicitacoesAcesso();
+  if (db.prepare('SELECT 1 FROM admins WHERE email = ?').get(emailNormalizado)) {
+    registrarFalhaSolicitacao();
+    return erro(res, 409, 'Já existe um lojista com este e-mail.');
+  }
+  const pedidoAgora = db.prepare(
+    'SELECT * FROM solicitacoes_acesso WHERE email = ?').get(emailNormalizado);
+  if (pedidoAgora && pedidoAgora.status === 'pendente') {
+    registrarFalhaSolicitacao();
+    return erro(res, 409, 'Já existe um pedido de acesso pendente com este e-mail. Aguarde a aprovação do administrador total.');
+  }
+  if (pedidoAgora) {
     // Pedido recusado antes — ou aprovado de um lojista que depois foi
     // removido (a conta não existe mais): reabre com os dados novos e
-    // volta para a fila de aprovação do administrador total.
-    db.prepare(
+    // volta para a fila de aprovação do administrador total. Update
+    // condicionado ao status lido: a segunda solicitação simultânea
+    // não sobrescreve a senha da primeira em silêncio.
+    const r = db.prepare(
       `UPDATE solicitacoes_acesso SET nome = ?, senha_hash = ?, telefone = ?, status = 'pendente',
-       criado_em = datetime('now', 'localtime') WHERE id = ?`
-    ).run(textoUmaLinha(nome), await hashSenha(senha, ipDaRequisicao(req)), telefoneCanonico(telefone) || '', pedido.id);
+       criado_em = datetime('now', 'localtime') WHERE id = ? AND status = ?`
+    ).run(textoUmaLinha(nome), senhaHashPedido, telefoneCanonico(telefone) || '',
+      pedidoAgora.id, pedidoAgora.status);
+    if (!r.changes) {
+      registrarFalhaSolicitacao();
+      return erro(res, 409, 'Já existe um pedido de acesso pendente com este e-mail. Aguarde a aprovação do administrador total.');
+    }
   } else {
-    db.prepare(
-      `INSERT INTO solicitacoes_acesso (nome, email, senha_hash, telefone, status)
-       VALUES (?, ?, ?, ?, 'pendente')`
-    ).run(textoUmaLinha(nome), emailNormalizado, await hashSenha(senha, ipDaRequisicao(req)), telefoneCanonico(telefone) || '');
+    try {
+      db.prepare(
+        `INSERT INTO solicitacoes_acesso (nome, email, senha_hash, telefone, status)
+         VALUES (?, ?, ?, ?, 'pendente')`
+      ).run(textoUmaLinha(nome), emailNormalizado, senhaHashPedido, telefoneCanonico(telefone) || '');
+    } catch (e) {
+      if (/UNIQUE constraint failed/i.test(e.message || '')) {
+        registrarFalhaSolicitacao();
+        return erro(res, 409, 'Já existe um pedido de acesso pendente com este e-mail. Aguarde a aprovação do administrador total.');
+      }
+      throw e;
+    }
   }
   // Sucesso limpa só o contador de falhas daquele e-mail; o da rede
   // NÃO é limpo (limpar deixava alternar sucesso e sondagem de
@@ -6756,8 +6946,27 @@ app.post('/api/admin/equipe', exigirAdminTotal, async (req, res) => {
     .get(emailNormalizado)) {
     return erro(res, 409, 'Este e-mail tem um pedido de acesso pendente. Aprove ou recuse o pedido na lista acima em vez de adicionar direto, para o pedido não ficar órfão.');
   }
-  const r = db.prepare('INSERT INTO admins (nome, email, senha_hash, telefone, papel) VALUES (?, ?, ?, ?, \'lojista\')')
-    .run(textoUmaLinha(nome), emailNormalizado, await hashSenha(senha, ipDaRequisicao(req)), telefoneLimpo ? telefoneCanonico(telefoneLimpo) : '');
+  const senhaHashEquipe = await hashSenha(senha, ipDaRequisicao(req));
+  // Reconferência síncrona depois do hash: solicitação simultânea
+  // com o mesmo e-mail não vira pedido órfão ao lado da conta nova.
+  expirarSolicitacoesAcesso();
+  if (db.prepare('SELECT 1 FROM admins WHERE email = ?').get(emailNormalizado)) {
+    return erro(res, 409, 'Já existe um lojista com este e-mail.');
+  }
+  if (db.prepare("SELECT 1 FROM solicitacoes_acesso WHERE email = ? AND status = 'pendente'")
+    .get(emailNormalizado)) {
+    return erro(res, 409, 'Este e-mail tem um pedido de acesso pendente. Aprove ou recuse o pedido na lista acima em vez de adicionar direto, para o pedido não ficar órfão.');
+  }
+  let r;
+  try {
+    r = db.prepare('INSERT INTO admins (nome, email, senha_hash, telefone, papel) VALUES (?, ?, ?, ?, \'lojista\')')
+      .run(textoUmaLinha(nome), emailNormalizado, senhaHashEquipe, telefoneLimpo ? telefoneCanonico(telefoneLimpo) : '');
+  } catch (e) {
+    if (/UNIQUE constraint failed/i.test(e.message || '')) {
+      return erro(res, 409, 'Já existe um lojista com este e-mail.');
+    }
+    throw e;
+  }
   res.status(201).json(db.prepare('SELECT id, nome, email, telefone, papel, criado_em FROM admins WHERE id = ?').get(r.lastInsertRowid));
 });
 
