@@ -963,9 +963,11 @@ aberta, formulários e a aba aberta: o próximo lojista começa do zero.
 - **Preço sempre com vírgula** — nos campos de dinheiro o ponto não entra
   (vira vírgula na hora) e o valor formatado aparece para conferir antes de
   salvar, para nenhum preço sair 100 vezes maior por engano.
-- **Segurança reforçada** — **senha certa sempre entra**, mesmo depois
-  de erros repetidos (o bloqueio só barra senha errada, igual ao
-  protótipo, inclusive ao trocar e-mail/senha); limite de tentativas
+- **Segurança reforçada** — depois de erros repetidos, **rede
+  conhecida entra na hora com a senha certa** (rede que já entrou
+  com aquela conta) e **rede nova espera 15 minutos** sem a senha
+  ser conferida, para o limite parar palpites de verdade (vale no
+  login e ao trocar e-mail/senha confirmando a atual); limite de tentativas
   de senha **por conta** (trocar de rede/IP não escapa) e também por
   rede (varrer muitos e-mails do mesmo endereço trava, sem travar
   quem já entrou daquela rede com a própria conta; inclusive ao

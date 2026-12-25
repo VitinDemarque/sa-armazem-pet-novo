@@ -36,7 +36,7 @@ function resumoSenha(senha) {
 // Bcrypt assíncrono com fila curta: login errado não congela a
 // vitrine/checkout (compareSync travava o processo inteiro). No
 // máximo 2 conferências ao mesmo tempo; o resto espera na fila —
-// senha certa continua entrando, só não tudo de uma vez.
+// quem pode conferir a senha entra, só não tudo de uma vez.
 let bcryptAtivos = 0; const bcryptFila = [];
 const bcryptPorRede = new Map();
 const MAX_BCRYPT_POR_REDE = 6;

@@ -714,9 +714,10 @@ function chaveTentativa(req, escopo, email) {
 }
 // Chave SÓ da conta, sem o IP: trocar de rede/IP não zera a contagem
 // de senha errada da mesma conta (antes, 15 senhas erradas de IPs
-// diferentes passavam sem nenhum 429). Só senha errada entra aqui e
-// a senha certa sempre passa e limpa (ver loginSenhaErradaBloqueado),
-// então ninguém fica trancado fora da própria conta por ataque alheio.
+// diferentes passavam sem nenhum 429). Só senha errada entra aqui.
+// Depois do limite, rede reconhecida (já entrou com esta conta)
+// confere a senha e a certa entra e limpa; rede nova espera os
+// 15 minutos sem nem conferir — senão o limite não parava palpites.
 function chaveTentativaConta(escopo, email) {
   return `${escopo}|conta|${String(email || '').trim().toLowerCase()}`;
 }
@@ -878,8 +879,9 @@ function reconhecerLogin(req, escopo, email) {
   }
 }
 // Teto da CONTA (sem IP): 15 senhas erradas em 15 min, venham de
-// onde vierem, e a próxima senha errada recebe 429. A senha certa
-// continua entrando e limpando tudo (loginSenhaErradaBloqueado).
+// onde vierem, e a conta entra em espera de 15 min. Rede reconhecida
+// (loginReconhecido) ainda confere a senha: a certa entra e limpa
+// tudo; rede nova recebe 429 antes do bcrypt, mesmo com a certa.
 const MAX_FALHAS_LOGIN_CONTA = 15;
 function loginBloqueado(req, res, escopo, email) {
   if (bloqueadoPorTentativasConta(res, `${escopo}-conta`, email,
@@ -890,14 +892,28 @@ function loginBloqueado(req, res, escopo, email) {
   return bloqueadoPorTentativas(req, res, `${escopo}-ip`, '',
     'Muitas tentativas de entrar com a senha errada desta rede.');
 }
-// Senha certa sempre entra, igual ao protótipo: o bloqueio por erros
-// repetidos só barra tentativa com senha errada (ou e-mail sem conta);
-// quem digita a senha certa depois de errar não fica 15 min de fora.
-// A conferência da senha roda antes, então o tempo também não revela
-// se o e-mail existe.
+// Decisão do dono (25/12): rede conhecida entra na hora com a senha
+// certa; rede nova, depois do limite de erradas, espera os 15 min
+// sem a senha ser conferida — é o que faz o limite parar palpites.
+// Antes desta decisão a certa sempre entrava, de qualquer rede.
+function loginBloqueadoAntesSenha(req, res, escopo, email) {
+  if (loginReconhecido(req, escopo, email)) return false;
+  return loginBloqueado(req, res, escopo, email);
+}
+// Depois de conferir (só rede reconhecida ou sem bloqueio chega
+// aqui): senha certa entra e limpa; errada com bloqueio ativo
+// recebe 429 em vez de 401.
 function loginSenhaErradaBloqueado(req, res, escopo, email, senhaOk) {
   if (senhaOk) return false;
   return loginBloqueado(req, res, escopo, email);
+}
+// Trocar e-mail/senha confirmando a atual segue a mesma regra:
+// sessão aberta em rede nova não adivinha a senha atual depois do
+// limite; na rede reconhecida a certa continua passando.
+function senhaAtualBloqueadaAntes(req, tabela, email, registro) {
+  if (!registro || registro.bloqueadoAte <= Date.now()) return false;
+  const escopoLogin = tabela === 'admins' ? 'login-lojista' : 'login-cliente';
+  return !loginReconhecido(req, escopoLogin, email);
 }
 function registrarFalhaLogin(req, escopo, email) {
   registrarFalhaTentativaConta(`${escopo}-conta`, email,
@@ -2287,6 +2303,7 @@ app.post('/api/auth/registro', async (req, res) => {
   // nascer); o da rede fica, e o sucesso entra no teto da rede.
   limparTentativas(req, 'registro-cliente', email);
   registrarSucessoRegistroCliente(req);
+  reconhecerLogin(req, 'login-cliente', email);
   const cliente = db.prepare('SELECT * FROM clientes WHERE id = ?').get(r.lastInsertRowid);
   res.status(201).json({
     token: gerarToken({ tipo: 'cliente', id: cliente.id, nome: cliente.nome, email: cliente.email, tv: cliente.token_versao || 0 }),
@@ -2300,10 +2317,11 @@ app.post('/api/auth/login', async (req, res) => {
       || textoLimpo(email).length > LIMITES.email) {
     return erro(res, 400, 'Informe e-mail e senha.');
   }
+  // Rede nova com limite estourado espera sem conferir a senha.
+  if (loginBloqueadoAntesSenha(req, res, 'login-cliente', email)) return;
   const cliente = db.prepare('SELECT * FROM clientes WHERE email = ?').get(String(email).trim().toLowerCase());
   // Confere sempre (hash falso se não existe): tempo igual, sem
-  // revelar se o e-mail está cadastrado. Senha certa entra mesmo
-  // depois de erros repetidos; o bloqueio só barra senha errada.
+  // revelar se o e-mail está cadastrado.
   const senhaClienteOk = !!cliente && await confereSenha(senha, cliente.senha_hash, ipDaRequisicao(req));
   if (!cliente) await confereSenha(senha, null, ipDaRequisicao(req));
   if (loginSenhaErradaBloqueado(req, res, 'login-cliente', email, senhaClienteOk)) return;
@@ -2374,7 +2392,9 @@ async function trocarEmail(req, tabela, id, corpo, mensagemJaExiste) {
   // rede não zera a contagem, igual ao login.
   const escopo = `trocar-email-${tabela}-${id}`;
   const registro = tentativas.get(chaveTentativaConta(escopo, conta.email));
-  // Senha atual certa sempre passa e limpa; bloqueio só barra senha errada.
+  if (senhaAtualBloqueadaAntes(req, tabela, conta.email, registro)) {
+    return { status: 429, mensagem: 'Muitas tentativas com a senha atual errada. Tente de novo em alguns minutos.' };
+  }
   if (!(await confereSenha(senha_atual, conta.senha_hash, ipDaRequisicao(req)))) {
     if (registro && registro.bloqueadoAte > Date.now()) {
       return { status: 429, mensagem: 'Muitas tentativas com a senha atual errada. Tente de novo em alguns minutos.' };
@@ -2431,10 +2451,12 @@ async function trocarSenha(req, tabela, id, corpo) {
   }
   const conta = db.prepare(`SELECT * FROM ${tabela} WHERE id = ?`).get(id);
   if (!conta) return { status: 401, mensagem: 'Conta não encontrada.' };
-  // Contador da CONTA (sem IP), igual à troca de e-mail e ao login:
-  // só senha atual errada conta, a certa sempre passa e limpa.
+  // Contador da CONTA (sem IP), igual à troca de e-mail e ao login.
   const escopo = `trocar-senha-${tabela}-${id}`;
   const registro = tentativas.get(chaveTentativaConta(escopo, conta.email));
+  if (senhaAtualBloqueadaAntes(req, tabela, conta.email, registro)) {
+    return { status: 429, mensagem: 'Muitas tentativas com a senha atual errada. Tente de novo em alguns minutos.' };
+  }
   if (!(await confereSenha(senha_atual, conta.senha_hash, ipDaRequisicao(req)))) {
     if (registro && registro.bloqueadoAte > Date.now()) {
       return { status: 429, mensagem: 'Muitas tentativas com a senha atual errada. Tente de novo em alguns minutos.' };
@@ -3863,6 +3885,7 @@ app.post('/api/admin/login', async (req, res) => {
     return erro(res, 400, 'Informe e-mail e senha.');
   }
   const emailNormalizado = String(email).trim().toLowerCase();
+  if (loginBloqueadoAntesSenha(req, res, 'login-lojista', email)) return;
   const admin = db.prepare('SELECT * FROM admins WHERE email = ?').get(emailNormalizado);
   const senhaAdminOk = !!admin && await confereSenha(senha, admin.senha_hash, ipDaRequisicao(req));
   // Pedido de acesso ainda pendente: com a senha CERTA do pedido, a
