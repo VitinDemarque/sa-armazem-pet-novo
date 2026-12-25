@@ -1040,6 +1040,8 @@ function limparDadosAdminDOM() {
   produtosAdminCache.clear();
   produtosAdminCarregados = [];
   paginaAdminProdutos = 1;
+  cursorAdminProdutos = null;
+  cursorAdminProdutosDisponivel = false;
   totalAdminProdutos = 0;
   totalGeralAdmin = 0;
   semFotoTotalAdmin = 0;
@@ -1051,15 +1053,25 @@ function limparDadosAdminDOM() {
   categoriaAbertaAdmin = null;
   produtosCategoriaAberta = [];
   totalCategoriaAberta = 0;
+  erroCategoriaAberta = false;
   paginaCategoriaAberta = 1;
+  cursorCategoriaAberta = null;
+  cursorCategoriaAbertaDisponivel = false;
   selecionadosCategoriaAdmin.clear();
   edicaoMassaCategoriaAberta = false;
   camposMassaCategoriaAdmin = { categoria: '', ativo: '', preco: '', estoque: '' };
   equipeAdmin = [];
+  // Carga/salvamento em voo de Equipe/Config/Perfil da conta que
+  // saiu não repovoa o painel do próximo login neste aparelho.
+  seqEquipeAdmin++;
+  seqConfigAdmin++;
+  seqPerfilAdmin++;
   configAdminLida = null;
   rascunhoConfigAdmin = null;
   perfilAdminLido = null;
   rascunhoPerfilAdmin = null;
+  // Rascunho guardado na sessão também é da conta que saiu.
+  try { sessionStorage.removeItem(CHAVE_RASCUNHO_ADMIN); } catch (e) { /* segue */ }
   abaAdminAtual = null;
   solicitacoesAdmin = { itens: [], total: 0, temMais: false, cursor: null };
   assinaturaEquipeAdmin = '';
@@ -1561,6 +1573,22 @@ function botaoCarregando(botao, texto = 'Carregando…') {
   if (!botao || botao.dataset.carregando) return null;
   const htmlOriginal = botao.innerHTML;
   const estavaDesabilitado = botao.disabled;
+  // Desabilitar o botão focado larga o foco do teclado no corpo da
+  // página — e o redesenho da lista (Equipe, Mostrar mais) troca o
+  // botão, então capturar o foco no render já era tarde. Guarda
+  // aqui quem tinha o foco (chave data-foco-admin + posição na
+  // lista) para devolver ao terminar, igual ao Mostrar mais de
+  // Pedidos: mesmo botão se ele ficou, o equivalente redesenhado
+  // se trocou, ou o controle na mesma posição se ele sumiu
+  // (aprovou/recusou/removeu). Só refoca se o foco se perdeu de
+  // verdade (corpo): quem foi para outro campo na espera fica lá.
+  const tinhaFoco = document.activeElement === botao;
+  const chaveFoco = botao.dataset ? botao.dataset.focoAdmin : null;
+  const raizFoco = tinhaFoco && botao.closest
+    ? botao.closest('[id]') : null;
+  const indiceFoco = raizFoco && chaveFoco
+    ? [...raizFoco.querySelectorAll('[data-foco-admin]')].indexOf(botao)
+    : -1;
   botao.dataset.carregando = '1';
   botao.disabled = true;
   botao.setAttribute('aria-busy', 'true');
@@ -1572,6 +1600,24 @@ function botaoCarregando(botao, texto = 'Carregando…') {
     botao.removeAttribute('aria-busy');
     botao.classList.remove('btn-carregando');
     botao.innerHTML = htmlOriginal;
+    if (!tinhaFoco || (document.activeElement
+        && document.activeElement !== document.body)) return;
+    let alvo = botao.isConnected && !botao.disabled ? botao : null;
+    if (!alvo && chaveFoco) {
+      alvo = [...document.querySelectorAll('[data-foco-admin]')]
+        .find((c) => c.dataset.focoAdmin === chaveFoco && !c.disabled)
+        || null;
+    }
+    if (!alvo && raizFoco && indiceFoco >= 0 && raizFoco.isConnected) {
+      const controles = [...raizFoco.querySelectorAll('[data-foco-admin]')];
+      if (controles.length) {
+        alvo = controles[Math.min(indiceFoco, controles.length - 1)];
+        if (alvo.disabled) {
+          alvo = controles.find((c) => !c.disabled) || null;
+        }
+      }
+    }
+    if (alvo) alvo.focus({ preventScroll: true });
   };
 }
 
@@ -8545,6 +8591,9 @@ async function entrarPainelAdmin() {
     document.getElementById('admin-quem').textContent =
       `Olá, ${eu.nome} · ${eu.papel === 'total' ? 'Administrador total' : 'Lojista'}`;
   }
+  // Rascunho de Config/Perfil guardado na sessão só volta para a
+  // mesma conta; de outra conta, é apagado aqui na entrada.
+  restaurarRascunhosAdminSessao();
   document.getElementById('admin-auth').hidden = true;
   document.getElementById('admin-panel').hidden = false;
   // Aviso de pedido novo liga antes (e independente) da lista:
@@ -9184,6 +9233,15 @@ function precoAdminHtml(p) {
 // só baixa uma página de cada vez. window._produtosAdmin vira um
 // cache dos produtos já baixados (edição/massa), não o catálogo todo.
 let paginaAdminProdutos = 1;
+// Cursor da próxima página que o servidor devolve (cursor_proxima,
+// igual à vitrine): o "Mostrar mais" manda esse cursor no corpo da
+// consulta em vez do deslocamento, para excluir produto da página
+// anterior em outro aparelho não pular o próximo da lista.
+// Servidor antigo, sem cursor_proxima na resposta, cai no
+// deslocamento de sempre (pagina) — daí o "disponível" separado
+// do valor: cursor nulo COM campo na resposta é fim da lista.
+let cursorAdminProdutos = null;
+let cursorAdminProdutosDisponivel = false;
 let totalAdminProdutos = 0;
 let totalGeralAdmin = 0;
 let semFotoTotalAdmin = 0;
@@ -9225,13 +9283,18 @@ async function consultarAdminProdutos(corpo) {
   });
 }
 async function carregarAdminProdutos(reiniciar = true, botao = null) {
-  if (reiniciar) { paginaAdminProdutos = 1; produtosAdminCarregados = []; seqAdminProdutos++; }
+  if (reiniciar) {
+    paginaAdminProdutos = 1; produtosAdminCarregados = [];
+    cursorAdminProdutos = null; cursorAdminProdutosDisponivel = false;
+    seqAdminProdutos++;
+  }
   const seq = seqAdminProdutos;
   const [cats, r] = await Promise.all([
     api('/api/categorias'),
-    consultarAdminProdutos(corpoAdminProdutos({
-      pagina: paginaAdminProdutos, por_pagina: LOTE_ADMIN,
-    })),
+    consultarAdminProdutos(corpoAdminProdutos(
+      !reiniciar && cursorAdminProdutosDisponivel && cursorAdminProdutos != null
+        ? { cursor: cursorAdminProdutos, por_pagina: LOTE_ADMIN }
+        : { pagina: paginaAdminProdutos, por_pagina: LOTE_ADMIN })),
   ]);
   if (seq !== seqAdminProdutos) return; // filtro trocou no meio: página velha fora
   // Recarregar a lista reconstrói os selects, mas NÃO reseta a
@@ -9253,6 +9316,13 @@ async function carregarAdminProdutos(reiniciar = true, botao = null) {
   const novos = (r.produtos || []).filter((p) => !produtosAdminCarregados.some((x) => x.id === p.id));
   produtosAdminCarregados = produtosAdminCarregados.concat(novos);
   guardarProdutosAdminCache(r.produtos || []);
+  if ('cursor_proxima' in r) {
+    cursorAdminProdutosDisponivel = true;
+    cursorAdminProdutos = r.cursor_proxima || null;
+  } else {
+    cursorAdminProdutosDisponivel = false;
+    cursorAdminProdutos = null;
+  }
   totalAdminProdutos = r.total ?? produtosAdminCarregados.length;
   totalGeralAdmin = r.total_geral ?? totalAdminProdutos;
   semFotoTotalAdmin = r.sem_foto_total ?? semFotoTotalAdmin;
@@ -9284,7 +9354,8 @@ async function recarregarAdminProdutosAbertos() {
   const rolagem = window.scrollY;
   await carregarAdminProdutos(true);
   while (paginaAdminProdutos < paginasAbertas
-      && produtosAdminCarregados.length < totalAdminProdutos) {
+      && produtosAdminCarregados.length < totalAdminProdutos
+      && (!cursorAdminProdutosDisponivel || cursorAdminProdutos != null)) {
     paginaAdminProdutos++;
     await carregarAdminProdutos(false);
   }
@@ -9371,6 +9442,7 @@ function renderAdminProdutos() {
         </div>
       </div>`).join('')
       + (visiveis.length < totalAdminProdutos
+          && (!cursorAdminProdutosDisponivel || cursorAdminProdutos != null)
         ? `<div class="mostrar-mais"><p class="muted small">Mostrando ${visiveis.length} de ${totalAdminProdutos} produtos</p>
            <button type="button" class="btn-ver-mais" data-foco-admin="mostrar-mais-produtos" onclick="mostrarMaisAdminProdutos(this)">Mostrar mais produtos</button></div>`
         : (totalAdminProdutos > LOTE_ADMIN
@@ -10365,7 +10437,16 @@ let categoriasAdmin = [];
 let categoriaAbertaAdmin = null; // id da categoria (texto) ou 'sem'
 let produtosCategoriaAberta = [];
 let totalCategoriaAberta = 0;
+// Abrir a categoria falhando na rede: total zerado e erro na tela
+// com "Tentar de novo" — antes o total da categoria anterior
+// ficava, a sanfona mostrava "Mostrar mais" sobre lista vazia e o
+// clique pulava direto para a 2ª página, escondendo a 1ª.
+let erroCategoriaAberta = false;
 let paginaCategoriaAberta = 1;
+// Mesmo cursor do "Mostrar mais" de Produtos (cursor_proxima da
+// consulta admin), com o mesmo fallback para pagina.
+let cursorCategoriaAberta = null;
+let cursorCategoriaAbertaDisponivel = false;
 let seqCategoriaAberta = 0; // trocar/fechar categoria invalida página em voo
 let selecionadosCategoriaAdmin = new Set();
 let edicaoMassaCategoriaAberta = false;
@@ -10441,6 +10522,10 @@ function painelEdicaoMassaCategoriaAdmin() {
 }
 
 function conteudoCategoriaAdmin(produtos) {
+  if (erroCategoriaAberta) {
+    return '<p class="empty empty-compact categoria-admin-vazia">Não consegui carregar os produtos desta categoria agora.<br><span class="small">Confira a internet e tente de novo.</span></p>'
+      + '<button class="btn-ghost btn-limpar-busca" type="button" data-foco-admin="tentar-categoria" onclick="tentarDeNovoCategoriaAdmin(this)">Tentar de novo</button>';
+  }
   if (totalCategoriaAberta === 0) {
     return '<p class="empty empty-compact categoria-admin-vazia">Nenhum produto nesta categoria.<br><span class="small">Mova um produto para cá pelo seletor de categoria dele.</span></p>';
   }
@@ -10454,6 +10539,7 @@ function conteudoCategoriaAdmin(produtos) {
     ${painelEdicaoMassaCategoriaAdmin()}
     ${produtos.map((p) => linhaProdutoCategoriaAdmin(p)).join('')}
     ${produtos.length < totalCategoriaAberta
+        && (!cursorCategoriaAbertaDisponivel || cursorCategoriaAberta != null)
       ? `<div class="mostrar-mais"><p class="muted small">Mostrando ${produtos.length} de ${totalCategoriaAberta} produtos</p>
          <button type="button" class="btn-ver-mais" data-foco-admin="mostrar-mais-categoria" onclick="mostrarMaisCategoriaAdmin(this)">Mostrar mais produtos</button></div>`
       : ''}`;
@@ -10527,16 +10613,29 @@ function renderAdminCategorias() {
 // todas vêm no envelope, sem baixar o catálogo inteiro.
 async function carregarProdutosCategoriaAberta(reiniciar = true, botao = null) {
   if (!categoriaAbertaAdmin) {
-    produtosCategoriaAberta = []; totalCategoriaAberta = 0; return;
+    produtosCategoriaAberta = []; totalCategoriaAberta = 0;
+    erroCategoriaAberta = false; return;
   }
-  if (reiniciar) { paginaCategoriaAberta = 1; produtosCategoriaAberta = []; seqCategoriaAberta++; }
+  if (reiniciar) {
+    paginaCategoriaAberta = 1; produtosCategoriaAberta = [];
+    // Total da categoria anterior não sobrevive à abertura da nova:
+    // se a rede falhar, a sanfona mostra o erro, não um total velho
+    // com "Mostrar mais" pulando a 1ª página.
+    totalCategoriaAberta = 0; erroCategoriaAberta = false;
+    cursorCategoriaAberta = null; cursorCategoriaAbertaDisponivel = false;
+    seqCategoriaAberta++;
+  }
   const seq = seqCategoriaAberta;
   const categoriaDaConsulta = categoriaAbertaAdmin;
   const restaurar = botao ? botaoCarregando(botao, 'Carregando…') : null;
   try {
     const r = await consultarAdminProdutos({
       categoria: categoriaAbertaAdmin,
-      pagina: paginaCategoriaAberta, por_pagina: LOTE_ADMIN,
+      ...(!reiniciar && cursorCategoriaAbertaDisponivel
+          && cursorCategoriaAberta != null
+        ? { cursor: cursorCategoriaAberta }
+        : { pagina: paginaCategoriaAberta }),
+      por_pagina: LOTE_ADMIN,
       quebradas: fotosQuebradasAdminConsulta(),
     });
     if (seq !== seqCategoriaAberta || categoriaDaConsulta !== categoriaAbertaAdmin) return;
@@ -10544,14 +10643,43 @@ async function carregarProdutosCategoriaAberta(reiniciar = true, botao = null) {
       .filter((p) => !produtosCategoriaAberta.some((x) => x.id === p.id));
     produtosCategoriaAberta = produtosCategoriaAberta.concat(novos);
     guardarProdutosAdminCache(r.produtos || []);
+    if ('cursor_proxima' in r) {
+      cursorCategoriaAbertaDisponivel = true;
+      cursorCategoriaAberta = r.cursor_proxima || null;
+    } else {
+      cursorCategoriaAbertaDisponivel = false;
+      cursorCategoriaAberta = null;
+    }
     totalCategoriaAberta = r.total ?? produtosCategoriaAberta.length;
+    erroCategoriaAberta = false;
     contagensCategoriasAdmin = r.contagens_categorias || contagensCategoriasAdmin;
     semCategoriaTotalAdmin = r.sem_categoria_total ?? semCategoriaTotalAdmin;
     totalGeralAdmin = r.total_geral ?? totalGeralAdmin;
     semFotoTotalAdmin = r.sem_foto_total ?? semFotoTotalAdmin;
+  } catch (e) {
+    if (reiniciar && seq === seqCategoriaAberta
+        && categoriaDaConsulta === categoriaAbertaAdmin) {
+      totalCategoriaAberta = 0;
+      erroCategoriaAberta = true;
+    }
+    throw e;
   } finally { if (restaurar) restaurar(); }
 }
+async function tentarDeNovoCategoriaAdmin(botao) {
+  try {
+    await carregarProdutosCategoriaAberta(true, botao);
+  } catch (e) {
+    toast('Não consegui carregar os produtos da categoria. Tente de novo.');
+  }
+  renderAdminCategorias();
+}
 async function mostrarMaisCategoriaAdmin(botao) {
+  // Sem a 1ª página na tela (abertura falhou), "Mostrar mais" não
+  // avança página nenhuma: recarrega do começo.
+  if (erroCategoriaAberta || produtosCategoriaAberta.length === 0) {
+    await tentarDeNovoCategoriaAdmin(botao);
+    return;
+  }
   const seq = seqCategoriaAberta;
   paginaCategoriaAberta++;
   try {
@@ -10583,11 +10711,20 @@ async function carregarAdminCategorias() {
   if (categoriaAbertaAdmin) {
     const paginasAbertas = paginaCategoriaAberta;
     const rolagem = window.scrollY;
-    await carregarProdutosCategoriaAberta(true);
-    while (paginaCategoriaAberta < paginasAbertas
-        && produtosCategoriaAberta.length < totalCategoriaAberta) {
-      paginaCategoriaAberta++;
-      await carregarProdutosCategoriaAberta(false);
+    try {
+      await carregarProdutosCategoriaAberta(true);
+      while (paginaCategoriaAberta < paginasAbertas
+          && produtosCategoriaAberta.length < totalCategoriaAberta
+          && (!cursorCategoriaAbertaDisponivel
+            || cursorCategoriaAberta != null)) {
+        paginaCategoriaAberta++;
+        await carregarProdutosCategoriaAberta(false);
+      }
+    } catch (e) {
+      // Desenha o erro com "Tentar de novo" na sanfona antes de
+      // avisar quem chamou: lista velha sem aviso, nunca.
+      renderAdminCategorias();
+      throw e;
     }
     renderAdminCategorias();
     window.scrollTo(0, rolagem);
@@ -11039,7 +11176,15 @@ let assinaturaPedidosAdmin = ''; // última lista desenhada (ver recarga)
 let timerBuscaPedidosAdmin = null;
 function filtrarAdminPedidos() {
   clearTimeout(timerBuscaPedidosAdmin);
-  timerBuscaPedidosAdmin = setTimeout(() => carregarAdminPedidos(true).catch(() => {}), 300);
+  // Busca recusada (ex.: texto longo demais) ou rede falhando nunca
+  // é silêncio com a lista velha na tela fingindo resultado: avisa
+  // o motivo. O campo já limita em 200 (maxlength no HTML).
+  timerBuscaPedidosAdmin = setTimeout(() => {
+    carregarAdminPedidos(true).catch((e) => {
+      toast(`Não consegui buscar os pedidos agora: ${e.message} `
+        + 'A lista mostrada pode estar desatualizada.', false, 8000);
+    });
+  }, 300);
 }
 // Cursor da página seguinte no formato "marco:id" (o servidor aceita
 // esse formato e também o legado só com o marco). Marco é o
@@ -11181,7 +11326,7 @@ function renderAdminPedidos() {
       </div>`).join('')
       + (temMaisPedidosAdmin
         ? `<div class="mostrar-mais"><p class="muted small">Mostrando ${pedidos.length} de ${totalPedidosAdmin} pedidos</p>
-           <button type="button" class="btn-ver-mais" onclick="mostrarMaisAdminPedidos(this)">Mostrar mais pedidos</button></div>`
+           <button type="button" class="btn-ver-mais" data-foco-admin="mostrar-mais-pedidos" onclick="mostrarMaisAdminPedidos(this)">Mostrar mais pedidos</button></div>`
         : '');
   assinaturaPedidosAdmin = assinaturaListaPedidosAdmin(
     listaPedidosAdmin, totalPedidosAdmin, temMaisPedidosAdmin);
@@ -12032,8 +12177,14 @@ let assinaturaClientesAdmin = ''; // última lista/detalhe desenhados (ciclo)
 
 function filtrarAdminClientes() {
   clearTimeout(timerBuscaClientesAdmin);
-  timerBuscaClientesAdmin = setTimeout(
-    () => carregarAdminClientes(true).catch(() => {}), 300);
+  // Idem Pedidos: busca recusada/rede falhando avisa o motivo, sem
+  // lista velha silenciosa. Campo limitado em 200 (maxlength).
+  timerBuscaClientesAdmin = setTimeout(() => {
+    carregarAdminClientes(true).catch((e) => {
+      toast(`Não consegui buscar os clientes agora: ${e.message} `
+        + 'A lista mostrada pode estar desatualizada.', false, 8000);
+    });
+  }, 300);
 }
 
 function atualizarContadorTabClientes(totalGeral) {
@@ -12387,6 +12538,96 @@ let rascunhoConfigAdmin = null;
 let perfilAdminLido = null;
 let rascunhoPerfilAdmin = null;
 let abaAdminAtual = null;
+// Trava de sequência de Equipe/Configurações/Meu perfil, igual às
+// outras abas: abrir a aba duas vezes (ou o ciclo de 1min junto)
+// não deixa a resposta velha, que chegou depois, sobrescrever a
+// nova nem o campo que o lojista digitou enquanto esperava.
+// Salvar também avança a sequência: carga em voo de antes do
+// salvamento não desfaz o que acabou de salvar.
+let seqEquipeAdmin = 0;
+let seqConfigAdmin = 0;
+let seqPerfilAdmin = 0;
+// Rascunho de Configurações/Meu perfil na sessão do navegador,
+// igual ao do checkout: F5 ou fechar e reabrir a aba na mesma
+// sessão não apaga a edição não salva em silêncio. Sem senha
+// nenhuma (os valores guardados nunca incluem senha), preso à
+// conta que digitou e apagado ao sair — outro lojista neste
+// aparelho não herda o rascunho do anterior.
+const CHAVE_RASCUNHO_ADMIN = 'rascunho_config_perfil_admin';
+// `autoritativo` diz qual rascunho a memória conhece de verdade
+// agora ('config' ou 'perfil'): o outro, se só existe na sessão
+// (F5 e o lojista abriu a outra aba primeiro), é preservado em
+// vez de apagado pela gravação. Sem autoritativo, a memória manda
+// nos dois (limpeza depois de salvar/recusar).
+function gravarRascunhosAdminSessao(autoritativo = null) {
+  try {
+    let config = rascunhoConfigAdmin;
+    let perfil = rascunhoPerfilAdmin;
+    if (autoritativo) {
+      let dados = null;
+      try {
+        dados = JSON.parse(sessionStorage.getItem(CHAVE_RASCUNHO_ADMIN) || 'null');
+      } catch (e) { dados = null; }
+      const contaId = (adminEuGuardado() || {}).id ?? null;
+      if (dados && dados.conta_id === contaId && contaId != null
+          && Date.now() - Number(dados.quando) <= 24 * 60 * 60 * 1000) {
+        if (autoritativo === 'perfil' && !config) config = dados.config || null;
+        if (autoritativo === 'config' && !perfil) perfil = dados.perfil || null;
+      }
+    }
+    if (!config && !perfil) {
+      sessionStorage.removeItem(CHAVE_RASCUNHO_ADMIN);
+      return;
+    }
+    sessionStorage.setItem(CHAVE_RASCUNHO_ADMIN, JSON.stringify({
+      conta_id: (adminEuGuardado() || {}).id ?? null,
+      quando: Date.now(),
+      config,
+      perfil,
+    }));
+  } catch (e) { /* sem sessionStorage: vale o rascunho em memória */ }
+}
+function restaurarRascunhosAdminSessao() {
+  let dados = null;
+  try {
+    dados = JSON.parse(sessionStorage.getItem(CHAVE_RASCUNHO_ADMIN) || 'null');
+  } catch (e) { dados = null; }
+  if (!dados || typeof dados !== 'object') return;
+  const contaId = (adminEuGuardado() || {}).id ?? null;
+  const vale = (r) => r && typeof r === 'object'
+    && r.valores && typeof r.valores === 'object'
+    && r.esperado && typeof r.esperado === 'object';
+  if (contaId == null || dados.conta_id !== contaId
+      || !Number.isFinite(Number(dados.quando))
+      || Date.now() - Number(dados.quando) > 24 * 60 * 60 * 1000) {
+    // Rascunho de outra conta (ou velho demais) não volta: apaga.
+    try { sessionStorage.removeItem(CHAVE_RASCUNHO_ADMIN); } catch (e) { /* segue */ }
+    return;
+  }
+  if (!rascunhoConfigAdmin && vale(dados.config)) {
+    rascunhoConfigAdmin = dados.config;
+  }
+  if (!rascunhoPerfilAdmin && vale(dados.perfil)) {
+    rascunhoPerfilAdmin = dados.perfil;
+  }
+}
+// Digitar em Configurações/Meu perfil já guarda o rascunho (em
+// memória + sessão), sem esperar trocar de aba: é o F5 no meio da
+// edição que não pode perder o digitado.
+function iniciarRascunhoAdminSessao() {
+  const abaConfig = document.getElementById('aba-config');
+  if (abaConfig) {
+    const guardar = () => capturarRascunhoConfigAdmin();
+    abaConfig.addEventListener('input', guardar);
+    abaConfig.addEventListener('change', guardar);
+  }
+  const abaPerfil = document.getElementById('aba-perfil');
+  if (abaPerfil) {
+    const guardar = () => capturarRascunhoPerfilAdmin();
+    abaPerfil.addEventListener('input', guardar);
+    abaPerfil.addEventListener('change', guardar);
+  }
+}
 let solicitacoesAdmin = { itens: [], total: 0, temMais: false, cursor: null };
 let assinaturaEquipeAdmin = ''; // lista igual não redesenha no ciclo
 
@@ -12637,6 +12878,7 @@ function capturarRascunhoConfigAdmin() {
       !== textoHorariosEspeciaisConfig(configAdminLida.horarios_especiais);
   rascunhoConfigAdmin = sujo
     ? { valores, esperado: configAdminLida } : null;
+  gravarRascunhosAdminSessao('config');
 }
 function snapshotPerfilAdmin(eu) {
   return {
@@ -12661,14 +12903,20 @@ function capturarRascunhoPerfilAdmin() {
     || !!valores.novo_email.trim() || !!valores.confirmar_email.trim();
   rascunhoPerfilAdmin = sujo
     ? { valores, esperado: perfilAdminLido } : null;
+  gravarRascunhosAdminSessao('perfil');
 }
 
 async function carregarAdminConfig(forcar = false) {
   const token = tokenAdmin();
+  const seq = ++seqConfigAdmin;
+  // O que está na tela ao começar: se o lojista digitar enquanto a
+  // resposta vem, o digitado manda — a resposta não cobre o campo.
+  const valoresAoComecar = JSON.stringify(valoresConfigAdminDaTela());
   const cfg = await api('/api/admin/config', { token });
-  // Saiu/trocou de conta com a resposta em voo: não repovoa os
-  // campos (nem o rascunho) da conta anterior no DOM oculto.
-  if (tokenAdmin() !== token) return;
+  // Saiu/trocou de conta, ou uma carga/salvamento mais novo já
+  // começou: resposta velha fora, sem repovoar campo nem rascunho.
+  if (tokenAdmin() !== token || seq !== seqConfigAdmin) return;
+  if (!forcar) restaurarRascunhosAdminSessao();
   const ehTotal = (adminEuGuardado() || {}).papel === 'total';
   document.getElementById('cfg-somente-total').hidden = ehTotal;
   for (const id of ['cfg-taxa', 'cfg-gratis', 'cfg-whatsapp',
@@ -12680,6 +12928,20 @@ async function carregarAdminConfig(forcar = false) {
   }
   document.querySelectorAll('.pais-telefone[data-telefone-para="cfg-whatsapp"]')
     .forEach((sel) => { sel.disabled = !ehTotal; });
+  const valoresAgora = valoresConfigAdminDaTela();
+  if (JSON.stringify(valoresAgora) !== valoresAoComecar) {
+    // Digitou enquanto carregava: fica o digitado, como rascunho
+    // sobre o esperado de antes (ou o recém-lido, na recarga
+    // forçada) — salvar confere o esperado no servidor igual.
+    const esperado = forcar
+      ? snapshotConfigAdmin(cfg)
+      : ((rascunhoConfigAdmin && rascunhoConfigAdmin.esperado)
+        || configAdminLida || snapshotConfigAdmin(cfg));
+    configAdminLida = esperado;
+    rascunhoConfigAdmin = { valores: valoresAgora, esperado };
+    gravarRascunhosAdminSessao('config');
+    return;
+  }
   if (rascunhoConfigAdmin && !forcar) {
     // Volta para a aba com edição não salva: restaura o digitado e
     // mantém o esperado de quando a tela abriu (se outro aparelho
@@ -12689,6 +12951,7 @@ async function carregarAdminConfig(forcar = false) {
     return;
   }
   rascunhoConfigAdmin = null;
+  gravarRascunhosAdminSessao('config');
   configAdminLida = snapshotConfigAdmin(cfg);
   definirCampoDinheiro('cfg-taxa', cfg.taxa_entrega);
   definirCampoDinheiro('cfg-gratis', cfg.frete_gratis_acima);
@@ -12710,6 +12973,10 @@ async function carregarAdminConfig(forcar = false) {
 
 async function salvarConfig(event) {
   event.preventDefault();
+  // Conta capturada no começo: se sair/trocar de conta com o
+  // salvamento em voo, a resposta é descartada — nada de repovoar
+  // o painel oculto nem mostrar "salvo" para outra conta.
+  const token = tokenAdmin();
   const taxa = parseDinheiroCliente(document.getElementById('cfg-taxa').value);
   const gratis = parseDinheiroCliente(document.getElementById('cfg-gratis').value);
   // Valida TUDO antes de qualquer confirmação (WhatsApp/taxa/
@@ -12857,6 +13124,7 @@ async function salvarConfig(event) {
     + 'e a previsão pula o dia para esse tipo. É isso mesmo?')) {
     return;
   }
+  seqConfigAdmin++; // carga em voo de antes não desfaz o salvamento
   try {
     const cfg = await api('/api/admin/config', { metodo: 'PUT', corpo: {
       taxa_entrega: document.getElementById('cfg-taxa').value,
@@ -12877,16 +13145,21 @@ async function salvarConfig(event) {
       confirmar_whatsapp_estrangeiro: estrangeiro,
       confirmar_taxa_maior_que_frete_gratis: confirmarTaxaMaior,
       confirmar_fechamento_parcial: novosFechamentos.length > 0,
-    }, token: tokenAdmin() });
+    }, token });
+    if (tokenAdmin() !== token) return;
+    seqConfigAdmin++; // idem carga que começou durante o salvamento
     aplicarConfig(cfg);
     configAdminLida = snapshotConfigAdmin(cfg);
     rascunhoConfigAdmin = null;
+    gravarRascunhosAdminSessao('config');
     toast('Configurações salvas!', true);
     // Fica no painel: recarregar tudo reaplicava a rota e jogava o
     // lojista para a vitrine ao salvar as configurações.
   } catch (e) {
+    if (tokenAdmin() !== token) return;
     if (e && e.dados && e.dados.config_alterada) {
       rascunhoConfigAdmin = null;
+      gravarRascunhosAdminSessao('config');
       toast(e.message, false, 9000);
       await carregarAdminConfig(true).catch(() => {});
     } else {
@@ -12920,6 +13193,7 @@ function renderSolicitacoesAdmin() {
   document.getElementById('lista-solicitacoes').innerHTML = (total > 1
     ? `<div class="item-lista"><div class="item-info"><strong>${total} pedidos pendentes</strong></div>`
       + '<div class="acoes"><button class="btn-small perigo" type="button" '
+      + 'data-foco-admin="recusar-todas-solicitacoes" '
       + `onclick="recusarTodasSolicitacoes(this)">${itens.length < total ? `Recusar os ${itens.length} mostrados` : 'Recusar todos'}</button></div></div>`
     : '') + (total === 0
     ? '<p class="empty empty-compact">Nenhum pedido de acesso pendente.<br><span class="small">Novos pedidos aparecem aqui para o administrador total aprovar ou recusar.</span></p>'
@@ -12934,6 +13208,7 @@ function renderSolicitacoesAdmin() {
       + (temMais
         ? `<div class="item-lista"><div class="item-info"><small class="muted">Mostrando ${itens.length} de ${total} pedidos (os mais antigos primeiro).</small></div>`
           + '<div class="acoes"><button class="btn-small" type="button" '
+          + 'data-foco-admin="mostrar-mais-solicitacoes" '
           + 'onclick="mostrarMaisSolicitacoes(this)">Mostrar mais</button></div></div>'
         : ''));
   restaurarFocoAdmin(focoAdmin);
@@ -12941,6 +13216,10 @@ function renderSolicitacoesAdmin() {
 async function mostrarMaisSolicitacoes(botao) {
   await comBotaoCarregando(botao, 'Carregando…', async () => {
     const token = tokenAdmin();
+    // Avança a sequência: recarga da Equipe em voo de antes não
+    // encolhe a lista que este "Mostrar mais" está abrindo, e se
+    // uma recarga mais nova começar, esta página velha é fora.
+    const seq = ++seqEquipeAdmin;
     try {
       // Cursor (criado_em+id do último mostrado), não deslocamento:
       // aprovar um pedido em outro aparelho entre páginas não pula
@@ -12953,7 +13232,7 @@ async function mostrarMaisSolicitacoes(botao) {
       }
       const dados = await api('/api/admin/solicitacoes?' + params.toString(),
         { token });
-      if (tokenAdmin() !== token) return;
+      if (tokenAdmin() !== token || seq !== seqEquipeAdmin) return;
       const conhecidos = new Set(solicitacoesAdmin.itens.map((s) => s.id));
       solicitacoesAdmin.itens.push(
         ...(dados.solicitacoes || []).filter((s) => !conhecidos.has(s.id)));
@@ -12966,21 +13245,24 @@ async function mostrarMaisSolicitacoes(botao) {
       const eu = adminEuGuardado() || {};
       assinaturaEquipeAdmin = JSON.stringify(
         [eu.papel === 'total', eu.id, equipeAdmin, solicitacoesAdmin]);
-    } catch (e) { if (tokenAdmin() === token) toast(e.message); }
+    } catch (e) {
+      if (tokenAdmin() === token && seq === seqEquipeAdmin) toast(e.message);
+    }
   });
 }
 async function carregarEquipe() {
   const token = tokenAdmin();
   if (!token) return;
+  const seq = ++seqEquipeAdmin;
   const eu = adminEuGuardado() || {};
   const ehTotal = eu.papel === 'total';
   document.getElementById('solicitacoes-card').hidden = !ehTotal;
   document.getElementById('equipe-adicionar-card').hidden = !ehTotal;
 
   const equipe = await api('/api/admin/equipe', { token });
-  // Saiu/trocou de conta com a resposta em voo: a lista da conta
-  // anterior não volta para o DOM oculto.
-  if (tokenAdmin() !== token) return;
+  // Saiu/trocou de conta, ou carga/ação mais nova já começou: a
+  // lista velha não volta para o DOM por cima da nova.
+  if (tokenAdmin() !== token || seq !== seqEquipeAdmin) return;
 
   let solicitacoes = null;
   if (ehTotal) {
@@ -12997,7 +13279,7 @@ async function carregarEquipe() {
       if (cursor) params.set('depois_de', cursor);
       const dados = await api(
         '/api/admin/solicitacoes?' + params.toString(), { token });
-      if (tokenAdmin() !== token) return;
+      if (tokenAdmin() !== token || seq !== seqEquipeAdmin) return;
       const conhecidos = new Set(itens.map((x) => x.id));
       itens.push(...(dados.solicitacoes || [])
         .filter((x) => !conhecidos.has(x.id)));
@@ -13043,23 +13325,33 @@ async function carregarEquipe() {
 // avisar; sucesso com recarga falhando avisa que SALVOU, em vez de
 // virar erro e a pessoa repetir a ação.
 async function acaoEquipeComRecarga(acao, mensagemSucesso, aoSucesso = null) {
+  // Conta capturada no começo: sair/trocar de conta com a ação em
+  // voo descarta a resposta — sem recarregar a lista da conta nova
+  // no painel oculto, sem limpar formulário que ela digitou e sem
+  // mostrar "salvo" para quem não fez a ação.
+  const token = tokenAdmin();
   let resultado;
   try {
     resultado = await acao();
   } catch (e) {
+    if (tokenAdmin() !== token) return null;
     await carregarEquipe().catch(() => {});
+    if (tokenAdmin() !== token) return null;
     toast(e.message);
     return null;
   }
+  if (tokenAdmin() !== token) return null;
   if (aoSucesso) aoSucesso(resultado);
   const mensagem = typeof mensagemSucesso === 'function'
     ? mensagemSucesso(resultado) : mensagemSucesso;
   try {
     await carregarEquipe();
-    toast(mensagem, true);
+    if (tokenAdmin() === token) toast(mensagem, true);
   } catch (e) {
-    toast(`${mensagem} Só não consegui atualizar a lista agora — `
-      + 'toque na aba Equipe de novo para conferir.', true, 9000);
+    if (tokenAdmin() === token) {
+      toast(`${mensagem} Só não consegui atualizar a lista agora — `
+        + 'toque na aba Equipe de novo para conferir.', true, 9000);
+    }
   }
   return resultado;
 }
@@ -13175,12 +13467,30 @@ async function adicionarLojista(event) {
 // novo reemitido pelo servidor.
 async function carregarPerfilAdmin(forcar = false) {
   const token = tokenAdmin();
+  const seq = ++seqPerfilAdmin;
+  const valoresAoComecar = JSON.stringify(valoresPerfilAdminDaTela());
   const eu = await api('/api/admin/eu', { token });
-  if (tokenAdmin() !== token) return; // resposta da conta anterior
+  // Resposta da conta anterior, ou de carga/salvamento mais novo
+  // que já começou: fora, sem cobrir o que está na tela.
+  if (tokenAdmin() !== token || seq !== seqPerfilAdmin) return;
   guardarAdminEu(eu);
+  if (!forcar) restaurarRascunhosAdminSessao();
   document.getElementById('perfil-admin-email-atual').textContent = eu.email;
   document.getElementById('perfil-admin-papel').textContent =
     eu.papel === 'total' ? 'Administrador total' : 'Lojista';
+  const valoresAgora = valoresPerfilAdminDaTela();
+  if (JSON.stringify(valoresAgora) !== valoresAoComecar) {
+    // Digitou enquanto carregava: fica o digitado, como rascunho
+    // (senha nunca entra) — a resposta não cobre o campo.
+    const esperado = forcar
+      ? snapshotPerfilAdmin(eu)
+      : ((rascunhoPerfilAdmin && rascunhoPerfilAdmin.esperado)
+        || perfilAdminLido || snapshotPerfilAdmin(eu));
+    perfilAdminLido = esperado;
+    rascunhoPerfilAdmin = { valores: valoresAgora, esperado };
+    gravarRascunhosAdminSessao('perfil');
+    return;
+  }
   if (rascunhoPerfilAdmin && !forcar) {
     // Volta para a aba com edição não salva: restaura o digitado
     // (nome, celular e novo e-mail; senha nunca fica guardada) e
@@ -13195,6 +13505,7 @@ async function carregarPerfilAdmin(forcar = false) {
     return;
   }
   rascunhoPerfilAdmin = null;
+  gravarRascunhosAdminSessao('perfil');
   perfilAdminLido = snapshotPerfilAdmin(eu);
   document.getElementById('perfil-admin-nome').value = eu.nome || '';
   preencherTelefone('perfil-admin-telefone', eu.telefone || '');
@@ -13202,12 +13513,18 @@ async function carregarPerfilAdmin(forcar = false) {
 
 async function salvarNomeAdmin(event) {
   event.preventDefault();
+  // Conta capturada no começo: sair/trocar com o salvamento em voo
+  // descarta a resposta (sem repovoar painel nem mostrar salvo).
+  const token = tokenAdmin();
+  seqPerfilAdmin++; // carga em voo de antes não desfaz o salvamento
   try {
     const eu = await api('/api/admin/perfil', { metodo: 'PUT', corpo: {
       nome: document.getElementById('perfil-admin-nome').value,
       telefone: telefoneDoCampo('perfil-admin-telefone'),
       esperado: perfilAdminLido,
-    }, token: tokenAdmin() });
+    }, token });
+    if (tokenAdmin() !== token) return;
+    seqPerfilAdmin++;
     guardarAdminEu(eu);
     perfilAdminLido = snapshotPerfilAdmin(eu);
     capturarRascunhoPerfilAdmin(); // novo e-mail digitado continua guardado
@@ -13215,8 +13532,10 @@ async function salvarNomeAdmin(event) {
       `Olá, ${eu.nome} · ${eu.papel === 'total' ? 'Administrador total' : 'Lojista'}`;
     toast('Dados salvos!', true);
   } catch (e) {
+    if (tokenAdmin() !== token) return;
     if (e && e.dados && e.dados.perfil_alterado) {
       rascunhoPerfilAdmin = null;
+      gravarRascunhosAdminSessao('perfil');
       toast(e.message, false, 9000);
       await carregarPerfilAdmin(true).catch(() => {});
     } else {
@@ -13235,6 +13554,7 @@ async function trocarEmailAdmin(event) {
     return;
   }
   const token = tokenAdmin();
+  seqPerfilAdmin++; // carga em voo não cobre a troca de e-mail
   try {
     const eu = await api('/api/admin/email', { metodo: 'PUT', corpo: {
       novo_email: novoEmail,
@@ -13265,6 +13585,7 @@ async function trocarSenhaAdmin(event) {
     return;
   }
   const token = tokenAdmin();
+  seqPerfilAdmin++; // idem troca de senha
   try {
     const r = await api('/api/admin/senha', { metodo: 'PUT', corpo: {
       senha_atual: document.getElementById('perfil-admin-senha-atual').value,
@@ -13366,6 +13687,7 @@ for (const [nome, ids] of Object.entries(LISTAS_COM_CARREGAMENTO)) {
 ligarOlhosSenha();
 iniciarContadoresCheckout();
 iniciarRascunhoCheckoutConvidado();
+iniciarRascunhoAdminSessao();
 resolverLoginDuplicadoAntigo();
 atualizarBotaoConta(); // já nasce certo, sem piscar o rótulo errado
 iniciarAvisoAndamentoCliente(); // cliente já logado: andamento avisa na tela

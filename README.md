@@ -1108,6 +1108,35 @@ acesso não cria pedido órfão nem apaga a senha da primeira
 solicitação, e cadastro/solicitação simultâneos com o mesmo e-mail
 respondem nomeando o e-mail.
 
+Correções da varredura da tarde de 25/12: trocar senha/e-mail
+**esquece as redes reconhecidas** mantendo só a atual, pedido de
+acesso pendente **não reconhece a rede** e rajada simultânea de
+senhas não fura o teto (a tentativa reserva a vaga antes de
+conferir); lembrar uma conta não apaga o lembrete de outra conta
+nem de convidado com o mesmo telefone; busca de Pedidos acha pelo
+**final do telefone** e "Muriaé MG"/"Muriaé/MG" acha em Pedidos e
+Clientes; reimport que inativaria produto com **pedido em aberto**
+nomeia produto e pedido na prévia e só aplica com confirmação
+extra (`--confirmar-inativar-com-pedido-aberto`), seed torto
+(descrição acima de 2.000, imagem que não é link válido, categoria
+com quebra de linha) é relatado e pulado também na semeadura
+inicial, e `atualizar-fotos.js` casa foto por mapa do seed e nome
+normalizado, relatando quem ficou sem casamento e por quê;
+promoção que vence com a edição aberta não faz o salvar voltar
+erro; foto acima do teto diz **2 MB** e **GIF vale nos dois sites**;
+reordenar categorias nunca deixa empate de ordem; opção de outro
+produto é recusada nomeando; "Mostrar mais" do lojista usa cursor
+(excluir da página anterior não pula o próximo — em Clientes,
+trocar de nome entre páginas pode pular/repetir até o ciclo de
+~1 minuto recarregar); carrinho esquecido não promete opção
+removida pelo preço base; data fechada/especial mais de **3 anos**
+à frente é recusada nomeando; e no painel, categoria que falha ao
+abrir mostra erro com tentar de novo sem total velho, busca longa
+não falha em silêncio, Equipe/Configurações/Meu perfil descartam
+resposta velha e resposta depois do Sair, o foco do teclado volta
+aos botões e o rascunho de Configurações/Meu perfil sobrevive ao
+recarregar a página (sem senha).
+
 ## 📸 As fotos não somem ao atualizar
 
 As fotos enviadas pelo lojista ficam na pasta `uploads/` do servidor e o
@@ -1138,8 +1167,8 @@ de produtos.
 | --- | --- |
 | `scripts/criar-admin-total.js` | Criar o administrador total (terminal do servidor) |
 | `scripts/trocar-senha-admin.js` | Trocar a senha de um lojista pelo terminal |
-| `scripts/importar-produtos.js` | Prévia da importação/reimportação do catálogo do seed (sem `--confirmar` não grava nada), **nomeando os novos com preço, estoque, ativo/inativo e categoria**, os excluídos que não voltam, os renomeados e os inválidos, e listando **por produto cada campo que muda, de → para** (preço, ativo/inativo, estoque, categoria, descrição, foto, promoção encerrada); produto com opções é marcado — preço/estoque do seed só mudam a base e **não valem na venda**, e o contador separa o que vale do que é só base; com `--confirmar` faz backup do banco antes e sincroniza preço, categoria, descrição e foto sem duplicar (categoria/descrição **vazias no seed limpam** as do banco; campo ausente mantém; categoria de até 80 caracteres, o mesmo teto do painel; subir o preço avisa a promoção mantida, **inclusive a agendada para o futuro**, com datas legíveis), **sem nem tocar a coluna de estoque** (venda feita durante a importação não ressuscita; `--sincronizar-estoque` é que sobrescreve) e encerrando promoção que ficaria acima do preço novo. Categoria do seed só com **caixa/acento diferente** da que já existe ("RACOES PARA CAES") resolve para ela pelo slug, sem criar outra nem derrubar a importação — vale também para o seed inicial. Produto excluído no painel **não ressuscita** e renomeado não duplica (mapa do seed); seed defeituoso (nome repetido, estoque negativo, **preço que arredonda para R$ 0,00** como 0,004, **`ativo` sem vir explícito** — sem o campo não nasce inativo nem inativa quem existe —, categoria com slug colidindo) é relatado e pulado item a item |
-| `scripts/atualizar-fotos.js` | Atualizar só as fotos no banco local a partir do seed, sem tocar em preço, estoque nem nas edições do lojista; usa a **mesma definição de "sem foto" do servidor** (link de Facebook/Instagram expirado e arquivo `/uploads/` sumido contam como sem foto, no banco e no seed) |
+| `scripts/importar-produtos.js` | Prévia da importação/reimportação do catálogo do seed (sem `--confirmar` não grava nada), **nomeando os novos com preço, estoque, ativo/inativo e categoria**, os excluídos que não voltam, os renomeados e os inválidos, e listando **por produto cada campo que muda, de → para** (preço, ativo/inativo, estoque, categoria, descrição, foto, promoção encerrada); produto com opções é marcado — preço/estoque do seed só mudam a base e **não valem na venda**, e o contador separa o que vale do que é só base; com `--confirmar` faz backup do banco antes e sincroniza preço, categoria, descrição e foto sem duplicar (categoria/descrição **vazias no seed limpam** as do banco; campo ausente mantém; categoria de até 80 caracteres, o mesmo teto do painel; subir o preço avisa a promoção mantida, **inclusive a agendada para o futuro**, com datas legíveis), **sem nem tocar a coluna de estoque** (venda feita durante a importação não ressuscita; `--sincronizar-estoque` é que sobrescreve) e encerrando promoção que ficaria acima do preço novo. Categoria do seed só com **caixa/acento diferente** da que já existe ("RACOES PARA CAES") resolve para ela pelo slug, sem criar outra nem derrubar a importação — vale também para o seed inicial. Produto excluído no painel **não ressuscita** e renomeado não duplica (mapa do seed); seed defeituoso (nome repetido, estoque negativo, **preço que arredonda para R$ 0,00** como 0,004, **`ativo` sem vir explícito** — sem o campo não nasce inativo nem inativa quem existe —, categoria com slug colidindo, descrição acima de 2.000, imagem que não é link http/https válido, categoria com quebra de linha) é relatado e pulado item a item; inativar produto com **pedido em aberto** é nomeado na prévia e o `--confirmar` sozinho recusa — só aplica com `--confirmar-inativar-com-pedido-aberto` |
+| `scripts/atualizar-fotos.js` | Atualizar só as fotos no banco local a partir do seed, sem tocar em preço, estoque nem nas edições do lojista; usa a **mesma definição de "sem foto" do servidor** (link de Facebook/Instagram expirado e arquivo `/uploads/` sumido contam como sem foto, no banco e no seed); casa pelo **mapa do seed** (produto renomeado no painel recebe a foto), nome exato e nome normalizado, e relata quem ficou sem foto/sem casamento e o motivo |
 | `scripts/pedido-teste-lembrete.js` | Criar um pedido de teste antigo para exercitar a aba Lembretes (`--apagar` remove o teste) |
 | `scripts/pedido-teste-som.js` | Criar um pedido de teste de entrega agora para ouvir o aviso sonoro de pedido novo e testar os andamentos, incluindo o A caminho, com o painel do lojista aberto ou ao abrir o painel depois (`--apagar` remove o teste) |
 | `scripts/deploy.sh` | Atualizar o site na VPS sem apagar dados e fotos: backup prévio, atualização e conferência de que o site respondeu |

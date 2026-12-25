@@ -490,7 +490,7 @@
             <p class="muted">Pedidos dos clientes, os mais recentes primeiro. Toque no andamento de cada um conforme for preparando e entregando.</p>
           </div>
           <div class="busca-admin busca-pedidos">
-            <input type="search" id="busca-pedidos-admin" placeholder="Buscar por número, cliente, telefone, produto, bairro, CEP, pagamento..." aria-label="Buscar pedidos" oninput="filtrarAdminPedidos()">
+            <input type="search" id="busca-pedidos-admin" maxlength="200" placeholder="Buscar por número, cliente, telefone, produto, bairro, CEP, pagamento..." aria-label="Buscar pedidos" oninput="filtrarAdminPedidos()">
             <select id="status-pedidos-admin" aria-label="Filtrar pedidos por status" onchange="filtrarAdminPedidos()">
               <option value="">Todos os status</option>
             <option value="pendente">Pendente</option>
@@ -528,7 +528,7 @@
             <p class="muted">Todo mundo que criou conta na loja, em ordem alfabética. Busque por nome, telefone, e-mail ou cidade e clique num cliente para ver o endereço completo e os pedidos que ele já fez com a conta — com os itens e as opções, para achar por exemplo qual ração ele costuma levar. O total gasto não conta pedido cancelado.</p>
           </div>
           <div class="busca-admin busca-clientes">
-            <input type="search" id="busca-clientes-admin" placeholder="Buscar por nome, telefone, e-mail ou cidade..." aria-label="Buscar clientes por nome, telefone, e-mail ou cidade" oninput="filtrarAdminClientes()">
+            <input type="search" id="busca-clientes-admin" maxlength="200" placeholder="Buscar por nome, telefone, e-mail ou cidade..." aria-label="Buscar clientes por nome, telefone, e-mail ou cidade" oninput="filtrarAdminClientes()">
             <span id="contador-clientes-admin" class="muted small"></span>
           </div>
           <div id="lista-clientes-admin"></div>
@@ -586,7 +586,7 @@
                 </label>
               </fieldset>
               <p class="muted small">Endereço, horários, datas fechadas e horários especiais aparecem para o cliente no checkout, no rodapé e nos blocos da home. Só o administrador total altera.</p>
-              <button class="btn-primary btn-block" type="submit" id="btn-salvar-config">Salvar configurações</button>
+              <button class="btn-primary btn-block" type="submit" data-foco-admin="salvar-config" id="btn-salvar-config">Salvar configurações</button>
             </form>
           </div>
         </div>
@@ -610,7 +610,7 @@
               <label>Celular (WhatsApp, opcional) <span class="campo-telefone"><select class="pais-telefone" data-telefone-para="eq-telefone" aria-label="País do telefone"></select><input type="tel" inputmode="tel" autocomplete="off" id="eq-telefone" placeholder="(32) 98853-2033"></span></label>
               <label>Senha (mín. 6 caracteres) <input type="password" id="eq-senha" autocomplete="new-password" minlength="6" maxlength="256" required></label>
               <label>Confirmar senha <input type="password" id="eq-confirmar-senha" autocomplete="new-password" minlength="6" maxlength="256" required></label>
-              <button class="btn-primary btn-block" type="submit">Adicionar lojista</button>
+              <button class="btn-primary btn-block" type="submit" data-foco-admin="adicionar-lojista">Adicionar lojista</button>
             </form>
           </div>
           <h3 class="lista-titulo">Quem tem acesso à loja</h3>
@@ -633,7 +633,7 @@
               <form onsubmit="salvarNomeAdmin(event)">
                 <label>Nome <input type="text" id="perfil-admin-nome" autocomplete="name" maxlength="120" required></label>
                 <label>Celular (WhatsApp, opcional) <span class="campo-telefone"><select class="pais-telefone" data-telefone-para="perfil-admin-telefone" aria-label="País do telefone"></select><input type="tel" inputmode="tel" autocomplete="tel-national" id="perfil-admin-telefone" placeholder="(32) 98853-2033"></span></label>
-                <button class="btn-primary btn-block" type="submit">Salvar dados</button>
+                <button class="btn-primary btn-block" type="submit" data-foco-admin="salvar-dados-perfil-admin">Salvar dados</button>
               </form>
             </div>
             <div class="card">
@@ -646,14 +646,14 @@
                 <label>Novo e-mail <input type="email" id="perfil-admin-novo-email" autocomplete="email" maxlength="254" required></label>
                 <label>Confirmar novo e-mail <input type="email" id="perfil-admin-confirmar-novo-email" autocomplete="email" maxlength="254" required></label>
                 <label>Senha atual <input type="password" id="perfil-admin-email-senha" autocomplete="current-password" maxlength="1024" required></label>
-                <button class="btn-primary btn-block" type="submit">Trocar e-mail</button>
+                <button class="btn-primary btn-block" type="submit" data-foco-admin="trocar-email-perfil-admin">Trocar e-mail</button>
               </form>
               <p class="auth-divisor"><span>ou</span></p>
               <form onsubmit="trocarSenhaAdmin(event)">
                 <label>Senha atual <input type="password" id="perfil-admin-senha-atual" autocomplete="current-password" maxlength="1024" required></label>
                 <label>Nova senha (mín. 6 caracteres) <input type="password" id="perfil-admin-nova-senha" autocomplete="new-password" minlength="6" maxlength="256" required></label>
                 <label>Confirmar nova senha <input type="password" id="perfil-admin-confirmar-senha" autocomplete="new-password" minlength="6" maxlength="256" required></label>
-                <button class="btn-primary btn-block" type="submit">Trocar senha</button>
+                <button class="btn-primary btn-block" type="submit" data-foco-admin="trocar-senha-perfil-admin">Trocar senha</button>
               </form>
             </div>
           </div>
