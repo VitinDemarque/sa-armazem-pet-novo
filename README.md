@@ -50,9 +50,13 @@ WhatsApp da loja.
   atrapalham e pedaço no meio de palavra não casa. "Cachorrinho"
   acha cão, cor no gênero trocado vale ("bota branco" acha a branca),
   medida equivalente vale ("1000g" acha o 1kg, "0,5l" o 500ml),
-  dimensão vale de qualquer grafia ("50 x 65", "2em1"), "p/" do
+  dimensão vale de qualquer grafia ("50 x 65", "2em1"), com ou sem
+  unidade ("50x65" acha o "50x65cm", "50cm" acha o lado do
+  "3,5x50cm", "1cm" acha o "10mm"), metro é medida exata ("1m"/"1
+  metro" não traz remédio de 1mg/1ml), "30 comp" é "30comp" e "p/" do
   catálogo é "para" (não tamanho P) e erro de digitação de uma letra
-  sugere "Você quis dizer?" clicável em vez de zerar sem saída.
+  sugere "Você quis dizer?" clicável em vez de zerar sem saída —
+  inclusive com pouquíssimo resultado ("coleiraa", "racao gto").
   Busca só com
   palavra de ligação, símbolo ou uma letra não despeja o catálogo:
   nenhum resultado, com aviso do que digitar (uma letra só vale como
@@ -1084,6 +1088,25 @@ carrinho volta só com o id, sem vazar nome/preço/estoque; promoção
 agendada acende com a página aberta; dinheiro com 3 casas é recusado
 também como número; tetos iguais aos do protótipo (foto até 2 MB) e
 mensagens do servidor com milhar formatado (R$ 1.234,56).
+
+Correções da varredura da manhã de 25/12: mudar o troco entre a
+resposta perdida e a nova confirmação não duplica mais o pedido (a
+tela usa a mesma chave, igual ao servidor) e a conferência do
+carrinho não corta nem ajusta item de tentativa pendente — a última
+unidade que zerou porque o pedido foi criado continua para reenviar
+a chave e receber a confirmação; item inativado no carrinho aparece
+marcado indisponível, fora do subtotal/frete grátis, com botão
+Remover, e o checkout bloqueia nomeando o item; busca entende metro,
+"comp/comprimidos" e dimensão com/sem unidade convertendo cm↔mm,
+junção de palavras só casa exata e o "Você quis dizer?" aparece
+também com pouquíssimo resultado; "Mostrar mais" usa cursor com a
+posição do último mostrado (ele sair do ar não pula o próximo);
+promoção agendada criada depois da abertura da página acende sozinha
+(conferência leve da configuração a cada minuto, esgotado entra na
+virada); corrida entre adicionar lojista, trocar e-mail e solicitar
+acesso não cria pedido órfão nem apaga a senha da primeira
+solicitação, e cadastro/solicitação simultâneos com o mesmo e-mail
+respondem nomeando o e-mail.
 
 ## 📸 As fotos não somem ao atualizar
 

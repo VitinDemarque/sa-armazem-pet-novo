@@ -829,6 +829,7 @@ function interpretarCarrinhoSalvo(brutoTexto) {
         && existente.estoque_conhecido == null) {
         existente.estoque_conhecido = estoqueConhecido;
       }
+      if (item.indisponivel === true) existente.indisponivel = true;
     } else {
       const novo = {
         produto_id: produtoId,
@@ -845,6 +846,9 @@ function interpretarCarrinhoSalvo(brutoTexto) {
       if (Number.isFinite(estoqueConhecido) && estoqueConhecido >= 0) {
         novo.estoque_conhecido = estoqueConhecido;
       }
+      // A marca de indisponível (produto fora do ar) sobrevive ao
+      // recarregar: sem ela o item voltava somando no total.
+      if (item.indisponivel === true) novo.indisponivel = true;
       porChave.set(chave, novo);
     }
   }
@@ -1874,7 +1878,7 @@ function guardarGradeAtual() {
   const rota = location.hash || '#/';
   if (rota.startsWith('#/produto/') || !produtos.length || !filtroGradeAtual) return;
   const grade = {
-    produtos: [...produtos], totalGrade, paginaGrade,
+    produtos: [...produtos], totalGrade, paginaGrade, cursorGrade,
     categoriaFiltro: filtroGradeAtual.categoriaFiltro,
     somenteOfertas: filtroGradeAtual.somenteOfertas,
     secoesHomeDados,
@@ -2004,6 +2008,7 @@ async function aplicarRotaAtual(opcoes = {}) {
       produtos = guardada.produtos;
       totalGrade = guardada.totalGrade;
       paginaGrade = guardada.paginaGrade;
+      cursorGrade = guardada.cursorGrade || null;
       categoriaFiltro = guardada.categoriaFiltro;
       somenteOfertas = guardada.somenteOfertas;
       secoesHomeDados = guardada.secoesHomeDados;
@@ -3396,9 +3401,13 @@ function aplicarConfig(cfg) {
 // Devolve se a configuração fresca chegou: quem confirma pedido
 // precisa saber — sem rede, a config velha pode ter até o WhatsApp
 // da loja desatualizado, e o link sairia para o número antigo.
+let ultimaConferenciaConfigMs = 0;
 async function recarregarConfig() {
-  try { aplicarConfig(await api('/api/config')); return true; }
-  catch (e) { console.error(e); return false; }
+  try {
+    aplicarConfig(await api('/api/config'));
+    ultimaConferenciaConfigMs = Date.now();
+    return true;
+  } catch (e) { console.error(e); return false; }
 }
 
 async function carregarTudo() {
@@ -3438,6 +3447,7 @@ let assinaturaPromoConhecida = null;
 // continua valendo para o conjunto inteiro — o lote é só desenho.
 const LOTE_GRADE = 48;
 let carregandoMaisGrade = false;
+let cursorGrade = null; // posição do último mostrado (servidor)
 async function mostrarMaisGrade(botao) {
   if (carregandoMaisGrade || produtos.length >= totalGrade) return;
   carregandoMaisGrade = true;
@@ -3451,7 +3461,8 @@ async function mostrarMaisGrade(botao) {
     const params = new URLSearchParams({ pagina: String(paginaGrade + 1), por_pagina: String(LOTE_GRADE) });
     // Cursor: continua depois do último mostrado (inativar item da
     // página anterior não pula produto, como o deslocamento fazia).
-    if (produtos.length) params.set('depois_de', String(produtos[produtos.length - 1].id));
+    if (cursorGrade) params.set('depois_de', cursorGrade);
+    else if (produtos.length) params.set('depois_de', String(produtos[produtos.length - 1].id));
     if (busca) params.set('busca', busca);
     if (categoriaFiltro) params.set('categoria', categoriaFiltro);
     if (somenteOfertas) params.set('promocao', '1');
@@ -3459,6 +3470,7 @@ async function mostrarMaisGrade(botao) {
     if (seqDoFiltro !== seqCarregar) return;
     const novos = (r.produtos || []).filter((p) => !produtos.some((x) => x.id === p.id));
     produtos = produtos.concat(novos);
+    if (r.cursor_proxima) cursorGrade = r.cursor_proxima;
     totalGrade = r.total ?? totalGrade;
     paginaGrade = r.pagina ?? (paginaGrade + 1);
     renderProdutos();
@@ -3528,6 +3540,7 @@ async function carregarProdutos(opcoes = {}) {
       }
       resposta = {
         produtos: juntos,
+        cursor_proxima: paginas[paginas.length - 1].cursor_proxima || null,
         total: paginas[0].total ?? juntos.length,
         pagina: Math.min(paginasPreservar,
           paginas[0].total_paginas || paginasPreservar),
@@ -3555,6 +3568,7 @@ async function carregarProdutos(opcoes = {}) {
   }
   if (seq !== seqCarregar) return false; // uma busca mais recente já começou
   if (modoSecoes) {
+    cursorGrade = null;
     secoesHomeDados = resposta;
     produtos = [
       ...(resposta.promocoes?.produtos || []),
@@ -3565,6 +3579,7 @@ async function carregarProdutos(opcoes = {}) {
     paginaGrade = 1;
   } else {
     secoesHomeDados = null;
+    cursorGrade = resposta.cursor_proxima || null;
     produtos = resposta.produtos || [];
     totalGrade = resposta.total ?? produtos.length;
     paginaGrade = resposta.pagina ?? 1;
@@ -3753,8 +3768,34 @@ async function recarregarVitrinePreservandoEstado(opcoes = {}) {
 // para seção/banner/ofertas acompanharem, sem esperar sair da aba.
 // Com modal/painel aberto, a assinatura velha fica e a conferência
 // tenta de novo no próximo ciclo, depois que fechar.
+let conferindoConfigPeriodica = false;
+async function conferirConfigPeriodica() {
+  // Promoção agendada CRIADA depois que a página abriu: a virada
+  // conhecida não a conhece. Conferência leve da config a cada
+  // minuto (só o instante/tem-promoção): mudou, recarrega a vitrine.
+  if (conferindoConfigPeriodica || document.hidden
+      || telaOcupadaParaRecarga()
+      || Date.now() - ultimaConferenciaConfigMs < 60000) return;
+  conferindoConfigPeriodica = true;
+  const viradaAntes = config && config.proxima_virada_promocao;
+  const temAntes = !!(config && config.tem_promocao_ativa);
+  try {
+    if (!await recarregarConfig()) return;
+    const viradaAgora = config && config.proxima_virada_promocao;
+    if (viradaAgora !== viradaAntes
+        || !!(config && config.tem_promocao_ativa) !== temAntes) {
+      if (viradaAgora && agoraLocalCliente() >= viradaAgora) {
+        recarregarVitrinePreservandoEstado({ forcar: true });
+      } else if (!!(config && config.tem_promocao_ativa) !== temAntes) {
+        recarregarVitrinePreservandoEstado({ forcar: true });
+      }
+      // Virada futura nova: o relógio de 15s acende na hora certa.
+    }
+  } finally { conferindoConfigPeriodica = false; }
+}
 function conferirViradaPromocaoLocal() {
   if (document.hidden || assinaturaPromoConhecida == null) return;
+  conferirConfigPeriodica();
   // Promoção agendada que começa com a página aberta: os dados na
   // página não trazem a janela futura, então a assinatura local não
   // muda — quem avisa é o instante da próxima virada da config.
@@ -3934,6 +3975,7 @@ async function prepararGradeBuscaGuardada(termo, rota) {
       produtos: r.produtos || [],
       totalGrade: r.total ?? (r.produtos || []).length,
       paginaGrade: r.pagina ?? 1,
+      cursorGrade: r.cursor_proxima || null,
       categoriaFiltro: '',
       somenteOfertas: false,
       secoesHomeDados: null,
@@ -5487,8 +5529,24 @@ function precoItemCarrinho(item) {
 // exatamente R$ 100,00 (tela cobrava entrega, servidor dava grátis).
 function centavosDe(valor) { return Math.round((Number(valor) || 0) * 100); }
 function subtotalCarrinhoCentavos() {
-  return carrinho.reduce((soma, item) =>
-    soma + centavosDe(precoItemCarrinho(item)) * item.quantidade, 0);
+  // Item indisponível (fora do ar) fica guardado, mas fora do
+  // subtotal e do frete grátis: ele não entra no pedido.
+  const pendentes = typeof itensTentativaPendente === 'function'
+    ? itensTentativaPendente() : new Map();
+  return carrinho.reduce((soma, item) => (item.indisponivel
+    && !quantidadePendenteDoItem(item, pendentes) ? soma
+    : soma + centavosDe(precoItemCarrinho(item)) * item.quantidade), 0);
+}
+function itemCarrinhoIndisponivel() {
+  return carrinho.find((item) => item.indisponivel) || null;
+}
+function removerItemCarrinho(id, varianteId = null) {
+  sincronizarCarrinhoOutraAba();
+  carrinho = carrinho.filter(
+    (i) => !(i.produto_id === id && (i.variante_id || null) === (varianteId || null)));
+  salvarCarrinho();
+  if (!varianteId) atualizaAcaoCard(id);
+  toast('Item removido do carrinho.', true);
 }
 function subtotalCarrinho() {
   return subtotalCarrinhoCentavos() / 100;
@@ -5566,16 +5624,17 @@ function atualizarCarrinho() {
             </select>
           </label>
         </span>` : '';
+      const indisponivel = !!item.indisponivel;
       return `
       <div class="carrinho-item">
         ${p && p.imagem ? `<img src="${esc(p.imagem)}" alt="" loading="lazy" decoding="async" onerror="this.outerHTML='<span class=&quot;carrinho-sem-foto&quot;>Sem foto</span>'">` : '<span class="carrinho-sem-foto">Sem foto</span>'}
-        <span class="nome">${esc(nome)}${rotulo}<br><small class="muted">${fmt(preco)} cada</small>${seletorOpcao}</span>
+        <span class="nome">${esc(nome)}${rotulo}<br><small class="muted">${indisponivel ? 'Indisponível no momento — fora do total. Remova para continuar.' : `${fmt(preco)} cada`}</small>${indisponivel ? `<br><button type="button" class="link-remover-item" onclick="removerItemCarrinho(${item.produto_id}, ${idVar})">Remover</button>` : seletorOpcao}</span>
         <span class="qtd">
           <button type="button" onclick="alterarQtd(${item.produto_id}, -1, ${idVar})" aria-label="Diminuir a quantidade de ${esc(nome)}">−</button>
           <span aria-live="polite" aria-label="Quantidade de ${esc(nome)}">${item.quantidade}</span>
-          <button type="button" onclick="alterarQtd(${item.produto_id}, 1, ${idVar})" aria-label="Aumentar a quantidade de ${esc(nome)}" ${noLimite ? 'disabled' : ''}>+</button>
+          <button type="button" onclick="alterarQtd(${item.produto_id}, 1, ${idVar})" aria-label="Aumentar a quantidade de ${esc(nome)}" ${noLimite || indisponivel ? 'disabled' : ''}>+</button>
         </span>
-        <strong class="carrinho-item-total">${fmt(preco * item.quantidade)}</strong>
+        <strong class="carrinho-item-total">${indisponivel ? '—' : fmt(preco * item.quantidade)}</strong>
       </div>`;
     }).join('');
 
@@ -5728,7 +5787,9 @@ async function executarConferenciaCarrinho() {
     const avisos = [];
     const novoCarrinho = [];
     let teveFalhaPassageira = false;
+    const pendentes = itensTentativaPendente();
     for (const item of carrinho) {
+      const qtdPendente = quantidadePendenteDoItem(item, pendentes);
       const resultado = atuais.get(item.produto_id) || {};
       const p = resultado.produto;
       const nome = (p && p.nome) || item.nome || 'Um produto';
@@ -5738,15 +5799,21 @@ async function executarConferenciaCarrinho() {
         // pelo servidor enquanto estiver fora do ar.
         if (!item.indisponivel) {
           item.indisponivel = true;
-          avisos.push(`"${nome}" está fora do ar no momento e ficou guardado no carrinho.`);
+          if (!qtdPendente) {
+            avisos.push(`"${nome}" está fora do ar no momento e ficou guardado no carrinho.`);
+          }
         }
         novoCarrinho.push(item);
         continue;
       }
       if (item.indisponivel) delete item.indisponivel;
       if (!p) {
-        if (resultado.saiuDoAr) {
+        if (resultado.saiuDoAr && !qtdPendente) {
           avisos.push(`"${nome}" não está mais disponível e saiu do carrinho.`);
+          continue;
+        }
+        if (resultado.saiuDoAr && qtdPendente) {
+          novoCarrinho.push(item); // tentativa pendente: reenvia a chave antes
           continue;
         }
         teveFalhaPassageira = true;
@@ -5768,6 +5835,7 @@ async function executarConferenciaCarrinho() {
         if (v) item.variante_id = v.id; // opção recriada: remapeia
       }
       if (item.variante_id && !v && (p.variantes || []).length) {
+        if (qtdPendente) { novoCarrinho.push(item); continue; }
         avisos.push(`A opção escolhida de "${nome}" não existe mais e saiu do carrinho.`);
         continue;
       }
@@ -5775,6 +5843,9 @@ async function executarConferenciaCarrinho() {
       // Item antigo sem opção, de produto que ganhou opções depois:
       // fica no carrinho com seletor de opção (ver atualizarCarrinho),
       // em vez de só falhar no checkout sem caminho de correção.
+      if (!item.variante_id && (p.variantes || []).length && qtdPendente) {
+        novoCarrinho.push(item); continue;
+      }
       if (!item.variante_id && (p.variantes || []).length) {
         const jaSabia = !!item.precisa_opcao;
         item.precisa_opcao = true;
@@ -5794,7 +5865,7 @@ async function executarConferenciaCarrinho() {
       delete item.precisa_opcao;
       delete item.opcoes_disponiveis;
       const estoque = v ? v.estoque : p.estoque;
-      if (estoque <= 0) {
+      if (estoque <= 0 && !qtdPendente) {
         avisos.push(`"${nome}" esgotou e saiu do carrinho.`);
         continue;
       }
@@ -5803,13 +5874,20 @@ async function executarConferenciaCarrinho() {
         item.quantidade = 999;
       }
       if (item.quantidade > estoque) {
-        avisos.push(`Só temos ${estoque} de "${nome}" em estoque; ajustei a quantidade.`);
-        item.quantidade = estoque;
+        // Nunca abaixo da quantidade da tentativa pendente: ela pode
+        // ser o pedido já criado que baixou esse estoque.
+        const alvo = Math.max(estoque, Math.min(item.quantidade, qtdPendente));
+        if (alvo < item.quantidade) {
+          avisos.push(`Só temos ${estoque} de "${nome}" em estoque; ajustei a quantidade.`);
+          item.quantidade = alvo;
+        }
       }
       item.estoque_conhecido = estoque;
       const precoAtual = precoVarianteVigente(p, v);
       if (Math.abs(precoAtual - (Number(item.preco) || 0)) > 0.004) {
-        avisos.push(`O preço de "${nome}" mudou para ${fmt(precoAtual)}.`);
+        if (!qtdPendente) {
+          avisos.push(`O preço de "${nome}" mudou para ${fmt(precoAtual)}.`);
+        }
         item.preco = precoAtual;
       }
       item.nome = p.nome;
@@ -6187,8 +6265,8 @@ function atualizarResumoCheckout(tipo) {
       const p = produtos.find((x) => x.id === item.produto_id);
       const nome = p ? p.nome : (item.nome || 'Produto');
       const rotulo = item.variante_rotulo ? ` — ${esc(item.variante_rotulo)}` : '';
-      return `<div class="linha"><span>${item.quantidade}x ${esc(nome)}${rotulo}</span>`
-        + `<strong>${fmt(precoItemCarrinho(item) * item.quantidade)}</strong></div>`;
+      return `<div class="linha"><span>${item.quantidade}x ${esc(nome)}${rotulo}${item.indisponivel ? ' (indisponível — fora do total)' : ''}</span>`
+        + `<strong>${item.indisponivel ? '—' : fmt(precoItemCarrinho(item) * item.quantidade)}</strong></div>`;
     }).join('');
   }
   document.getElementById('ck-subtotal').textContent = fmt(subtotal);
@@ -6361,6 +6439,12 @@ async function abrirCheckoutConferido() {
     false, 9000);
   }
   if (carrinho.length === 0) { toast('Seu carrinho está vazio.'); abrirCarrinho(); return; }
+  const indisponivelAbertura = itemCarrinhoIndisponivel();
+  if (indisponivelAbertura) {
+    abrirCarrinho();
+    toast(`"${indisponivelAbertura.nome || 'Um produto'}" está indisponível no momento e não entra no pedido. Remova esse item do carrinho para continuar.`, false, 8000);
+    return;
+  }
   const semOpcao = itemCarrinhoSemOpcao();
   if (semOpcao) {
     abrirCarrinho();
@@ -6585,12 +6669,12 @@ let assinaturaPedidoAtual = '';
 // seguinte é compra nova, com chave nova.
 const CHAVE_IDEMPOTENCIA_PEDIDO = 'pedido_idempotencia';
 function assinaturaPedido(corpo) {
-  // Observação/complemento/referência fora da assinatura e opção
+  // Observação/complemento/referência/troco fora da assinatura e opção
   // pelo rótulo (não pelo id): editar a observação ou a opção ser
   // remapeada entre resposta perdida e nova tentativa é a MESMA
   // compra — chave nova duplicaria pedido e baixa de estoque.
   const { total_esperado, previsao_esperada, chave_idempotencia,
-    observacoes, complemento, ponto_referencia, itens, ...dadosDaCompra } = corpo || {};
+    observacoes, complemento, ponto_referencia, troco_para, itens, ...dadosDaCompra } = corpo || {};
   dadosDaCompra.itens = (itens || []).map((i) => ({
     produto_id: i.produto_id,
     variante_rotulo: String(i.variante_rotulo || '').trim().toLowerCase(),
@@ -6628,7 +6712,17 @@ function lerChavesPedidoGuardadas() {
     for (const [resumo, registro] of Object.entries(bruto)) {
       if (registro && typeof registro.chave === 'string' && registro.chave
           && Number(registro.quando) >= limite) {
-        validas[resumo] = { chave: registro.chave, quando: Number(registro.quando) };
+        validas[resumo] = {
+          chave: registro.chave, quando: Number(registro.quando),
+          pendente: registro.pendente === true,
+          itens: Array.isArray(registro.itens) ? registro.itens.filter((i) => i
+            && Number.isInteger(Number(i.produto_id))
+            && Number.isInteger(Number(i.quantidade))).slice(0, 100).map((i) => ({
+            produto_id: Number(i.produto_id),
+            variante_rotulo: String(i.variante_rotulo || '').trim().toLowerCase(),
+            quantidade: Number(i.quantidade),
+          })) : [],
+        };
       }
     }
     return validas;
@@ -6645,6 +6739,46 @@ function guardarChavesPedido(registros) {
     }
   } catch (e) { /* sem armazenamento: vale a chave desta aba */ }
 }
+function itensDaTentativa(corpo) {
+  return ((corpo && corpo.itens) || []).map((i) => ({
+    produto_id: i.produto_id,
+    variante_rotulo: String(i.variante_rotulo || '').trim().toLowerCase(),
+    quantidade: i.quantidade,
+  }));
+}
+// Tentativa enviada cuja resposta se perdeu (sem resposta do
+// servidor): o pedido pode já existir. A conferência do carrinho
+// não pode cortar/ajustar os itens dela — a última unidade zerou o
+// estoque justamente porque o pedido foi criado, e cortar o item
+// antes de reenviar a chave deixava o cliente sem confirmação.
+function itensTentativaPendente() {
+  const porChave = new Map();
+  for (const registro of Object.values(lerChavesPedidoGuardadas())) {
+    if (!registro.pendente) continue;
+    for (const item of registro.itens || []) {
+      const chave = `${item.produto_id}|${item.variante_rotulo || ''}`;
+      porChave.set(chave, Math.max(porChave.get(chave) || 0, item.quantidade));
+    }
+  }
+  return porChave;
+}
+function tentativaPedidoPendente() {
+  return itensTentativaPendente().size > 0;
+}
+function quantidadePendenteDoItem(item, pendentes) {
+  const rotulo = String(item.variante_rotulo || '').trim().toLowerCase();
+  return pendentes.get(`${item.produto_id}|${rotulo}`)
+    || pendentes.get(`${item.produto_id}|`) || 0;
+}
+function marcarTentativaPedido(corpo, chaveUsada, pendente) {
+  const resumo = resumoAssinaturaPedido(assinaturaPedido(corpo));
+  const guardadas = lerChavesPedidoGuardadas();
+  if (guardadas[resumo] && guardadas[resumo].chave === chaveUsada) {
+    guardadas[resumo].pendente = !!pendente;
+    guardadas[resumo].itens = itensDaTentativa(corpo);
+    guardarChavesPedido(guardadas);
+  }
+}
 function chaveParaPedido(corpo) {
   const assinatura = assinaturaPedido(corpo);
   const resumo = resumoAssinaturaPedido(assinatura);
@@ -6653,10 +6787,16 @@ function chaveParaPedido(corpo) {
   if (guardadas[resumo]) {
     chavePedidoAtual = guardadas[resumo].chave;
     assinaturaPedidoAtual = assinatura;
+    if (!guardadas[resumo].itens || !guardadas[resumo].itens.length) {
+      guardadas[resumo].itens = itensDaTentativa(corpo);
+      guardarChavesPedido(guardadas);
+    }
     return chavePedidoAtual;
   }
   if (chavePedidoAtual && assinatura === assinaturaPedidoAtual) {
-    guardadas[resumo] = { chave: chavePedidoAtual, quando: Date.now() };
+    guardadas[resumo] = {
+      chave: chavePedidoAtual, quando: Date.now(), itens: itensDaTentativa(corpo),
+    };
     guardarChavesPedido(guardadas);
     return chavePedidoAtual;
   }
@@ -6664,7 +6804,9 @@ function chaveParaPedido(corpo) {
     ? crypto.randomUUID()
     : `pedido-${Date.now()}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
   assinaturaPedidoAtual = assinatura;
-  guardadas[resumo] = { chave: chavePedidoAtual, quando: Date.now() };
+  guardadas[resumo] = {
+    chave: chavePedidoAtual, quando: Date.now(), itens: itensDaTentativa(corpo),
+  };
   guardarChavesPedido(guardadas);
   return chavePedidoAtual;
 }
@@ -6826,6 +6968,13 @@ async function finalizarPedido(event) {
     return;
   }
   sincronizarCarrinhoOutraAba();
+  const indisponivelEnvio = itemCarrinhoIndisponivel();
+  if (indisponivelEnvio && !tentativaPedidoPendente()) {
+    fecharCheckout(true);
+    abrirCarrinho();
+    toast(`"${indisponivelEnvio.nome || 'Um produto'}" está indisponível no momento e não entra no pedido. Remova esse item do carrinho para continuar.`, false, 8000);
+    return;
+  }
   // Reconferência na confirmação (não só ao abrir): preço ou taxa
   // que mudou com o checkout aberto atualiza a tela e PARA aqui,
   // para a pessoa confirmar de novo vendo o total certo — nunca
@@ -6959,6 +7108,7 @@ async function finalizarPedido(event) {
     })),
   };
   corpo.chave_idempotencia = await obterChavePedido(corpo);
+  marcarTentativaPedido(corpo, corpo.chave_idempotencia, true);
   const tokenPedido = tokenCliente();
   try {
     const pedido = await api('/api/pedidos', { metodo: 'POST', corpo, token: tokenPedido });
@@ -6977,6 +7127,13 @@ async function finalizarPedido(event) {
     fecharCheckout(true);
     mostrarConfirmacao(pedido);
   } catch (e) {
+    // Resposta definitiva do servidor (4xx): o pedido não nasceu
+    // nesta tentativa, a conferência volta a poder ajustar o
+    // carrinho. Sem resposta ou 5xx: continua pendente, porque o
+    // pedido pode ter sido criado e a resposta se perdido.
+    if (e && e.status && e.status < 500) {
+      marcarTentativaPedido(corpo, corpo.chave_idempotencia, false);
+    }
     if (e && e.status === 409 && e.dados && e.dados.chave_conflito) {
       limparChavePedido(corpo, corpo.chave_idempotencia);
       toast(e.message, false, 9000);
