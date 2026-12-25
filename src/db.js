@@ -852,6 +852,27 @@ function importarSeedProdutos() {
           || p.estoque < 0 || p.estoque > 1000000) continue;
       const chave = chaveNomeSeed(p.nome);
       if (!chave || chavesVistas.has(chave) || existe.get(p.nome.trim())) continue;
+      // Mesmo crivo da reimportação (tarde 25/12): descrição acima
+      // do teto não é cortada em silêncio, imagem que não é link
+      // http/https nem foto nossa não grava, categoria com quebra
+      // de linha/controle ou acima de 80 não é criada — item torto
+      // é pulado, igual aos outros campos inválidos acima.
+      if (p.descricao != null && (typeof p.descricao !== 'string'
+          || p.descricao.length > 2000)) continue;
+      if (p.imagem != null && p.imagem !== '') {
+        if (typeof p.imagem !== 'string'
+            || /[\u0000-\u0020\u007f]/.test(p.imagem)) continue;
+        if (!/^\/uploads\/[A-Za-z0-9._-]+$/.test(p.imagem)) {
+          let urlImagem = null;
+          try { urlImagem = new URL(p.imagem); } catch { urlImagem = null; }
+          if (!urlImagem || !['http:', 'https:'].includes(urlImagem.protocol)
+              || urlImagem.username || urlImagem.password) continue;
+        }
+      }
+      if (p.categoria != null && p.categoria !== ''
+          && (typeof p.categoria !== 'string'
+            || /[\u0000-\u001f\u007f]/.test(p.categoria)
+            || p.categoria.trim().length > 80)) continue;
       // Categoria do seed cujo slug colide com outra categoria
       // ("Pet-Shop" x "Pet Shop") entra sem categoria, sem derrubar
       // tudo. Só caixa/acento diferente ("RACOES PARA CAES") não é
@@ -866,7 +887,7 @@ function importarSeedProdutos() {
       chavesVistas.add(chave);
       const r = inserir.run(
         p.nome.trim(),
-        typeof p.descricao === 'string' ? p.descricao.slice(0, 2000) : '',
+        typeof p.descricao === 'string' ? p.descricao : '',
         preco,
         categoriaId(categoria),
         typeof p.imagem === 'string' ? p.imagem : '',

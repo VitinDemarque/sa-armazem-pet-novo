@@ -9,6 +9,11 @@
 //       Também sobrescreve o estoque dos produtos que já existem
 //       (sem essa opção, o estoque atual é preservado: reimportar
 //       não ressuscita estoque vendido nem apaga ajuste manual).
+//   ... --confirmar --confirmar-inativar-com-pedido-aberto
+//       Confirmação extra, igual à do painel: só é exigida quando o
+//       seed inativa produto que tem pedido em aberto (a prévia
+//       nomeia produto e pedido). Sem ela, o --confirmar é recusado
+//       e nada é gravado.
 // Padrão do seed: data/produtos-seed.json.
 //
 // O que faz: lê o seed (nome, preco, estoque, ativo, imagem,
@@ -49,9 +54,14 @@
 // do painel). Seed defeituoso é validado item a item: nome repetido,
 // preço/estoque tortos, preço que arredonda para R$ 0,00 (ex.:
 // 0,004), ativo sem vir explícito (true/false ou 1/0 — sem o campo
-// não nasce inativo nem inativa quem existe) e categoria com slug
-// colidindo são relatados e pulados, sem derrubar a importação
-// inteira.
+// não nasce inativo nem inativa quem existe), categoria com slug
+// colidindo, descrição com mais de 2.000 caracteres (não corta
+// calado), imagem que não é link http/https nem arquivo /uploads/
+// (ex.: javascript:) e categoria com quebra de linha/controle são
+// relatados e pulados, sem derrubar a importação inteira.
+// Inativar produto com pedido em aberto segue o padrão do painel:
+// a prévia nomeia produto e pedido(s) e o --confirmar sozinho é
+// recusado; só aplica com --confirmar-inativar-com-pedido-aberto.
 //
 // O servidor também importa esse seed sozinho na primeira execução,
 // em banco novo (ver src/db.js).
@@ -61,6 +71,8 @@ const path = require('node:path');
 const argumentos = process.argv.slice(2);
 const confirmar = argumentos.includes('--confirmar');
 const sincronizarEstoque = argumentos.includes('--sincronizar-estoque');
+const confirmarInativarComPedidoAberto = argumentos
+  .includes('--confirmar-inativar-com-pedido-aberto');
 const seedArg = argumentos.find((a) => !a.startsWith('--'));
 const seedPath = seedArg
   ? path.resolve(seedArg)
@@ -108,6 +120,42 @@ const nomeCategoriaPorId = new Map(categoriasBanco.map((c) => [c.id, c.nome]));
 const opcoesPorProduto = new Map(db.prepare(
   'SELECT produto_id, COUNT(*) AS n FROM variantes GROUP BY produto_id').all()
   .map((v) => [v.produto_id, v.n]));
+// Pedidos em aberto (nem entregue, nem cancelado) por produto, na
+// mesma definição do painel: inativar produto com pedido aberto
+// pede confirmação extra nomeando o pedido, nunca passa calado.
+const pedidosAbertosPorProduto = new Map();
+for (const pedido of db.prepare(
+  `SELECT id, itens FROM pedidos
+    WHERE status NOT IN ('entregue', 'cancelado') ORDER BY id`).all()) {
+  let itens = [];
+  try { itens = JSON.parse(pedido.itens); } catch { itens = []; }
+  if (!Array.isArray(itens)) continue;
+  for (const item of itens) {
+    const produtoId = Number(item && item.produto_id);
+    if (!Number.isInteger(produtoId) || produtoId <= 0) continue;
+    if (!pedidosAbertosPorProduto.has(produtoId)) {
+      pedidosAbertosPorProduto.set(produtoId, []);
+    }
+    const lista = pedidosAbertosPorProduto.get(produtoId);
+    if (!lista.includes(pedido.id)) lista.push(pedido.id);
+  }
+}
+// Imagem do seed válida: link http/https de verdade ou arquivo
+// nosso /uploads/<arquivo>. javascript:, data:, caminho relativo
+// ou texto qualquer não grava calado — item é relatado e pulado.
+function imagemSeedValida(valor) {
+  const texto = valor.trim();
+  if (!texto || texto.length > 4000 || /[\s\u0000-\u001f\u007f]/.test(texto)) {
+    return false;
+  }
+  if (texto.startsWith('/uploads/')) {
+    return /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(texto.slice('/uploads/'.length));
+  }
+  let url;
+  try { url = new URL(texto); } catch { return false; }
+  return ['http:', 'https:'].includes(url.protocol) && !!url.hostname
+    && !url.username && !url.password;
+}
 
 // Formatação da prévia (de -> para), sempre em uma linha por campo.
 function fmtReais(valor) {
@@ -190,8 +238,25 @@ for (const p of produtos) {
       || p.estoque < 0 || p.estoque > 1000000) {
     invalido(`estoque inválido (${p.estoque}) — precisa ser de 0 a 1.000.000`); continue;
   }
-  if (p.categoria != null && (typeof p.categoria !== 'string' || p.categoria.trim().length > 80)) {
-    invalido('categoria inválida'); continue;
+  if (p.categoria != null && (typeof p.categoria !== 'string'
+      || p.categoria.trim().length > 80
+      || /[\u0000-\u001f\u007f]/.test(p.categoria))) {
+    invalido('categoria inválida (precisa ser texto de até 80 caracteres, sem quebra de linha)'); continue;
+  }
+  // Descrição torta não corta calado nem some: mais de 2.000
+  // caracteres (limite do painel) ou não-texto é relatado e pulado.
+  if (p.descricao != null && (typeof p.descricao !== 'string'
+      || p.descricao.trim().length > 2000)) {
+    invalido(typeof p.descricao === 'string'
+      ? `descrição com ${p.descricao.trim().length} caracteres (máximo 2.000) — não foi cortada nem gravada`
+      : 'descrição inválida (precisa ser texto)'); continue;
+  }
+  // Imagem torta (javascript:, data:, texto qualquer) não grava:
+  // só link http/https ou arquivo /uploads/, igual ao que a loja
+  // exibe. Vazia/ausente continua valendo "sem foto nova".
+  if (p.imagem != null && (typeof p.imagem !== 'string'
+      || (p.imagem.trim() && !imagemSeedValida(p.imagem)))) {
+    invalido(`imagem inválida (${trecho(String(p.imagem), 80)}) — precisa ser link http/https ou arquivo /uploads/`); continue;
   }
   const chave = chaveNomeSeed(p.nome);
   if (chavesSeedVistas.has(chave)) { invalido('nome repetido no seed (mesmo produto duas vezes)'); continue; }
@@ -247,10 +312,14 @@ for (const p of produtos) {
     : (categoriaColidiu || typeof p.categoria === 'string'
       ? null : atual.categoria_id);
   const desc = typeof p.descricao === 'string'
-    ? (p.descricao.trim() ? p.descricao.slice(0, 2000) : '')
+    ? (p.descricao.trim() ? p.descricao : '')
     : (atual.descricao || '');
   const img = (typeof p.imagem === 'string' && p.imagem.trim())
-    ? p.imagem : (atual.imagem || '');
+    ? p.imagem.trim() : (atual.imagem || '');
+  // Inativando quem tem pedido em aberto: aviso forte na prévia e
+  // confirmação extra para aplicar, igual ao painel (409 nomeando).
+  const pedidosAbertosInativar = (atual.ativo && !ativo)
+    ? (pedidosAbertosPorProduto.get(atual.id) || []) : [];
   const encerrarPromocao = atual.preco_promocional != null && atual.preco_promocional >= preco;
   const opcoes = opcoesPorProduto.get(atual.id) || 0;
   const temOpcoes = opcoes > 0;
@@ -279,6 +348,13 @@ for (const p of produtos) {
   }
   if (ativoMudou) {
     linhas.push(`ativo: ${atual.ativo ? 'ativo' : 'inativo'} -> ${ativo ? 'ativo' : 'inativo'}`);
+  }
+  if (pedidosAbertosInativar.length) {
+    const nomeados = pedidosAbertosInativar.slice(0, 10)
+      .map((id) => `#${id}`).join(', ');
+    const resto = pedidosAbertosInativar.length > 10
+      ? ` e mais ${pedidosAbertosInativar.length - 10}` : '';
+    linhas.push(`ATENÇÃO: inativar com pedido em aberto — ${pedidosAbertosInativar.length === 1 ? 'o pedido' : 'os pedidos'} ${nomeados}${resto} ainda ${pedidosAbertosInativar.length === 1 ? 'está' : 'estão'} em aberto com "${atual.nome}". Inativar tira o produto da vitrine, mas ${pedidosAbertosInativar.length === 1 ? 'esse pedido continua valendo e precisa ser entregue ou cancelado' : 'esses pedidos continuam valendo e precisam ser entregues ou cancelados'}. Para aplicar mesmo assim, rode com --confirmar --confirmar-inativar-com-pedido-aberto.`);
   }
   if (estoqueMudou) {
     linhas.push(`estoque: ${atual.estoque} -> ${estoqueSeed}${temOpcoes ? ' (só a base)' : ''}`);
@@ -312,7 +388,7 @@ for (const p of produtos) {
     tipo: mudou ? 'atualizar' : 'igual', p, chave, atual, preco, ativo, catId,
     categoria, categoriaNova, categoriaColidiu,
     renomeado: chaveNomeSeed(atual.nome) !== chave ? atual.nome : null,
-    desc, img, estoqueSeed, encerrarPromocao,
+    desc, img, estoqueSeed, encerrarPromocao, pedidosAbertosInativar,
     precoMudou, estoqueSeedDifere, opcoes, temOpcoes,
     mudaBaseSemEfeito, mudaQueVale, linhas,
   });
@@ -322,6 +398,8 @@ const inserir = plano.filter((i) => i.tipo === 'inserir');
 const excluidos = plano.filter((i) => i.tipo === 'excluido');
 const renomeados = plano.filter((i) => i.renomeado);
 const colisoes = plano.filter((i) => i.categoriaColidiu);
+const inativarComPedidoAberto = plano
+  .filter((i) => i.pedidosAbertosInativar && i.pedidosAbertosInativar.length);
 const atualizar = plano.filter((i) => i.tipo === 'atualizar');
 const iguais = plano.filter((i) => i.tipo === 'igual');
 const promocoesEncerradas = atualizar.filter((i) => i.encerrarPromocao);
@@ -371,6 +449,16 @@ if (colisoes.length) {
     console.log(`  ${i.p.nome.trim()}: categoria do seed colide com "${i.categoriaColidiu}"`);
   }
   if (colisoes.length > 10) console.log(`  ... e mais ${colisoes.length - 10} colisões de categoria.`);
+}
+if (inativarComPedidoAberto.length) {
+  console.log(`ATENÇÃO — inativar produto com pedido em aberto: ${inativarComPedidoAberto.length}.`);
+  for (const i of inativarComPedidoAberto.slice(0, 20)) {
+    console.log(`  "${i.atual.nome}" seria inativado com pedido(s) em aberto: ${i.pedidosAbertosInativar.map((id) => `#${id}`).join(', ')}.`);
+  }
+  if (inativarComPedidoAberto.length > 20) {
+    console.log(`  ... e mais ${inativarComPedidoAberto.length - 20} produtos nessa situação.`);
+  }
+  console.log('  Igual ao painel, isso pede confirmação extra: sem --confirmar-inativar-com-pedido-aberto o --confirmar é recusado e nada é gravado.');
 }
 console.log(`Existentes a atualizar: ${atualizar.length} (${atualizarQueVale.length} com mudança que vale na venda; ${atualizarSoBase.length} só ${atualizarSoBase.length === 1 ? 'muda' : 'mudam'} a base de produto com opções, sem efeito na venda).`);
 console.log(`Preço mudando: ${precosMudando.length}${precosBaseSemEfeito.length ? ` (${precosBaseSemEfeito.length} só na base de produto com opções, sem efeito na venda)` : ''}.`);
@@ -422,6 +510,22 @@ if (!confirmar) {
   process.exit(0);
 }
 
+// Confirmação extra igual à do painel: inativar com pedido em
+// aberto sem a flag própria recusa a importação inteira, nomeando
+// produto e pedido — nada é gravado (nem backup é feito).
+if (inativarComPedidoAberto.length && !confirmarInativarComPedidoAberto) {
+  console.error('Importação recusada: o seed inativa produto(s) com pedido em aberto.');
+  for (const i of inativarComPedidoAberto.slice(0, 20)) {
+    console.error(`  "${i.atual.nome}" — pedido(s) em aberto: ${i.pedidosAbertosInativar.map((id) => `#${id}`).join(', ')}.`);
+  }
+  if (inativarComPedidoAberto.length > 20) {
+    console.error(`  ... e mais ${inativarComPedidoAberto.length - 20} produtos nessa situação.`);
+  }
+  console.error('Inativar tira o produto da vitrine, mas o pedido continua valendo e precisa ser entregue ou cancelado.');
+  console.error('Nada foi gravado. Se é isso mesmo, rode de novo com --confirmar --confirmar-inativar-com-pedido-aberto.');
+  process.exit(1);
+}
+
 // Backup do banco ANTES de gravar (arquivo ao lado do banco, com
 // data/hora): se o reimport sair errado, é só voltar esse arquivo.
 const agora = new Date();
@@ -469,10 +573,11 @@ const atualizarStmt = sincronizarEstoque
       if (item.tipo === 'inserir') {
         const r = inserirStmt.run(
           item.p.nome.trim(),
-          typeof item.p.descricao === 'string' ? item.p.descricao.slice(0, 2000) : '',
+          typeof item.p.descricao === 'string' && item.p.descricao.trim()
+            ? item.p.descricao : '',
           item.preco,
           categoriaId(item.categoria),
-          typeof item.p.imagem === 'string' ? item.p.imagem : '',
+          typeof item.p.imagem === 'string' ? item.p.imagem.trim() : '',
           item.estoque,
           item.ativo,
         );

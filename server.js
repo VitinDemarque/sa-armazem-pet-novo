@@ -348,7 +348,7 @@ function uploadFotoProduto(req, res, next) {
   upload.single('imagem')(req, res, (err) => {
     if (err) {
       const mensagem = err.code === 'LIMIT_FILE_SIZE'
-        ? 'A foto do produto é grande demais (máximo 5 MB). Envie pelo site, que reduz a foto antes de enviar, ou mande uma versão menor.'
+        ? 'A foto do produto é grande demais (máximo 2 MB). Envie pelo site, que reduz a foto antes de enviar, ou mande uma versão menor.'
         : MENSAGEM_FOTO_INVALIDA;
       return erro(res, 400, mensagem);
     }
@@ -767,6 +767,70 @@ function registrarFalhaTentativaConta(escopo, email, maxFalhas, bloqueioMs) {
   registrarFalhaChave(chaveTentativaConta(escopo, email), maxFalhas, bloqueioMs);
 }
 
+// Reserva da tentativa ANTES de conferir a senha (bcrypt demora):
+// rajada simultânea contava só depois da conferência e furava o
+// teto (19 erradas + a certa juntas entraram com teto 15). Quem
+// reserva ocupa vaga (falhas + em voo); sem vaga, 429 antes de
+// conferir. Ao terminar, a reserva vira falha ou é liberada.
+function registroTentativa(chave) {
+  const agora = Date.now();
+  let registro = tentativas.get(chave);
+  if (!registro || (agora - registro.ultima > 15 * 60 * 1000
+      && registro.bloqueadoAte <= agora && !(registro.emVoo > 0))) {
+    registro = { falhas: 0, bloqueadoAte: 0, ultima: agora, emVoo: 0 };
+    tentativas.set(chave, registro);
+  }
+  return registro;
+}
+function reservarTentativaChave(chave, maxFalhas) {
+  const registro = registroTentativa(chave);
+  if (registro.falhas + (registro.emVoo || 0) >= maxFalhas) return false;
+  registro.emVoo = (registro.emVoo || 0) + 1;
+  registro.ultima = Date.now();
+  return true;
+}
+function finalizarTentativaChave(chave, maxFalhas, bloqueioMs, foiFalha, limpar = false) {
+  const registro = tentativas.get(chave);
+  if (!registro) return;
+  registro.emVoo = Math.max(0, (registro.emVoo || 0) - 1);
+  registro.ultima = Date.now();
+  if (limpar) { registro.falhas = 0; registro.bloqueadoAte = 0; return; }
+  if (!foiFalha) return;
+  registro.falhas += 1;
+  if (registro.falhas >= maxFalhas) {
+    registro.bloqueadoAte = Date.now() + bloqueioMs;
+    registro.falhas = 0;
+  }
+}
+const CHAVES_LOGIN = (req, escopo, email) => [
+  [chaveTentativaConta(`${escopo}-conta`, email), MAX_FALHAS_LOGIN_CONTA],
+  [chaveTentativa(req, escopo, email), 10],
+  [chaveTentativa(req, `${escopo}-ip`, ''), MAX_FALHAS_LOGIN_IP],
+];
+// MAX_* sao declarados mais abaixo no arquivo; as funcoes so rodam
+// depois do modulo inteiro carregar, entao a referencia resolve.
+function reservarTentativaLogin(req, escopo, email) {
+  const reservadas = [];
+  for (const [chave, maximo] of CHAVES_LOGIN(req, escopo, email)) {
+    if (!reservarTentativaChave(chave, maximo)) {
+      for (const [c, m] of reservadas) finalizarTentativaChave(c, m, 0, false);
+      return false;
+    }
+    reservadas.push([chave, maximo]);
+  }
+  return true;
+}
+// resultado: 'falha' conta nos tres contadores; 'sucesso' limpa
+// conta e IP+e-mail (o teto do IP fica); 'liberar' so solta a vaga
+// (ex.: 429 por bloqueio que comecou durante a conferência, ou
+// pedido pendente com senha certa — nao e falha nem sucesso de login).
+function finalizarTentativaLogin(req, escopo, email, resultado) {
+  CHAVES_LOGIN(req, escopo, email).forEach(([chave, maximo], i) => {
+    finalizarTentativaChave(chave, maximo, 15 * 60 * 1000,
+      resultado === 'falha', resultado === 'sucesso' && i < 2);
+  });
+}
+
 function limparTentativas(req, escopo, email) {
   tentativas.delete(chaveTentativa(req, escopo, email));
 }
@@ -926,6 +990,20 @@ function registrarSucessoLogin(req, escopo, email) {
   limparTentativas(req, escopo, email);
   reconhecerLogin(req, escopo, email);
 }
+// Trocar senha/e-mail esquece as redes reconhecidas da conta,
+// mantendo só a rede atual: IP antigo reconhecido não continua
+// conferindo palpite depois da troca (igual ao protótipo, que
+// esquece os outros aparelhos).
+function esquecerLoginsReconhecidos(req, escopo, emailAntigo, emailNovo) {
+  const sufixo = `|${String(emailAntigo || '').trim().toLowerCase()}`;
+  const prefixo = `${escopo}-reconhecido|`;
+  for (const chave of [...loginsReconhecidos.keys()]) {
+    if (chave.startsWith(prefixo) && chave.endsWith(sufixo)) {
+      loginsReconhecidos.delete(chave);
+    }
+  }
+  reconhecerLogin(req, escopo, emailNovo || emailAntigo);
+}
 
 // Hora da LOJA no formato "AAAA-MM-DDTHH:MM", igual ao que o campo
 // datetime-local do navegador envia. A conta é sempre em
@@ -964,25 +1042,19 @@ function limparPromocoesVencidas() {
   const agora = agoraLocal();
   db.prepare(
     `UPDATE produtos
-     SET preco_promocional = NULL, promo_inicio = NULL, promo_fim = NULL,
-         versao = versao + 1
+     SET preco_promocional = NULL, promo_inicio = NULL, promo_fim = NULL
      WHERE promo_fim IS NOT NULL AND promo_fim < ?`
   ).run(agora);
-  // A promoção própria da opção vencida some do mesmo jeito, e a
-  // versão do produto sobe para a tela de edição não salvar por cima.
-  const vencidas = db.prepare(
-    `SELECT DISTINCT produto_id FROM variantes
+  // A promoção própria da opção vencida some do mesmo jeito. A
+  // limpeza NÃO sobe a versão do produto: promoção que vence com a
+  // edição aberta não pode fazer o salvar (só o estoque, por
+  // exemplo) voltar 409 e perder a edição — validarProduto já
+  // apaga a promoção vencida que a tela mandar de volta.
+  db.prepare(
+    `UPDATE variantes
+     SET preco_promocional = NULL, promo_inicio = NULL, promo_fim = NULL
      WHERE promo_fim IS NOT NULL AND promo_fim < ?`
-  ).all(agora);
-  if (vencidas.length) {
-    db.prepare(
-      `UPDATE variantes
-       SET preco_promocional = NULL, promo_inicio = NULL, promo_fim = NULL
-       WHERE promo_fim IS NOT NULL AND promo_fim < ?`
-    ).run(agora);
-    const subirVersao = db.prepare('UPDATE produtos SET versao = versao + 1 WHERE id = ?');
-    for (const v of vencidas) subirVersao.run(v.produto_id);
-  }
+  ).run(agora);
 }
 
 // Preço que vale agora para o produto: o promocional, quando a
@@ -1172,7 +1244,7 @@ function produtoEsgotado(p, variantes) {
 // salvar a opção com esse estoque INALTERADO continua permitido
 // (senão nem o preço dava para editar), mas mudar para outro valor
 // acima do teto, ou opção nova acima do teto, é recusado.
-function lerVariantes(valor, rotulosExistentes = new Set(), estoquesExistentes = new Map()) {
+function lerVariantes(valor, rotulosExistentes = new Set(), estoquesExistentes = new Map(), idsExistentes = new Set()) {
   if (valor == null || valor === '') return { lista: [], erro: null };
   let arr;
   try {
@@ -1233,6 +1305,12 @@ function lerVariantes(valor, rotulosExistentes = new Set(), estoquesExistentes =
     const id = idBruto;
     if (v.id != null && v.id !== '' && id == null) {
       return { lista: [], erro: 'Variações inválidas.' };
+    }
+    // Id de opção que não é DESTE produto (de outro produto ou
+    // inexistente) não vira opção nova em silêncio trocando o id:
+    // recusa nomeando, para a tela recarregar as opções de verdade.
+    if (id != null && !idsExistentes.has(id)) {
+      return { lista: [], erro: `A opção "${rotulo}" não pertence a este produto (pode ter sido removida em outro aparelho). Recarregue o produto e confira as opções antes de salvar.` };
     }
     // Promoção própria da opção: preço promocional + janela dela.
     // Vazio = sem promoção na opção (e a janela some junto, para não
@@ -2478,17 +2556,25 @@ app.post('/api/auth/login', async (req, res) => {
   }
   // Rede nova com limite estourado espera sem conferir a senha.
   if (loginBloqueadoAntesSenha(req, res, 'login-cliente', email)) return;
+  // Reserva a vaga antes do bcrypt: rajada simultânea não fura o teto.
+  if (!reservarTentativaLogin(req, 'login-cliente', email)) {
+    return erro(res, 429, 'Muitas tentativas de entrar com a senha errada. Tente de novo em alguns minutos.');
+  }
   const cliente = db.prepare('SELECT * FROM clientes WHERE email = ?').get(String(email).trim().toLowerCase());
   // Confere sempre (hash falso se não existe): tempo igual, sem
   // revelar se o e-mail está cadastrado.
   const senhaClienteOk = !!cliente && await confereSenha(senha, cliente.senha_hash, ipDaRequisicao(req));
   if (!cliente) await confereSenha(senha, null, ipDaRequisicao(req));
-  if (loginSenhaErradaBloqueado(req, res, 'login-cliente', email, senhaClienteOk)) return;
+  if (loginSenhaErradaBloqueado(req, res, 'login-cliente', email, senhaClienteOk)) {
+    finalizarTentativaLogin(req, 'login-cliente', email, 'liberar');
+    return;
+  }
   if (!cliente || !senhaClienteOk) {
-    registrarFalhaLogin(req, 'login-cliente', email);
+    finalizarTentativaLogin(req, 'login-cliente', email, 'falha');
     return erro(res, 401, 'E-mail ou senha incorretos.');
   }
-  registrarSucessoLogin(req, 'login-cliente', email);
+  finalizarTentativaLogin(req, 'login-cliente', email, 'sucesso');
+  reconhecerLogin(req, 'login-cliente', email);
   res.json({
     token: gerarToken({ tipo: 'cliente', id: cliente.id, nome: cliente.nome, email: cliente.email, tv: cliente.token_versao || 0 }),
     cliente: clientePublico(cliente),
@@ -2554,14 +2640,20 @@ async function trocarEmail(req, tabela, id, corpo, mensagemJaExiste) {
   if (senhaAtualBloqueadaAntes(req, tabela, conta.email, registro)) {
     return { status: 429, mensagem: 'Muitas tentativas com a senha atual errada. Tente de novo em alguns minutos.' };
   }
+  // Reserva antes do bcrypt: rajada simultânea não fura o teto de 5.
+  const chaveSenhaAtual = chaveTentativaConta(escopo, conta.email);
+  if (!reservarTentativaChave(chaveSenhaAtual, 5)) {
+    return { status: 429, mensagem: 'Muitas tentativas com a senha atual errada. Tente de novo em alguns minutos.' };
+  }
   if (!(await confereSenha(senha_atual, conta.senha_hash, ipDaRequisicao(req)))) {
     if (registro && registro.bloqueadoAte > Date.now()) {
+      finalizarTentativaChave(chaveSenhaAtual, 5, 15 * 60 * 1000, false);
       return { status: 429, mensagem: 'Muitas tentativas com a senha atual errada. Tente de novo em alguns minutos.' };
     }
-    registrarFalhaTentativaConta(escopo, conta.email, 5, 15 * 60 * 1000);
+    finalizarTentativaChave(chaveSenhaAtual, 5, 15 * 60 * 1000, true);
     return { status: 400, mensagem: 'Senha atual incorreta. O e-mail não foi trocado.' };
   }
-  limparTentativasConta(escopo, conta.email);
+  finalizarTentativaChave(chaveSenhaAtual, 5, 15 * 60 * 1000, false, true);
   if (emailNormalizado === conta.email) {
     return { status: 400, mensagem: 'Este já é o seu e-mail atual.' };
   }
@@ -2591,6 +2683,9 @@ async function trocarEmail(req, tabela, id, corpo, mensagemJaExiste) {
   if (!r.changes) {
     return { status: 409, mensagem: 'Seu e-mail ou senha foi alterado em outro aparelho enquanto esta tela estava aberta. Nada foi trocado agora — entre de novo com os dados atuais e confira.' };
   }
+  esquecerLoginsReconhecidos(req,
+    tabela === 'admins' ? 'login-lojista' : 'login-cliente',
+    conta.email, emailNormalizado);
   const atualizada = db.prepare(`SELECT token_versao FROM ${tabela} WHERE id = ?`).get(id);
   return { tokenVersao: atualizada.token_versao };
 }
@@ -2616,14 +2711,20 @@ async function trocarSenha(req, tabela, id, corpo) {
   if (senhaAtualBloqueadaAntes(req, tabela, conta.email, registro)) {
     return { status: 429, mensagem: 'Muitas tentativas com a senha atual errada. Tente de novo em alguns minutos.' };
   }
+  // Reserva antes do bcrypt: rajada simultânea não fura o teto de 5.
+  const chaveSenhaAtual = chaveTentativaConta(escopo, conta.email);
+  if (!reservarTentativaChave(chaveSenhaAtual, 5)) {
+    return { status: 429, mensagem: 'Muitas tentativas com a senha atual errada. Tente de novo em alguns minutos.' };
+  }
   if (!(await confereSenha(senha_atual, conta.senha_hash, ipDaRequisicao(req)))) {
     if (registro && registro.bloqueadoAte > Date.now()) {
+      finalizarTentativaChave(chaveSenhaAtual, 5, 15 * 60 * 1000, false);
       return { status: 429, mensagem: 'Muitas tentativas com a senha atual errada. Tente de novo em alguns minutos.' };
     }
-    registrarFalhaTentativaConta(escopo, conta.email, 5, 15 * 60 * 1000);
+    finalizarTentativaChave(chaveSenhaAtual, 5, 15 * 60 * 1000, true);
     return { status: 400, mensagem: 'Senha atual incorreta. A senha não foi trocada.' };
   }
-  limparTentativasConta(escopo, conta.email);
+  finalizarTentativaChave(chaveSenhaAtual, 5, 15 * 60 * 1000, false, true);
   // Nova senha igual à atual não é troca: recusar em vez de "trocar"
   // para a mesma e encerrar as sessões dos outros aparelhos à toa
   // (a pessoa acha que trocou e continua com a senha de sempre).
@@ -2635,6 +2736,9 @@ async function trocarSenha(req, tabela, id, corpo) {
   if (!r.changes) {
     return { status: 409, mensagem: 'Sua senha ou e-mail foi alterado em outro aparelho enquanto esta tela estava aberta. Nada foi trocado agora — entre de novo com os dados atuais e confira.' };
   }
+  esquecerLoginsReconhecidos(req,
+    tabela === 'admins' ? 'login-lojista' : 'login-cliente',
+    conta.email, conta.email);
   const atualizada = db.prepare(`SELECT token_versao FROM ${tabela} WHERE id = ?`).get(id);
   return { tokenVersao: atualizada.token_versao };
 }
@@ -3611,6 +3715,14 @@ const MESES_BUSCA_PEDIDO = [
   ['julho', 'jul'], ['agosto', 'ago'], ['setembro', 'set'],
   ['outubro', 'out'], ['novembro', 'nov'], ['dezembro', 'dez'],
 ];
+const UFS_BUSCA = new Set(['ac','al','ap','am','ba','ce','df','es','go','ma','mt','ms','mg','pa','pb','pr','pe','pi','rj','rn','rs','ro','rr','sc','sp','se','to']);
+// "Muriaé MG" / "Muriaé/MG": a UF junto da cidade não é palavra de
+// busca (a cidade guardada não traz a UF) — descartada quando há
+// outra palavra; UF sozinha continua buscando o que houver.
+function semUfDaBusca(palavras) {
+  return palavras.length > 1
+    ? palavras.filter((palavra) => !UFS_BUSCA.has(palavra)) : palavras;
+}
 function pedidoCasaBusca(p, busca) {
   const textoBruto = String(busca || '').trim();
   if (!textoBruto) return true;
@@ -3679,7 +3791,7 @@ function pedidoCasaBusca(p, busca) {
     // acham os pedidos de novembro.
     ...(dataPedido ? MESES_BUSCA_PEDIDO[dataPedido.mes - 1] : []),
   ];
-  const palavras = palavrasDaBusca(textoBusca);
+  const palavras = semUfDaBusca(palavrasDaBusca(textoBusca));
   // Só ligação/símbolo ("para", "!!!") não é busca: nenhum pedido,
   // em vez de despejar a lista inteira. Número/telefone continua
   // valendo pelos dígitos, logo abaixo.
@@ -3723,7 +3835,11 @@ function pedidoCasaBusca(p, busca) {
   const temNomeMes = palavrasTexto.some((palavra) =>
     MESES_BUSCA_PEDIDO.some(([nome, abrev]) =>
       palavra === nome || palavra === abrev));
+  const digitosTelefonePedido = String(p.telefone || '').replace(/\D/g, '');
   return numeros.every((n) => Number(n) === p.id
+    // Final do telefone (4+ dígitos) casa como pedaço, igual a
+    // Clientes: "98853", "2033" e "vitin 2033" acham o pedido.
+    || (n.length >= 4 && digitosTelefonePedido.includes(n))
     || correspondePalavraBusca(texto, n, palavras.length)
     || (cepDigitos && n.length >= 4 && cepDigitos.startsWith(n))
     || (!!dataPedido && n.length === 4 && Number(n) === dataPedido.ano)
@@ -4076,6 +4192,9 @@ app.post('/api/admin/login', async (req, res) => {
   }
   const emailNormalizado = String(email).trim().toLowerCase();
   if (loginBloqueadoAntesSenha(req, res, 'login-lojista', email)) return;
+  if (!reservarTentativaLogin(req, 'login-lojista', email)) {
+    return erro(res, 429, 'Muitas tentativas de entrar com a senha errada. Tente de novo em alguns minutos.');
+  }
   const admin = db.prepare('SELECT * FROM admins WHERE email = ?').get(emailNormalizado);
   const senhaAdminOk = !!admin && await confereSenha(senha, admin.senha_hash, ipDaRequisicao(req));
   // Pedido de acesso ainda pendente: com a senha CERTA do pedido, a
@@ -4091,31 +4210,41 @@ app.post('/api/admin/login', async (req, res) => {
     && await confereSenha(senha, pedidoPendente.senha_hash, ipDaRequisicao(req));
   if (!admin && !pedidoPendente) await confereSenha(senha, null, ipDaRequisicao(req));
   if (loginSenhaErradaBloqueado(req, res, 'login-lojista', email,
-    senhaAdminOk || senhaPendenteOk)) return;
+    senhaAdminOk || senhaPendenteOk)) {
+    finalizarTentativaLogin(req, 'login-lojista', email, 'liberar');
+    return;
+  }
   if (senhaPendenteOk && solicitacaoAcessoExpirada(pedidoPendente)) {
     // Senha certa, mas o pedido venceu (90+ dias): encerra e diz o
     // caminho (pedir de novo), em vez de "aguarda aprovação" eterno.
     // Senha errada continua no genérico, sem revelar o pedido.
     db.prepare(`UPDATE solicitacoes_acesso SET status = 'recusado'
                 WHERE id = ?`).run(pedidoPendente.id);
-    registrarSucessoLogin(req, 'login-lojista', email);
+    // Pedido pendente/recusado NÃO reconhece a rede: só login de
+    // lojista aprovado reconhece. Senha certa do pedido também não
+    // conta como falha.
+    finalizarTentativaLogin(req, 'login-lojista', email, 'liberar');
     return res.status(403).json({
       erro: 'Seu pedido de acesso expirou (ficou mais de 90 dias aguardando aprovação) e foi encerrado. Peça acesso de novo para o administrador total aprovar.',
       pedido_expirado: true,
     });
   }
   if (senhaPendenteOk) {
-    registrarSucessoLogin(req, 'login-lojista', email);
+    // Pedido pendente/recusado NÃO reconhece a rede: só login de
+    // lojista aprovado reconhece. Senha certa do pedido também não
+    // conta como falha.
+    finalizarTentativaLogin(req, 'login-lojista', email, 'liberar');
     return res.status(403).json({
       erro: 'Seu pedido de acesso aguarda aprovação do administrador total. Assim que ele aprovar na aba Equipe da loja, você entra com este e-mail e esta senha.',
       aguardando_aprovacao: true,
     });
   }
   if (!admin || !senhaAdminOk) {
-    registrarFalhaLogin(req, 'login-lojista', email);
+    finalizarTentativaLogin(req, 'login-lojista', email, 'falha');
     return erro(res, 401, 'E-mail ou senha incorretos.');
   }
-  registrarSucessoLogin(req, 'login-lojista', email);
+  finalizarTentativaLogin(req, 'login-lojista', email, 'sucesso');
+  reconhecerLogin(req, 'login-lojista', email);
   res.json({
     token: gerarToken({ tipo: 'admin', id: admin.id, nome: admin.nome, email: admin.email, papel: admin.papel || 'lojista', tv: admin.token_versao || 0 }),
     admin: adminPublico(admin),
@@ -4366,10 +4495,11 @@ app.put('/api/admin/categorias/ordem', exigirAdmin, (req, res) => {
         return erro(res, 404, 'Uma das categorias não existe mais. Recarregue a lista.');
       }
     }
-    // Lista cobrindo todas as categorias: renumera 0,1,2... na ordem
-    // pedida, para número repetido na lista não deixar empate.
+    // Renumera 0,1,2... na ordem resultante SEMPRE: lista parcial
+    // com ordem repetida (0/0) também não deixa empate na frente
+    // da vitrine — quem foi pedido primeiro fica na frente do empate.
     const sequencia = categoriasNaOrdemDaVitrine();
-    if (pares.length === sequencia.length) renumerarCategorias(sequencia);
+    renumerarCategorias(sequencia);
     db.exec('COMMIT');
   } catch (err) {
     try { db.exec('ROLLBACK'); } catch { /* já sem transação */ }
@@ -4541,7 +4671,7 @@ app.delete('/api/admin/categorias/:id', exigirAdmin, (req, res) => {
 // 10.000 caracteres, a consulta era recusada e a lista velha ficava
 // na tela sem aviso; busca colada longa idem. No corpo não há esse
 // teto de URL nem corte nos 500 primeiros ids quebrados.
-function consultarAdminProdutos({ busca, categoria, semFoto, quebradas, soIds, pag }) {
+function consultarAdminProdutos({ busca, categoria, semFoto, quebradas, soIds, pag, cursor = null }) {
   limparPromocoesVencidas();
   const agora = agoraLocal();
   // "Sem foto" é a definição única do servidor (sem imagem, link
@@ -4603,9 +4733,57 @@ function consultarAdminProdutos({ busca, categoria, semFoto, quebradas, soIds, p
   }
   // Sem página pedida, vem a primeira página — nunca o catálogo todo.
   const pagina = pag || { pagina: 1, porPagina: 60 };
-  const paginaProdutos = entradasComOpcoes(fatiarPagina(entradas, pagina), agora)
+  // Cursor do "Mostrar mais" do lojista, igual à vitrine: continua
+  // DEPOIS da posição (relevância/esgotado/nome/id na busca, nome/id
+  // sem busca) do último mostrado — outro aparelho excluir um da
+  // página anterior não pula o primeiro da seguinte.
+  const chaveCursorAdmin = (e) => (palavras.length
+    ? [relevanciaBusca(e, palavras),
+      produtoEsgotado(e.p, e.variantes) ? 1 : 0, String(e.p.nome), e.p.id]
+    : [String(e.p.nome), e.p.id]);
+  const comparadorAdmin = new Intl.Collator('pt-BR',
+    { sensitivity: 'base', numeric: true });
+  const compararChavesAdmin = (a, b) => {
+    for (let i = 0; i < Math.max(a.length, b.length); i++) {
+      const x = a[i]; const y = b[i];
+      if (x === y) continue;
+      if (typeof x === 'string' && typeof y === 'string') {
+        const c = comparadorAdmin.compare(x, y);
+        if (c) return c;
+        continue;
+      }
+      return (Number(x) || 0) - (Number(y) || 0);
+    }
+    return 0;
+  };
+  let restantes = null;
+  if (cursor) {
+    let chave = null;
+    try { chave = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')); }
+    catch { chave = null; }
+    if (Array.isArray(chave) && chave.length
+        && chave.every((v) => typeof v === 'number' || typeof v === 'string')) {
+      restantes = entradas.filter(
+        (e) => compararChavesAdmin(chaveCursorAdmin(e), chave) > 0);
+    }
+  }
+  const fatia = restantes
+    ? restantes.slice(0, pagina.porPagina)
+    : fatiarPagina(entradas, pagina);
+  const ultimoFatia = fatia[fatia.length - 1];
+  const cursorProxima = ultimoFatia
+    ? Buffer.from(JSON.stringify(chaveCursorAdmin(ultimoFatia)))
+      .toString('base64url') : null;
+  const temMais = restantes
+    ? restantes.length > pagina.porPagina
+    : entradas.length > pagina.pagina * pagina.porPagina;
+  const paginaProdutos = entradasComOpcoes(fatia, agora)
     .map((produto) => ({ ...produto, sem_foto: ehSemFoto(produto) }));
-  return envelopePagina('produtos', paginaProdutos, entradas.length, pagina, extras);
+  return envelopePagina('produtos', paginaProdutos, entradas.length, pagina, {
+    ...extras,
+    tem_mais: temMais,
+    ...(cursorProxima ? { cursor_proxima: cursorProxima } : {}),
+  });
 }
 app.get('/api/admin/produtos', exigirAdmin, (req, res) => {
   const { busca = '', categoria = '', sem_foto = '', quebradas = '', ids = '' } = req.query;
@@ -4618,9 +4796,14 @@ app.get('/api/admin/produtos', exigirAdmin, (req, res) => {
   if (problemaPag) return erro(res, 400, problemaPag);
   const mapaQuebradas = new Map(String(quebradas).split(',').map(Number)
     .filter((n) => Number.isInteger(n) && n > 0).map((id) => [id, null]));
+  const depoisDe = req.query.depois_de;
+  if (depoisDe != null && (!ehTexto(depoisDe) || depoisDe.length > 2000)) {
+    return erro(res, 400, 'Página inválida. Recarregue a lista e tente de novo.');
+  }
   return res.json(consultarAdminProdutos({
     busca, categoria, semFoto: sem_foto === '1', quebradas: mapaQuebradas,
     soIds: ids === '1', pag: lerPaginacao(req, 60),
+    cursor: depoisDe || null,
   }));
 });
 // Mesma consulta com os filtros no corpo: é o caminho da tela, para
@@ -4640,8 +4823,11 @@ app.post('/api/admin/produtos/consulta', exigirAdmin, (req, res) => {
       || quebradas.some((q) => !quebradaValida(q))) {
     return erro(res, 400, 'Busca inválida. Encurte o termo e tente de novo.');
   }
+  if (corpo.cursor != null && (!ehTexto(corpo.cursor) || corpo.cursor.length > 2000)) {
+    return erro(res, 400, 'Página inválida. Recarregue a lista e tente de novo.');
+  }
   let pag = null;
-  if (corpo.pagina != null || corpo.por_pagina != null) {
+  if (corpo.pagina != null || corpo.por_pagina != null || corpo.cursor != null) {
     const pagina = lerInteiroEstrito(corpo.pagina ?? 1, 1);
     const porPagina = lerInteiroEstrito(corpo.por_pagina ?? 60, 1);
     if (pagina == null || porPagina == null) {
@@ -4656,6 +4842,7 @@ app.post('/api/admin/produtos/consulta', exigirAdmin, (req, res) => {
       ? [q.id, q.imagem.trim()] : [q, null]))),
     soIds: corpo.ids === true || corpo.ids === '1' || corpo.ids === 1,
     pag,
+    cursor: corpo.cursor || null,
   }));
 });
 
@@ -4728,7 +4915,8 @@ function lerProdutoDoForm(req, atual = null) {
   const variantesAtuais = atual ? variantesDe(atual.id) : [];
   const vars = lerVariantes(variantes,
     new Set(variantesAtuais.map((v) => chaveNome(v.rotulo))),
-    new Map(variantesAtuais.map((v) => [v.id, v.estoque])));
+    new Map(variantesAtuais.map((v) => [v.id, v.estoque])),
+    new Set(variantesAtuais.map((v) => v.id)));
   const precoPromocional = preco_promocional === '' || preco_promocional == null
     ? null : dinheiro(preco_promocional);
   const estoqueBruto = estoque === '' || estoque == null
@@ -5784,7 +5972,12 @@ function mapaLembretes() {
       if (grupo.ultimoLembrete) continue;
       const daConta = l.cliente_id != null
         && grupo.cliente_id === l.cliente_id;
-      const doTelefone = canonico && grupo.telefones.has(canonico);
+      // Lembrete DE CONTA só suprime aquela conta: outra conta (ou
+      // convidado) com o mesmo telefone continua na lista. Telefone
+      // só casa lembrete antigo sem cliente_id, e só no grupo de
+      // convidado — sem conta gravada não dá para saber de quem era.
+      const doTelefone = l.cliente_id == null && grupo.cliente_id == null
+        && canonico && grupo.telefones.has(canonico);
       if (daConta || doTelefone) grupo.ultimoLembrete = l;
     }
   }
@@ -6016,8 +6209,9 @@ function prepararCarrinhoEsquecido(linha) {
       produto_id: item.produto_id,
       variante_id: variante ? variante.id : null,
       nome: produto ? produto.nome : (item.nome || 'Produto'),
-      variante_rotulo: variante ? variante.rotulo
-        : (item.variante_rotulo || ''),
+      // Opção removida (produto ficou sem opções): o rótulo velho
+      // não é prometido pelo preço base na lista nem na mensagem.
+      variante_rotulo: variante ? variante.rotulo : '',
       quantidade,
       quantidade_disponivel: quantidadeDisponivel,
       estoque,
@@ -6227,7 +6421,7 @@ app.get('/api/admin/clientes', exigirAdmin, (req, res) => {
   // pelos dígitos, então "(32) 99138", "3299138", "99138-2020" e
   // "maria 99138" acham o mesmo cadastro.
   const termo = normalizarBusca(busca).trim().replace(/\s+/g, ' ');
-  const palavras = palavrasDaBusca(busca);
+  const palavras = semUfDaBusca(palavrasDaBusca(busca));
   const palavrasTexto = palavras.filter((palavra) => /[a-z]/.test(palavra));
   // Telefone com hífen ("99138-2020") vira sequência numérica de
   // um token só na tokenização da vitrine; aqui as partes voltam a
@@ -6269,6 +6463,10 @@ app.get('/api/admin/clientes', exigirAdmin, (req, res) => {
   // entre páginas não repete nem esconde ninguém, igual ao cursor
   // de pedidos. Sem cursor vale a página por deslocamento, como
   // antes (o contador da aba pede pagina=1&por_pagina=1).
+  // Limite aceito (tarde 25/12): cliente que TROCA DE NOME entre
+  // uma página e outra pode pular/repetir nesta lista até o ciclo
+  // de ~1 min da aba recarregar — nome é a ordem da lista, não há
+  // cursor estável sem congelar a lista inteira no servidor.
   let cursor = null;
   if (req.query.depois_de != null) {
     try {

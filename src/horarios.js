@@ -76,6 +76,11 @@ const DATAS_FECHADAS_PADRAO = [
   '2027-11-20', '2027-12-25',
 ];
 const MAX_DATAS_FECHADAS = 100;
+// Data fechada/especial só entra até 3 anos à frente (hora de
+// Muriaé): ano digitado errado (9999-12-25) entrava calado, o aviso
+// de "feriados fechado" sumia e a loja abria no feriado de verdade.
+// Longe demais é recusado nomeando a data, nas duas listas.
+const MAX_ANOS_DATA_FUTURA = 3;
 
 // Horários especiais por data (ex.: véspera de Ano Novo até as
 // 14h), no formato { data: 'AAAA-MM-DD', entrega: ['08:00','14:00'],
@@ -109,9 +114,26 @@ function dataFechadaISO(valor) {
       || d.getUTCDate() !== dia) return null;
   return `${ano}-${p2(mes)}-${p2(dia)}`;
 }
+function fmtDataBR(iso) {
+  return `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}`;
+}
+// Limite de data futura: hoje (Muriaé) + 3 anos, inclusive. 29/02
+// em ano sem 29/02 no limite cai para 28/02, nunca 01/03.
+function limiteDataFuturaISO(agora = new Date()) {
+  const sp = partesSaoPaulo(agora);
+  const ano = sp.ano + MAX_ANOS_DATA_FUTURA;
+  const ultimoDia = new Date(Date.UTC(ano, sp.mes, 0)).getUTCDate();
+  return `${ano}-${p2(sp.mes)}-${p2(Math.min(sp.dia, ultimoDia))}`;
+}
+function erroDataDistante(iso, rotulo) {
+  const limite = limiteDataFuturaISO();
+  if (iso <= limite) return null;
+  return `${rotulo} ${fmtDataBR(iso)} está longe demais: só dá para cadastrar data até ${MAX_ANOS_DATA_FUTURA} anos à frente (até ${fmtDataBR(limite)}). Confira se o ano não foi digitado errado e tente de novo.`;
+}
 // Valida a lista inteira vinda da tela/API: cada data precisa
-// existir; repetida conta uma vez; sai ordenada. Lista vazia é
-// válida (loja abre em todo feriado, se o dono quiser).
+// existir e estar no máximo 3 anos à frente; repetida conta uma
+// vez; sai ordenada. Lista vazia é válida (loja abre em todo
+// feriado, se o dono quiser).
 function validarDatasFechadas(valor) {
   if (!Array.isArray(valor)) {
     return { erro: 'Datas fechadas em formato inválido. Informe uma data por linha, no formato DD/MM/AAAA (ex.: 25/12/2026).' };
@@ -125,6 +147,8 @@ function validarDatasFechadas(valor) {
     if (!iso) {
       return { erro: `"${String(item).trim()}" não é uma data válida. Use DD/MM/AAAA (ex.: 25/12/2026), uma data por linha.` };
     }
+    const distante = erroDataDistante(iso, 'A data fechada');
+    if (distante) return { erro: distante };
     datas.add(iso);
   }
   return { datas_fechadas: [...datas].sort() };
@@ -221,7 +245,8 @@ function normalizarHorarios(valor) {
 
 // Valida a lista de horários especiais vinda da tela/API: cada
 // item é { data, entrega: [início, fim], retirada: [início, fim] }
-// com data de verdade e início antes do fim nos dois tipos. Mesma
+// com data de verdade, no máximo 3 anos à frente, e início antes
+// do fim nos dois tipos. Mesma
 // data repetida igual conta uma vez; repetida com horários
 // diferentes é recusada nomeando a data (nunca um vence em
 // silêncio). Sai ordenada por data. Lista vazia é válida (sem
@@ -244,6 +269,8 @@ function validarHorariosEspeciais(valor) {
     if (!data) {
       return { erro: `"${String(item.data ?? '').trim()}" não é uma data válida para horário especial. ${formato}` };
     }
+    const distante = erroDataDistante(data, 'O horário especial de');
+    if (distante) return { erro: distante };
     const especial = { data };
     for (const tipo of ['entrega', 'retirada']) {
       const periodo = periodoValido(item[tipo]);
