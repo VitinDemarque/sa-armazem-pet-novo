@@ -38,20 +38,37 @@ function resumoSenha(senha) {
 // máximo 2 conferências ao mesmo tempo; o resto espera na fila —
 // senha certa continua entrando, só não tudo de uma vez.
 let bcryptAtivos = 0; const bcryptFila = [];
+const bcryptPorRede = new Map();
+const MAX_BCRYPT_POR_REDE = 6;
 // Teto da fila: sem ele, 40 senhas erradas simultâneas faziam a
 // senha certa esperar 11s atrás delas (e ~120 passavam do prazo da
 // tela). Excedente recebe 429 genérico na hora, sem pagar bcrypt.
 const MAX_FILA_BCRYPT = 20;
-function comFilaBcrypt(fn) {
+function comFilaBcrypt(fn, rede) {
+  // Justiça por rede: uma rede só mandando login errado não ocupa a
+  // fila inteira nem atrasa o login certo de outra rede (lojista).
+  const chaveRede = rede ? String(rede) : null;
+  if (chaveRede && (bcryptPorRede.get(chaveRede) || 0) >= MAX_BCRYPT_POR_REDE) {
+    const e = new Error('Muitas tentativas ao mesmo tempo. Tente de novo em instantes.');
+    e.status = 429; e.filaCheia = true;
+    return Promise.reject(e);
+  }
   if (bcryptAtivos >= 2 && bcryptFila.length >= MAX_FILA_BCRYPT) {
     const e = new Error('Muitas tentativas ao mesmo tempo. Tente de novo em instantes.');
     e.status = 429; e.filaCheia = true;
     return Promise.reject(e);
   }
+  if (chaveRede) bcryptPorRede.set(chaveRede, (bcryptPorRede.get(chaveRede) || 0) + 1);
   return new Promise((resolve, reject) => {
     const rodar = () => { bcryptAtivos++;
       Promise.resolve().then(fn).then(resolve, reject).finally(() => {
-        bcryptAtivos--; const prox = bcryptFila.shift(); if (prox) prox();
+        bcryptAtivos--;
+        if (chaveRede) {
+          const restantes = (bcryptPorRede.get(chaveRede) || 1) - 1;
+          if (restantes > 0) bcryptPorRede.set(chaveRede, restantes);
+          else bcryptPorRede.delete(chaveRede);
+        }
+        const prox = bcryptFila.shift(); if (prox) prox();
       }); };
     if (bcryptAtivos < 2) rodar(); else bcryptFila.push(rodar);
   });
@@ -60,15 +77,15 @@ const bcryptHash = (v) => new Promise((res, rej) =>
   bcrypt.hash(v, 10, (e, h) => e ? rej(e) : res(h)));
 const bcryptCompare = (v, h) => new Promise((res) =>
   bcrypt.compare(v, h, (e, ok) => res(!e && !!ok)));
-function hashSenha(senha) { return comFilaBcrypt(() => bcryptHash(resumoSenha(senha))); }
+function hashSenha(senha, rede) { return comFilaBcrypt(() => bcryptHash(resumoSenha(senha)), rede); }
 const HASH_FALSO = bcrypt.hashSync(resumoSenha(crypto.randomBytes(24).toString('hex')), 10);
-async function confereSenha(senha, hash) {
+async function confereSenha(senha, hash, rede) {
   const alvo = hash || HASH_FALSO;
   return comFilaBcrypt(async () => {
     if (await bcryptCompare(resumoSenha(senha), alvo)) return !!hash;
     if (!hash) return false; // e-mail inexistente: 1 conferência só
     return bcryptCompare(String(senha), alvo); // conta antiga sem resumo
-  });
+  }, rede);
 }
 
 // Duração da sessão (etapa 4): cliente fica conectado por 30 dias,
