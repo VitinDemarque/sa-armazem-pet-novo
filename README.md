@@ -1073,6 +1073,16 @@ teto de 99%, promoção vigente de produto esgotado é nomeada assim, subir
 preço em massa/reimport avisa a promoção mantida, listas de pedidos sempre
 paginadas, senha óbvia recusada e upload com teto de campos.
 
+Correções da varredura da noite de 24/12: repetir o envio do pedido não
+duplica mais nem editando observação/complemento/troco nem com a opção
+recriada com o mesmo nome; voltar o pedido para pendente recalcula a
+previsão vencida; a fila de login tem teto por rede (uma rede mandando
+login errado não atrasa o lojista); produto inativo na conferência do
+carrinho volta só com o id, sem vazar nome/preço/estoque; promoção
+agendada acende com a página aberta; dinheiro com 3 casas é recusado
+também como número; tetos iguais aos do protótipo (foto até 2 MB) e
+mensagens do servidor com milhar formatado (R$ 1.234,56).
+
 ## 📸 As fotos não somem ao atualizar
 
 As fotos enviadas pelo lojista ficam na pasta `uploads/` do servidor e o

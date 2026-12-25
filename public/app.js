@@ -3755,6 +3755,16 @@ async function recarregarVitrinePreservandoEstado(opcoes = {}) {
 // tenta de novo no próximo ciclo, depois que fechar.
 function conferirViradaPromocaoLocal() {
   if (document.hidden || assinaturaPromoConhecida == null) return;
+  // Promoção agendada que começa com a página aberta: os dados na
+  // página não trazem a janela futura, então a assinatura local não
+  // muda — quem avisa é o instante da próxima virada da config.
+  const virada = config && config.proxima_virada_promocao;
+  if (virada) {
+    if (agoraLocalCliente() >= virada) {
+      recarregarVitrinePreservandoEstado({ forcar: true });
+      return;
+    }
+  }
   if (assinaturaPromoLocal() === assinaturaPromoConhecida) return;
   recarregarVitrinePreservandoEstado({ forcar: true });
 }
@@ -10085,7 +10095,7 @@ async function salvarProdutoInterno(event, assinaturaSalva) {
 // servidor, em vez de estourar no envio. Se o navegador não conseguir
 // abrir a foto de jeito nenhum, nada é enviado e a mensagem explica
 // o caminho — nunca sobe arquivo que a loja não consegue mostrar.
-const LIMITE_FOTO_BYTES = 5 * 1024 * 1024;
+const LIMITE_FOTO_BYTES = 2 * 1024 * 1024;
 const MENSAGEM_FOTO_HEIC = 'Não consegui converter esta foto do iPhone (HEIC) neste navegador. '
   + 'No iPhone, abra Ajustes > Câmera > Formatos e escolha "Mais compatível", tire a foto de novo '
   + '— ou compartilhe a foto como JPG — e envie outra vez.';
@@ -10152,7 +10162,7 @@ async function reduzirFoto(arquivo) {
           { type: 'image/jpeg' });
       }
     }
-    throw new Error('Não consegui deixar esta foto leve o bastante (máximo 5 MB). '
+    throw new Error('Não consegui deixar esta foto leve o bastante (máximo 2 MB). '
       + 'Envie uma versão menor da foto e tente de novo.');
   } finally {
     if (bitmap && bitmap.close) bitmap.close();
