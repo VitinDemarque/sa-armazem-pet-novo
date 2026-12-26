@@ -5937,7 +5937,15 @@ async function executarConferenciaCarrinho() {
         item.preco = precoAtual;
       }
       item.nome = p.nome;
-      if (v) item.variante_rotulo = v.rotulo;
+      if (v) {
+        // Opção renomeada na loja não troca o item em silêncio:
+        // avisa a troca de nome para o cliente conferir.
+        if (item.variante_rotulo && !qtdPendente
+            && normalizarBusca(item.variante_rotulo) !== normalizarBusca(v.rotulo)) {
+          avisos.push(`"${nome}": a opção mudou de nome na loja, de "${item.variante_rotulo}" para "${v.rotulo}". Confira o item no carrinho antes de confirmar.`);
+        }
+        item.variante_rotulo = v.rotulo;
+      }
       novoCarrinho.push(item);
     }
     // Outra aba mexeu no carrinho durante a conferência: o dela vale,
@@ -9168,10 +9176,15 @@ function alternarSomPedidos() {
 // agendada para entrar, ou encerrada.
 function textoPromoAdmin(p) {
   const variantes = p.variantes || [];
+  // Inativo não está vendendo: sem etiqueta EM PROMOÇÃO, o texto diz
+  // que a promoção volta ao reativar.
+  const inativo = p.ativo === 0 || p.ativo === false;
   if (variantes.length) {
     const ativas = variantes.filter(opcaoEmPromocao);
     if (ativas.length) {
-      return ` <span class="etiqueta">EM PROMOÇÃO</span> <small class="muted">opção(ões): ${esc(ativas.map((v) => v.rotulo).join(', '))}</small>`;
+      return inativo
+        ? ` <small class="muted">· promoção vigente, mas produto inativo (opção(ões): ${esc(ativas.map((v) => v.rotulo).join(', '))}) — volta ao reativar</small>`
+        : ` <span class="etiqueta">EM PROMOÇÃO</span> <small class="muted">opção(ões): ${esc(ativas.map((v) => v.rotulo).join(', '))}</small>`;
     }
     const vigentesEsgotadas = variantes.filter((v) => {
       const pr = promoDoItemCliente(v); return pr && pr.vigente && !(v.estoque > 0);
@@ -9191,9 +9204,11 @@ function textoPromoAdmin(p) {
   }
   if (p.preco_promocional == null) return '';
   const promo = promoDoItemCliente(p);
-  if (promo && promo.vigente) return p.estoque > 0
-    ? ' <span class="etiqueta">EM PROMOÇÃO</span>'
-    : ' <small class="muted">· promoção vigente, mas esgotado — volta ao repor estoque</small>';
+  if (promo && promo.vigente) return inativo
+    ? ' <small class="muted">· promoção vigente, mas produto inativo — volta ao reativar</small>'
+    : p.estoque > 0
+      ? ' <span class="etiqueta">EM PROMOÇÃO</span>'
+      : ' <small class="muted">· promoção vigente, mas esgotado — volta ao repor estoque</small>';
   if (p.promo_inicio && normalizarDataPromoCliente(p.promo_inicio) > agoraLocalCliente()) {
     return ` <small class="muted">· promoção agendada: ${fmtDataHora(p.promo_inicio)}${p.promo_fim ? ' até ' + fmtDataHora(p.promo_fim) : ''}</small>`;
   }
@@ -9213,7 +9228,7 @@ function resumoOpcoesAdmin(p) {
     const promo = promoDoItemCliente(v);
     const emPromo = !!(promo && promo.ativa);
     const promoVigente = !!(promo && promo.vigente);
-    return `${esc(v.rotulo)}: ${promoVigente ? `<span class="preco-antigo">${fmt(v.preco)}</span> ${fmt(v.preco_promocional)}` : fmt(precoVarianteVigente(p, v))} · estoque ${v.estoque}${emPromo ? ' · em promoção' : promoVigente ? ' · promoção vigente, esgotado' : ''}`;
+    return `${esc(v.rotulo)}: ${promoVigente ? `<span class="preco-antigo">${fmt(v.preco)}</span> ${fmt(v.preco_promocional)}` : fmt(precoVarianteVigente(p, v))} · estoque ${v.estoque}${emPromo && !(p.ativo === 0 || p.ativo === false) ? ' · em promoção' : promoVigente ? (p.ativo === 0 || p.ativo === false) ? ' · promoção vigente, produto inativo' : ' · promoção vigente, esgotado' : ''}`;
   }).join(' · ');
   return `<br><small class="muted opcoes-admin">${variantes.length} opção(ões) · estoque total ${estoqueTotal} — ${opcoes}</small>`;
 }

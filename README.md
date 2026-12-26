@@ -1137,6 +1137,28 @@ resposta velha e resposta depois do Sair, o foco do teclado volta
 aos botões e o rascunho de Configurações/Meu perfil sobrevive ao
 recarregar a página (sem senha).
 
+Correções da varredura da noite de 25/12: reserva de tentativa de
+senha **não vaza mais** se a fila de conferência estiver cheia (a
+conta não fica trancada até reiniciar; reserva velha expira) e
+palpite errado **durante o bloqueio conta e estende a espera** — a
+senha certa da rede reconhecida continua entrando, como decidido,
+mas adivinhar na rede pública do lojista tem teto; login, trocar
+senha e trocar e-mail contam no **mesmo contador da conta**; opção
+com nome antigo acima do teto não quebra mais a sincronização do
+carrinho do cliente logado, id de opção repetido na edição é
+recusado em vez de clonar, promoção já vencida é apagada antes de
+comparar com o preço novo (baixar o preço salva normal) e produto
+**inativo** com promoção vigente não é mais rotulado "vendendo" nem
+ganha etiqueta EM PROMOÇÃO; renomear opção que está no carrinho de
+cliente é recusado nomeando (e a conferência avisa a troca de nome
+no aparelho); limite de pedidos é **só pelo telefone** (trocar de
+rede não zera); voltar pedido para pendente recalcula previsão de
+hoje cuja janela já passou; carrinho esquecido soma o estoque das
+opções empatadas no menor preço; e seed/reimport usa a **mesma
+regra de nome do painel** (sem quebra de linha, sem nome só de
+símbolos, duplicado só por pontuação não entra). O texto de horário
+da loja segue com teto de 120 caracteres, igual ao protótipo.
+
 ## 📸 As fotos não somem ao atualizar
 
 As fotos enviadas pelo lojista ficam na pasta `uploads/` do servidor e o
