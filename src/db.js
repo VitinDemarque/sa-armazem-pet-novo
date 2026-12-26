@@ -224,6 +224,20 @@ function chaveNomeSeed(nome) {
   return String(nome || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     .toLowerCase().replace(/\s+/g, ' ').trim();
 }
+// Chave do PAINEL para nome de produto: só letras/números contam,
+// pontuação/espaço não diferenciam ("Produto!" é "Produto"). O seed
+// usa a mesma regra para não nascer duplicado que o painel recusaria
+// (a chave de identidade do mapa continua a de cima).
+function chaveNomePainel(nome) {
+  return String(nome || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+}
+function nomeSeedValido(nome) {
+  return typeof nome === 'string' && !!nome.trim()
+    && nome.trim().length <= 120
+    && !/[\u0000-\u001f\u007f]/.test(nome)
+    && /[\p{L}\p{N}]/u.test(nome);
+}
 function slugCategoria(nome) {
   const base = String(nome || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     .toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '');
@@ -834,7 +848,9 @@ function importarSeedProdutos() {
       // Seed validado item a item: nome/preço/estoque tortos ou nome
       // repetido não entram (nem derrubam a importação inteira).
       if (!p || typeof p !== 'object' || Array.isArray(p)) continue;
-      if (typeof p.nome !== 'string' || !p.nome.trim() || p.nome.trim().length > 160) continue;
+      // Nome com a regra do painel: sem quebra de linha/controle,
+      // com letra ou número, até 120 — "!!!" não vira produto.
+      if (!nomeSeedValido(p.nome)) continue;
       if (typeof p.preco !== 'number' || !Number.isFinite(p.preco)
           || !(p.preco > 0) || p.preco > 1000000) continue;
       // Preço que arredonda para R$ 0,00 (ex.: 0,004) não entra:
@@ -851,7 +867,11 @@ function importarSeedProdutos() {
       if (typeof p.estoque !== 'number' || !Number.isFinite(p.estoque)
           || p.estoque < 0 || p.estoque > 1000000) continue;
       const chave = chaveNomeSeed(p.nome);
-      if (!chave || chavesVistas.has(chave) || existe.get(p.nome.trim())) continue;
+      // Duplicado só por pontuação/espaço ("Produto!" x "Produto")
+      // também é duplicado, igual ao painel.
+      const chavePainel = chaveNomePainel(p.nome);
+      if (!chave || chavesVistas.has(chave) || chavesVistas.has(`painel:${chavePainel}`)
+          || existe.get(p.nome.trim())) continue;
       // Mesmo crivo da reimportação (tarde 25/12): descrição acima
       // do teto não é cortada em silêncio, imagem que não é link
       // http/https nem foto nossa não grava, categoria com quebra
@@ -885,6 +905,7 @@ function importarSeedProdutos() {
         else slugsCategoria.set(slug, categoria);
       }
       chavesVistas.add(chave);
+      chavesVistas.add(`painel:${chavePainel}`);
       const r = inserir.run(
         p.nome.trim(),
         typeof p.descricao === 'string' ? p.descricao : '',
@@ -922,7 +943,7 @@ garantirContadorAviso();
 // são os da loja e devem ser cadastrados na área do lojista.
 
 module.exports = {
-  db, DB_PATH, getConfig, getAllConfig, setConfig, categoriaId, slugCategoria, chaveNomeSeed,
+  db, DB_PATH, getConfig, getAllConfig, setConfig, categoriaId, slugCategoria, chaveNomeSeed, chaveNomePainel, nomeSeedValido,
   proximoMarcoAvisoPedido,
   iconePadraoCategoria, ICONES_CATEGORIA_VALIDOS,
   FORMAS_PAGAMENTO_FIXAS, formaPagamentoCanonica, normalizarFormasPagamento,

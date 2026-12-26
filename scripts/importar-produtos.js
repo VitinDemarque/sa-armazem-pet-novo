@@ -90,7 +90,7 @@ if (!Array.isArray(produtos)) {
   process.exit(1);
 }
 
-const { db, categoriaId, slugCategoria, chaveNomeSeed, DB_PATH } = require('../src/db');
+const { db, categoriaId, slugCategoria, chaveNomeSeed, chaveNomePainel, nomeSeedValido, DB_PATH } = require('../src/db');
 console.log(`Banco: ${DB_PATH}`);
 console.log(confirmar
   ? 'Modo: APLICAR (com backup do banco antes).'
@@ -106,6 +106,13 @@ for (const prod of produtosBanco) {
   if (!bancoPorChave.has(chave)) bancoPorChave.set(chave, prod);
 }
 const bancoPorId = new Map(produtosBanco.map((prod) => [prod.id, prod]));
+const bancoPorChavePainel = new Map();
+for (const prod of produtosBanco) {
+  const chavePainel = chaveNomePainel(prod.nome);
+  if (chavePainel && !bancoPorChavePainel.has(chavePainel)) {
+    bancoPorChavePainel.set(chavePainel, prod);
+  }
+}
 const mapaSeed = new Map(db.prepare(
   'SELECT chave, nome_seed, produto_id FROM produtos_seed_mapa').all()
   .map((m) => [m.chave, m]));
@@ -185,16 +192,19 @@ function agoraLocalPromo() {
 // Promoção mantida ao mudar o preço: a vigente E a agendada para o
 // futuro mudam de desconto — as duas são avisadas, com datas
 // legíveis; esgotado não está "vendendo".
-function avisoPromocaoMantida(atual, precoNovo, estoqueAtual) {
+function avisoPromocaoMantida(atual, precoNovo, estoqueAtual, ativoAtual = 1) {
   if (atual.preco_promocional == null) return null;
   const agora = agoraLocalPromo();
   const desconto = Math.min(99, Math.max(0,
     Math.round((1 - atual.preco_promocional / precoNovo) * 100)));
   const janela = atual.promo_fim ? ` até ${fmtDataHoraPromo(atual.promo_fim)}` : '';
   if (atual.promo_inicio && agora < atual.promo_inicio) {
-    return `promoção agendada mantida: vai vender por ${fmtReais(atual.preco_promocional)} de ${fmtDataHoraPromo(atual.promo_inicio)}${janela} (desconto de ${desconto}% sobre o preço novo)`;
+    return `promoção agendada mantida: ${ativoAtual ? 'vai vender' : 'produto inativo — ao reativar, vai vender'} por ${fmtReais(atual.preco_promocional)} de ${fmtDataHoraPromo(atual.promo_inicio)}${janela} (desconto de ${desconto}% sobre o preço novo)`;
   }
   if (atual.promo_fim && agora > atual.promo_fim) return null;
+  if (!ativoAtual) {
+    return `promoção mantida, mas o produto está inativo: volta a vender por ${fmtReais(atual.preco_promocional)} ao reativar${janela} (desconto de ${desconto}% sobre o preço novo)`;
+  }
   return estoqueAtual > 0
     ? `promoção mantida: continua vendendo por ${fmtReais(atual.preco_promocional)}${janela} (desconto de ${desconto}% sobre o preço novo)`
     : `promoção mantida, mas o produto está esgotado: volta a vender por ${fmtReais(atual.preco_promocional)} ao repor o estoque${janela} (desconto de ${desconto}% sobre o preço novo)`;
@@ -218,6 +228,14 @@ for (const p of produtos) {
   if (!p || typeof p !== 'object' || Array.isArray(p)) { invalido('item não é um produto'); continue; }
   if (typeof p.nome !== 'string' || !p.nome.trim()) { invalido('nome vazio'); continue; }
   if (p.nome.trim().length > 120) { invalido('nome com mais de 120 caracteres'); continue; }
+  // Mesma regra do painel: quebra de linha/controle ou nome só de
+  // símbolos ("!!!") não entra.
+  if (!nomeSeedValido(p.nome)) {
+    invalido(/[\u0000-\u001f\u007f]/.test(p.nome)
+      ? 'nome com quebra de linha ou caractere de controle'
+      : 'nome só de símbolos — precisa ter pelo menos uma letra ou número');
+    continue;
+  }
   if (typeof p.preco !== 'number' || !Number.isFinite(p.preco)
       || !(p.preco > 0) || p.preco > 1000000) { invalido(`preço inválido (${p.preco})`); continue; }
   const preco = Math.round(Number(p.preco) * 100) / 100;
@@ -260,7 +278,14 @@ for (const p of produtos) {
   }
   const chave = chaveNomeSeed(p.nome);
   if (chavesSeedVistas.has(chave)) { invalido('nome repetido no seed (mesmo produto duas vezes)'); continue; }
+  // Duplicado só por pontuação/espaço também é duplicado (painel).
+  const chavePainel = chaveNomePainel(p.nome);
+  if (chavesSeedVistas.has(`painel:${chavePainel}`)) {
+    invalido('nome repetido no seed só mudando pontuação/espaço (o painel considera o mesmo produto)');
+    continue;
+  }
   chavesSeedVistas.add(chave);
+  chavesSeedVistas.add(`painel:${chavePainel}`);
   // Categoria resolvida pelo slug normalizado: só caixa/acento
   // diferente da que já existe ("RACOES PARA CAES" x "Rações para
   // Cães") é a MESMA categoria e aponta para o id dela — antes a
@@ -295,6 +320,11 @@ for (const p of produtos) {
   }
   const atual = (mapa && bancoPorId.get(mapa.produto_id)) || bancoPorChave.get(chave) || null;
   if (!atual) {
+    const xara = bancoPorChavePainel.get(chavePainel);
+    if (xara) {
+      invalido(`já existe "${xara.nome}" no banco — nome igual só mudando pontuação/espaço é o mesmo produto no painel`);
+      continue;
+    }
     plano.push({
       tipo: 'inserir', p, chave, categoria, categoriaColidiu, categoriaResolvida,
       preco, estoque: estoqueSeed, ativo: ativoSeed,
@@ -378,7 +408,7 @@ for (const p of produtos) {
   }
   if (!encerrarPromocao && precoMudou && atual.preco_promocional != null && !temOpcoes) {
     const aviso = avisoPromocaoMantida(atual, preco,
-      sincronizarEstoque ? estoqueSeed : atual.estoque);
+      sincronizarEstoque ? estoqueSeed : atual.estoque, ativo);
     if (aviso) linhas.push(aviso);
   }
   if (encerrarPromocao) {

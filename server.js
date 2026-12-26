@@ -775,31 +775,63 @@ function registrarFalhaTentativaConta(escopo, email, maxFalhas, bloqueioMs) {
 function registroTentativa(chave) {
   const agora = Date.now();
   let registro = tentativas.get(chave);
+  // Reserva velha expira: conferência que nunca voltou (fila cheia,
+  // erro no caminho) não pode prender a vaga para sempre e trancar
+  // a conta até reiniciar o servidor. Bcrypt leva segundos, não
+  // minutos — reserva com mais de 2 minutos é vazamento, não uso.
+  if (registro && Array.isArray(registro.reservas)) {
+    registro.reservas = registro.reservas.filter((t) => agora - t < 2 * 60 * 1000);
+    registro.emVoo = registro.reservas.length;
+  }
   if (!registro || (agora - registro.ultima > 15 * 60 * 1000
       && registro.bloqueadoAte <= agora && !(registro.emVoo > 0))) {
-    registro = { falhas: 0, bloqueadoAte: 0, ultima: agora, emVoo: 0 };
+    registro = { falhas: 0, bloqueadoAte: 0, ultima: agora, emVoo: 0, reservas: [], falhasBloqueio: 0 };
     tentativas.set(chave, registro);
   }
+  if (!Array.isArray(registro.reservas)) registro.reservas = [];
   return registro;
 }
 function reservarTentativaChave(chave, maxFalhas) {
   const registro = registroTentativa(chave);
-  if (registro.falhas + (registro.emVoo || 0) >= maxFalhas) return false;
-  registro.emVoo = (registro.emVoo || 0) + 1;
+  // Durante o bloqueio (rede reconhecida conferindo), palpite errado
+  // conta em falhasBloqueio: estourou o teto de novo, nem a rede
+  // reconhecida confere até a espera acabar — senão dava para
+  // adivinhar sem teto nos 15 minutos da rede pública do lojista.
+  if (registro.bloqueadoAte > Date.now()
+      && (registro.falhasBloqueio || 0) + (registro.emVoo || 0) >= maxFalhas) return false;
+  if (registro.falhas + (registro.emVoo || 0) >= maxFalhas
+      && registro.bloqueadoAte <= Date.now()) return false;
+  registro.reservas.push(Date.now());
+  registro.emVoo = registro.reservas.length;
   registro.ultima = Date.now();
   return true;
 }
 function finalizarTentativaChave(chave, maxFalhas, bloqueioMs, foiFalha, limpar = false) {
   const registro = tentativas.get(chave);
   if (!registro) return;
-  registro.emVoo = Math.max(0, (registro.emVoo || 0) - 1);
+  if (Array.isArray(registro.reservas) && registro.reservas.length) registro.reservas.shift();
+  registro.emVoo = Array.isArray(registro.reservas)
+    ? registro.reservas.length : Math.max(0, (registro.emVoo || 0) - 1);
   registro.ultima = Date.now();
-  if (limpar) { registro.falhas = 0; registro.bloqueadoAte = 0; return; }
+  if (limpar) {
+    registro.falhas = 0; registro.bloqueadoAte = 0; registro.falhasBloqueio = 0;
+    return;
+  }
   if (!foiFalha) return;
+  const agora = Date.now();
+  if (registro.bloqueadoAte > agora) {
+    // Errada durante o bloqueio conta e estende a espera: a certa da
+    // rede reconhecida continua entrando (decisão do dono), mas
+    // palpite não é de graça.
+    registro.falhasBloqueio = (registro.falhasBloqueio || 0) + 1;
+    registro.bloqueadoAte = agora + bloqueioMs;
+    return;
+  }
   registro.falhas += 1;
   if (registro.falhas >= maxFalhas) {
-    registro.bloqueadoAte = Date.now() + bloqueioMs;
+    registro.bloqueadoAte = agora + bloqueioMs;
     registro.falhas = 0;
+    registro.falhasBloqueio = 0;
   }
 }
 const CHAVES_LOGIN = (req, escopo, email) => [
@@ -979,6 +1011,17 @@ function senhaAtualBloqueadaAntes(req, tabela, email, registro) {
   const escopoLogin = tabela === 'admins' ? 'login-lojista' : 'login-cliente';
   return !loginReconhecido(req, escopoLogin, email);
 }
+// Contador ÚNICO da senha da conta: login, trocar senha e trocar
+// e-mail contam na mesma chave (a do login da conta). Antes cada um
+// tinha o seu teto e uma sessão roubada ganhava 5 + 5 palpites de
+// senha atual além dos do login. A confirmação da senha atual é
+// mais estrita (reserva só até 5 falhas no contador comum); o login
+// segue com o teto dele no mesmo contador.
+function chaveSenhaAtualConta(tabela, email) {
+  const escopoLogin = tabela === 'admins' ? 'login-lojista' : 'login-cliente';
+  return chaveTentativaConta(`${escopoLogin}-conta`, email);
+}
+const MAX_FALHAS_SENHA_ATUAL = 5;
 function registrarFalhaLogin(req, escopo, email) {
   registrarFalhaTentativaConta(`${escopo}-conta`, email,
     MAX_FALHAS_LOGIN_CONTA, 15 * 60 * 1000);
@@ -1099,7 +1142,7 @@ function fmtDataHoraPromo(s) {
 // vigente E para a agendada para o futuro — subir o preço muda o
 // desconto das duas, então nenhuma fica calada. Esgotado não está
 // "vendendo": volta a vender ao repor o estoque.
-function avisoPromocaoMantida(atual, precoNovo, estoqueAtual) {
+function avisoPromocaoMantida(atual, precoNovo, estoqueAtual, ativoAtual = 1) {
   if (!atual || atual.preco_promocional == null) return null;
   const agora = agoraLocal();
   const precoPromo = formatarReais(atual.preco_promocional);
@@ -1107,9 +1150,12 @@ function avisoPromocaoMantida(atual, precoNovo, estoqueAtual) {
   const janela = atual.promo_fim
     ? ` até ${fmtDataHoraPromo(atual.promo_fim)}` : '';
   if (atual.promo_inicio && agora < atual.promo_inicio) {
-    return `promoção agendada mantida: vai vender por ${precoPromo} de ${fmtDataHoraPromo(atual.promo_inicio)}${janela} (desconto de ${desconto}% sobre o preço novo)`;
+    return `promoção agendada mantida: ${ativoAtual ? 'vai vender' : 'produto inativo — ao reativar, vai vender'} por ${precoPromo} de ${fmtDataHoraPromo(atual.promo_inicio)}${janela} (desconto de ${desconto}% sobre o preço novo)`;
   }
   if (atual.promo_fim && agora > atual.promo_fim) return null;
+  if (!ativoAtual) {
+    return `promoção mantida, mas o produto está inativo: volta a vender por ${precoPromo} ao reativar${janela} (desconto de ${desconto}% sobre o preço novo)`;
+  }
   return estoqueAtual > 0
     ? `promoção mantida: continua vendendo por ${precoPromo}${janela} (desconto de ${desconto}% sobre o preço novo)`
     : `promoção mantida, mas o produto está esgotado: volta a vender por ${precoPromo} ao repor o estoque${janela} (desconto de ${desconto}% sobre o preço novo)`;
@@ -1278,6 +1324,10 @@ function lerVariantes(valor, rotulosExistentes = new Set(), estoquesExistentes =
     const estoque = estoqueBruto != null
       && (estoqueBruto <= LIMITES.estoque || estoqueInalteradoAcimaDoTeto)
       ? estoqueBruto : null;
+    // Id repetido na mesma lista não clona a opção em silêncio.
+    if (idBruto != null && idsVistos.has(idBruto)) {
+      return { lista: [], erro: `A opção "${rotulo}" veio repetida na lista de opções. Recarregue o produto e confira as opções antes de salvar.` };
+    }
     if (idBruto != null) idsVistos.add(idBruto);
     if (!rotulo) return { lista: [], erro: 'Toda variação precisa de um rótulo (ex.: 1kg, 15kg, 37, Amarela).' };
     // Rótulo só de símbolos ("!!!") não diz nada ao cliente; rótulo
@@ -1316,7 +1366,12 @@ function lerVariantes(valor, rotulosExistentes = new Set(), estoquesExistentes =
     // Vazio = sem promoção na opção (e a janela some junto, para não
     // ressuscitar promoção velha). Preenchido ilegível, maior/igual
     // ao preço da opção ou janela inválida é erro claro.
-    const promoBruta = v.preco_promocional;
+    const inicioPromo = lerDataPromo(v.promo_inicio ?? '');
+    const fimPromo = lerDataPromo(v.promo_fim ?? '');
+    // Promoção já vencida é apagada antes de comparar com o preço:
+    // baixar o preço para abaixo da promoção morta salva normal.
+    const promoVencida = fimPromo.valor && fimPromo.valor < agoraLocal();
+    const promoBruta = promoVencida ? '' : v.preco_promocional;
     const temPromo = promoBruta !== '' && promoBruta != null;
     const precoPromocional = temPromo ? dinheiro(promoBruta) : null;
     if (temPromo && (precoPromocional == null || !(precoPromocional > 0))) {
@@ -1325,9 +1380,7 @@ function lerVariantes(valor, rotulosExistentes = new Set(), estoquesExistentes =
     if (temPromo && precoPromocional >= preco) {
       return { lista: [], erro: `O preço promocional da opção "${rotulo}" precisa ser menor que o preço normal dela.` };
     }
-    const inicioPromo = lerDataPromo(v.promo_inicio ?? '');
-    const fimPromo = lerDataPromo(v.promo_fim ?? '');
-    if (!temPromo && (inicioPromo.valor || fimPromo.valor)) {
+    if (!temPromo && !promoVencida && (inicioPromo.valor || fimPromo.valor)) {
       return { lista: [], erro: `A opção "${rotulo}" tem data de promoção sem preço promocional. Preencha o preço promocional da opção ou apague as datas.` };
     }
     if (inicioPromo.erro || fimPromo.erro) {
@@ -2562,11 +2615,20 @@ app.post('/api/auth/login', async (req, res) => {
   }
   const cliente = db.prepare('SELECT * FROM clientes WHERE email = ?').get(String(email).trim().toLowerCase());
   // Confere sempre (hash falso se não existe): tempo igual, sem
-  // revelar se o e-mail está cadastrado.
-  const senhaClienteOk = !!cliente && await confereSenha(senha, cliente.senha_hash, ipDaRequisicao(req));
-  if (!cliente) await confereSenha(senha, null, ipDaRequisicao(req));
-  if (loginSenhaErradaBloqueado(req, res, 'login-cliente', email, senhaClienteOk)) {
+  // revelar se o e-mail está cadastrado. Se a conferência falhar
+  // (fila cheia), a reserva é liberada — vaga presa trancava a conta.
+  let senhaClienteOk;
+  try {
+    senhaClienteOk = !!cliente && await confereSenha(senha, cliente.senha_hash, ipDaRequisicao(req));
+    if (!cliente) await confereSenha(senha, null, ipDaRequisicao(req));
+  } catch (e) {
     finalizarTentativaLogin(req, 'login-cliente', email, 'liberar');
+    if (e && e.filaCheia) return erro(res, 429, 'Muitas tentativas ao mesmo tempo. Tente de novo em instantes.');
+    throw e;
+  }
+  if (loginSenhaErradaBloqueado(req, res, 'login-cliente', email, senhaClienteOk)) {
+    // Errada durante o bloqueio conta e estende a espera.
+    finalizarTentativaLogin(req, 'login-cliente', email, 'falha');
     return;
   }
   if (!cliente || !senhaClienteOk) {
@@ -2633,27 +2695,38 @@ async function trocarEmail(req, tabela, id, corpo, mensagemJaExiste) {
   if (!conta) return { status: 401, mensagem: 'Conta não encontrada.' };
   // Senha atual errada repetida trava igual ao login: sem limite, quem
   // pega uma sessão aberta poderia adivinhar a senha na base da tentativa.
-  // O contador é da CONTA (escopo com tabela+id, sem IP): trocar de
-  // rede não zera a contagem, igual ao login.
-  const escopo = `trocar-email-${tabela}-${id}`;
-  const registro = tentativas.get(chaveTentativaConta(escopo, conta.email));
+  // O contador é o MESMO do login da conta (sem IP): trocar de rede
+  // não zera, e palpite aqui conta junto com o do login.
+  const chaveSenhaAtual = chaveSenhaAtualConta(tabela, conta.email);
+  const registro = tentativas.get(chaveSenhaAtual);
   if (senhaAtualBloqueadaAntes(req, tabela, conta.email, registro)) {
     return { status: 429, mensagem: 'Muitas tentativas com a senha atual errada. Tente de novo em alguns minutos.' };
   }
   // Reserva antes do bcrypt: rajada simultânea não fura o teto de 5.
-  const chaveSenhaAtual = chaveTentativaConta(escopo, conta.email);
-  if (!reservarTentativaChave(chaveSenhaAtual, 5)) {
+  if (!reservarTentativaChave(chaveSenhaAtual, MAX_FALHAS_SENHA_ATUAL)) {
     return { status: 429, mensagem: 'Muitas tentativas com a senha atual errada. Tente de novo em alguns minutos.' };
   }
-  if (!(await confereSenha(senha_atual, conta.senha_hash, ipDaRequisicao(req)))) {
+  let senhaAtualOk;
+  try {
+    senhaAtualOk = await confereSenha(senha_atual, conta.senha_hash, ipDaRequisicao(req));
+  } catch (e) {
+    // Fila cheia não prende a reserva nem conta como palpite.
+    finalizarTentativaChave(chaveSenhaAtual, MAX_FALHAS_SENHA_ATUAL, 15 * 60 * 1000, false);
+    if (e && e.filaCheia) {
+      return { status: 429, mensagem: 'Muitas tentativas ao mesmo tempo. Tente de novo em instantes.' };
+    }
+    throw e;
+  }
+  if (!senhaAtualOk) {
     if (registro && registro.bloqueadoAte > Date.now()) {
-      finalizarTentativaChave(chaveSenhaAtual, 5, 15 * 60 * 1000, false);
+      // Errada durante o bloqueio conta e estende a espera.
+      finalizarTentativaChave(chaveSenhaAtual, MAX_FALHAS_SENHA_ATUAL, 15 * 60 * 1000, true);
       return { status: 429, mensagem: 'Muitas tentativas com a senha atual errada. Tente de novo em alguns minutos.' };
     }
-    finalizarTentativaChave(chaveSenhaAtual, 5, 15 * 60 * 1000, true);
+    finalizarTentativaChave(chaveSenhaAtual, MAX_FALHAS_SENHA_ATUAL, 15 * 60 * 1000, true);
     return { status: 400, mensagem: 'Senha atual incorreta. O e-mail não foi trocado.' };
   }
-  finalizarTentativaChave(chaveSenhaAtual, 5, 15 * 60 * 1000, false, true);
+  finalizarTentativaChave(chaveSenhaAtual, MAX_FALHAS_SENHA_ATUAL, 15 * 60 * 1000, false, true);
   if (emailNormalizado === conta.email) {
     return { status: 400, mensagem: 'Este já é o seu e-mail atual.' };
   }
@@ -2705,26 +2778,37 @@ async function trocarSenha(req, tabela, id, corpo) {
   }
   const conta = db.prepare(`SELECT * FROM ${tabela} WHERE id = ?`).get(id);
   if (!conta) return { status: 401, mensagem: 'Conta não encontrada.' };
-  // Contador da CONTA (sem IP), igual à troca de e-mail e ao login.
-  const escopo = `trocar-senha-${tabela}-${id}`;
-  const registro = tentativas.get(chaveTentativaConta(escopo, conta.email));
+  // Contador único da conta, o mesmo do login e da troca de e-mail.
+  const chaveSenhaAtual = chaveSenhaAtualConta(tabela, conta.email);
+  const registro = tentativas.get(chaveSenhaAtual);
   if (senhaAtualBloqueadaAntes(req, tabela, conta.email, registro)) {
     return { status: 429, mensagem: 'Muitas tentativas com a senha atual errada. Tente de novo em alguns minutos.' };
   }
   // Reserva antes do bcrypt: rajada simultânea não fura o teto de 5.
-  const chaveSenhaAtual = chaveTentativaConta(escopo, conta.email);
-  if (!reservarTentativaChave(chaveSenhaAtual, 5)) {
+  if (!reservarTentativaChave(chaveSenhaAtual, MAX_FALHAS_SENHA_ATUAL)) {
     return { status: 429, mensagem: 'Muitas tentativas com a senha atual errada. Tente de novo em alguns minutos.' };
   }
-  if (!(await confereSenha(senha_atual, conta.senha_hash, ipDaRequisicao(req)))) {
+  let senhaAtualOk;
+  try {
+    senhaAtualOk = await confereSenha(senha_atual, conta.senha_hash, ipDaRequisicao(req));
+  } catch (e) {
+    // Fila cheia não prende a reserva nem conta como palpite.
+    finalizarTentativaChave(chaveSenhaAtual, MAX_FALHAS_SENHA_ATUAL, 15 * 60 * 1000, false);
+    if (e && e.filaCheia) {
+      return { status: 429, mensagem: 'Muitas tentativas ao mesmo tempo. Tente de novo em instantes.' };
+    }
+    throw e;
+  }
+  if (!senhaAtualOk) {
     if (registro && registro.bloqueadoAte > Date.now()) {
-      finalizarTentativaChave(chaveSenhaAtual, 5, 15 * 60 * 1000, false);
+      // Errada durante o bloqueio conta e estende a espera.
+      finalizarTentativaChave(chaveSenhaAtual, MAX_FALHAS_SENHA_ATUAL, 15 * 60 * 1000, true);
       return { status: 429, mensagem: 'Muitas tentativas com a senha atual errada. Tente de novo em alguns minutos.' };
     }
-    finalizarTentativaChave(chaveSenhaAtual, 5, 15 * 60 * 1000, true);
+    finalizarTentativaChave(chaveSenhaAtual, MAX_FALHAS_SENHA_ATUAL, 15 * 60 * 1000, true);
     return { status: 400, mensagem: 'Senha atual incorreta. A senha não foi trocada.' };
   }
-  finalizarTentativaChave(chaveSenhaAtual, 5, 15 * 60 * 1000, false, true);
+  finalizarTentativaChave(chaveSenhaAtual, MAX_FALHAS_SENHA_ATUAL, 15 * 60 * 1000, false, true);
   // Nova senha igual à atual não é troca: recusar em vez de "trocar"
   // para a mesma e encerrar as sessões dos outros aparelhos à toa
   // (a pessoa acha que trocou e continua com a senha de sempre).
@@ -3047,10 +3131,21 @@ app.put('/api/carrinho', exigirCliente, (req, res) => {
         && !inteiroValido(item.variante_id, 1)) {
       return erro(res, 400, 'Há uma opção inválida no carrinho. Recarregue a página e tente de novo.');
     }
-    if (item.variante_rotulo != null
-        && (!ehTexto(item.variante_rotulo)
-          || item.variante_rotulo.trim().length > LIMITES.rotuloVariante)) {
+    if (item.variante_rotulo != null && !ehTexto(item.variante_rotulo)) {
       return erro(res, 400, 'Há uma opção inválida no carrinho. Recarregue a página e tente de novo.');
+    }
+    // Rótulo legado acima do teto atual (opção antiga mantida na
+    // edição) não pode quebrar a sincronização inteira: aceita se
+    // ele é mesmo o rótulo de uma opção deste produto hoje.
+    if (ehTexto(item.variante_rotulo)
+        && item.variante_rotulo.trim().length > LIMITES.rotuloVariante) {
+      const existente = varianteDoCarrinho(item.produto_id,
+        inteiroValido(item.variante_id, 1) ? item.variante_id : null,
+        item.variante_rotulo);
+      if (!existente
+          || chaveNome(existente.rotulo) !== chaveNome(item.variante_rotulo)) {
+        return erro(res, 400, 'Há uma opção inválida no carrinho. Recarregue a página e tente de novo.');
+      }
     }
     brutosValidados.push({
       produto_id: item.produto_id,
@@ -3617,11 +3712,15 @@ app.post('/api/pedidos', (req, res) => {
   // por telefone; o por rede é alto, para Wi-Fi/rede móvel
   // compartilhada não bloquear clientes diferentes uns pelos outros.
   const fonePedido = telefoneCanonico(telefone);
-  if (bloqueadoPorTentativas(req, res, 'criar-pedido-fone', fonePedido,
+  // Teto do telefone é SÓ pelo telefone, sem a rede: trocar de rede
+  // não zera (antes rotacionar rede drenava estoque com pedido
+  // falso). O outro lado, aceito: alguém usando o telefone de outra
+  // pessoa pode travar os pedidos dela por 15 minutos.
+  if (bloqueadoPorTentativasConta(res, 'criar-pedido-fone', fonePedido,
     'Muitos pedidos seguidos para este telefone.')) return;
   if (bloqueadoPorTentativas(req, res, 'criar-pedido-rede', '',
     'Muitos pedidos seguidos desta rede.')) return;
-  registrarFalhaTentativa(req, 'criar-pedido-fone', fonePedido, 10, 15 * 60 * 1000);
+  registrarFalhaTentativaConta('criar-pedido-fone', fonePedido, 10, 15 * 60 * 1000);
   registrarFalhaTentativa(req, 'criar-pedido-rede', '', 60, 15 * 60 * 1000);
 
   // Baixa o estoque (da variação escolhida, ou do produto) e grava o
@@ -4196,22 +4295,31 @@ app.post('/api/admin/login', async (req, res) => {
     return erro(res, 429, 'Muitas tentativas de entrar com a senha errada. Tente de novo em alguns minutos.');
   }
   const admin = db.prepare('SELECT * FROM admins WHERE email = ?').get(emailNormalizado);
-  const senhaAdminOk = !!admin && await confereSenha(senha, admin.senha_hash, ipDaRequisicao(req));
-  // Pedido de acesso ainda pendente: com a senha CERTA do pedido, a
-  // pessoa ouve que aguarda aprovação (antes ouvia "incorretos" e
-  // achava que tinha esquecido a senha). Com senha errada, continua
-  // o genérico — existência do pedido não se revela sem a senha.
-  const pedidoPendente = !admin
-    ? db.prepare(`SELECT id, senha_hash, status, criado_em
-                  FROM solicitacoes_acesso
-                  WHERE email = ? AND status = 'pendente'`).get(emailNormalizado)
-    : null;
-  const senhaPendenteOk = !!pedidoPendente
-    && await confereSenha(senha, pedidoPendente.senha_hash, ipDaRequisicao(req));
-  if (!admin && !pedidoPendente) await confereSenha(senha, null, ipDaRequisicao(req));
+  let senhaAdminOk; let pedidoPendente; let senhaPendenteOk;
+  try {
+    senhaAdminOk = !!admin && await confereSenha(senha, admin.senha_hash, ipDaRequisicao(req));
+    // Pedido de acesso ainda pendente: com a senha CERTA do pedido, a
+    // pessoa ouve que aguarda aprovação (antes ouvia "incorretos" e
+    // achava que tinha esquecido a senha). Com senha errada, continua
+    // o genérico — existência do pedido não se revela sem a senha.
+    pedidoPendente = !admin
+      ? db.prepare(`SELECT id, senha_hash, status, criado_em
+                    FROM solicitacoes_acesso
+                    WHERE email = ? AND status = 'pendente'`).get(emailNormalizado)
+      : null;
+    senhaPendenteOk = !!pedidoPendente
+      && await confereSenha(senha, pedidoPendente.senha_hash, ipDaRequisicao(req));
+    if (!admin && !pedidoPendente) await confereSenha(senha, null, ipDaRequisicao(req));
+  } catch (e) {
+    // Fila cheia libera a reserva: vaga presa trancava a conta.
+    finalizarTentativaLogin(req, 'login-lojista', email, 'liberar');
+    if (e && e.filaCheia) return erro(res, 429, 'Muitas tentativas ao mesmo tempo. Tente de novo em instantes.');
+    throw e;
+  }
   if (loginSenhaErradaBloqueado(req, res, 'login-lojista', email,
     senhaAdminOk || senhaPendenteOk)) {
-    finalizarTentativaLogin(req, 'login-lojista', email, 'liberar');
+    // Errada durante o bloqueio conta e estende a espera.
+    finalizarTentativaLogin(req, 'login-lojista', email, 'falha');
     return;
   }
   if (senhaPendenteOk && solicitacaoAcessoExpirada(pedidoPendente)) {
@@ -4987,14 +5095,10 @@ function validarProduto(dados, atual = null) {
   if (dados.erro_categoria) return dados.erro_categoria;
   if (dados.erro_ativo) return dados.erro_ativo;
   if (dados.erro_preco_promocional) return dados.erro_preco_promocional;
-  if (dados.preco_promocional != null && dados.preco_promocional >= dados.preco) {
-    return 'O preço promocional precisa ser menor que o preço normal.';
-  }
-  if (dados.erro_promo) return dados.erro_promo;
   // Promoção já vencida ao salvar é APAGADA em silêncio (etapa 4,
-  // igual ao protótipo), não recusada: o produto salva sem a promoção
-  // morta, em vez de travar a edição por uma data que já passou.
-  // Vale para a promoção do produto e para a de cada opção.
+  // igual ao protótipo), não recusada — e apagada ANTES de comparar
+  // com o preço novo: baixar o preço para abaixo da promoção morta
+  // salva normal, sem travar a edição por uma data que já passou.
   const agora = agoraLocal();
   if (dados.promo_fim && dados.promo_fim < agora) {
     dados.preco_promocional = null;
@@ -5008,6 +5112,10 @@ function validarProduto(dados, atual = null) {
       v.promo_fim = null;
     }
   }
+  if (dados.preco_promocional != null && dados.preco_promocional >= dados.preco) {
+    return 'O preço promocional precisa ser menor que o preço normal.';
+  }
+  if (dados.erro_promo) return dados.erro_promo;
   // Data de promoção sem preço promocional é janela órfã: recusa
   // dizendo o que fazer, em vez de gravar promoção que nunca entra.
   if (dados.preco_promocional == null && (dados.promo_inicio || dados.promo_fim)) {
@@ -5105,6 +5213,26 @@ function avisoInativarComPedidoAberto(atual) {
   };
 }
 
+// Carrinhos guardados (cliente logado) com esta opção: renomear a
+// opção trocaria o item do carrinho em silêncio (1kg virando 15kg
+// pelo preço do 1kg, resolvido pelo id). Conta os carrinhos para
+// nomear na recusa.
+function carrinhosComOpcao(produtoId, variante) {
+  let total = 0;
+  for (const linha of db.prepare('SELECT itens FROM carrinhos_clientes').all()) {
+    let itens = [];
+    try { itens = JSON.parse(linha.itens); } catch { itens = []; }
+    if (!Array.isArray(itens)) continue;
+    if (itens.some((i) => i && Number(i.produto_id) === Number(produtoId)
+        && (Number(i.variante_id) === Number(variante.id)
+          || (i.variante_rotulo
+            && chaveNome(i.variante_rotulo) === chaveNome(variante.rotulo))))) {
+      total += 1;
+    }
+  }
+  return total;
+}
+
 app.put('/api/admin/produtos/:id', exigirAdmin, uploadFotoProduto, (req, res) => {
   const atual = db.prepare('SELECT * FROM produtos WHERE id = ?').get(req.params.id);
   if (!atual) {
@@ -5161,6 +5289,17 @@ app.put('/api/admin/produtos/:id', exigirAdmin, uploadFotoProduto, (req, res) =>
         if (afeta) {
           apagarUploadNovo(req);
           return erro(res, 409, `Não dá para ${ganhouOpcoes ? 'adicionar opções a' : 'remover opções de'} "${atual.nome}" agora: o pedido #${pedido.id} ainda está em aberto com este produto e a devolução de estoque dele depende das opções atuais. Entregue ou cancele esse pedido primeiro, ou edite só preço/estoque das opções que já existem.`);
+        }
+      }
+      // Renomear opção que está no carrinho guardado de cliente
+      // trocaria o item dele em silêncio: recusa nomeando, igual ao
+      // pedido aberto. (Carrinho de convidado, só no aparelho, a
+      // conferência da tela avisa da troca de nome.)
+      for (const renomeada of renomeadas) {
+        const carrinhos = carrinhosComOpcao(atual.id, renomeada);
+        if (carrinhos > 0) {
+          apagarUploadNovo(req);
+          return erro(res, 409, `Não dá para renomear a opção "${renomeada.rotulo}" para "${renomeada.rotuloNovo}" de "${atual.nome}" agora: ela está no carrinho de ${carrinhos} cliente(s) e o item trocaria de nome sem o cliente perceber. Mantenha o nome da opção e edite só preço/estoque.`);
         }
       }
     }
@@ -5308,8 +5447,10 @@ function aplicarCamposProduto(atual, corpo) {
   const indicePreco = sets.findIndex((x) => x.startsWith('preco'));
   if (indicePreco >= 0 && atual.preco_promocional != null) {
     const indiceEstoque = sets.findIndex((x) => x.startsWith('estoque'));
+    const indiceAtivo = sets.findIndex((x) => x.startsWith('ativo'));
     const aviso = avisoPromocaoMantida(atual, params[indicePreco],
-      indiceEstoque >= 0 ? params[indiceEstoque] : atual.estoque);
+      indiceEstoque >= 0 ? params[indiceEstoque] : atual.estoque,
+      indiceAtivo >= 0 ? params[indiceAtivo] : atual.ativo);
     if (aviso) avisos.push(aviso);
   }
   return {
@@ -5835,10 +5976,30 @@ app.patch('/api/admin/pedidos/:id', exigirAdmin, (req, res) => {
     // Previsão ainda futura fica como está.
     const previsaoVencida = (() => {
       const texto = String(atual.previsao_recebimento || '');
+      const agora = agoraLocal();
       const m = /(\d{2})\/(\d{2})\/(\d{4})/.exec(texto);
-      if (m) return `${m[3]}-${m[2]}-${m[1]}` < agoraLocal().slice(0, 10);
+      if (m) {
+        const dataPrevisao = `${m[3]}-${m[2]}-${m[1]}`;
+        if (dataPrevisao < agora.slice(0, 10)) return true;
+        if (dataPrevisao > agora.slice(0, 10)) return false;
+        // Previsão de HOJE cuja janela já passou (entrega entre 10h
+        // e 11h, voltando para pendente às 20h) também venceu: não
+        // volta como promessa de hoje. Sem janela no texto
+        // (retirada), vale o fim do horário gravado, se houver.
+        const janela = /entre (\d{1,2})h(\d{2})? e (\d{1,2})h(\d{2})?/.exec(texto);
+        const minutosAgora = Number(agora.slice(11, 13)) * 60 + Number(agora.slice(14, 16));
+        if (janela) {
+          const fimJanela = Number(janela[3]) * 60 + Number(janela[4] || 0);
+          return minutosAgora > fimJanela;
+        }
+        const periodo = /\((\d{1,2})h(\d{2})? às (\d{1,2})h(\d{2})?\)/.exec(texto);
+        if (periodo) {
+          return minutosAgora > Number(periodo[3]) * 60 + Number(periodo[4] || 0);
+        }
+        return false;
+      }
       if (/^(hoje|amanhã)\b/.test(texto)) {
-        return String(atual.criado_em || '').slice(0, 10) < agoraLocal().slice(0, 10);
+        return String(atual.criado_em || '').slice(0, 10) < agora.slice(0, 10);
       }
       return !texto;
     })();
@@ -6186,10 +6347,12 @@ function prepararCarrinhoEsquecido(linha) {
           // outra opção, mais cara, tem 10) era promessa falsa.
           preco = Math.min(...comEstoque.map(
             (v) => precoVarianteVigente(produto, v)));
-          estoque = Math.max(...comEstoque
+          // Opções empatadas no menor preço somam o estoque: duas
+          // de R$ 10 com 5 cada prometem 10 pelo preço mostrado.
+          estoque = comEstoque
             .filter((v) => Math.round(precoVarianteVigente(produto, v) * 100)
               === Math.round(preco * 100))
-            .map((v) => v.estoque));
+            .reduce((soma, v) => soma + Math.max(0, v.estoque || 0), 0);
         }
       } else {
         estoque = Math.max(0, produto.estoque || 0);
