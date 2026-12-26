@@ -917,17 +917,32 @@ legend { font-weight: 700; color: var(--azul); }
 .tab.active .tab-contador { background: rgba(255, 255, 255, .25); color: #fff; }
 .tab-contador:empty { display: none; }
 
-/* Abas do lojista um pouco menores: são oito, com contadores
+/* Abas do lojista um pouco menores: são nove, com contadores
    (Produtos 3569, Pedidos pendentes), e no notebook a última
-   (Sair) cortava. Fonte e respiro menores fazem todas caberem
-   na largura do painel; em tela menor a fileira continua
-   rolando de lado. O respiro interno de cima do .tabs fica,
-   então o hover continua sem cortar. */
-.tabs-admin { gap: 6px; scrollbar-width: thin; }
-.tabs-admin-lista { display: flex; gap: 6px; flex-wrap: nowrap; }
-.tabs-admin::-webkit-scrollbar { display: block; height: 5px; }
-.tabs-admin::-webkit-scrollbar-thumb { background: rgba(11, 11, 143, .35); border-radius: 999px; }
-.tabs-admin::-webkit-scrollbar-track { background: transparent; }
+   (Sair) cortava. Fonte e respiro menores ajudam a caber na
+   largura do painel; onde não cabe, rola de lado.
+   Quem rola de lado é a lista de abas, não a fileira inteira:
+   a lista encolhe (min-width: 0) e rola por dentro, e o Sair,
+   fora dela, fica sempre visível na ponta, do mesmo tamanho
+   das abas, em qualquer largura de tela. Sem isso a lista
+   encolhia sem rolar e as últimas abas vazavam por cima do
+   Sair ("Meu perfil" sobre o "Sair"). O respiro interno com
+   margem negativa guarda o hover/foco sem cortar, igual ao
+   .tabs, e a margem de baixo absorve a barrinha de rolagem
+   para a fileira não crescer quando ela aparece. */
+.tabs.tabs-admin { gap: 6px; overflow-x: visible; align-items: flex-start; }
+.tabs-admin-lista {
+  display: flex; gap: 6px; flex-wrap: nowrap;
+  flex: 1 1 auto; min-width: 0;
+  overflow-x: auto; overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  padding: 6px 6px 4px; margin: -6px 0 -9px -6px;
+  scrollbar-width: thin;
+}
+.tabs-admin-lista::-webkit-scrollbar { display: block; height: 5px; }
+.tabs-admin-lista::-webkit-scrollbar-thumb { background: rgba(11, 11, 143, .35); border-radius: 999px; }
+.tabs-admin-lista::-webkit-scrollbar-track { background: transparent; }
+.tabs-admin .tab.sair { flex: 0 0 auto; }
 .tabs-admin .tab { padding: 8px 12px; font-size: 15px; gap: 5px; }
 .tabs-admin .tab-icone svg { width: 15px; height: 15px; }
 .tabs-admin .tab-contador { padding: 1px 6px; font-size: 11px; }
@@ -1090,6 +1105,60 @@ legend { font-weight: 700; color: var(--azul); }
 @media (max-width: 640px) {
   .conf-festiva { padding: 10px 12px; }
   .conf-festiva-titulo { font-size: 24px; }
+}
+/* Pop-up grande de boas-vindas da data festiva (primeira entrada
+   do período, só cliente): cartão na cor da data (classes festa-*
+   acima) com título bem grande, para a pessoa ser recebida de
+   cara; ao fechar, fica só a faixa fininha. Abaixo da confirmação
+   de pedido (70) e acima do checkout (60) nas camadas, mas ele só
+   abre na entrada, sem outro painel aberto. Texto branco sobre o
+   fundo da data nos dois temas (o fundo escuro já é o da faixa). */
+#popup-festivo-backdrop { z-index: 65; align-items: center; }
+#popup-festivo {
+  position: relative;
+  text-align: center;
+  background: var(--festa-fundo, #4a4a52);
+  color: #fff;
+  border: 3px solid var(--festa-detalhe, transparent);
+  padding: 32px 28px 26px;
+  width: min(520px, 100%);
+}
+.popup-festivo-x {
+  position: absolute; top: 10px; right: 10px;
+  width: 38px; height: 38px; border-radius: 999px;
+  border: none; background: rgba(255, 255, 255, .16);
+  color: #fff; font-size: 17px; font-weight: 800; cursor: pointer;
+}
+.popup-festivo-x:hover { background: rgba(255, 255, 255, .28); }
+.popup-festivo-logo {
+  height: 72px; max-width: 80%;
+  border-radius: 10px; margin: 0 auto 14px; display: block;
+}
+.popup-festivo-titulo {
+  margin: 0;
+  font-family: 'Baloo 2', 'Nunito', system-ui, sans-serif;
+  font-size: clamp(38px, 9vw, 54px);
+  font-weight: 800;
+  line-height: 1.08;
+  text-wrap: balance;
+}
+.popup-festivo-texto {
+  margin: 14px auto 22px;
+  font-size: 17px;
+  line-height: 1.5;
+  max-width: 42ch;
+  text-wrap: balance;
+}
+#popup-festivo .popup-festivo-fechar {
+  background: #fff;
+  color: var(--festa-fundo, #333);
+  font-size: 16px;
+}
+#popup-festivo .popup-festivo-fechar:hover { background: var(--festa-suave, #eee); }
+@media (max-width: 640px) {
+  #popup-festivo { padding: 26px 18px 20px; }
+  .popup-festivo-logo { height: 60px; }
+  .popup-festivo-texto { font-size: 16px; }
 }
 
 /* Página de detalhes do produto */
@@ -1479,12 +1548,15 @@ legend { padding: 0 6px; font-family: 'Baloo 2', 'Nunito', system-ui, sans-serif
   .footer-inner { gap: 16px; }
   .tabs { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 6px; scrollbar-width: none; }
   .tabs::-webkit-scrollbar { display: none; }
-  /* Abas do lojista são 9 + Sair: a pista de rolagem continua
-     visível no celular, senão ninguém sabe que rola de lado. */
-  .tabs.tabs-admin { scrollbar-width: thin; }
-  .tabs.tabs-admin::-webkit-scrollbar { display: block; height: 5px; }
-  .tabs.tabs-admin::-webkit-scrollbar-thumb { background: rgba(11, 11, 143, .35); border-radius: 999px; }
-  .tabs.tabs-admin::-webkit-scrollbar-track { background: transparent; }
+  /* Abas do lojista são 9 + Sair: quem rola é a lista de abas
+     (o Sair fica visível na ponta) e a pista de rolagem
+     continua visível no celular, senão ninguém sabe que
+     rola de lado. */
+  .tabs.tabs-admin { overflow-x: visible; }
+  .tabs-admin-lista { scrollbar-width: thin; }
+  .tabs-admin-lista::-webkit-scrollbar { display: block; height: 5px; }
+  .tabs-admin-lista::-webkit-scrollbar-thumb { background: rgba(11, 11, 143, .35); border-radius: 999px; }
+  .tabs-admin-lista::-webkit-scrollbar-track { background: transparent; }
   .tab { flex: 0 0 auto; white-space: nowrap; }
   .admin-hero { align-items: flex-start; padding: 16px; }
   .admin-hero-icone { width: 48px; height: 48px; }

@@ -125,10 +125,13 @@ WhatsApp da loja.
   ou renomear não quebra o banner. Renomear uma categoria de tema
   ("Rações para Cães", "Saúde e Veterinária"...) avisa antes: o botão
   do banner passa a abrir o **nome novo**, e o nome antigo fica livre
-  para recriar como categoria separada, fora do banner. Arrastar o
-  banner ou a faixa de categorias e soltar fora deles não trava
-  nada: o carrossel não fica pausado, a faixa não continua seguindo
-  o mouse e o próximo clique não é engolido.
+  para recriar como categoria separada, fora do banner. Clicar no
+  botão do banner ou numa bolinha responde na hora (a captura do
+  arraste só entra depois que o mouse/dedo já moveu, para não
+  roubar o clique). Arrastar o banner ou a faixa de categorias e
+  soltar fora deles não trava nada: o carrossel não fica pausado, a
+  faixa não continua seguindo o mouse e o próximo clique não é
+  engolido.
 - **Datas festivas** — perto de **Natal, Ano Novo e Páscoa** (na véspera e
   no dia) e nos **feriados nacionais** (só no dia: Sexta-feira Santa,
   Tiradentes, Dia do Trabalho, Independência do Brasil, Nossa Senhora
@@ -136,17 +139,24 @@ WhatsApp da loja.
   aparece uma **faixa fininha no topo das páginas do cliente** (vitrine,
   detalhe do produto e Minha conta), só com a saudação da data —
   meio-termo, nem invisível nem chamativa demais, nos temas claro e
-  escuro e no celular, sem botão, sem pop-up e sem cobrir carrinho nem
-  checkout; no dia seguinte ela some sozinha. **Na área do lojista a
-  faixa não aparece** — saudação é só para o cliente — e ela volta ao
-  sair do painel para a loja. E ao **finalizar a compra**
+  escuro e no celular, sem botão e sem cobrir carrinho nem
+  checkout; no dia seguinte ela some sozinha. Na **primeira entrada
+  no site dentro do período festivo**, um **pop-up grande de
+  boas-vindas** ("Feliz Natal!", "Feliz Ano Novo!"...) recebe a
+  pessoa de cara, porque a faixa fininha pode passar despercebida;
+  ao fechar, fica só a faixa minimalista. É **uma vez por período**
+  neste navegador (véspera e dia contam como o mesmo período, e a
+  Sexta-feira Santa entra no período da Páscoa) — não repete a cada
+  visita. **Na área do lojista nem a faixa nem o pop-up aparecem**
+  — saudação é só para o cliente — e a faixa volta ao sair do
+  painel para a loja. E ao **finalizar a compra**
   dentro dessas janelas, a tela de confirmação mostra a saudação **maior**
   ("Feliz Natal!", "Feliz Ano Novo!", "Feliz Páscoa!", "Viva o Brasil!"...),
   depois que a venda fechou — nada dela aparece no carrinho nem no
   checkout. A **Páscoa é calculada** para qualquer ano (a Sexta-feira Santa
   vem dela), a conta é sempre na **data de Muriaé**, e a faixa continua
-  certa com a página aberta virando a meia-noite. **Finados** é só a faixa,
-  com texto respeitoso e sem saudação maior na confirmação (dia de luto);
+  certa com a página aberta virando a meia-noite. **Finados** tem faixa e
+  pop-up respeitosos, sem saudação maior na confirmação (dia de luto);
   Carnaval e Corpus Christi ficam fora, por serem ponto facultativo e não
   feriado nacional — mesmo critério da lista de datas fechadas.
 - **Variações do produto** — o mesmo produto em tamanhos, pesos, numerações
@@ -228,28 +238,32 @@ WhatsApp da loja.
   265, Centro, Muriaé/MG, CEP 36880-003**; **domingos e feriados
   fechado**, sem entrega nem retirada (o trecho dos feriados
   acompanha a lista de datas fechadas: sem data futura na lista, o
-  texto diz só "domingos fechado"). O checkout mostra o horário do tipo escolhido e a
-  **previsão**: pedido de entrega depois do horário daquele dia
+  texto diz só "domingos fechado"). O checkout **não** mostra frase longa de horário na tela (pedido do
+  dono em 25/12/2026: a pessoa não para para ler no meio do
+  formulário) — ao clicar para confirmar, um **pop-up** mostra a
+  **previsão** do tipo escolhido (loja fechada hoje, dia previsto,
+  janela de 1 a 2 horas e, na retirada, o endereço da loja) e a
+  pessoa confirma vendo, ou volta com tudo digitado: pedido de entrega depois do horário daquele dia
   (ex.: sexta depois das 18h sai sábado de manhã; sábado depois das
-  12h e domingo saem segunda) avisa com clareza **antes de
-  confirmar** que o motoboy não faz mais entregas naquele dia —
+  12h e domingo saem segunda) o pop-up avisa com clareza **antes de
+  fechar** que o motoboy não faz mais entregas naquele dia —
   **sem bloquear** a compra. Se o horário virar com o checkout
   aberto ou durante a conferência, a confirmação para e pede de
-  novo vendo o aviso certo — inclusive se só a **hora de abertura**
+  novo, e o pop-up seguinte mostra a previsão certa — inclusive se só a **hora de abertura**
   mudar com o checkout aberto (a conferência cobre situação e
   período, não só a data). A previsão fica **gravada no pedido** com
   **data absoluta e ano** (nunca "hoje/amanhã", que envelhecia
   mentindo ao reler dias depois; pedido entregue/cancelado não
   mostra mais previsão), aparece na confirmação, em Meus pedidos,
   no painel do lojista e na mensagem de WhatsApp ("Previsão de
-  entrega/retirada: ..."). Na **entrega**, o checkout e a confirmação
+  entrega/retirada: ..."). Na **entrega**, o pop-up de confirmação e a tela de confirmação
   mostram também o **prazo de 1 a 2 horas** estilo iFood (pediu 9h,
   entrega **entre 10h e 11h**; pediu 9h07, entre 10h07 e 11h07 —
   o minuto é o do pedido, sem arredondar para cima); fora do
   horário, a conta começa na **abertura do próximo dia de
   entrega** (pedido à noite ou no domingo sai no dia seguinte
   **entre 9h e 10h**). A janela faz parte da conferência do
-  checkout: aberta por muito tempo, a janela anda na tela, mas
+  checkout: aberta por muito tempo, a janela anda com o relógio, mas
   confirmar com a janela **15 minutos ou mais** diferente da que
   estava ao abrir para e pede reconfirmação uma vez (andar poucos
   minutos não para, para não virar loop a cada minuto), e o
@@ -264,8 +278,7 @@ WhatsApp da loja.
   01/05, 07/09, 12/10, 02/11, 15/11, 20/11 e 25/12; Carnaval e
   Corpus Christi são ponto facultativo e só entram se o dono
   adicionar): a previsão pula essas datas igual pula domingo
-  (pedido dia 24/12 à noite sai **sábado 26/12/2026**) e o aviso do
-  checkout diz que é feriado/loja fechada, nomeando o dia. Banco
+  (pedido dia 24/12 à noite sai **sábado 26/12/2026**) e o pop-up diz que é feriado/loja fechada, nomeando o dia. Banco
   antigo com a lista curta ganha os feriados de 2027 **uma única
   vez** na subida — apagar depois fica apagado, e lista esvaziada
   de propósito não é repreenchida. Configurações avisa quando a
@@ -279,9 +292,9 @@ WhatsApp da loja.
   especial). Na data especial vale aquele período no lugar do
   horário da semana: pedido 31/12 antes das 14h sai no dia; depois
   das 14h sai no próximo dia de atendimento, pulando 01/01 fechado
-  (**sábado 02/01/2027**), com o aviso do checkout nomeando o
+  (**sábado 02/01/2027**), com o pop-up nomeando o
   horário especial e o fechamento no caminho. O texto de horário
-  que o cliente lê (home, rodapé e checkout) anuncia o especial
+  que o cliente lê (home, rodapé e pop-up de confirmação) anuncia o especial
   próximo nomeando a data ("horário especial em quinta-feira,
   31/12/2026, das 8h às 14h") e ele some depois que a data passa.
   A mesma data não pode estar nas datas fechadas e nos horários
@@ -616,8 +629,10 @@ aberta, formulários e a aba aberta: o próximo lojista começa do zero.
   atual de reserva para categoria sem ícone salvo. Categoria padrão
   excluída **não ressuscita** ao reiniciar o servidor (as padrão só
   nascem em banco novo), nome parecido demais com outra categoria
-  ("Pet-Shop" x "Pet Shop") é recusado explicando a colisão, e no
-  celular as abas do painel têm pista de rolagem e a aba ativa entra
+  ("Pet-Shop" x "Pet Shop") é recusado explicando a colisão, e em
+  qualquer tela as abas do painel rolam de lado por dentro da
+  fileira, com pista de rolagem e o **Sair** sempre visível na
+  ponta, sem uma aba subir em cima da outra, e a aba ativa entra
   na vista sozinha; no teclado, as abas do painel respondem às
   **setas** (tablist completo, com o **Sair** fora das abas). Renomear categoria **libera o nome antigo** (o
   endereço acompanha o nome novo; só as categorias dos botões dos
