@@ -271,54 +271,70 @@ WhatsApp da loja.
   janela — e quando o andamento vira **Pronto** num pedido de
   retirada, o WhatsApp pronto e o aviso na tela do cliente logado
   dizem claramente que está **pronto para retirada na loja** (com o
-  endereço da loja na mensagem). **Datas fechadas** (feriados/recessos)
-  são uma lista editável em Configurações, só do administrador
-  total, já preenchida com o **Natal de 2026 e os feriados
-  nacionais de 2027** (01/01, 26/03 Sexta-feira Santa, 21/04,
-  01/05, 07/09, 12/10, 02/11, 15/11, 20/11 e 25/12; Carnaval e
-  Corpus Christi são ponto facultativo e só entram se o dono
-  adicionar): a previsão pula essas datas igual pula domingo
-  (pedido dia 24/12 à noite sai **sábado 26/12/2026**) e o pop-up diz que é feriado/loja fechada, nomeando o dia. Banco
-  antigo com a lista curta ganha os feriados de 2027 **uma única
-  vez** na subida — apagar depois fica apagado, e lista esvaziada
-  de propósito não é repreenchida. Configurações avisa quando a
-  lista fica vazia/só com datas passadas (feriado fora da lista é
-  dia aberto) e lembra de cadastrar os feriados do ano seguinte.
-  **Horários especiais por data** são outra lista editável em
-  Configurações, só do administrador total (um por linha:
-  `31/12/2026 entrega 08:00-14:00 retirada 08:00-14:00`), já
-  preenchida com **31/12/2026 das 8h às 14h para entrega e
-  retirada** — **24/12 é dia normal** (entrega até as 18h, sem
-  especial). Na data especial vale aquele período no lugar do
-  horário da semana: pedido 31/12 antes das 14h sai no dia; depois
-  das 14h sai no próximo dia de atendimento, pulando 01/01 fechado
-  (**sábado 02/01/2027**), com o pop-up nomeando o
-  horário especial e o fechamento no caminho. O texto de horário
-  que o cliente lê (home, rodapé e pop-up de confirmação) anuncia o especial
-  próximo nomeando a data ("horário especial em quinta-feira,
-  31/12/2026, das 8h às 14h") e ele some depois que a data passa.
-  A mesma data não pode estar nas datas fechadas e nos horários
-  especiais ao mesmo tempo — salvar assim é recusado nomeando a
-  data, nada gravado pela metade. Dá para **fechar só um tipo num
-  dia**: sábado sem entrega (só retirada), deixando os campos de
-  entrega de sábado vazios, ou especial sem um tipo
-  (`31/12/2026 entrega fechado retirada 08:00-14:00`) — fechar
-  semana/sábado ou um tipo no especial **pede confirmação nomeando
-  cada fechamento** ao salvar, o texto que o cliente lê diz
-  "sábado sem entrega"/"horário especial em ..., sem entrega" e a
-  previsão pula o dia para esse tipo sem dizer que a loja fechou
-  inteira; cada tipo precisa de pelo menos um dia aberto, e dia
-  todo fechado continua sendo data fechada. Horário especial em
-  **data que já passou não entra novo** (o que já estava gravado e
-  passou pode ficar ou sair, sem travar salvar outra coisa), e o
-  mesmo vale para **data fechada passada nova**. Configuração
-  extrema válida (ex.: entrega só no domingo com 100 domingos
-  fechados) não quebra a previsão: ela procura o próximo dia até
-  ~1.600 dias e, além disso, diz **"a combinar com a loja"** em vez
-  de dar erro no checkout. Banco que já existia ganha o
-  31/12/2026 na subida; lista esvaziada de propósito fica vazia. A
-  conta é sempre na hora de Muriaé (America/Sao_Paulo), mesmo com
-  o aparelho do cliente em outro fuso.
+  endereço da loja na mensagem). O **Horário de funcionamento** em Configurações (só o
+  administrador total altera; lojista comum só vê) é interativo,
+  estilo iFood, em três abas — **Horários**, **Pausas** e
+  **Feriados** (redesenho de 26/12/2026). Na aba **Horários** fica
+  a lista dos dias da semana, cada um **Aberta/Fechada** (ou "Só
+  entrega"/"Só retirada"), clicável para ligar/desligar e escolher
+  o horário de **entrega e retirada separados** naquele dia — dá
+  para fechar só a quarta, abrir o domingo ou mudar um dia só, com
+  botão para aplicar o horário de segunda a sexta; o formato
+  antigo agrupado (semana/sábado/domingo) gravado no banco é
+  expandido para os dias na leitura, sem perder nada, e o próximo
+  salvamento já grava dia a dia. Fechar só um tipo num dia (ex.:
+  sábado sem entrega) **pede confirmação nomeando cada
+  fechamento** ao salvar, o texto que o cliente lê diz "sábado sem
+  entrega" e a previsão pula o dia para esse tipo sem dizer que a
+  loja fechou inteira; cada tipo precisa de pelo menos um dia
+  aberto. Na aba **Feriados** as datas já vêm **listadas, sem
+  digitar data nenhuma**: feriados nacionais deste ano e do ano
+  que vem (com a Sexta-feira Santa calculada), pontos facultativos
+  (Carnaval e Corpus Christi, que nascem abertos), vésperas de
+  Natal/Ano Novo e qualquer data já cadastrada — tocando numa data
+  o dono escolhe **fechada o dia todo**, **aberta no horário
+  normal** ou **aberta algumas horas** (entrega/retirada
+  separadas, podendo fechar só um tipo). No fim da lista, o botão
+  discreto **"+ Outra data"** mantém o cadastro de **data avulsa
+  fora da lista** (ex.: uma reforma numa terça): ele só revela um
+  seletor de data e abre **o mesmo editor** da lista para aquela
+  data — fechada o dia todo, aberta no horário normal (nada fica
+  cadastrado) ou aberta algumas horas; data já conhecida ou já
+  cadastrada abre a linha que já existe, sem duplicar, e data
+  passada ou mais de 3 anos à frente é recusada nomeando a data,
+  igual ao servidor. Já nasce fechado no
+  **Natal de 2026 e nos feriados nacionais de 2027** (01/01, 26/03
+  Sexta-feira Santa, 21/04, 01/05, 07/09, 12/10, 02/11, 15/11,
+  20/11 e 25/12) e com **31/12/2026 das 8h às 14h** nos dois tipos
+  (**24/12 é dia normal**); a previsão pula data fechada igual
+  pula domingo (pedido dia 24/12 à noite sai **sábado 26/12/2026**)
+  e na data de algumas horas vale aquele período (31/12 depois das
+  14h sai **sábado 02/01/2027**, pulando 01/01 fechado), com o
+  pop-up nomeando o feriado/horário especial. Feriado em "Aberta
+  (normal)" é dia de loja aberta e o texto perde o "feriados
+  fechado" se nenhuma data futura estiver fechada — a aba avisa.
+  Banco antigo com a lista curta ganha os feriados de 2027 **uma
+  única vez** na subida; apagar depois fica apagado. Na aba
+  **Pausas** o administrador total **pausa entrega, retirada ou os
+  dois por um tempo** (30 minutos, 1 hora, 2 horas ou até um
+  horário de Muriaé — ex.: 1 hora sem delivery com muitos
+  pedidos), com confirmação, valendo **na hora**; dá para cancelar
+  antes e a pausa **termina sozinha** na hora marcada. Durante a
+  pausa o cliente continua podendo pedir: o pop-up de confirmação
+  avisa a pausa e a hora da volta, a previsão (tela e servidor)
+  sai para **depois do retorno** respeitando fechamento, domingo,
+  feriado e horário especial (janela de 1 a 2 horas contando do
+  retorno) e o texto de horário da home/rodapé anuncia
+  "entrega pausada até ...". Criar/cancelar pausa com a tela velha
+  (outro aparelho mexeu no meio) é recusado sem sobrescrever,
+  igual ao resto das configurações, e salvar as outras
+  configurações não trava por causa de uma pausa criada em outro
+  aparelho. Configuração extrema válida (ex.: entrega só no
+  domingo com 100 domingos fechados) não quebra a previsão: ela
+  procura o próximo dia até ~1.600 dias e, além disso, diz **"a
+  combinar com a loja"** em vez de dar erro no checkout. A conta é
+  sempre na hora de Muriaé (America/Sao_Paulo), mesmo com o
+  aparelho do cliente em outro fuso.
 - **Endereço de casa x endereço de entrega** — no cadastro e no perfil a
   pessoa informa onde mora, com CEP e cidade dela (pode ser outra cidade,
   ex.: Belo Horizonte). Todos os campos do cadastro são obrigatórios
@@ -933,29 +949,22 @@ aberta, formulários e a aba aberta: o próximo lojista começa do zero.
   **sessão vencida pede login de novo** em vez de mandar conferir
   a internet; resposta atrasada depois do **Sair** não repovoa
   Config/Equipe/Perfil da conta anterior no DOM oculto (a limpeza
-  do Sair cobre também domingo, horários especiais e o aviso das
-  datas fechadas).
+  do Sair cobre também as listas de dias/feriados e a pausa).
 - **Configurações** — taxa de entrega, valor do frete grátis, formas de
   pagamento em **três interruptores fixos (Pix, Dinheiro e Cartão)** — a
   configuração continua sendo a lista dos nomes habilitados —, WhatsApp
   da loja, **endereço da loja** (Avenida Constantino Pinto 265,
-  Centro, Muriaé/MG, CEP 36880-003) e **horários de entrega e
-  retirada** (segunda a sexta, sábado **e domingo**, campos de
-  hora — os dois campos de um dia vazios fecham **só aquele tipo**
-  naquele dia, ex.: sábado sem entrega, só retirada, com
-  confirmação ao salvar; domingo vazio é o fechado de sempre e
-  salvar outra configuração nunca fecha um domingo aberto em
-  silêncio; endereço da loja precisa ser **de verdade** — "null"
-  e só símbolos são recusados, vazio limpa), **datas fechadas** (feriados/recessos, uma por linha
-  em DD/MM/AAAA, já com o Natal de 2026 e os feriados nacionais de
-  2027, com aviso quando a lista esvazia ou falta o ano seguinte;
-  data fechada **passada nova é recusada nomeando a data** — a já
-  gravada que passou pode ficar ou sair sem travar o salvar) e
-  **horários especiais por data** (um por linha, ex.:
-  `31/12/2026 entrega 08:00-14:00 retirada 08:00-14:00` — já
-  preenchido com 31/12/2026 até as 14h nos dois; 24/12 é normal,
-  sem especial; a mesma data não pode estar também nas datas
-  fechadas) — aparecem para o cliente no checkout, no
+  Centro, Muriaé/MG, CEP 36880-003; endereço precisa ser **de
+  verdade** — "null" e só símbolos são recusados, vazio limpa) e o
+  **Horário de funcionamento** interativo em três abas —
+  **Horários** (lista dos dias da semana Aberta/Fechada, cada dia
+  clicável com liga/desliga e seletores de entrega/retirada
+  separados), **Pausas** (pausa temporária de entrega/retirada/
+  ambos por 30 min, 1h, 2h ou até um horário, com confirmação,
+  cancelável e vencendo sozinha) e **Feriados** (datas conhecidas
+  listadas, sem digitar data: fechada, aberta normal ou algumas
+  horas; botão discreto **"+ Outra data"** para data avulsa fora
+  da lista, no mesmo editor) — aparecem para o cliente no checkout, no
   rodapé e nos blocos da home, e é dos horários que sai a previsão
   do pedido (depois do horário de entrega, o pedido sai no próximo
   dia de entrega, com aviso no checkout), sem mexer no código. Só o
@@ -968,7 +977,7 @@ aberta, formulários e a aba aberta: o próximo lojista começa do zero.
   frete grátis** (ex.: taxa R$ 200,00 e grátis a partir de R$ 100,00)
   pede confirmação explicando o efeito. As confirmações (WhatsApp,
   taxa e fechamento parcial) só aparecem **depois de validar tudo**
-  (valores, WhatsApp, endereço, horários, datas e especiais), uma
+  (valores, WhatsApp, endereço, horários e feriados), uma
   vez cada: data inválida não faz confirmar a troca, corrigir e
   confirmar tudo de novo. Pela API, os **três
   interruptores de pagamento são explícitos** (objeto parcial não
@@ -1174,6 +1183,15 @@ regra de nome do painel** (sem quebra de linha, sem nome só de
 símbolos, duplicado só por pontuação não entra). O texto de horário
 da loja segue com teto de 120 caracteres, igual ao protótipo.
 
+Correções da varredura da manhã de 26/12 (22 achados): a busca
+passou a entender melhor o feminino e "promocao" sem acento, com
+o "G" casando exato; o pop-up de previsão do checkout respeita
+quem lê devagar, o que muda em outra aba e a tentativa pendente,
+sem duplicar nem gravar previsão velha; senha e contadores de
+tentativa foram alinhados entre os caminhos; e o rascunho do
+cliente sobrevive melhor ao recarregar a página, entre outros
+ajustes finos de tela e servidor.
+
 ## 📸 As fotos não somem ao atualizar
 
 As fotos enviadas pelo lojista ficam na pasta `uploads/` do servidor e o
@@ -1242,7 +1260,7 @@ de outra pasta.
 
 | Rota | O que faz |
 | --- | --- |
-| `GET /api/config` | Configurações públicas da loja (entrega, frete grátis, pagamentos, WhatsApp, endereço da loja, horários estruturados de entrega/retirada, datas fechadas (`datas_fechadas`, ISO), horários especiais por data (`horarios_especiais`: lista `{data, entrega, retirada}`, cada tipo `[início, fim]` ou `null` fechando só aquele tipo na data, padrão 31/12/2026 até as 14h nos dois; horário com dia/tipo fechado vem `null` em `horarios`) e os textos derivados, já anunciando o especial próximo) |
+| `GET /api/config` | Configurações públicas da loja (entrega, frete grátis, pagamentos, WhatsApp, endereço da loja, horários estruturados de entrega/retirada **por dia da semana** (`horarios: {entrega: {dias: [domingo..sábado]}, retirada: {...}}`, cada dia `[início, fim]` ou `null` fechado; o formato antigo agrupado `{semana, sabado, domingo}` continua aceito no salvamento e é expandido), datas fechadas (`datas_fechadas`, ISO), horários especiais por data (`horarios_especiais`: lista `{data, entrega, retirada}`, padrão 31/12/2026 até as 14h nos dois), **pausa temporária ativa** (`pausa: {escopo, ate, criada_em}` ou `null` — vencida some sozinha) e os textos derivados, já anunciando o especial próximo e a pausa) |
 | `GET /api/categorias` · `GET /api/produtos` | Categorias na ordem manual do banco, com ícone; vitrine paginada (`?pagina=&por_pagina=`, `?secoes=1` para a home — 8 promoções, 4 por categoria, esgotados por último; sem página, vem a primeira — nunca o catálogo inteiro), com `?busca=` (sem depender de acento, plural e apelidos valem), `?categoria=` e `?promocao=1`; produto e opção trazem preço vigente e desconto já calculados |
 | `POST /api/auth/registro` · `POST /api/auth/login` · `POST /api/auth/logout` | Conta do cliente; sair revoga a sessão no servidor |
 | `GET /api/auth/eu` · `PUT /api/auth/perfil` | Dados e perfil do cliente logado |
@@ -1260,7 +1278,7 @@ de outra pasta.
 | `GET /api/admin/carrinhos-esquecidos` · `POST .../lembrar` | Carrinhos esquecidos de clientes logados com celular válido **e 2 horas ou mais sem voltar/mexer** (itens, total dos itens sem entrega, montado/última atividade, mensagem sugerida), do mais tempo sem atividade para o mais recente; quantidade acima do estoque vem limitada (`quantidade_disponivel`, `estoque`, `limitado_ao_estoque`) na lista, no total e na mensagem, e carrinho só com item indisponível fica fora da lista/contador; registrar o lembrete exige a confirmação de envio (`confirmado: true`) e a assinatura do carrinho visto — lista velha recebe `409 carrinho_nao_elegivel` com o motivo (`carrinho_mudou`, `carrinho_sumiu`, `sem_telefone`, `sem_item_disponivel`, `carrinho_recente` quando o cliente voltou há menos de 2 horas), sem gravar — só lojista |
 | `GET /api/admin/clientes` · `GET /api/admin/clientes/:id` | Clientes cadastrados paginados (30 por página; `?busca=` por nome/telefone/e-mail sem depender de acento, telefone pelos dígitos) com total de pedidos, total gasto sem cancelados, último pedido e `total_geral`; "Mostrar mais" pelo cursor `?depois_de=` (nome+id, devolvido em `proximo_cursor`) sem repetir/esconder com cadastro novo entre páginas; detalhe com endereço completo e pedidos da conta (itens com variantes, 50 por vez pelo cursor `?pedidos_antes_de=<id>`, devolvido em `pedidos_proximo_cursor`; `?pagina_pedidos=` antigo continua aceito) — senha/hash nunca entram na resposta; cliente/convidado recebem 401 — só lojista |
 | `GET/POST /api/admin/lembretes` | Clientes para lembrar após 30 dias da entrega, sem pedido em aberto (dias reais e mensagem sugerida); registrar exige a confirmação de envio (`confirmado: true`) e elegibilidade atual — lista velha recebe `409 lembrete_nao_elegivel` com o motivo, sem gravar — só lojista |
-| `GET/PUT /api/admin/config` | Taxa de entrega, frete grátis, interruptores Pix/Dinheiro/Cartão (`pagamentos: {pix, dinheiro, cartao}` — os três explícitos; lista antiga migra para os três), WhatsApp, endereço, horários, datas fechadas (`datas_fechadas`: lista ISO, padrão Natal de 2026 + feriados nacionais de 2027; vazia abre em todo feriado e o texto de horário perde o "feriados fechado") e horários especiais por data (`horarios_especiais`: lista `{data, entrega, retirada}` com abertura/fechamento, padrão 31/12/2026 das 8h às 14h nos dois e 24/12 normal; vazia é sem especial; data também fechada é recusada nomeando a data) — ver: lojista; alterar: só o administrador total. PUT vazio é recusado; `esperado` com os valores lidos recusa (409 `config_alterada`) se outro aparelho salvou no meio; trocar o WhatsApp pede `confirmar_troca_whatsapp`, taxa maior que o limite do frete grátis pede `confirmar_taxa_maior_que_frete_gratis` e fechar só um tipo num dia (sábado/especial sem entrega) pede `confirmar_fechamento_parcial`; horário especial em data passada nova e endereço "null"/só símbolos são recusados |
+| `GET/PUT /api/admin/config` | Taxa de entrega, frete grátis, interruptores Pix/Dinheiro/Cartão (`pagamentos: {pix, dinheiro, cartao}` — os três explícitos; lista antiga migra para os três), WhatsApp, endereço, horários por dia da semana, datas fechadas (`datas_fechadas`: lista ISO, padrão Natal de 2026 + feriados nacionais de 2027; vazia abre em todo feriado e o texto de horário perde o "feriados fechado"), horários especiais por data (`horarios_especiais`: lista `{data, entrega, retirada}` com abertura/fechamento, padrão 31/12/2026 das 8h às 14h nos dois e 24/12 normal; vazia é sem especial; data também fechada é recusada nomeando a data) e **pausa temporária** (`pausa: null` cancela; `{escopo: entrega|retirada|ambos, duracao_minutos}` ou `{escopo, ate_hora: "15:00"}` hora de Muriaé, ou `{escopo, ate: ISO}`; criar pede `confirmar_pausa`, cancelar pede `confirmar_cancelar_pausa`, e `esperado.pausa` só é conferido quando este salvamento mexe na pausa) — ver: lojista; alterar: só o administrador total. PUT vazio é recusado; `esperado` com os valores lidos recusa (409 `config_alterada`) se outro aparelho salvou no meio; trocar o WhatsApp pede `confirmar_troca_whatsapp`, taxa maior que o limite do frete grátis pede `confirmar_taxa_maior_que_frete_gratis` e fechar só um tipo num dia (sábado/especial sem entrega) pede `confirmar_fechamento_parcial`; horário especial em data passada nova e endereço "null"/só símbolos são recusados |
 | `PUT /api/admin/perfil` · `/email` · `/senha` | Perfil do lojista (e-mail/senha exigem a senha atual; nome/celular aceitam `esperado` e recusam 409 `perfil_alterado` se outro aparelho salvou no meio) |
 | `GET/POST/DELETE /api/admin/equipe` | Equipe da loja em ordem alfabética pt-BR (total primeiro, acento não joga "Álvaro" para o fim) — e-mail/telefone e adicionar/remover só o administrador total; ao adicionar, celular é opcional e pedido de acesso vencido (90+ dias) não bloqueia |
 | `GET /api/admin/solicitacoes` · `POST .../aprovar` · `POST .../recusar` · `POST .../recusar-pendentes` | Pedidos de acesso — só o administrador total; lista do mais antigo primeiro, paginada pelo cursor `?depois_de=` (criado_em+id, devolvido em `proximo_cursor`; `?limite=&deslocamento=` antigo continua aceito), com `{solicitacoes, total, limite, tem_mais, proximo_cursor}` e data de cada pedido; `?status=` aceita `pendente` (padrão), `aprovado`, `recusado` ou `todas` — outro valor é 400, nunca pendentes disfarçado. `recusar-pendentes` exige `{ids: [...]}` (só os pedidos mostrados na tela; sem ids é 400 e nada é recusado) e devolve `{recusados, expirados}`. Pendente com mais de 90 dias expira em todo caminho: aprovar vencido é 409 sem criar lojista, login com a senha certa recebe 403 `pedido_expirado` pedindo para solicitar de novo |

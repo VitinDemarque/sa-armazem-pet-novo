@@ -415,8 +415,11 @@ a { color: var(--azul); }
   font-size: 22px; line-height: 1; cursor: pointer; padding: 0 0 2px;
   box-shadow: 0 4px 12px rgba(0, 0, 0, .2);
 }
-.seta-categorias:hover:not(:disabled) { background: var(--azul-escuro); }
-.seta-categorias:disabled { opacity: .35; cursor: default; }
+.seta-categorias:hover:not(:disabled):not([aria-disabled="true"]) { background: var(--azul-escuro); }
+/* Na ponta a seta fica aria-disabled (não disabled): continua
+   focável, para o teclado não perder o foco ao chegar no fim. */
+.seta-categorias:disabled,
+.seta-categorias[aria-disabled="true"] { opacity: .35; cursor: default; }
 .categorias {
   display: flex; gap: 10px; flex-wrap: nowrap; flex: 1; min-width: 0;
   overflow-x: auto; scroll-behavior: smooth; scrollbar-width: none;
@@ -1154,7 +1157,13 @@ legend { font-weight: 700; color: var(--azul); }
   color: var(--festa-fundo, #333);
   font-size: 16px;
 }
-#popup-festivo .popup-festivo-fechar:hover { background: var(--festa-suave, #eee); }
+#popup-festivo .popup-festivo-fechar:hover,
+#popup-festivo .popup-festivo-fechar:focus-visible { background: var(--festa-suave, #eee); }
+/* No escuro o fundo suave da festa é escuro e a letra (cor do fundo
+   da festa, também escura) sumia no hover: a letra vira a cor do
+   título da festa no escuro, que é clara nos 7 temas. */
+[data-tema="escuro"] #popup-festivo .popup-festivo-fechar:hover,
+[data-tema="escuro"] #popup-festivo .popup-festivo-fechar:focus-visible { color: var(--festa-titulo, #fff); }
 @media (max-width: 640px) {
   #popup-festivo { padding: 26px 18px 20px; }
   .popup-festivo-logo { height: 60px; }
@@ -1866,7 +1875,7 @@ body { overflow-x: clip; }
 [data-tema="escuro"] .info { background: #1b1e7d; }
 [data-tema="escuro"] .btn-cart:hover,
 [data-tema="escuro"] .banner-btn:hover,
-[data-tema="escuro"] .seta-categorias:hover:not(:disabled),
+[data-tema="escuro"] .seta-categorias:hover:not(:disabled):not([aria-disabled="true"]),
 [data-tema="escuro"] .btn-small:hover:not(:disabled) { background: #3438c8; }
 
 /* Cabeçalhos da loja/conta/detalhe: azul-marinho escuro no lugar do
@@ -2301,6 +2310,123 @@ select:focus-visible, textarea:focus-visible, .produto:focus-visible {
 }
 .pagamentos-config .interruptor input {
   width: 24px; height: 24px; accent-color: var(--verde); cursor: pointer;
+}
+/* Horário de funcionamento interativo (abas Horários/Pausas/
+   Feriados, estilo iFood): controle segmentado, lista de dias e
+   de feriados clicável com Aberta/Fechada, editor do dia/data
+   abrindo embaixo da linha. Cores só pelas variáveis do tema,
+   para claro e escuro acompanharem; alvo de toque de 44px+. */
+.horario-abas {
+  display: flex; gap: 4px; padding: 4px; margin: 12px 0;
+  background: var(--areia); border: 1px solid var(--borda);
+  border-radius: 999px;
+}
+.horario-aba {
+  flex: 1 1 0; min-width: 0; min-height: 44px; padding: 8px 6px;
+  border: none; border-radius: 999px; background: transparent;
+  color: var(--texto); font: inherit; font-weight: 800;
+  display: inline-flex; align-items: center; justify-content: center;
+  gap: 6px; flex-wrap: wrap;
+}
+.horario-aba.ativa {
+  background: var(--card); color: var(--azul);
+  box-shadow: 0 1px 4px rgba(43, 33, 24, .18);
+}
+.horario-aba-badge {
+  background: var(--laranja-botao); color: #fff; border-radius: 999px;
+  padding: 1px 8px; font-size: 11px; font-weight: 800;
+}
+.lista-horario { display: flex; flex-direction: column; }
+.linha-horario { border-bottom: 1px solid var(--borda); }
+.linha-horario:last-child { border-bottom: none; }
+.linha-horario-botao {
+  width: 100%; min-height: 56px; padding: 10px 4px; border: none;
+  background: transparent; color: var(--texto); font: inherit;
+  display: flex; align-items: center; gap: 10px; text-align: left;
+}
+.linha-horario-botao:disabled { cursor: default; opacity: .75; }
+.linha-horario-texto { flex: 1 1 auto; min-width: 0; }
+.linha-horario-nome { display: block; font-weight: 800; overflow-wrap: anywhere; }
+.linha-horario-resumo {
+  display: block; color: var(--muted); font-size: 13px;
+  font-weight: 400; margin-top: 2px; overflow-wrap: anywhere;
+}
+.chip-horario {
+  flex: 0 0 auto; border-radius: 999px; padding: 3px 10px;
+  font-size: 12px; font-weight: 800; border: 1px solid var(--borda);
+  background: var(--foto-fundo); color: var(--texto);
+  white-space: nowrap;
+}
+.chip-horario.aberta { background: var(--verde); border-color: var(--verde); color: #fff; }
+[data-tema="escuro"] .chip-horario.aberta { color: #14240c; }
+.chip-horario.fechada { background: var(--areia); color: var(--muted); }
+.chip-horario.parcial { background: var(--laranja-botao); border-color: var(--laranja-botao); color: #fff; }
+.linha-horario-seta { flex: 0 0 auto; color: var(--muted); font-weight: 800; }
+.editor-horario {
+  background: var(--fundo); border: 1px solid var(--borda);
+  border-radius: 16px; padding: 12px 14px; margin: 0 0 12px;
+}
+.editor-horario h4 { margin: 0 0 8px; color: var(--azul); }
+.editor-tipo-horario {
+  display: flex; flex-wrap: wrap; align-items: end; gap: 10px;
+  padding: 8px 0; border-top: 1px dashed var(--borda);
+}
+.editor-tipo-horario:first-of-type { border-top: none; }
+.editor-tipo-horario .interruptor {
+  display: flex; align-items: center; gap: 8px; min-height: 44px;
+  margin: 0; font-size: 15px; font-weight: 700; cursor: pointer;
+  flex: 1 1 150px;
+}
+.editor-tipo-horario .interruptor input {
+  width: 24px; height: 24px; accent-color: var(--verde); cursor: pointer;
+}
+.editor-tipo-horario label.campo-hora { margin: 0; flex: 1 1 110px; max-width: 170px; }
+.editor-tipo-horario input[type="time"] { min-height: 44px; }
+.editor-horario-acoes {
+  display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px;
+}
+.opcoes-horario { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+.opcao-horario {
+  display: inline-flex; align-items: center; gap: 8px;
+  min-height: 44px; margin: 0; padding: 8px 14px;
+  border: 1px solid var(--borda); border-radius: 999px;
+  background: var(--card); cursor: pointer; font-weight: 700;
+}
+.opcao-horario input {
+  width: 20px; height: 20px; accent-color: var(--verde); cursor: pointer;
+}
+.opcao-horario:has(input:checked) {
+  border-color: var(--verde); box-shadow: 0 0 0 2px var(--verde) inset;
+}
+.opcao-horario:has(input:focus-visible) {
+  outline: 2px solid var(--laranja); outline-offset: 2px;
+}
+.outra-data-config { margin-top: 14px; }
+.form-outra-data-config {
+  display: flex; flex-wrap: wrap; align-items: end; gap: 8px;
+  margin-top: 10px; padding: 12px 14px;
+  background: var(--fundo); border: 1px solid var(--borda);
+  border-radius: 16px;
+}
+.form-outra-data-config label { margin: 0; flex: 1 1 180px; max-width: 240px; }
+.form-outra-data-config input[type="date"] { min-height: 44px; width: 100%; }
+.form-outra-data-config p { flex: 1 1 100%; margin: 2px 0 0; }
+.pausa-opcoes { border: 1px solid var(--borda); border-radius: 16px; padding: 8px 14px; margin: 12px 0; }
+.pausa-opcoes legend { font-weight: 800; padding: 0 6px; }
+.pausa-ativa-config {
+  border: 1px solid var(--laranja-botao); border-radius: 16px;
+  background: var(--foto-fundo); color: var(--texto);
+  padding: 12px 14px; margin: 12px 0;
+}
+[data-tema="escuro"] .pausa-ativa-config { background: var(--areia); }
+.pausa-ativa-config p { margin: 0 0 10px; }
+@media (max-width: 640px) {
+  .horarios-config { padding: 12px; }
+  .horario-aba { font-size: 14px; padding: 8px 2px; }
+  .linha-horario-botao { gap: 8px; }
+  .chip-horario { padding: 3px 8px; font-size: 11px; }
+  .editor-tipo-horario label.campo-hora { max-width: none; }
+  .form-outra-data-config label { max-width: none; }
 }
 .btn-reenviar-pedido { margin-top: 8px; }
 .categoria-admin-cabecalho { flex-wrap: wrap; row-gap: 10px; }

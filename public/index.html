@@ -57,7 +57,7 @@
         </a>
         <div class="header-search">
           <svg class="icone-busca-campo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-          <input type="search" id="busca" placeholder="O que está buscando?" aria-label="Buscar produtos"
+          <input type="search" id="busca" placeholder="O que está buscando?" aria-label="Buscar produtos" maxlength="200"
                  autocomplete="off" role="combobox" aria-expanded="false" aria-controls="sugestoes-busca" aria-autocomplete="list">
           <div class="sugestoes-busca" id="sugestoes-busca" role="listbox" aria-label="Sugestões de produtos" hidden></div>
         </div>
@@ -248,7 +248,7 @@
         <div id="aba-conta-pedidos" role="tabpanel" aria-labelledby="tab-conta-pedidos" tabindex="0">
           <h3 class="lista-titulo">Meus pedidos</h3>
           <div class="busca-admin busca-pedidos">
-            <input type="search" id="busca-meus-pedidos" placeholder="Buscar por número ou produto..." aria-label="Buscar nos meus pedidos" oninput="filtrarMeusPedidos()">
+            <input type="search" id="busca-meus-pedidos" placeholder="Buscar por número ou produto..." aria-label="Buscar nos meus pedidos" maxlength="200" oninput="filtrarMeusPedidos()">
             <select id="status-meus-pedidos" aria-label="Filtrar meus pedidos por status" onchange="filtrarMeusPedidos()">
               <option value="">Todos os status</option>
               <option value="pendente">Pendente</option>
@@ -560,34 +560,60 @@
               <label>WhatsApp da loja <span class="campo-telefone"><select class="pais-telefone" data-telefone-para="cfg-whatsapp" aria-label="País do telefone"></select><input type="tel" inputmode="tel" autocomplete="off" id="cfg-whatsapp" placeholder="(32) 98853-2033" required></span></label>
               <p class="muted small">Confira o WhatsApp com calma: é para esse número que o cliente envia o pedido ao finalizar a compra.</p>
               <label>Endereço da loja (retirada) <input type="text" autocomplete="street-address" id="cfg-endereco-loja" maxlength="200" placeholder="Ex.: Avenida Constantino Pinto 265, Centro, Muriaé/MG, CEP 36880-003"></label>
-              <fieldset class="horarios-config">
-                <legend>Horários de entrega e retirada</legend>
-                <p class="muted small">Deixar os dois campos de um dia vazios fecha só aquele tipo naquele dia (ex.: sábado sem entrega, só retirada; domingo vazio é o fechado de sempre, preencher os dois abre no domingo) — fechar semana ou sábado pede confirmação ao salvar, e cada tipo precisa de pelo menos um dia aberto. Pedido de entrega depois do horário sai no próximo dia de entrega — o checkout avisa o cliente antes de confirmar, sem bloquear a compra. Nas datas fechadas abaixo a previsão pula o dia igual domingo (ex.: pedido dia 24/12 à noite sai sábado 26/12, nunca no Natal). Nos horários especiais abaixo, naquela data vale o horário especial (ex.: 31/12 só até as 14h; 24/12 é normal). Feriado fora da lista é dia de loja aberta: a lista já veio com os feriados nacionais de 2027 — confira todo ano e adicione os do ano seguinte.</p>
-                <div class="grid-2">
-                  <label>Entrega seg a sex, das (vazio = sem entrega) <input type="time" id="cfg-hor-entrega-semana-inicio"></label>
-                  <label>Entrega seg a sex, até (vazio = sem entrega) <input type="time" id="cfg-hor-entrega-semana-fim"></label>
-                  <label>Entrega sábado, das (vazio = sem entrega) <input type="time" id="cfg-hor-entrega-sabado-inicio"></label>
-                  <label>Entrega sábado, até (vazio = sem entrega) <input type="time" id="cfg-hor-entrega-sabado-fim"></label>
-                  <label>Entrega domingo, das (vazio = fechado) <input type="time" id="cfg-hor-entrega-domingo-inicio"></label>
-                  <label>Entrega domingo, até (vazio = fechado) <input type="time" id="cfg-hor-entrega-domingo-fim"></label>
-                  <label>Retirada seg a sex, das (vazio = sem retirada) <input type="time" id="cfg-hor-retirada-semana-inicio"></label>
-                  <label>Retirada seg a sex, até (vazio = sem retirada) <input type="time" id="cfg-hor-retirada-semana-fim"></label>
-                  <label>Retirada sábado, das (vazio = sem retirada) <input type="time" id="cfg-hor-retirada-sabado-inicio"></label>
-                  <label>Retirada sábado, até (vazio = sem retirada) <input type="time" id="cfg-hor-retirada-sabado-fim"></label>
-                  <label>Retirada domingo, das (vazio = fechado) <input type="time" id="cfg-hor-retirada-domingo-inicio"></label>
-                  <label>Retirada domingo, até (vazio = fechado) <input type="time" id="cfg-hor-retirada-domingo-fim"></label>
+              <fieldset class="horarios-config" id="horario-funcionamento">
+                <legend>Horário de funcionamento</legend>
+                <p class="muted small">Toque num dia para abrir, fechar ou mudar o horário dele — entrega e retirada têm horários próprios. Em <strong>Pausas</strong> dá para pausar o atendimento por um tempo (ex.: 1 hora sem delivery com muitos pedidos) e em <strong>Feriados</strong> fechar ou abrir algumas horas nas datas conhecidas, sem digitar data — e, se precisar, no botão discreto <strong>Outra data</strong> dá para cadastrar uma data fora da lista (ex.: uma reforma numa terça). Pedido feito fora do horário (ou durante uma pausa) não é bloqueado: o checkout avisa o cliente no pop-up de confirmação e o pedido sai no próximo horário de atendimento. Só o administrador total altera; as mudanças de Horários e Feriados valem ao tocar em "Salvar configurações", a pausa vale na hora.</p>
+                <div class="horario-abas" role="tablist" aria-label="Horário de funcionamento" onkeydown="teclasAbaHorarioConfig(event)">
+                  <button type="button" class="horario-aba ativa" role="tab" id="tab-horario-horarios" aria-controls="painel-horario-horarios" aria-selected="true" tabindex="0" data-aba-horario="horarios" onclick="abaHorarioConfig('horarios')">Horários</button>
+                  <button type="button" class="horario-aba" role="tab" id="tab-horario-pausas" aria-controls="painel-horario-pausas" aria-selected="false" tabindex="-1" data-aba-horario="pausas" onclick="abaHorarioConfig('pausas')">Pausas <span class="horario-aba-badge" id="badge-aba-pausas" hidden>ativa</span></button>
+                  <button type="button" class="horario-aba" role="tab" id="tab-horario-feriados" aria-controls="painel-horario-feriados" aria-selected="false" tabindex="-1" data-aba-horario="feriados" onclick="abaHorarioConfig('feriados')">Feriados</button>
                 </div>
-                <label>Datas fechadas (feriados e recessos, uma por linha)
-                  <textarea id="cfg-datas-fechadas" rows="6" autocomplete="off" oninput="atualizarAvisoDatasFechadasConfig()" placeholder="25/12/2026&#10;01/01/2027&#10;26/03/2027"></textarea>
-                  <small class="muted">Formato DD/MM/AAAA, uma data por linha. Nesses dias não há entrega nem retirada e o checkout avisa que é feriado/loja fechada. A lista já veio com o Natal de 2026 e os feriados nacionais de 2027. Apague as datas que já passaram; lista vazia abre em todo feriado e o texto para o cliente deixa de dizer "feriados fechado".</small>
+                <div id="painel-horario-horarios" role="tabpanel" aria-labelledby="tab-horario-horarios" tabindex="0">
+                  <div id="lista-dias-horario" class="lista-horario"></div>
+                </div>
+                <div id="painel-horario-pausas" role="tabpanel" aria-labelledby="tab-horario-pausas" tabindex="0" hidden>
+                  <div id="pausa-atual-config"></div>
+                  <fieldset class="pausa-opcoes">
+                    <legend>Pausar o quê?</legend>
+                    <div class="opcoes-horario">
+                      <label class="opcao-horario"><input type="radio" name="pausa-escopo" value="entrega" checked> Entrega</label>
+                      <label class="opcao-horario"><input type="radio" name="pausa-escopo" value="retirada"> Retirada</label>
+                      <label class="opcao-horario"><input type="radio" name="pausa-escopo" value="ambos"> Entrega e retirada</label>
+                    </div>
+                  </fieldset>
+                  <fieldset class="pausa-opcoes">
+                    <legend>Por quanto tempo?</legend>
+                    <div class="opcoes-horario">
+                      <label class="opcao-horario"><input type="radio" name="pausa-duracao" value="30" onchange="atualizarFormularioPausaConfig()"> 30 minutos</label>
+                      <label class="opcao-horario"><input type="radio" name="pausa-duracao" value="60" checked onchange="atualizarFormularioPausaConfig()"> 1 hora</label>
+                      <label class="opcao-horario"><input type="radio" name="pausa-duracao" value="120" onchange="atualizarFormularioPausaConfig()"> 2 horas</label>
+                      <label class="opcao-horario"><input type="radio" name="pausa-duracao" value="ate" onchange="atualizarFormularioPausaConfig()"> Até um horário</label>
+                    </div>
+                    <label id="pausa-ate-hora-campo" hidden>Voltar às (hora de Muriaé; se já passou hoje, vale amanhã nesse horário)
+                      <input type="time" id="pausa-ate-hora" onkeydown="if (event.key === 'Enter') { event.preventDefault(); document.getElementById('btn-criar-pausa').focus(); }">
+                    </label>
+                  </fieldset>
+                  <p class="muted small">Durante a pausa o cliente continua podendo pedir: o pop-up de confirmação avisa a pausa e a hora da volta, e a previsão do pedido sai para depois do retorno. A pausa termina sozinha na hora marcada — e dá para cancelar antes, aqui mesmo. Criar outra pausa substitui a que estiver ativa.</p>
+                  <button class="btn-primary btn-block" type="button" id="btn-criar-pausa" data-foco-admin="criar-pausa" onclick="criarPausaConfig(this)">Pausar agora</button>
+                </div>
+                <div id="painel-horario-feriados" role="tabpanel" aria-labelledby="tab-horario-feriados" tabindex="0" hidden>
+                  <p class="muted small">Feriados nacionais, pontos facultativos (Carnaval e Corpus Christi, que nascem abertos) e vésperas deste ano e do ano que vem, mais qualquer data já cadastrada — toque numa data para fechar o dia todo, abrir no horário normal ou abrir só algumas horas (entrega e retirada separadas). Não precisa digitar data nenhuma. Feriado que ficar "aberta (horário normal)" é dia de loja aberta na previsão.</p>
                   <small class="muted" id="cfg-aviso-datas-fechadas" hidden></small>
-                </label>
-                <label>Horários especiais por data (um por linha)
-                  <textarea id="cfg-horarios-especiais" rows="3" autocomplete="off" placeholder="31/12/2026 entrega 08:00-14:00 retirada 08:00-14:00"></textarea>
-                  <small class="muted">Formato: data, entrega e retirada com abertura e fechamento — ex.: 31/12/2026 entrega 08:00-14:00 retirada 08:00-14:00. Para fechar só um tipo na data, escreva "entrega fechado" ou "retirada fechado" no lugar do horário (ex.: 31/12/2026 entrega fechado retirada 08:00-14:00), com confirmação ao salvar; dia todo fechado vai nas datas fechadas. Data que já passou não entra nova. Naquela data vale o horário especial no lugar do horário de sempre: pedido antes do fechamento especial sai no dia, depois sai no próximo dia de atendimento (31/12 depois das 14h sai sábado 02/01/2027, pulando 01/01 fechado), e o checkout e os textos de horário avisam o cliente nomeando a data. Já veio preenchido com 31/12/2026 até as 14h nos dois; 24/12 é dia normal (entrega até as 18h), sem horário especial. A mesma data não pode estar também nas datas fechadas. Apague as datas que já passaram; lista vazia é sem horário especial nenhum.</small>
-                </label>
+                  <div id="lista-feriados-config" class="lista-horario"></div>
+                  <div class="outra-data-config">
+                    <button type="button" class="btn-small" id="btn-outra-data-config" data-foco-admin="outra-data" aria-expanded="false" aria-controls="form-outra-data-config" onclick="alternarFormularioOutraDataConfig()">+ Outra data</button>
+                    <div id="form-outra-data-config" class="form-outra-data-config" hidden>
+                      <label>Data fora da lista
+                        <input type="date" id="outra-data-config" onkeydown="if (event.key === 'Enter') { event.preventDefault(); abrirOutraDataConfig(); }">
+                      </label>
+                      <button type="button" class="btn-small" id="btn-abrir-outra-data-config" onclick="abrirOutraDataConfig()">Abrir esta data</button>
+                      <button type="button" class="btn-small" onclick="alternarFormularioOutraDataConfig(false)">Cancelar</button>
+                      <p class="muted small">Para um fechamento imprevisto fora dos feriados (ex.: reforma numa terça): escolha a data e depois feche o dia todo ou abra só algumas horas, igual às datas da lista. Vale ao tocar em "Salvar configurações".</p>
+                    </div>
+                  </div>
+                </div>
               </fieldset>
-              <p class="muted small">Endereço, horários, datas fechadas e horários especiais aparecem para o cliente no checkout, no rodapé e nos blocos da home. Só o administrador total altera.</p>
+              <p class="muted small">Endereço, horários, feriados e pausa aparecem para o cliente no checkout, no rodapé e nos blocos da home. Só o administrador total altera.</p>
               <button class="btn-primary btn-block" type="submit" data-foco-admin="salvar-config" id="btn-salvar-config">Salvar configurações</button>
             </form>
           </div>

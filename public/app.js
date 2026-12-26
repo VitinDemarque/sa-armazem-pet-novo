@@ -904,6 +904,7 @@ function fecharOlhoSenha(campo) {
   if (botao) {
     botao.classList.remove('mostrando');
     botao.setAttribute('aria-label', 'Mostrar senha');
+    botao.setAttribute('aria-pressed', 'false');
   }
 }
 function fecharOlhosSenhaDoFormulario(form) {
@@ -942,6 +943,12 @@ function limparConteudoPorId(ids) {
 function limparDadosClienteDOM(opcoes = {}) {
   const preservarCheckout = !!opcoes.preservarCheckout;
   rascunhoPerfilCliente = null;
+  // Rascunho de Meus dados guardado na sessão também é da conta
+  // que saiu (chave literal: esta limpeza roda antes de a
+  // constante do rascunho ser definida no arquivo).
+  try {
+    sessionStorage.removeItem('rascunho_perfil_cliente');
+  } catch (e) { /* segue */ }
   tokenPerfilClienteTela = '';
   listaMeusPedidos = [];
   totalMeusPedidos = 0;
@@ -1073,6 +1080,23 @@ function limparDadosAdminDOM() {
   // Rascunho guardado na sessão também é da conta que saiu.
   try { sessionStorage.removeItem(CHAVE_RASCUNHO_ADMIN); } catch (e) { /* segue */ }
   abaAdminAtual = null;
+  // Horário de funcionamento volta ao padrão e as listas somem do
+  // DOM: pausa/edição do lojista que saiu não aparece para o próximo.
+  horariosConfigEstado = normalizarHorariosCliente(null);
+  datasFechadasConfigEstado = normalizarDatasFechadasCliente(null);
+  especiaisConfigEstado = normalizarHorariosEspeciaisCliente(null);
+  abaHorarioConfigAtual = 'horarios';
+  diaHorarioAbertoConfig = null;
+  feriadoAbertoConfig = null;
+  feriadoEdicaoConfig = null;
+  outraDataPendenteConfig = null;
+  formularioOutraDataAbertoConfig = false;
+  const formOutraData = document.getElementById('form-outra-data-config');
+  if (formOutraData) formOutraData.hidden = true;
+  const btnOutraData = document.getElementById('btn-outra-data-config');
+  if (btnOutraData) btnOutraData.setAttribute('aria-expanded', 'false');
+  const badgePausas = document.getElementById('badge-aba-pausas');
+  if (badgePausas) badgePausas.hidden = true;
   solicitacoesAdmin = { itens: [], total: 0, temMais: false, cursor: null };
   assinaturaEquipeAdmin = '';
   fotosQuebradasAdmin.clear();
@@ -1095,6 +1119,7 @@ function limparDadosAdminDOM() {
     'lista-produtos-admin', 'lista-categorias-admin', 'lista-pedidos-admin',
     'lista-lembretes-admin', 'lista-carrinhos-admin', 'lista-clientes-admin',
     'lista-solicitacoes', 'lista-equipe',
+    'lista-dias-horario', 'lista-feriados-config', 'pausa-atual-config',
     'contador-tab-produtos', 'contador-tab-categorias',
     'contador-tab-pedidos', 'contador-tab-lembretes',
     'contador-tab-carrinhos', 'contador-tab-clientes', 'contador-tab-equipe',
@@ -1109,7 +1134,9 @@ function limparDadosAdminDOM() {
     'busca-admin', 'busca-pedidos-admin', 'status-pedidos-admin', 'busca-clientes-admin',
     'nova-categoria', 'nova-categoria-ordem', 'cfg-taxa', 'cfg-gratis',
     'cfg-pag-pix', 'cfg-pag-dinheiro', 'cfg-pag-cartao',
-    'cfg-whatsapp', 'cfg-endereco-loja', 'cfg-datas-fechadas', 'cfg-horarios-especiais', 'cfg-hor-entrega-semana-inicio', 'cfg-hor-entrega-semana-fim', 'cfg-hor-entrega-sabado-inicio', 'cfg-hor-entrega-sabado-fim', 'cfg-hor-entrega-domingo-inicio', 'cfg-hor-entrega-domingo-fim', 'cfg-hor-retirada-semana-inicio', 'cfg-hor-retirada-semana-fim', 'cfg-hor-retirada-sabado-inicio', 'cfg-hor-retirada-sabado-fim', 'cfg-hor-retirada-domingo-inicio', 'cfg-hor-retirada-domingo-fim', 'eq-nome', 'eq-email', 'eq-telefone', 'eq-senha', 'eq-confirmar-senha',
+    'cfg-whatsapp', 'cfg-endereco-loja', 'pausa-ate-hora',
+    'outra-data-config',
+    'eq-nome', 'eq-email', 'eq-telefone', 'eq-senha', 'eq-confirmar-senha',
     'perfil-admin-nome', 'perfil-admin-telefone', 'perfil-admin-novo-email',
     'perfil-admin-confirmar-novo-email',
     'perfil-admin-email-senha', 'perfil-admin-senha-atual',
@@ -1583,11 +1610,16 @@ function botaoCarregando(botao, texto = 'Carregando…') {
   // (aprovou/recusou/removeu). Só refoca se o foco se perdeu de
   // verdade (corpo): quem foi para outro campo na espera fica lá.
   const tinhaFoco = document.activeElement === botao;
-  const chaveFoco = botao.dataset ? botao.dataset.focoAdmin : null;
+  // data-foco-admin (lojista) ou data-foco (cliente, ex.: "Mostrar
+  // mais" da grade): a chave identifica o botão redesenhado.
+  const chaveFoco = botao.dataset
+    ? (botao.dataset.focoAdmin || botao.dataset.foco) : null;
+  const atributoFoco = botao.dataset && botao.dataset.focoAdmin
+    ? 'data-foco-admin' : 'data-foco';
   const raizFoco = tinhaFoco && botao.closest
     ? botao.closest('[id]') : null;
   const indiceFoco = raizFoco && chaveFoco
-    ? [...raizFoco.querySelectorAll('[data-foco-admin]')].indexOf(botao)
+    ? [...raizFoco.querySelectorAll(`[${atributoFoco}]`)].indexOf(botao)
     : -1;
   botao.dataset.carregando = '1';
   botao.disabled = true;
@@ -1604,18 +1636,31 @@ function botaoCarregando(botao, texto = 'Carregando…') {
         && document.activeElement !== document.body)) return;
     let alvo = botao.isConnected && !botao.disabled ? botao : null;
     if (!alvo && chaveFoco) {
-      alvo = [...document.querySelectorAll('[data-foco-admin]')]
-        .find((c) => c.dataset.focoAdmin === chaveFoco && !c.disabled)
+      alvo = [...document.querySelectorAll(`[${atributoFoco}]`)]
+        .find((c) => (c.dataset.focoAdmin || c.dataset.foco) === chaveFoco
+          && !c.disabled)
         || null;
     }
     if (!alvo && raizFoco && indiceFoco >= 0 && raizFoco.isConnected) {
-      const controles = [...raizFoco.querySelectorAll('[data-foco-admin]')];
+      const controles = [...raizFoco.querySelectorAll(`[${atributoFoco}]`)];
       if (controles.length) {
         alvo = controles[Math.min(indiceFoco, controles.length - 1)];
         if (alvo.disabled) {
           alvo = controles.find((c) => !c.disabled) || null;
         }
       }
+    }
+    // "Mostrar mais" que sumiu porque a lista acabou: o foco vai
+    // para o título da lista (grade) ou para a busca (Meus
+    // pedidos), nunca para o corpo da página.
+    if (!alvo && chaveFoco === 'mostrar-mais-grade') {
+      alvo = document.getElementById('titulo-produtos');
+      if (alvo && !alvo.hasAttribute('tabindex')) {
+        alvo.setAttribute('tabindex', '-1');
+      }
+    }
+    if (!alvo && chaveFoco === 'mostrar-mais-meus-pedidos') {
+      alvo = document.getElementById('busca-meus-pedidos');
     }
     if (alvo) alvo.focus({ preventScroll: true });
   };
@@ -1852,7 +1897,11 @@ function mostrarLoja(opcoes = {}) {
   // da lista atual, para atualizar a página não cair no produto antigo.
   if (opcoes.registrar) registrarRota(rotaDaVitrineAtual());
   mostrar(true, false, false);
-  carregarProdutos();
+  // Voltar para a vitrine recarrega a grade que estava nela: termo
+  // digitado e não enviado no campo não vira busca aqui (só Enter
+  // ou "Ver todos" enviam). O início limpa tudo antes e pede
+  // filtro novo (novoFiltro).
+  carregarProdutos({ manterFiltro: !opcoes.novoFiltro });
 }
 
 // Logo e "início": vitrine do zero, sem busca, categoria, tema de
@@ -1864,7 +1913,7 @@ function irParaInicio() {
   document.getElementById('titulo-produtos').textContent = 'Nossos produtos';
   registrarRota('#/');
   renderCategorias();
-  mostrarLoja();
+  mostrarLoja({ novoFiltro: true });
 }
 
 // ---------------------------------------------------------------------------
@@ -1881,12 +1930,17 @@ let aplicandoRota = false;
 if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
 
 function rotaDaVitrineAtual() {
-  const busca = document.getElementById('busca').value.trim();
-  if (busca) return `#/busca/${encodeURIComponent(busca)}`;
-  if (somenteOfertas) return '#/ofertas';
-  if (categoriaFiltro === 'sem') return '#/categoria/sem';
-  if (categoriaFiltro) {
-    const ids = String(categoriaFiltro).split(',').filter(Boolean);
+  // O endereço é o da grade que está na tela, não o do termo
+  // digitado e ainda não enviado no campo de busca.
+  const filtro = filtroGradeAtual || {
+    busca: document.getElementById('busca').value.trim(),
+    categoriaFiltro, somenteOfertas,
+  };
+  if (filtro.busca) return `#/busca/${encodeURIComponent(filtro.busca)}`;
+  if (filtro.somenteOfertas) return '#/ofertas';
+  if (filtro.categoriaFiltro === 'sem') return '#/categoria/sem';
+  if (filtro.categoriaFiltro) {
+    const ids = String(filtro.categoriaFiltro).split(',').filter(Boolean);
     return ids.length > 1 ? `#/categorias/${ids.join(',')}` : `#/categoria/${ids[0]}`;
   }
   return '#/';
@@ -2513,8 +2567,16 @@ function renderBannersHome() {
   const trilho = document.getElementById('banner-trilho');
   const pontinhos = document.getElementById('banner-pontinhos');
   if (!trilho || !pontinhos) return;
+  // Guarda o banner pelo id, não pela posição: a promoção entra
+  // no índice 0 e deslocava quem estava lendo outro banner para
+  // o vizinho, sem tocar em nada.
+  const idBannerAtual = bannersVisiveis[bannerAtual]
+    ? bannersVisiveis[bannerAtual].id : null;
   bannersVisiveis = BANNERS_HOME.filter((b) => !b.somenteComPromocao || config.tem_promocao_ativa);
-  if (bannerAtual >= bannersVisiveis.length) bannerAtual = 0;
+  const indiceMesmoBanner = idBannerAtual
+    ? bannersVisiveis.findIndex((b) => b.id === idBannerAtual) : -1;
+  if (indiceMesmoBanner >= 0) bannerAtual = indiceMesmoBanner;
+  else if (bannerAtual >= bannersVisiveis.length) bannerAtual = 0;
   // Só reconstrói se algo que aparece mudou (banner de promoção
   // entrou/saiu, taxa/pagamentos mudaram o texto): a recarga de
   // configuração de tempos em tempos redesenhava tudo e derrubava
@@ -2629,9 +2691,12 @@ function renderBannersHome() {
   carrossel.addEventListener('pointermove', (e) => {
     if (ponteiroArraste == null || e.pointerId !== ponteiroArraste) return;
     if (capturouArraste || inicioX == null) return;
-    // Passou do limiar: é arraste, não clique — captura para o
-    // pointerup chegar aqui mesmo soltando fora do banner.
-    if (Math.abs(e.clientX - inicioX) > 10) {
+    // Passou do limiar de troca (40px, o mesmo do pointerup): é
+    // arraste, não clique — captura para o pointerup chegar aqui
+    // mesmo soltando fora do banner. Capturar já aos 10px criava
+    // uma zona morta (11–40px): soltando sobre o botão/bolinha o
+    // clique era entregue ao carrossel e nada acontecia.
+    if (Math.abs(e.clientX - inicioX) > 40) {
       capturouArraste = true;
       try { carrossel.setPointerCapture(e.pointerId); } catch (err) { /* reserva na janela */ }
     }
@@ -2694,35 +2759,71 @@ async function mostrarAdmin() {
 // servidor (src/horarios.js), copiada para o aviso do checkout nascer
 // sem esperar rede. Regra do dono: entrega seg–sex 8h–18h, sábado
 // 8h–12h; retirada seg–sex 8h–18h30, sábado 8h–13h; domingos e
-// feriados fechado. Depois do horário de entrega o motoboy não sai
-// mais: o pedido vai no próximo dia de entrega, com aviso claro
-// antes de confirmar e sem bloquear a compra. A conta é na hora de
-// Muriaé (America/Sao_Paulo), mesmo com o aparelho em outro fuso.
+// feriados fechado — cada dia da semana editável na aba Horários,
+// feriados na aba Feriados e pausa temporária na aba Pausas
+// (redesenho estilo iFood, 26/12/2026). Depois do horário de
+// entrega (ou durante a pausa) o motoboy não sai mais: o pedido vai
+// no próximo horário de entrega, com aviso claro antes de
+// confirmar e sem bloquear a compra. A conta é na hora de Muriaé
+// (America/Sao_Paulo), mesmo com o aparelho em outro fuso.
 // [horarios-loja:inicio-logica] Lógica pura (testável e conferida
 // contra o servidor).
+// Cópia da lógica de src/horarios.js com sufixo Cliente nos
+// nomes (gerada a partir do servidor; mudou lá, regenera aqui
+// igual — o teste de paridade confere os dois).
 const HORARIOS_PADRAO_CLIENTE = {
-  entrega: { semana: ['08:00', '18:00'], sabado: ['08:00', '12:00'], domingo: null },
-  retirada: { semana: ['08:00', '18:30'], sabado: ['08:00', '13:00'], domingo: null },
+  entrega: { dias: [null,
+    ['08:00', '18:00'], ['08:00', '18:00'], ['08:00', '18:00'],
+    ['08:00', '18:00'], ['08:00', '18:00'], ['08:00', '12:00']] },
+  retirada: { dias: [null,
+    ['08:00', '18:30'], ['08:00', '18:30'], ['08:00', '18:30'],
+    ['08:00', '18:30'], ['08:00', '18:30'], ['08:00', '13:00']] },
 };
+
 const DIAS_SEMANA_CLIENTE = ['domingo', 'segunda-feira', 'terça-feira',
   'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado'];
-// Datas fechadas além dos domingos (feriados/recessos), editáveis em
-// Configurações pelo administrador total; padrão Natal de 2026 +
-// feriados nacionais de 2027 (igual ao servidor, src/horarios.js).
+
+// Datas em que a loja fecha além dos domingos (feriados e recessos),
+// no formato ISO AAAA-MM-DD. Já nasce com o Natal de 2026 e os
+// feriados nacionais de 2027 (Ano Novo, Sexta-feira Santa,
+// Tiradentes, Dia do Trabalho, Independência, Nossa Senhora
+// Aparecida, Finados, Proclamação da República, Consciência Negra
+// e Natal); o administrador total edita a lista em Configurações
+// (Carnaval e Corpus Christi são ponto facultativo, não feriado
+// nacional: entram só se o dono adicionar). Lista vazia gravada de
+// propósito fica vazia — o padrão só vale quando ainda não há lista
+// nenhuma gravada, e a migração que completa 2027 roda uma vez só
+// (marcador no banco), sem ressuscitar o que o dono apagar depois.
 const DATAS_FECHADAS_PADRAO_CLIENTE = [
   '2026-12-25',
   '2027-01-01', '2027-03-26', '2027-04-21', '2027-05-01',
   '2027-09-07', '2027-10-12', '2027-11-02', '2027-11-15',
   '2027-11-20', '2027-12-25',
 ];
-// Horários especiais por data (regra do dono, 22/12/2026): 24/12 é
-// dia normal e 31/12 a loja só atende até as 14h, entrega e
-// retirada. Lista editável em Configurações pelo administrador
-// total, já preenchida com 31/12/2026 das 8h às 14h nos dois tipos
-// (igual ao servidor, src/horarios.js).
+const MAX_DATAS_FECHADAS_CLIENTE = 100;
+// Data fechada/especial só entra até 3 anos à frente (hora de
+// Muriaé): ano digitado errado (9999-12-25) entrava calado, o aviso
+// de "feriados fechado" sumia e a loja abria no feriado de verdade.
+// Longe demais é recusado nomeando a data, nas duas listas.
+const MAX_ANOS_DATA_FUTURA_CLIENTE = 3;
+
+// Horários especiais por data (ex.: véspera de Ano Novo até as
+// 14h), no formato { data: 'AAAA-MM-DD', entrega: ['08:00','14:00'],
+// retirada: ['08:00','14:00'] } — abertura e fechamento dos dois
+// tipos, porque a previsão usa o período inteiro (antes da abertura
+// sai no dia a partir dela; depois do fechamento, no próximo dia).
+// Já nasce com 31/12/2026 até as 14h nos dois (24/12 é normal, sem
+// especial). Lista vazia gravada de propósito fica vazia: o padrão
+// só vale quando ainda não há lista nenhuma gravada.
 const HORARIOS_ESPECIAIS_PADRAO_CLIENTE = [
   { data: '2026-12-31', entrega: ['08:00', '14:00'], retirada: ['08:00', '14:00'] },
 ];
+const MAX_HORARIOS_ESPECIAIS_CLIENTE = 100;
+const p2HorarioCliente = (n) => String(n).padStart(2, '0');
+
+// Aceita AAAA-MM-DD (tela/API) e DD/MM/AAAA (digitado à mão).
+// Devolve a data ISO ou null se não for uma data de verdade
+// (31/02 não existe e não entra).
 function dataFechadaISOCliente(valor) {
   if (typeof valor !== 'string') return null;
   const texto = valor.trim();
@@ -2736,25 +2837,72 @@ function dataFechadaISOCliente(valor) {
   const d = new Date(Date.UTC(ano, mes - 1, dia));
   if (d.getUTCFullYear() !== ano || d.getUTCMonth() !== mes - 1
       || d.getUTCDate() !== dia) return null;
-  const p2 = (n) => String(n).padStart(2, '0');
-  return `${ano}-${p2(mes)}-${p2(dia)}`;
+  return `${ano}-${p2HorarioCliente(mes)}-${p2HorarioCliente(dia)}`;
 }
+function fmtDataBRCliente(iso) {
+  return `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}`;
+}
+// Limite de data futura: hoje (Muriaé) + 3 anos, inclusive. 29/02
+// em ano sem 29/02 no limite cai para 28/02, nunca 01/03.
+function limiteDataFuturaISOCliente(agora = new Date()) {
+  const sp = partesSaoPauloCliente(agora);
+  const ano = sp.ano + MAX_ANOS_DATA_FUTURA_CLIENTE;
+  const ultimoDia = new Date(Date.UTC(ano, sp.mes, 0)).getUTCDate();
+  return `${ano}-${p2HorarioCliente(sp.mes)}-${p2HorarioCliente(Math.min(sp.dia, ultimoDia))}`;
+}
+function erroDataDistanteCliente(iso, rotulo) {
+  const limite = limiteDataFuturaISOCliente();
+  if (iso <= limite) return null;
+  return `${rotulo} ${fmtDataBRCliente(iso)} está longe demais: só dá para cadastrar data até ${MAX_ANOS_DATA_FUTURA_CLIENTE} anos à frente (até ${fmtDataBRCliente(limite)}). Confira se o ano não foi digitado errado e tente de novo.`;
+}
+// Valida a lista inteira vinda da tela/API: cada data precisa
+// existir e estar no máximo 3 anos à frente; repetida conta uma
+// vez; sai ordenada. Lista vazia é válida (loja abre em todo
+// feriado, se o dono quiser).
+function validarDatasFechadasCliente(valor) {
+  if (!Array.isArray(valor)) {
+    return { erro: 'Datas fechadas em formato inválido. Informe uma data por linha, no formato DD/MM/AAAA (ex.: 25/12/2026).' };
+  }
+  if (valor.length > MAX_DATAS_FECHADAS_CLIENTE) {
+    return { erro: `São no máximo ${MAX_DATAS_FECHADAS_CLIENTE} datas fechadas. Apague as que já passaram e tente de novo.` };
+  }
+  const datas = new Set();
+  for (const item of valor) {
+    const iso = dataFechadaISOCliente(item);
+    if (!iso) {
+      return { erro: `"${String(item).trim()}" não é uma data válida. Use DD/MM/AAAA (ex.: 25/12/2026), uma data por linha.` };
+    }
+    const distante = erroDataDistanteCliente(iso, 'A data fechada');
+    if (distante) return { erro: distante };
+    datas.add(iso);
+  }
+  return { datas_fechadas: [...datas].sort() };
+}
+// Leitura da configuração gravada: sem lista gravada (null) vale o
+// padrão (Natal 2026 + feriados de 2027); lista gravada vale como
+// está (vazia fica
+// vazia), só descartando item torto para nunca quebrar a previsão.
 function normalizarDatasFechadasCliente(valor) {
+  if (valor == null) return [...DATAS_FECHADAS_PADRAO_CLIENTE];
   if (!Array.isArray(valor)) return [...DATAS_FECHADAS_PADRAO_CLIENTE];
   const datas = new Set();
   for (const item of valor) {
     const iso = dataFechadaISOCliente(item);
     if (iso) datas.add(iso);
   }
-  return [...datas].sort().slice(0, 100);
+  return [...datas].sort().slice(0, MAX_DATAS_FECHADAS_CLIENTE);
 }
+
 function horaValidaCliente(valor) {
-  return typeof valor === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(valor.trim());
+  return typeof valor === 'string'
+    && /^([01]\d|2[0-3]):[0-5]\d$/.test(valor.trim());
 }
 function minutosDaHoraCliente(valor) {
   const [h, m] = String(valor).split(':').map(Number);
   return h * 60 + m;
 }
+// Um período válido: [início, fim] com início antes do fim, ou null
+// (fechado naquele dia). Qualquer outra coisa é inválida.
 function periodoValidoCliente(valor) {
   if (valor == null) return null;
   if (!Array.isArray(valor) || valor.length !== 2
@@ -2764,6 +2912,157 @@ function periodoValidoCliente(valor) {
   if (minutosDaHoraCliente(inicio) >= minutosDaHoraCliente(fim)) return undefined;
   return [inicio, fim];
 }
+// Dias de um tipo no formato novo (dias[0]=domingo..dias[6]=
+// sábado) a partir do que veio: array `dias` de 7, ou o formato
+// antigo agrupado { semana, sabado, domingo } expandido (semana
+// vira segunda a sexta iguais). Devolve { dias } ou { erroDia }
+// com o índice do dia inválido.
+function diasDoTipoBrutoCliente(bruto) {
+  if (Array.isArray(bruto.dias)) {
+    if (bruto.dias.length !== 7) return { erroDia: -1 };
+    const dias = [];
+    for (let d = 0; d < 7; d += 1) {
+      const periodo = periodoValidoCliente(bruto.dias[d]);
+      if (periodo === undefined) return { erroDia: d };
+      dias.push(periodo);
+    }
+    return { dias };
+  }
+  if ('semana' in bruto || 'sabado' in bruto || 'domingo' in bruto) {
+    const semana = periodoValidoCliente(bruto.semana);
+    const sabado = periodoValidoCliente(bruto.sabado);
+    const domingo = periodoValidoCliente(bruto.domingo);
+    if (semana === undefined) return { erroDia: 1 };
+    if (sabado === undefined) return { erroDia: 6 };
+    if (domingo === undefined) return { erroDia: 0 };
+    const copia = (p) => (p ? [...p] : null);
+    return { dias: [copia(domingo), copia(semana), copia(semana),
+      copia(semana), copia(semana), copia(semana), copia(sabado)] };
+  }
+  return { erroDia: -1 };
+}
+// Valida o objeto inteiro vindo da tela/API. Cada dia pode vir
+// null (sem atendimento daquele tipo naquele dia — ex.: sábado sem
+// entrega, só retirada; a tela confirma antes de salvar), mas cada
+// tipo precisa de pelo menos um dia aberto: entrega ou retirada
+// fechada a semana inteira deixaria a previsão sem dia para
+// prometer. Período pela metade/invertido continua inválido. O
+// formato antigo agrupado é aceito e sai expandido por dia.
+function validarHorariosCliente(valor) {
+  if (!valor || typeof valor !== 'object' || Array.isArray(valor)) {
+    return { erro: 'Horários em formato inválido. Recarregue a página e tente de novo.' };
+  }
+  const horarios = {};
+  for (const tipo of ['entrega', 'retirada']) {
+    const bruto = valor[tipo];
+    if (!bruto || typeof bruto !== 'object' || Array.isArray(bruto)) {
+      return { erro: `Informe os horários de ${tipo} de cada dia da semana.` };
+    }
+    const { dias, erroDia } = diasDoTipoBrutoCliente(bruto);
+    if (!dias) {
+      const rotuloDia = erroDia >= 0
+        ? `de ${DIAS_SEMANA_CLIENTE[erroDia]}` : 'da semana';
+      return { erro: `Horário de ${tipo} ${rotuloDia} inválido: informe início e fim (ex.: 08:00 às 18:00), com o início antes do fim — ou feche só ${tipo} nesse dia.` };
+    }
+    horarios[tipo] = { dias };
+    if (!dias.some(Boolean)) {
+      return { erro: `A loja ficaria sem ${tipo} em dia nenhum. Deixe pelo menos um dia da semana com horário de ${tipo}.` };
+    }
+  }
+  return { horarios };
+}
+// Leitura da configuração gravada: o que estiver torto volta ao
+// padrão daquele pedaço, nunca quebra a loja nem fecha tudo.
+// Formato antigo agrupado expande para os dias (migração na
+// leitura; o próximo salvamento grava já no formato novo).
+function normalizarHorariosCliente(valor) {
+  const resultado = validarHorariosCliente(valor);
+  if (resultado.horarios) return resultado.horarios;
+  const horarios = JSON.parse(JSON.stringify(HORARIOS_PADRAO_CLIENTE));
+  if (valor && typeof valor === 'object') {
+    for (const tipo of ['entrega', 'retirada']) {
+      const bruto = valor[tipo];
+      if (bruto && typeof bruto === 'object' && !Array.isArray(bruto)) {
+        if (Array.isArray(bruto.dias)) {
+          for (let d = 0; d < Math.min(7, bruto.dias.length); d += 1) {
+            const periodo = periodoValidoCliente(bruto.dias[d]);
+            if (periodo !== undefined) horarios[tipo].dias[d] = periodo;
+          }
+        } else {
+          const semana = periodoValidoCliente(bruto.semana);
+          const sabado = periodoValidoCliente(bruto.sabado);
+          const domingo = periodoValidoCliente(bruto.domingo);
+          if (semana !== undefined) {
+            for (let d = 1; d <= 5; d += 1) {
+              horarios[tipo].dias[d] = semana ? [...semana] : null;
+            }
+          }
+          if (sabado !== undefined) horarios[tipo].dias[6] = sabado;
+          if (domingo !== undefined) horarios[tipo].dias[0] = domingo;
+        }
+      }
+      // Tipo todo fechado gravado à mão não pode quebrar a
+      // previsão: volta ao padrão daquele tipo.
+      if (!horarios[tipo].dias.some(Boolean)) {
+        horarios[tipo] = JSON.parse(JSON.stringify(HORARIOS_PADRAO_CLIENTE[tipo]));
+      }
+    }
+  }
+  return horarios;
+}
+
+// Valida a lista de horários especiais vinda da tela/API: cada
+// item é { data, entrega: [início, fim], retirada: [início, fim] }
+// com data de verdade, no máximo 3 anos à frente, e início antes
+// do fim nos dois tipos. Mesma
+// data repetida igual conta uma vez; repetida com horários
+// diferentes é recusada nomeando a data (nunca um vence em
+// silêncio). Sai ordenada por data. Lista vazia é válida (sem
+// horário especial nenhum).
+function validarHorariosEspeciaisCliente(valor) {
+  const formato = 'Informe um horário especial por linha, no formato '
+    + '"31/12/2026 entrega 08:00-14:00 retirada 08:00-14:00".';
+  if (!Array.isArray(valor)) {
+    return { erro: `Horários especiais em formato inválido. ${formato}` };
+  }
+  if (valor.length > MAX_HORARIOS_ESPECIAIS_CLIENTE) {
+    return { erro: `São no máximo ${MAX_HORARIOS_ESPECIAIS_CLIENTE} horários especiais. Apague os que já passaram e tente de novo.` };
+  }
+  const porData = new Map();
+  for (const item of valor) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      return { erro: `Horário especial em formato inválido. ${formato}` };
+    }
+    const data = dataFechadaISOCliente(item.data);
+    if (!data) {
+      return { erro: `"${String(item.data ?? '').trim()}" não é uma data válida para horário especial. ${formato}` };
+    }
+    const distante = erroDataDistanteCliente(data, 'O horário especial de');
+    if (distante) return { erro: distante };
+    const especial = { data };
+    for (const tipo of ['entrega', 'retirada']) {
+      const periodo = periodoValidoCliente(item[tipo]);
+      if (periodo === undefined) {
+        return { erro: `Horário especial de ${tipo} em ${data.slice(8, 10)}/${data.slice(5, 7)}/${data.slice(0, 4)} inválido: informe início e fim (ex.: 08:00-14:00), com o início antes do fim — ou feche só ${tipo} nessa data ("${tipo} fechado").` };
+      }
+      especial[tipo] = periodo;
+    }
+    if (!especial.entrega && !especial.retirada) {
+      return { erro: `O horário especial de ${data.slice(8, 10)}/${data.slice(5, 7)}/${data.slice(0, 4)} fecha entrega e retirada: dia todo fechado vai na lista de datas fechadas, não nos horários especiais.` };
+    }
+    const existente = porData.get(data);
+    if (existente && JSON.stringify(existente) !== JSON.stringify(especial)) {
+      return { erro: `A data ${data.slice(8, 10)}/${data.slice(5, 7)}/${data.slice(0, 4)} aparece duas vezes nos horários especiais, com horários diferentes. Deixe uma linha só para ela.` };
+    }
+    porData.set(data, especial);
+  }
+  return { horarios_especiais: [...porData.values()]
+    .sort((a, b) => a.data.localeCompare(b.data)) };
+}
+// Leitura da configuração gravada: sem lista gravada (null) vale o
+// padrão (31/12/2026 até as 14h); lista gravada vale como está
+// (vazia fica vazia), só descartando item torto para nunca quebrar
+// a previsão.
 function normalizarHorariosEspeciaisCliente(valor) {
   if (!Array.isArray(valor)) {
     return HORARIOS_ESPECIAIS_PADRAO_CLIENTE.map((e) => ({
@@ -2778,87 +3077,264 @@ function normalizarHorariosEspeciaisCliente(valor) {
     const data = dataFechadaISOCliente(item.data);
     const entrega = periodoValidoCliente(item.entrega);
     const retirada = periodoValidoCliente(item.retirada);
-    // Um tipo null é fechamento parcial válido (ex.: especial sem
-    // entrega); torto ou os dois fechados descarta, igual servidor.
+    // Um tipo null é fechamento parcial válido; torto (undefined)
+    // ou os dois fechados descarta o item, sem quebrar a previsão.
     if (!data || entrega === undefined || retirada === undefined
         || (!entrega && !retirada) || porData.has(data)) continue;
     porData.set(data, { data, entrega, retirada });
   }
   return [...porData.values()]
-    .sort((a, b) => a.data.localeCompare(b.data)).slice(0, 100);
+    .sort((a, b) => a.data.localeCompare(b.data))
+    .slice(0, MAX_HORARIOS_ESPECIAIS_CLIENTE);
 }
-function normalizarHorariosCliente(valor) {
-  const horarios = JSON.parse(JSON.stringify(HORARIOS_PADRAO_CLIENTE));
-  if (valor && typeof valor === 'object') {
-    for (const tipo of ['entrega', 'retirada']) {
-      for (const dia of ['semana', 'sabado', 'domingo']) {
-        const periodo = periodoValidoCliente(valor[tipo] && valor[tipo][dia]);
-        if (periodo !== undefined) horarios[tipo][dia] = periodo;
-      }
-      // Tipo todo fechado não quebra a previsão: volta ao padrão
-      // daquele tipo, igual ao servidor.
-      if (!horarios[tipo].semana && !horarios[tipo].sabado
-          && !horarios[tipo].domingo) {
-        horarios[tipo] = JSON.parse(
-          JSON.stringify(HORARIOS_PADRAO_CLIENTE[tipo]));
-      }
-    }
-  }
-  return horarios;
-}
+
 function fmtHoraCliente(hora) {
   const [h, m] = String(hora).split(':');
   return m === '00' ? `${Number(h)}h` : `${Number(h)}h${m}`;
 }
+// Minutos do dia -> "10h" / "10h37" (janela do prazo de entrega).
+// Passando da meia-noite (horário de entrega configurado até tarde),
+// volta para a madrugada do dia seguinte.
 function fmtMinutosDiaCliente(minutos) {
-  const p2 = (n) => String(n).padStart(2, '0');
   const m = ((Math.round(minutos) % 1440) + 1440) % 1440;
   return m % 60 === 0 ? `${Math.floor(m / 60)}h`
-    : `${Math.floor(m / 60)}h${p2(m % 60)}`;
+    : `${Math.floor(m / 60)}h${p2HorarioCliente(m % 60)}`;
 }
 function textoPeriodoCliente(periodo) {
   return `${fmtHoraCliente(periodo[0])} às ${fmtHoraCliente(periodo[1])}`;
 }
-// A lista tem data fechada de hoje em diante (hora de Muriaé)? Só
-// então o texto pode dizer "feriados fechado" — lista vazia ou só
-// com datas passadas abre em feriado, e o texto acompanha a lista.
+// A lista tem alguma data fechada de hoje em diante (hora de
+// Muriaé)? É isso que autoriza o texto a dizer "feriados fechado":
+// lista vazia ou só com datas passadas = feriado fora da lista é
+// dia aberto, e o texto não pode prometer o contrário.
 function temDataFechadaFuturaCliente(datasFechadas, agora = new Date()) {
   const sp = partesSaoPauloCliente(agora);
-  const p2 = (n) => String(n).padStart(2, '0');
-  const hojeISO = `${sp.ano}-${p2(sp.mes)}-${p2(sp.dia)}`;
+  const hojeISO = `${sp.ano}-${p2HorarioCliente(sp.mes)}-${p2HorarioCliente(sp.dia)}`;
   return normalizarDatasFechadasCliente(datasFechadas).some((d) => d >= hojeISO);
 }
-// Mesma redação do protótipo e do servidor: "de segunda a sexta das
-// 8h às 18h e sábado das 8h às 12h; domingos e feriados fechado".
-// Horário especial próximo (de hoje até 60 dias) entra nomeando a
-// data; especial passado some, e data ao mesmo tempo fechada não
-// anuncia especial (fechada vence). Igual ao servidor.
-function textoHorarioCliente(tipo, horarios, datasFechadas,
-  horariosEspeciais, agora = new Date()) {
+// ---- Pausa temporária de atendimento ----
+// { escopo: 'entrega'|'retirada'|'ambos', ate: ISO, criada_em: ISO }.
+// Vencida ou torta, a leitura devolve null: a pausa some sozinha,
+// sem ninguém precisar desligar nem limpar o banco.
+const ESCOPOS_PAUSA_CLIENTE = ['entrega', 'retirada', 'ambos'];
+const MAX_PAUSA_MINUTOS_CLIENTE = 7 * 24 * 60; // teto de 7 dias
+function normalizarPausaCliente(valor, agora = new Date()) {
+  if (!valor || typeof valor !== 'object' || Array.isArray(valor)) return null;
+  if (!ESCOPOS_PAUSA_CLIENTE.includes(valor.escopo)) return null;
+  const ate = new Date(valor.ate);
+  if (Number.isNaN(ate.getTime()) || ate <= agora) return null;
+  const criada = new Date(valor.criada_em);
+  return {
+    escopo: valor.escopo,
+    ate: ate.toISOString(),
+    criada_em: Number.isNaN(criada.getTime()) ? null : criada.toISOString(),
+  };
+}
+function pausaAfetaTipoCliente(pausa, tipo, agora = new Date()) {
+  const p = normalizarPausaCliente(pausa, agora);
+  return p && (p.escopo === 'ambos' || p.escopo === tipo) ? p : null;
+}
+// Instante (Date) de um horário de parede em Muriaé numa data:
+// converte pelo fuso de verdade, mesmo com servidor/aparelho em
+// outro fuso ("pausar até as 15h" é 15h de Muriaé).
+function instanteSaoPauloCliente(ano, mes, dia, hora, minuto) {
+  const alvo = Date.UTC(ano, mes - 1, dia, hora, minuto);
+  let chute = alvo;
+  for (let i = 0; i < 3; i += 1) {
+    const sp = partesSaoPauloCliente(new Date(chute));
+    const parede = Date.UTC(sp.ano, sp.mes - 1, sp.dia,
+      Math.floor(sp.minutos / 60), Math.floor(sp.minutos % 60));
+    const diferenca = alvo - parede;
+    if (!diferenca) break;
+    chute += diferenca;
+  }
+  return new Date(chute);
+}
+// Valida a pausa vinda da tela/API: null cancela; objeto cria/
+// substitui, com UM jeito de dizer o retorno — duracao_minutos
+// (ex.: 60), ate_hora "15:00" (hora de Muriaé; se já passou hoje,
+// vale amanhã nesse horário) ou ate ISO. Retorno no passado ou
+// além de 7 dias é recusado nomeando o problema.
+function validarPausaCliente(valor, agora = new Date()) {
+  if (valor === null) return { pausa: null };
+  if (!valor || typeof valor !== 'object' || Array.isArray(valor)) {
+    return { erro: 'Pausa em formato inválido. Recarregue a página e tente de novo.' };
+  }
+  if (!ESCOPOS_PAUSA_CLIENTE.includes(valor.escopo)) {
+    return { erro: 'Escolha o que pausar: entrega, retirada ou entrega e retirada.' };
+  }
+  const jeitos = ['duracao_minutos', 'ate_hora', 'ate']
+    .filter((campo) => valor[campo] != null);
+  if (jeitos.length !== 1) {
+    return { erro: 'Informe o retorno da pausa de um jeito só: por quanto tempo pausar ou até que horário.' };
+  }
+  let ate;
+  if (valor.duracao_minutos != null) {
+    const duracao = valor.duracao_minutos;
+    if (!Number.isInteger(duracao) || duracao < 5
+        || duracao > MAX_PAUSA_MINUTOS_CLIENTE) {
+      return { erro: 'A pausa precisa durar de 5 minutos a 7 dias. Escolha uma duração (ex.: 1 hora) ou um horário de retorno.' };
+    }
+    ate = new Date(agora.getTime() + duracao * 60000);
+  } else if (valor.ate_hora != null) {
+    if (!horaValidaCliente(valor.ate_hora)) {
+      return { erro: 'Informe o horário de retorno da pausa (ex.: 15:00, hora de Muriaé).' };
+    }
+    const [hora, minuto] = valor.ate_hora.trim().split(':').map(Number);
+    const sp = partesSaoPauloCliente(agora);
+    ate = instanteSaoPauloCliente(sp.ano, sp.mes, sp.dia, hora, minuto);
+    if (ate <= agora) {
+      const amanha = somarDiasCliente(sp.ano, sp.mes, sp.dia, 1);
+      ate = instanteSaoPauloCliente(amanha.ano, amanha.mes, amanha.dia, hora, minuto);
+    }
+  } else {
+    ate = new Date(valor.ate);
+    if (Number.isNaN(ate.getTime())) {
+      return { erro: 'Horário de retorno da pausa inválido. Escolha uma duração (ex.: 1 hora) ou um horário de retorno.' };
+    }
+  }
+  if (ate <= agora) {
+    return { erro: 'O retorno da pausa já passou: escolha um horário daqui para frente.' };
+  }
+  if (ate.getTime() - agora.getTime() > MAX_PAUSA_MINUTOS_CLIENTE * 60000) {
+    return { erro: 'A pausa pode durar no máximo 7 dias. Para fechar por mais tempo, use as datas fechadas em Feriados.' };
+  }
+  return { pausa: {
+    escopo: valor.escopo,
+    ate: ate.toISOString(),
+    criada_em: agora.toISOString(),
+  } };
+}
+// "sábado, 26/12/2026, às 15h" — o retorno na hora de Muriaé, com
+// data absoluta (o texto fica gravado no pedido).
+function textoRetornoPausaCliente(pausa) {
+  const sp = partesSaoPauloCliente(new Date(pausa.ate));
+  return `${DIAS_SEMANA_CLIENTE[sp.diaSemana]}, ${p2HorarioCliente(sp.dia)}/${p2HorarioCliente(sp.mes)}/${sp.ano}, `
+    + `às ${fmtMinutosDiaCliente(Math.ceil(sp.minutos))}`;
+}
+
+// ---- Feriados e datas conhecidas (aba Feriados) ----
+// A aba lista as datas sem o dono digitar data nenhuma: feriados
+// nacionais do ano (com a Sexta-feira Santa calculada pela
+// Páscoa), pontos facultativos (Carnaval e Corpus Christi —
+// nascem abertos, só fecham se o dono fechar) e as vésperas de
+// Natal/Ano Novo (24/12 é dia normal; 31/12 tem o especial até as
+// 14h). Fechar/abrir continua sendo as listas de datas fechadas e
+// horários especiais de sempre — esta lista só nomeia as datas.
+function domingoDePascoaFeriadoCliente(ano) {
+  const a = ano % 19;
+  const b = Math.floor(ano / 100);
+  const c = ano % 100;
+  const d = Math.floor(b / 4);
+  const e = b % 4;
+  const f = Math.floor((b + 8) / 25);
+  const g = Math.floor((b - f + 1) / 3);
+  const h = (19 * a + b - d - g + 15) % 30;
+  const i = Math.floor(c / 4);
+  const k = c % 4;
+  const l = (32 + 2 * e + 2 * i - h - k) % 7;
+  const m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const mes = Math.floor((h + l - 7 * m + 114) / 31);
+  const dia = ((h + l - 7 * m + 114) % 31) + 1;
+  return { mes, dia };
+}
+function feriadosConhecidosCliente(ano) {
+  const pascoa = domingoDePascoaFeriadoCliente(ano);
+  const deslocada = (dias) => {
+    const d = new Date(Date.UTC(ano, pascoa.mes - 1, pascoa.dia + dias));
+    return { mes: d.getUTCMonth() + 1, dia: d.getUTCDate() };
+  };
+  const sextaSanta = deslocada(-2);
+  const carnaval = deslocada(-47); // terça-feira de Carnaval
+  const corpusChristi = deslocada(60);
+  const lista = [
+    { mes: 1, dia: 1, nome: 'Confraternização Universal (Ano Novo)', tipo: 'feriado' },
+    { ...carnaval, nome: 'Carnaval (terça-feira)', tipo: 'facultativo' },
+    { ...sextaSanta, nome: 'Sexta-feira Santa', tipo: 'feriado' },
+    { mes: 4, dia: 21, nome: 'Tiradentes', tipo: 'feriado' },
+    { mes: 5, dia: 1, nome: 'Dia do Trabalho', tipo: 'feriado' },
+    { ...corpusChristi, nome: 'Corpus Christi', tipo: 'facultativo' },
+    { mes: 9, dia: 7, nome: 'Independência do Brasil', tipo: 'feriado' },
+    { mes: 10, dia: 12, nome: 'Nossa Senhora Aparecida', tipo: 'feriado' },
+    { mes: 11, dia: 2, nome: 'Finados', tipo: 'feriado' },
+    { mes: 11, dia: 15, nome: 'Proclamação da República', tipo: 'feriado' },
+    { mes: 11, dia: 20, nome: 'Consciência Negra', tipo: 'feriado' },
+    { mes: 12, dia: 24, nome: 'Véspera de Natal', tipo: 'vespera' },
+    { mes: 12, dia: 25, nome: 'Natal', tipo: 'feriado' },
+    { mes: 12, dia: 31, nome: 'Véspera de Ano Novo', tipo: 'vespera' },
+  ];
+  return lista
+    .map((item) => ({ data: `${ano}-${p2HorarioCliente(item.mes)}-${p2HorarioCliente(item.dia)}`,
+      nome: item.nome, tipo: item.tipo }))
+    .sort((a, b) => a.data.localeCompare(b.data));
+}
+
+// Texto que o cliente lê, na mesma redação do protótipo: "de
+// segunda a sexta das 8h às 18h e sábado das 8h às 12h; domingos e
+// feriados fechado". O trecho dos feriados só entra com data
+// fechada futura na lista; domingo aberto entra como período e o
+// "domingos fechado" some. Horário especial próximo (de hoje até
+// 60 dias, hora de Muriaé) entra nomeando a data — "horário
+// especial em quinta-feira, 31/12/2026, das 8h às 14h" — para o
+// cliente saber antes do dia; especial que já passou some do
+// texto, e data ao mesmo tempo fechada não anuncia especial
+// (fechada vence). A previsão, essa sim, vale para qualquer data
+// da lista, perto ou longe.
+function textoHorarioCliente(tipo, horarios, datasFechadas, horariosEspeciais,
+  agora = new Date(), pausa) {
   const h = normalizarHorariosCliente(horarios)[tipo];
-  // Dia fechado só para este tipo entra nomeado ("sábado sem
-  // entrega"), igual ao servidor; o padrão continua o mesmo texto.
-  const abertos = [];
-  if (h.semana) abertos.push(`de segunda a sexta das ${textoPeriodoCliente(h.semana)}`);
-  if (h.sabado) abertos.push(`sábado das ${textoPeriodoCliente(h.sabado)}`);
-  if (h.domingo) abertos.push(`domingo das ${textoPeriodoCliente(h.domingo)}`);
-  let texto = abertos.join(' e ');
+  // Dias na ordem que a pessoa lê (segunda a domingo), agrupando
+  // vizinhos com o mesmo período: o padrão continua o texto de
+  // sempre — "de segunda a sexta das 8h às 18h e sábado das 8h às
+  // 12h; domingos e feriados fechado". Dia fechado só para este
+  // tipo entra nomeado ("quarta-feira sem entrega", "sábado sem
+  // entrega") em vez de sumir do texto.
+  const ordem = [1, 2, 3, 4, 5, 6, 0];
+  const grupos = [];
+  for (const dia of ordem) {
+    const periodo = h.dias[dia];
+    const ultimo = grupos[grupos.length - 1];
+    if (ultimo && JSON.stringify(ultimo.periodo) === JSON.stringify(periodo)) {
+      ultimo.fim = dia;
+      ultimo.dias.push(dia);
+    } else {
+      grupos.push({ inicio: dia, fim: dia, dias: [dia], periodo });
+    }
+  }
+  const rotuloGrupo = (g) => {
+    if (g.dias.length === 1) return DIAS_SEMANA_CLIENTE[g.inicio];
+    if (g.inicio === 1 && g.fim === 5) return 'de segunda a sexta';
+    if (g.dias.length === 2) {
+      return `${DIAS_SEMANA_CLIENTE[g.inicio]} e ${DIAS_SEMANA_CLIENTE[g.fim]}`;
+    }
+    return `de ${DIAS_SEMANA_CLIENTE[g.inicio]} a ${DIAS_SEMANA_CLIENTE[g.fim]}`;
+  };
+  const abertos = grupos.filter((g) => g.periodo)
+    .map((g) => `${rotuloGrupo(g)} das ${textoPeriodoCliente(g.periodo)}`);
+  let texto = abertos.length <= 2 ? abertos.join(' e ')
+    : `${abertos.slice(0, -1).join(', ')} e ${abertos[abertos.length - 1]}`;
   const feriados = temDataFechadaFuturaCliente(datasFechadas, agora);
   const fechados = [];
-  if (!h.semana) fechados.push(`de segunda a sexta sem ${tipo}`);
-  if (!h.sabado) fechados.push(`sábado sem ${tipo}`);
-  if (!h.domingo && feriados && !fechados.length) {
+  const gruposFechados = grupos.filter((g) => !g.periodo);
+  const soDomingoFechado = gruposFechados.length === 1
+    && gruposFechados[0].inicio === 0;
+  if (soDomingoFechado && feriados) {
     fechados.push('domingos e feriados fechado');
   } else {
-    if (!h.domingo) fechados.push('domingos fechado');
+    for (const g of gruposFechados) {
+      if (g.inicio === 0 && g.dias.length === 1) {
+        fechados.push('domingos fechado');
+      } else {
+        fechados.push(`${rotuloGrupo(g)} sem ${tipo}`);
+      }
+    }
     if (feriados) fechados.push('feriados fechado');
   }
   if (fechados.length) texto += `; ${fechados.join('; ')}`;
   const sp = partesSaoPauloCliente(agora);
-  const p2 = (n) => String(n).padStart(2, '0');
-  const hojeISO = `${sp.ano}-${p2(sp.mes)}-${p2(sp.dia)}`;
-  const limiteD = new Date(Date.UTC(sp.ano, sp.mes - 1, sp.dia + 60));
-  const limiteISO = `${limiteD.getUTCFullYear()}-${p2(limiteD.getUTCMonth() + 1)}-${p2(limiteD.getUTCDate())}`;
+  const hojeISO = `${sp.ano}-${p2HorarioCliente(sp.mes)}-${p2HorarioCliente(sp.dia)}`;
+  const limite = somarDiasCliente(sp.ano, sp.mes, sp.dia, 60);
+  const limiteISO = `${limite.ano}-${p2HorarioCliente(limite.mes)}-${p2HorarioCliente(limite.dia)}`;
   const fechadas = new Set(normalizarDatasFechadasCliente(datasFechadas));
   for (const especial of normalizarHorariosEspeciaisCliente(horariosEspeciais)) {
     if (especial.data < hojeISO || especial.data > limiteISO
@@ -2866,12 +3342,22 @@ function textoHorarioCliente(tipo, horarios, datasFechadas,
     const [ano, mes, dia] = especial.data.split('-').map(Number);
     const diaSemana = new Date(Date.UTC(ano, mes - 1, dia)).getUTCDay();
     texto += `; horário especial em ${DIAS_SEMANA_CLIENTE[diaSemana]}, `
-      + `${p2(dia)}/${p2(mes)}/${ano}, `
+      + `${p2HorarioCliente(dia)}/${p2HorarioCliente(mes)}/${ano}, `
       + (especial[tipo]
         ? `das ${textoPeriodoCliente(especial[tipo])}` : `sem ${tipo}`);
   }
+  // Pausa ativa deste tipo entra no texto que o cliente lê (home,
+  // rodapé): ninguém conta com entrega agora sem saber da volta.
+  const pausaAtiva = pausaAfetaTipoCliente(pausa, tipo, agora);
+  if (pausaAtiva) {
+    texto += `; ${tipo} pausada até ${textoRetornoPausaCliente(pausaAtiva)}`;
+  }
   return texto;
 }
+
+// Data/hora de agora em Muriaé, em pedaços (ano, mês, dia, dia da
+// semana 0=domingo, minutos do dia com segundos para a fronteira do
+// fechamento ser exata: 17:59:59 ainda entrega, 18:00:00 já não).
 function partesSaoPauloCliente(agora = new Date()) {
   const partes = new Intl.DateTimeFormat('en-US', {
     timeZone: 'America/Sao_Paulo',
@@ -2879,7 +3365,7 @@ function partesSaoPauloCliente(agora = new Date()) {
     hour: '2-digit', minute: '2-digit', second: '2-digit',
     hourCycle: 'h23', weekday: 'short',
   }).formatToParts(agora);
-  const pegar = (tipo) => partes.find((parte) => parte.type === tipo).value;
+  const pegar = (tipo) => partes.find((p) => p.type === tipo).value;
   const dias = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
   return {
     ano: Number(pegar('year')),
@@ -2891,32 +3377,42 @@ function partesSaoPauloCliente(agora = new Date()) {
   };
 }
 function periodoDoDiaCliente(horariosTipo, diaSemana) {
-  if (diaSemana === 0) return horariosTipo.domingo;
-  if (diaSemana === 6) return horariosTipo.sabado;
-  return horariosTipo.semana;
+  return horariosTipo.dias[diaSemana];
 }
+function somarDiasCliente(ano, mes, dia, dias) {
+  const d = new Date(Date.UTC(ano, mes - 1, dia + dias));
+  return {
+    ano: d.getUTCFullYear(), mes: d.getUTCMonth() + 1, dia: d.getUTCDate(),
+    diaSemana: d.getUTCDay(),
+  };
+}
+// Previsão de recebimento de um pedido feito agora: dentro do
+// horário sai hoje; antes da abertura, hoje a partir da abertura;
+// depois do fechamento (ou domingo fechado), no próximo dia com
+// atendimento daquele tipo, a partir da abertura. Devolve também o
+// aviso pronto para o checkout mostrar ANTES de confirmar.
 function previsaoRecebimentoCliente(tipo, horarios, agora = new Date(), datasFechadas,
-  horariosEspeciais) {
+  horariosEspeciais, pausa) {
   const horariosNorm = normalizarHorariosCliente(horarios);
   const h = horariosNorm[tipo === 'retirada' ? 'retirada' : 'entrega'];
+  // O outro tipo no mesmo dia: sábado sem entrega mas com retirada
+  // NÃO é "loja fechada, sem entrega nem retirada" no aviso.
   const hOutro = horariosNorm[tipo === 'retirada' ? 'entrega' : 'retirada'];
   const rotulo = tipo === 'retirada' ? 'retirada' : 'entrega';
   const fechadas = new Set(normalizarDatasFechadasCliente(datasFechadas));
   const especiais = new Map(normalizarHorariosEspeciaisCliente(horariosEspeciais)
     .map((e) => [e.data, e]));
   const agoraSP = partesSaoPauloCliente(agora);
-  const p2 = (n) => String(n).padStart(2, '0');
   const dataDe = (deslocamento) => {
-    const d = new Date(Date.UTC(agoraSP.ano, agoraSP.mes - 1, agoraSP.dia + deslocamento));
-    const data = {
-      ano: d.getUTCFullYear(), mes: d.getUTCMonth() + 1, dia: d.getUTCDate(),
-      diaSemana: d.getUTCDay(),
-    };
-    return { ...data, iso: `${data.ano}-${p2(data.mes)}-${p2(data.dia)}` };
+    const d = somarDiasCliente(agoraSP.ano, agoraSP.mes, agoraSP.dia, deslocamento);
+    return { ...d, iso: `${d.ano}-${p2HorarioCliente(d.mes)}-${p2HorarioCliente(d.dia)}` };
   };
-  // Data fechada não atende; horário especial manda no lugar do
-  // horário da semana naquela data (31/12 até as 14h). Os dois ao
-  // mesmo tempo não salva pela tela; se vier assim, a fechada vence.
+  // Período de atendimento numa data: data fechada (feriado/recesso)
+  // não atende, igual domingo fechado, mesmo caindo em dia de
+  // semana; horário especial manda no lugar do horário da semana
+  // naquela data (31/12 até as 14h). Data fechada e especial ao
+  // mesmo tempo não salva pela tela; se o banco tiver os dois, a
+  // fechada vence — nunca prometer entrega em dia fechado.
   const periodoNaData = (data) => {
     if (fechadas.has(data.iso)) return null;
     const especial = especiais.get(data.iso);
@@ -2932,18 +3428,65 @@ function previsaoRecebimentoCliente(tipo, horarios, agora = new Date(), datasFec
     situacao = 'dentro_horario';
   } else {
     situacao = periodoHoje ? 'depois_fechamento' : 'fechado_hoje';
-    // Teto folgado igual ao servidor: entrega só no domingo + 100
-    // domingos fechados/especiais empurram o próximo dia para
-    // ~1.400 dias; o teto antigo de 400 quebrava a previsão.
+    // Teto folgado: entrega só no domingo + 100 domingos em datas
+    // fechadas + 100 domingos em horários especiais sem entrega
+    // empurram o próximo dia para ~1.400 dias — o teto antigo de
+    // 400 parava num dia fechado e a previsão quebrava (TypeError).
     do {
       deslocamento += 1;
     } while (!periodoNaData(dataDe(deslocamento)) && deslocamento < 1600);
   }
+  // Pausa temporária ativa deste tipo: o recebimento nunca é antes
+  // do retorno. Se o retorno cai dentro de um período de
+  // atendimento, sai dele (janela de 1 a 2 horas conta do retorno);
+  // se cai depois do fechamento/domingo/feriado, sai na abertura do
+  // próximo dia de atendimento. Pausa que volta antes da abertura
+  // de hoje não atrasa nada — mas o aviso nomeia a pausa igual.
+  const pausaAtiva = pausaAfetaTipoCliente(pausa, rotulo, agora);
+  let inicioServicoMinutos = null; // começo do atendimento (pausa)
+  let inicioEhRetornoPausa = false;
+  if (pausaAtiva) {
+    const spPausa = partesSaoPauloCliente(new Date(pausaAtiva.ate));
+    const deslocamentoPausa = Math.round(
+      (Date.UTC(spPausa.ano, spPausa.mes - 1, spPausa.dia)
+        - Date.UTC(agoraSP.ano, agoraSP.mes - 1, agoraSP.dia)) / 86400000);
+    let candidato = null;
+    for (let d = Math.max(0, deslocamentoPausa); d < 1600; d += 1) {
+      const periodoDia = periodoNaData(dataDe(d));
+      if (!periodoDia) continue;
+      const inicio = d === deslocamentoPausa
+        ? Math.max(minutosDaHoraCliente(periodoDia[0]), Math.ceil(spPausa.minutos))
+        : minutosDaHoraCliente(periodoDia[0]);
+      if (inicio < minutosDaHoraCliente(periodoDia[1])) {
+        candidato = { deslocamento: d, inicio,
+          ehRetorno: d === deslocamentoPausa
+            && inicio === Math.ceil(spPausa.minutos) };
+        break;
+      }
+    }
+    // Momento em que sairia sem pausa, para saber se ela atrasa:
+    // dentro do horário sairia agora; senão, na abertura prevista.
+    const periodoNormal = periodoNaData(dataDe(deslocamento));
+    const momentoNormal = periodoNormal
+      ? deslocamento * 1440 + (situacao === 'dentro_horario'
+        ? agoraSP.minutos : minutosDaHoraCliente(periodoNormal[0]))
+      : Infinity;
+    if (!candidato) {
+      deslocamento = 1600; // cai no "a combinar" abaixo, com a pausa nomeada
+      situacao = 'pausa';
+    } else if (candidato.deslocamento * 1440 + candidato.inicio
+        > momentoNormal) {
+      deslocamento = candidato.deslocamento;
+      situacao = 'pausa';
+      inicioServicoMinutos = candidato.inicio;
+      inicioEhRetornoPausa = candidato.ehRetorno;
+    }
+  }
   const data = dataDe(deslocamento);
   const periodo = periodoNaData(data);
   if (!periodo) {
-    // Configuração extrema além do teto: previsão "a combinar",
-    // igual ao servidor, nunca erro no checkout.
+    // Configuração extrema além do teto (só editando o banco à
+    // mão): previsão "a combinar", nunca erro no checkout.
     return {
       tipo: rotulo,
       situacao: 'sem_previsao',
@@ -2952,29 +3495,43 @@ function previsaoRecebimentoCliente(tipo, horarios, agora = new Date(), datasFec
       data: null,
       chave: `${rotulo}:sem-previsao`,
       texto: 'a combinar com a loja',
-      aviso: `Não consegui calcular o próximo dia de ${rotulo} com os horários e datas fechadas atuais da loja. Você pode confirmar o pedido agora e a loja combina o dia com você pelo WhatsApp.`,
+      aviso: (pausaAtiva
+        ? `A ${rotulo} está pausada agora e volta ${textoRetornoPausaCliente(pausaAtiva)}. `
+        : '')
+        + `Não consegui calcular o próximo dia de ${rotulo} com os horários e datas fechadas atuais da loja. Você pode confirmar o pedido agora e a loja combina o dia com você pelo WhatsApp.`,
       especial_hoje: false,
       fechamentos: [],
+      pausa: pausaAtiva
+        ? { ...pausaAtiva, retorno: textoRetornoPausaCliente(pausaAtiva) } : null,
     };
   }
   const dataISO = data.iso;
-  // Data ABSOLUTA com ano, nunca "hoje/amanhã": o texto fica gravado
-  // no pedido e é relido dias depois — "amanhã" envelhecia mentindo.
-  const diaTexto = `${DIAS_SEMANA_CLIENTE[data.diaSemana]}, ${p2(data.dia)}/${p2(data.mes)}/${data.ano}`;
+  // Data ABSOLUTA com ano, nunca "hoje/amanhã": este texto fica
+  // gravado no pedido e é relido dias depois (Meus pedidos, painel,
+  // WhatsApp reenviado) — "amanhã" gravado envelhecia mentindo.
+  const diaTexto = `${DIAS_SEMANA_CLIENTE[data.diaSemana]}, ${p2HorarioCliente(data.dia)}/${p2HorarioCliente(data.mes)}/${data.ano}`;
+  // Hoje / dia da previsão são data de horário especial? (Data
+  // fechada vence o especial, então fechada não conta.)
   const especialHoje = !!periodoHoje && especiais.has(hoje.iso)
     && !fechadas.has(hoje.iso);
+  // Hoje é especial fechando só este tipo (ex.: sem entrega, só
+  // retirada): o aviso nomeia o fechamento parcial, sem dizer que
+  // a loja inteira fechou.
   const especialHojeSemTipo = !periodoHoje && especiais.has(hoje.iso)
     && !fechadas.has(hoje.iso);
   const especialPrevisao = especiais.has(dataISO) && !fechadas.has(dataISO);
-  // Prazo de entrega de 1 a 2 horas (só entrega, igual ao
-  // servidor): dentro do horário conta do pedido (9h -> entre 10h
-  // e 11h); antes da abertura ou fora do horário, conta da
-  // abertura do dia da previsão (8h -> entre 9h e 10h).
+  // Prazo de entrega de 1 a 2 horas (só entrega): dentro do
+  // horário conta do pedido (9h -> entre 10h e 11h); antes da
+  // abertura ou fora do horário, conta da abertura do dia da
+  // previsão (próximo dia de entrega, 8h -> entre 9h e 10h).
   const prazoEntrega = rotulo === 'entrega' ? (() => {
-    // Minuto cheio do pedido (9h07:45 -> entre 10h07 e 11h07),
-    // igual ao servidor: arredondar para cima empurrava a janela.
+    // Minuto cheio do pedido (9h07:45 conta 9h07, janela entre
+    // 10h07 e 11h07): arredondar para cima empurrava a janela um
+    // minuto a cada segundo passado do minuto.
     const base = situacao === 'dentro_horario'
-      ? Math.floor(agoraSP.minutos) : minutosDaHoraCliente(periodo[0]);
+      ? Math.floor(agoraSP.minutos)
+      : situacao === 'pausa' && inicioServicoMinutos != null
+        ? inicioServicoMinutos : minutosDaHoraCliente(periodo[0]);
     const inicio = base + 60;
     const fim = base + 120;
     return {
@@ -2982,24 +3539,39 @@ function previsaoRecebimentoCliente(tipo, horarios, agora = new Date(), datasFec
       fim_minutos: fim,
       janela: `entre ${fmtMinutosDiaCliente(inicio)} e ${fmtMinutosDiaCliente(fim)}`
         + (fim >= 1440 ? ' do dia seguinte' : ''),
-      a_partir_da_abertura: situacao !== 'dentro_horario',
+      a_partir_da_abertura: situacao !== 'dentro_horario'
+        && !(situacao === 'pausa' && inicioEhRetornoPausa),
     };
   })() : null;
   const textoPrazo = prazoEntrega
     ? `, entrega ${prazoEntrega.janela} (prazo de 1 a 2 horas`
-      + `${prazoEntrega.a_partir_da_abertura ? ' a partir da abertura' : ' após o pedido'})`
+      + `${situacao === 'pausa' && inicioEhRetornoPausa
+          ? ' após o retorno da pausa'
+        : prazoEntrega.a_partir_da_abertura
+          ? ' a partir da abertura' : ' após o pedido'})`
     : '';
   const texto = (situacao === 'dentro_horario'
     ? `${diaTexto}, dentro do horário ${especialPrevisao ? 'especial ' : ''}de ${rotulo} (${textoPeriodoCliente(periodo)})`
-    : `${diaTexto}, a partir das ${fmtHoraCliente(periodo[0])}`
-      + (especialPrevisao
-        ? ` (horário especial, das ${textoPeriodoCliente(periodo)})` : '')) + textoPrazo;
+    : situacao === 'pausa'
+      ? `${diaTexto}, a partir das ${fmtMinutosDiaCliente(inicioServicoMinutos)}`
+        + (inicioEhRetornoPausa ? ` (retorno da pausa de ${rotulo})` : '')
+        + (especialPrevisao
+          ? ` (horário especial, das ${textoPeriodoCliente(periodo)})` : '')
+      : `${diaTexto}, a partir das ${fmtHoraCliente(periodo[0])}`
+        + (especialPrevisao
+          ? ` (horário especial, das ${textoPeriodoCliente(periodo)})` : '')) + textoPrazo;
+  // Dias fechados entre hoje e a previsão (hoje incluído quando a
+  // loja já está fechada): o aviso nomeia o feriado em vez de só
+  // dizer "próximo dia", para ninguém esperar entrega no Natal.
   const fechamentos = [];
   for (let d = situacao === 'fechado_hoje' ? 0 : 1; d < deslocamento; d += 1) {
     const dia = dataDe(d);
     if (fechadas.has(dia.iso)) {
       fechamentos.push({ ...dia, motivo: 'data_fechada', deslocamento: d });
     } else if (!periodoNaData(dia)) {
+      // Sem este tipo no dia: loja toda fechada (os dois tipos sem
+      // período, ex.: domingo padrão) ou só este tipo (sábado sem
+      // entrega, especial sem entrega) — o aviso não mistura.
       const especialDia = especiais.get(dia.iso);
       const periodoOutro = especialDia
         ? especialDia[tipo === 'retirada' ? 'entrega' : 'retirada']
@@ -3012,17 +3584,20 @@ function previsaoRecebimentoCliente(tipo, horarios, agora = new Date(), datasFec
     }
   }
   const rotuloFechamento = (f) => (f.motivo === 'data_fechada'
-    ? `${DIAS_SEMANA_CLIENTE[f.diaSemana]}, ${p2(f.dia)}/${p2(f.mes)}/${f.ano} (feriado/loja fechada)`
+    ? `${DIAS_SEMANA_CLIENTE[f.diaSemana]}, ${p2HorarioCliente(f.dia)}/${p2HorarioCliente(f.mes)}/${f.ano} (feriado/loja fechada)`
     : f.motivo === 'sem_tipo'
-      ? `${DIAS_SEMANA_CLIENTE[f.diaSemana]}, ${p2(f.dia)}/${p2(f.mes)}/${f.ano} (sem ${rotulo})`
-      : `${DIAS_SEMANA_CLIENTE[f.diaSemana]}, ${p2(f.dia)}/${p2(f.mes)}/${f.ano} (${DIAS_SEMANA_CLIENTE[f.diaSemana]}, loja fechada)`);
+      ? `${DIAS_SEMANA_CLIENTE[f.diaSemana]}, ${p2HorarioCliente(f.dia)}/${p2HorarioCliente(f.mes)}/${f.ano} (sem ${rotulo})`
+      : `${DIAS_SEMANA_CLIENTE[f.diaSemana]}, ${p2HorarioCliente(f.dia)}/${p2HorarioCliente(f.mes)}/${f.ano} (${DIAS_SEMANA_CLIENTE[f.diaSemana]}, loja fechada)`);
   const fechamentosFuturos = fechamentos.filter((f) => f.deslocamento > 0);
   const fechamentosLoja = fechamentosFuturos
     .filter((f) => f.motivo !== 'sem_tipo');
   const fechamentosSemTipo = fechamentosFuturos
     .filter((f) => f.motivo === 'sem_tipo');
-  // Lista de fechamentos nomeia só os primeiros dias, igual ao
-  // servidor: previsão distante listava centenas de dias no aviso.
+  // Misturou loja fechada com dia sem este tipo: lista em ordem
+  // de data (sábado sem entrega antes do domingo fechado), cada
+  // dia com o seu motivo — nunca fora de ordem nem misturando.
+  // Lista de fechamentos nomeia só os primeiros dias: previsão a
+  // meses de distância listava centenas de dias no aviso.
   const listarFechamentos = (lista) => (lista.length <= 6
     ? lista.map(rotuloFechamento).join(' e ')
     : `${lista.slice(0, 6).map(rotuloFechamento).join(', ')} e mais ${lista.length - 6} dia(s) sem ${rotulo} no caminho`);
@@ -3033,11 +3608,18 @@ function previsaoRecebimentoCliente(tipo, horarios, agora = new Date(), datasFec
       : '') + (fechamentosSemTipo.length
       ? ` Sem ${rotulo} em ${listarFechamentos(fechamentosSemTipo)}.`
       : '');
+  // Previsão caindo numa data de horário especial (ex.: pedido
+  // 30/12 à noite sai 31/12): o aviso diz a janela daquele dia,
+  // para ninguém contar com a entrega até as 18h de sempre.
   const textoEspecialPrevisao = deslocamento > 0 && especialPrevisao
     ? ` Nesse dia vale horário especial de ${rotulo}, das ${textoPeriodoCliente(periodo)}.`
     : '';
   let aviso;
-  if (situacao === 'dentro_horario' && especialHoje) {
+  if (situacao === 'pausa' && pausaAtiva) {
+    aviso = tipo === 'retirada'
+      ? `A retirada está pausada agora (pausa temporária da loja) e volta ${textoRetornoPausaCliente(pausaAtiva)}.${textoFechamentos}${textoEspecialPrevisao} Você pode confirmar agora e retirar ${texto}.`
+      : `A entrega está pausada agora (pausa temporária da loja) e volta ${textoRetornoPausaCliente(pausaAtiva)}.${textoFechamentos}${textoEspecialPrevisao} Você pode confirmar agora: seu pedido sai ${texto}.`;
+  } else if (situacao === 'dentro_horario' && especialHoje) {
     aviso = tipo === 'retirada'
       ? `Hoje é horário especial de retirada: das ${textoPeriodoCliente(periodoHoje)}. Pedindo agora, você retira hoje na loja.`
       : `Hoje é horário especial de entrega: das ${textoPeriodoCliente(periodoHoje)}. Pedindo agora, a entrega é hoje.`;
@@ -3055,16 +3637,19 @@ function previsaoRecebimentoCliente(tipo, horarios, agora = new Date(), datasFec
       : `As entregas de hoje começam às ${fmtHoraCliente(periodo[0])} (${textoPeriodoCliente(periodo)}). Você pode confirmar agora: seu pedido sai ${texto}.`;
   } else if (situacao === 'fechado_hoje' && fechadas.has(hoje.iso)) {
     aviso = tipo === 'retirada'
-      ? `Hoje (${DIAS_SEMANA_CLIENTE[hoje.diaSemana]}, ${p2(hoje.dia)}/${p2(hoje.mes)}/${hoje.ano}) a loja está fechada por feriado/data fechada, sem retirada.${textoFechamentos}${textoEspecialPrevisao} Você pode confirmar agora e retirar ${texto}.`
-      : `Hoje (${DIAS_SEMANA_CLIENTE[hoje.diaSemana]}, ${p2(hoje.dia)}/${p2(hoje.mes)}/${hoje.ano}) a loja está fechada por feriado/data fechada, sem entrega nem retirada.${textoFechamentos}${textoEspecialPrevisao} Você pode confirmar agora: seu pedido sai ${texto}.`;
+      ? `Hoje (${DIAS_SEMANA_CLIENTE[hoje.diaSemana]}, ${p2HorarioCliente(hoje.dia)}/${p2HorarioCliente(hoje.mes)}/${hoje.ano}) a loja está fechada por feriado/data fechada, sem retirada.${textoFechamentos}${textoEspecialPrevisao} Você pode confirmar agora e retirar ${texto}.`
+      : `Hoje (${DIAS_SEMANA_CLIENTE[hoje.diaSemana]}, ${p2HorarioCliente(hoje.dia)}/${p2HorarioCliente(hoje.mes)}/${hoje.ano}) a loja está fechada por feriado/data fechada, sem entrega nem retirada.${textoFechamentos}${textoEspecialPrevisao} Você pode confirmar agora: seu pedido sai ${texto}.`;
   } else if (especialHojeSemTipo) {
     aviso = tipo === 'retirada'
-      ? `Hoje (${DIAS_SEMANA_CLIENTE[hoje.diaSemana]}, ${p2(hoje.dia)}/${p2(hoje.mes)}/${hoje.ano}) é horário especial sem retirada (só entrega).${textoFechamentos}${textoEspecialPrevisao} Você pode confirmar agora e retirar ${texto}.`
-      : `Hoje (${DIAS_SEMANA_CLIENTE[hoje.diaSemana]}, ${p2(hoje.dia)}/${p2(hoje.mes)}/${hoje.ano}) é horário especial sem entrega (só retirada na loja).${textoFechamentos}${textoEspecialPrevisao} Você pode confirmar agora: seu pedido sai ${texto}.`;
+      ? `Hoje (${DIAS_SEMANA_CLIENTE[hoje.diaSemana]}, ${p2HorarioCliente(hoje.dia)}/${p2HorarioCliente(hoje.mes)}/${hoje.ano}) é horário especial sem retirada (só entrega).${textoFechamentos}${textoEspecialPrevisao} Você pode confirmar agora e retirar ${texto}.`
+      : `Hoje (${DIAS_SEMANA_CLIENTE[hoje.diaSemana]}, ${p2HorarioCliente(hoje.dia)}/${p2HorarioCliente(hoje.mes)}/${hoje.ano}) é horário especial sem entrega (só retirada na loja).${textoFechamentos}${textoEspecialPrevisao} Você pode confirmar agora: seu pedido sai ${texto}.`;
   } else if (!periodoHoje && (agoraSP.diaSemana !== 0
       || periodoDoDiaCliente(hOutro, 0))) {
+    // Dia sem este tipo (ex.: sábado sem entrega, só retirada) ou
+    // com os dois fechados: nomeia o dia e o que falta, sem dizer
+    // que a loja fechou inteira quando o outro tipo atende.
     const outroAbertoHoje = !!periodoDoDiaCliente(hOutro, agoraSP.diaSemana);
-    const diaHoje = `${DIAS_SEMANA_CLIENTE[hoje.diaSemana]}, ${p2(hoje.dia)}/${p2(hoje.mes)}/${hoje.ano}`;
+    const diaHoje = `${DIAS_SEMANA_CLIENTE[hoje.diaSemana]}, ${p2HorarioCliente(hoje.dia)}/${p2HorarioCliente(hoje.mes)}/${hoje.ano}`;
     if (tipo === 'retirada') {
       aviso = outroAbertoHoje
         ? `Hoje (${diaHoje}) não tem retirada (só entrega).${textoFechamentos}${textoEspecialPrevisao} Você pode confirmar agora e retirar ${texto}.`
@@ -3076,12 +3661,17 @@ function previsaoRecebimentoCliente(tipo, horarios, agora = new Date(), datasFec
     }
   } else if (agoraSP.diaSemana === 0 && !periodoHoje
       && !periodoDoDiaCliente(hOutro, 0)) {
+    // "e feriados" só com data fechada futura na lista, igual ao
+    // texto dos horários — lista vazia não promete feriado fechado.
     const fechamentoDomingo = temDataFechadaFuturaCliente([...fechadas], agora)
       ? 'domingos e feriados fechado' : 'domingos fechado';
     aviso = tipo === 'retirada'
       ? `Domingo a loja é fechada, sem retirada (${fechamentoDomingo}).${textoFechamentos}${textoEspecialPrevisao} Você pode confirmar agora e retirar ${texto}.`
       : `Domingo a loja é fechada, sem entrega nem retirada (${fechamentoDomingo}).${textoFechamentos}${textoEspecialPrevisao} Você pode confirmar agora: seu pedido sai ${texto}.`;
   } else if (especialHoje) {
+    // Depois do fechamento especial (31/12 depois das 14h): nomeia
+    // o horário especial e os fechamentos no caminho (01/01), e a
+    // previsão é o próximo dia de atendimento (sábado 02/01/2027).
     aviso = tipo === 'retirada'
       ? `Fora do horário especial de retirada de hoje (das ${textoPeriodoCliente(periodoHoje)}): a loja já fechou para retirada.${textoFechamentos}${textoEspecialPrevisao} Você pode confirmar agora e retirar ${texto}.`
       : `Fora do horário especial de entrega de hoje (das ${textoPeriodoCliente(periodoHoje)}): o motoboy não faz mais entregas hoje.${textoFechamentos}${textoEspecialPrevisao} Você pode confirmar agora: seu pedido sai ${texto}.`;
@@ -3090,8 +3680,18 @@ function previsaoRecebimentoCliente(tipo, horarios, agora = new Date(), datasFec
       ? `Fora do horário de retirada de hoje (${textoPeriodoCliente(periodoHoje)}): a loja já fechou para retirada.${textoFechamentos}${textoEspecialPrevisao} Você pode confirmar agora e retirar ${texto}.`
       : `Fora do horário de entrega de hoje (${textoPeriodoCliente(periodoHoje)}): o motoboy não faz mais entregas hoje.${textoFechamentos}${textoEspecialPrevisao} Você pode confirmar agora: seu pedido sai ${texto}.`;
   }
+  // Dentro do horário o aviso não traz o texto da previsão, então a
+  // janela entra como frase própria; fora dele ela já vai dentro do
+  // texto ("sai quarta-feira, ..., entrega entre 9h e 10h ...").
   if (prazoEntrega && situacao === 'dentro_horario') {
     aviso += ` Prazo de entrega: ${prazoEntrega.janela} (1 a 2 horas após o pedido).`;
+  }
+  // Pausa ativa que volta antes da abertura: não atrasa a previsão,
+  // mas a pessoa fica sabendo da pausa e da volta igual.
+  if (pausaAtiva && situacao !== 'pausa') {
+    aviso = `A ${rotulo} está pausada agora (pausa temporária da loja) `
+      + `e volta ${textoRetornoPausaCliente(pausaAtiva)}, antes do próximo `
+      + `horário de ${rotulo}. ${aviso}`;
   }
   return {
     tipo: rotulo,
@@ -3099,19 +3699,23 @@ function previsaoRecebimentoCliente(tipo, horarios, agora = new Date(), datasFec
     prazo_entrega: prazoEntrega,
     dentro_horario: situacao === 'dentro_horario',
     data: dataISO,
-    // Chave de conferência: tipo, data, situação, período da
-    // previsão, período de hoje, se hoje/o dia da previsão são
-    // horário especial, fechamentos no caminho E a janela de 1 a
-    // 2 horas — checkout aberto das 9h07 às 11h30 não grava a
-    // janela nova sem reconfirmar (igual ao servidor). A tela
-    // tolera a janela andar poucos minutos (previsão reconhecida,
-    // abaixo) para não pedir reconfirmação a cada minuto.
+    // Chave de conferência da previsão exibida: cobre tipo, data,
+    // situação, período do dia da previsão, período de hoje, se
+    // hoje/o dia da previsão são horário especial, os fechamentos
+    // no caminho E a janela de 1 a 2 horas da entrega. Sem a
+    // janela, checkout aberto das 9h07 (entre 10h07 e 11h07) até
+    // as 11h30 gravava a janela nova (entre 12h30 e 13h30) sem a
+    // pessoa reconfirmar. Quem compara (tela e servidor) tolera a
+    // janela andar poucos minutos, para não virar loop de
+    // reconfirmação a cada minuto — ver previsaoEsperadaConfere
+    // no servidor e a previsão reconhecida na tela.
     chave: [rotulo, dataISO, situacao,
       periodo ? periodo.join('-') : 'fechado',
       periodoHoje ? periodoHoje.join('-') : 'fechado-hoje',
       especialHoje ? 'especial-hoje' : 'normal-hoje',
       especialPrevisao ? 'especial-previsao' : 'normal-previsao',
       fechamentos.map((f) => f.iso).join(','),
+      pausaAtiva ? `pausa-${pausaAtiva.escopo}-${pausaAtiva.ate}` : 'sem-pausa',
       prazoEntrega
         ? `janela-${prazoEntrega.inicio_minutos}-${prazoEntrega.fim_minutos}`
         : 'sem-janela'].join(':'),
@@ -3119,6 +3723,8 @@ function previsaoRecebimentoCliente(tipo, horarios, agora = new Date(), datasFec
     aviso,
     especial_hoje: especialHoje,
     fechamentos: fechamentos.map((f) => f.iso),
+    pausa: pausaAtiva
+      ? { ...pausaAtiva, retorno: textoRetornoPausaCliente(pausaAtiva) } : null,
   };
 }
 // [horarios-loja:fim-logica]
@@ -3409,11 +4015,25 @@ function marcarPeriodoFestivoVisto(periodo) {
     return false;
   }
 }
-function mostrarPopupFestivoBoasVindas() {
+async function mostrarPopupFestivoBoasVindas() {
   const fundo = document.getElementById('popup-festivo-backdrop');
   if (!fundo || popupFestivoAberto) return;
-  const areaLojista = document.getElementById('view-admin');
-  if (areaLojista && !areaLojista.hidden) return;
+  // Só na vitrine, e só depois que a rota inicial já abriu (quem
+  // chama é o fim da carga inicial): link direto para produto ou
+  // conta não marca o período como visto nem rouba o foco do
+  // detalhe — a boas-vindas fica para a primeira entrada na
+  // vitrine. Na área do lojista, nunca.
+  const naVitrine = () => {
+    const loja = document.getElementById('view-loja');
+    const detalhe = document.getElementById('view-detalhe');
+    const conta = document.getElementById('view-conta');
+    const admin = document.getElementById('view-admin');
+    return !!loja && !loja.hidden
+      && (!detalhe || detalhe.hidden)
+      && (!conta || conta.hidden)
+      && (!admin || admin.hidden);
+  };
+  if (!naVitrine()) return;
   // Outro painel aberto na entrada (não é o caminho normal): não
   // empilha pop-up por cima nem marca como visto.
   const outroAberto = ['carrinho', 'checkout-backdrop',
@@ -3424,18 +4044,35 @@ function mostrarPopupFestivoBoasVindas() {
   if (outroAberto) return;
   const mensagem = mensagemFestivaAgoraCliente();
   if (!mensagem || !mensagem.boasVindas) return;
-  if (!marcarPeriodoFestivoVisto(mensagem.periodo)) return;
-  const cartao = document.getElementById('popup-festivo');
-  cartao.className = `modal modal-festivo festa-${mensagem.tema}`;
-  document.getElementById('popup-festivo-titulo').textContent =
-    mensagem.boasVindas.titulo;
-  document.getElementById('popup-festivo-texto').textContent =
-    mensagem.boasVindas.texto;
-  focoAntesPopupFestivo = document.activeElement;
-  fundo.hidden = false;
-  popupFestivoAberto = true;
-  document.body.style.overflow = 'hidden';
-  document.getElementById('btn-fechar-popup-festivo').focus();
+  const abrir = () => {
+    // Reivindicar o período e abrir é uma coisa só: duas abas
+    // abrindo juntas, só a primeira marca e mostra — a outra
+    // encontra o período já visto e não empilha outro pop-up.
+    if (popupFestivoAberto || !naVitrine()) return;
+    if (!marcarPeriodoFestivoVisto(mensagem.periodo)) return;
+    const cartao = document.getElementById('popup-festivo');
+    cartao.className = `modal modal-festivo festa-${mensagem.tema}`;
+    document.getElementById('popup-festivo-titulo').textContent =
+      mensagem.boasVindas.titulo;
+    document.getElementById('popup-festivo-texto').textContent =
+      mensagem.boasVindas.texto;
+    focoAntesPopupFestivo = document.activeElement;
+    fundo.hidden = false;
+    popupFestivoAberto = true;
+    document.body.style.overflow = 'hidden';
+    document.getElementById('btn-fechar-popup-festivo').focus();
+  };
+  // A trava do navegador serializa a reivindicação entre as abas
+  // (ler-marcar no localStorage, sozinho, deixava as duas lerem
+  // "não visto" ao mesmo tempo). Sem a trava, vale o caminho
+  // direto, como antes.
+  if (navigator.locks && navigator.locks.request) {
+    try {
+      await navigator.locks.request('popup-festivo-boas-vindas', abrir);
+      return;
+    } catch (e) { /* trava indisponível: segue sem ela */ }
+  }
+  abrir();
 }
 function fecharPopupFestivo() {
   const fundo = document.getElementById('popup-festivo-backdrop');
@@ -3471,7 +4108,8 @@ document.addEventListener('keydown', (e) => {
     : botoes[(indice + 1) % botoes.length];
   proximo.focus();
 });
-mostrarPopupFestivoBoasVindas();
+// A abertura do pop-up festivo NÃO é aqui: ela espera a rota
+// inicial abrir (fim de carregarTudo) e só acontece na vitrine.
 // Saudação maior da confirmação: preenchida a cada pedido fechado
 // (mostrarConfirmacao), escondida fora das janelas e no Finados.
 function preencherSaudacaoFestivaConfirmacao() {
@@ -3501,6 +4139,9 @@ function datasFechadasDaConfig() {
 function horariosEspeciaisDaConfig() {
   return normalizarHorariosEspeciaisCliente(config && config.horarios_especiais);
 }
+function pausaDaConfig() {
+  return normalizarPausaCliente(config && config.pausa);
+}
 // Endereço da loja na redação do protótipo ("..., CEP ..."), mesmo
 // se o gravado ainda estiver com " - CEP" de antes.
 function enderecoLojaCliente() {
@@ -3510,12 +4151,14 @@ function enderecoLojaCliente() {
 function textoHorarioEntregaCliente() {
   return String((config && config.horario_entrega) || '').trim()
     || textoHorarioCliente('entrega', horariosDaConfig(),
-      datasFechadasDaConfig(), horariosEspeciaisDaConfig());
+      datasFechadasDaConfig(), horariosEspeciaisDaConfig(),
+      new Date(), pausaDaConfig());
 }
 function textoHorarioRetiradaCliente() {
   return String((config && (config.horario_retirada || config.horario_loja)) || '').trim()
     || textoHorarioCliente('retirada', horariosDaConfig(),
-      datasFechadasDaConfig(), horariosEspeciaisDaConfig());
+      datasFechadasDaConfig(), horariosEspeciaisDaConfig(),
+      new Date(), pausaDaConfig());
 }
 
 // ---------------------------------------------------------------------------
@@ -3625,6 +4268,10 @@ async function carregarTudo() {
     } catch (e) { /* segue sem estado de histórico */ }
   }
   await aplicarRotaAtual({ prepararVitrine: true });
+  // Rota inicial já aberta: se é a vitrine, a boas-vindas festiva
+  // da primeira entrada do período aparece agora (produto/conta
+  // diretos não marcam o período como visto).
+  await mostrarPopupFestivoBoasVindas();
   atualizarCarrinho();
   // Já logado e com carrinho montado (de antes desta aba existir, ou
   // sincronização que falhou): o espelho acompanha. Abrir a loja
@@ -3650,7 +4297,8 @@ const LOTE_GRADE = 48;
 let carregandoMaisGrade = false;
 let cursorGrade = null; // posição do último mostrado (servidor)
 async function mostrarMaisGrade(botao) {
-  if (carregandoMaisGrade || produtos.length >= totalGrade) return;
+  if (carregandoMaisGrade || carregandoProdutos
+      || produtos.length >= totalGrade) return;
   carregandoMaisGrade = true;
   // Filtro/busca que vale agora: se a pessoa trocar enquanto a página
   // carrega, a resposta velha é descartada — nunca mistura produto do
@@ -3658,15 +4306,21 @@ async function mostrarMaisGrade(botao) {
   const seqDoFiltro = seqCarregar;
   const restaurar = botao ? botaoCarregando(botao, 'Carregando…') : null;
   try {
-    const busca = document.getElementById('busca').value.trim();
+    // A página seguinte é da grade que está na tela: termo
+    // digitado e não enviado no campo não mistura busca nova na
+    // lista antiga (só Enter ou "Ver todos" enviam a busca).
+    const filtro = filtroGradeAtual || {
+      busca: '', categoriaFiltro, somenteOfertas,
+    };
+    const busca = filtro.busca || '';
     const params = new URLSearchParams({ pagina: String(paginaGrade + 1), por_pagina: String(LOTE_GRADE) });
     // Cursor: continua depois do último mostrado (inativar item da
     // página anterior não pula produto, como o deslocamento fazia).
     if (cursorGrade) params.set('depois_de', cursorGrade);
     else if (produtos.length) params.set('depois_de', String(produtos[produtos.length - 1].id));
     if (busca) params.set('busca', busca);
-    if (categoriaFiltro) params.set('categoria', categoriaFiltro);
-    if (somenteOfertas) params.set('promocao', '1');
+    if (filtro.categoriaFiltro) params.set('categoria', filtro.categoriaFiltro);
+    if (filtro.somenteOfertas) params.set('promocao', '1');
     const r = await api('/api/produtos?' + params.toString());
     if (seqDoFiltro !== seqCarregar) return;
     const novos = (r.produtos || []).filter((p) => !produtos.some((x) => x.id === p.id));
@@ -3693,13 +4347,31 @@ async function mostrarMaisGrade(botao) {
 // janela local da promoção continua valendo no desenho).
 async function carregarProdutos(opcoes = {}) {
   const silencioso = !!opcoes.silencioso;
-  const busca = document.getElementById('busca').value.trim();
+  // Recarga silenciosa (voltar à aba, virada de promoção) e volta
+  // para a vitrine recarregam a grade que está na tela: termo
+  // digitado e não enviado no campo não troca as seções pela
+  // busca sob o título/endereço antigos. Navegação de verdade
+  // (Enter, "Ver todos", categoria, banner, rota) lê o campo e os
+  // filtros que ela acabou de pôr.
+  const manterFiltro = (silencioso || opcoes.manterFiltro)
+    && !!filtroGradeAtual;
+  const busca = manterFiltro
+    ? (filtroGradeAtual.busca || '')
+    : document.getElementById('busca').value.trim();
+  const categoriaDaCarga = manterFiltro
+    ? (filtroGradeAtual.categoriaFiltro || '') : categoriaFiltro;
+  const ofertasDaCarga = manterFiltro
+    ? !!filtroGradeAtual.somenteOfertas : somenteOfertas;
+  if (manterFiltro) {
+    categoriaFiltro = categoriaDaCarga;
+    somenteOfertas = ofertasDaCarga;
+  }
   // Filtro desta carga, guardado junto com a grade quando ela vale:
   // é ele que diz a qual endereço a grade pertence ao voltar.
   const filtroDestaCarga = {
-    busca, categoriaFiltro, somenteOfertas,
+    busca, categoriaFiltro: categoriaDaCarga, somenteOfertas: ofertasDaCarga,
   };
-  const modoSecoes = !categoriaFiltro && !somenteOfertas && !busca;
+  const modoSecoes = !categoriaDaCarga && !ofertasDaCarga && !busca;
   const paginasPreservar = silencioso && opcoes.preservarPaginas && !modoSecoes
     ? Math.max(1, paginaGrade || 1) : 1;
   const paramsDaPagina = (pagina) => {
@@ -3712,9 +4384,9 @@ async function carregarProdutos(opcoes = {}) {
       params.set('pagina', String(pagina));
       params.set('por_pagina', String(LOTE_GRADE));
       if (busca) params.set('busca', busca);
-      if (categoriaFiltro) params.set('categoria', categoriaFiltro);
+      if (categoriaDaCarga) params.set('categoria', categoriaDaCarga);
       // No modo ofertas, o servidor devolve só quem está em promoção agora.
-      if (somenteOfertas) params.set('promocao', '1');
+      if (ofertasDaCarga) params.set('promocao', '1');
     }
     return params;
   };
@@ -4127,6 +4799,18 @@ function renderSugestoes(termo) {
 async function atualizarSugestoes() {
   const termo = campoBusca.value.trim();
   if (termo.length < 2) { fecharSugestoes(); return; }
+  // O campo tem maxlength de 200; termo maior (endereço colado,
+  // por exemplo) avisa na caixa em vez de fechar em silêncio.
+  if (termo.length > 200) {
+    seqSugestoes++;
+    sugestoesAtuais = [];
+    sugestaoSelecionada = -1;
+    caixaSugestoes.innerHTML = '<p class="sugestao-vazia">A busca é longa demais: use até 200 caracteres, com o nome do produto.</p>';
+    caixaSugestoes.hidden = false;
+    campoBusca.setAttribute('aria-expanded', 'true');
+    campoBusca.removeAttribute('aria-activedescendant');
+    return;
+  }
   const seq = ++seqSugestoes;
   // Se a resposta demorar, a lista avisa "Buscando…" em vez de parecer
   // travada ou continuar mostrando a sugestão do termo anterior.
@@ -4413,12 +5097,25 @@ function filtrarCategoria(id) {
     const cabeTudo = trilho.scrollWidth <= trilho.clientWidth + 2;
     anterior.hidden = cabeTudo;
     proxima.hidden = cabeTudo;
-    anterior.disabled = trilho.scrollLeft <= 0;
-    proxima.disabled = trilho.scrollLeft >= trilho.scrollWidth - trilho.clientWidth - 2;
+    // aria-disabled, não disabled: desabilitar a seta focada ao
+    // chegar na ponta jogava o foco do teclado no corpo da
+    // página. Ela continua focável e o clique na ponta não faz
+    // nada (a faixa já está no fim).
+    anterior.setAttribute('aria-disabled',
+      trilho.scrollLeft <= 0 ? 'true' : 'false');
+    proxima.setAttribute('aria-disabled',
+      trilho.scrollLeft >= trilho.scrollWidth - trilho.clientWidth - 2
+        ? 'true' : 'false');
   }
 
-  anterior.addEventListener('click', () => trilho.scrollBy({ left: -260, behavior: 'smooth' }));
-  proxima.addEventListener('click', () => trilho.scrollBy({ left: 260, behavior: 'smooth' }));
+  anterior.addEventListener('click', () => {
+    if (anterior.getAttribute('aria-disabled') === 'true') return;
+    trilho.scrollBy({ left: -260, behavior: 'smooth' });
+  });
+  proxima.addEventListener('click', () => {
+    if (proxima.getAttribute('aria-disabled') === 'true') return;
+    trilho.scrollBy({ left: 260, behavior: 'smooth' });
+  });
   trilho.addEventListener('scroll', atualizarSetas, { passive: true });
   window.addEventListener('resize', atualizarSetas);
 
@@ -4660,10 +5357,16 @@ function renderProdutos() {
   const secoes = document.getElementById('secoes-categorias');
   const tituloLinha = document.getElementById('titulo-produtos').closest('.titulo-linha');
   const vazio = document.getElementById('produtos-vazio');
-  const busca = document.getElementById('busca').value.trim();
+  // O desenho é o da grade que está na tela: termo digitado e não
+  // enviado não troca seções por grade (nem o texto de vazio).
+  const filtro = filtroGradeAtual || {
+    busca: document.getElementById('busca').value.trim(),
+    categoriaFiltro, somenteOfertas,
+  };
+  const busca = filtro.busca || '';
   // Página inicial sem filtro: seções por categoria. Com busca, filtro
   // de categoria ou modo ofertas: a grade única de antes.
-  const modoSecoes = !categoriaFiltro && !somenteOfertas && !busca;
+  const modoSecoes = !filtro.categoriaFiltro && !filtro.somenteOfertas && !busca;
 
   const mais = document.getElementById('produtos-mais');
   if (carregandoProdutos) {
@@ -4677,20 +5380,20 @@ function renderProdutos() {
   }
 
   if (erroCarregarProdutos) {
-    tituloLinha.hidden = !categoriaFiltro && !somenteOfertas && !busca;
+    tituloLinha.hidden = !filtro.categoriaFiltro && !filtro.somenteOfertas && !busca;
     el.hidden = produtos.length === 0 || modoSecoes;
     secoes.hidden = produtos.length === 0 || !modoSecoes;
     if (produtos.length && modoSecoes) secoes.innerHTML = secoesHome();
     if (mais) mais.innerHTML = '';
     vazio.hidden = false;
     vazio.innerHTML = 'Não consegui carregar os produtos agora. Confira sua internet e tente de novo.<br>'
-      + '<button type="button" class="btn-ver-mais" onclick="carregarProdutos()">Tentar de novo</button>';
+      + '<button type="button" class="btn-ver-mais" onclick="carregarProdutos({ manterFiltro: true })">Tentar de novo</button>';
     observarFotos();
     return;
   }
 
   vazio.hidden = (modoSecoes ? totalGrade : produtos.length) > 0;
-  if (somenteOfertas) {
+  if (filtro.somenteOfertas) {
     vazio.textContent = 'Nenhum produto em promoção agora. Volte em breve — as ofertas relâmpago mudam sempre!';
   } else if (busca && buscaSemPalavraValida) {
     // Só ligação/símbolo ("para", "!!!"): explica o que digitar, em
@@ -4724,7 +5427,7 @@ function renderProdutos() {
     if (mais) {
       mais.innerHTML = produtos.length < totalGrade
         ? `<div class="mostrar-mais"><p class="muted small">Mostrando ${produtos.length} de ${totalGrade} produtos</p>
-           <button type="button" class="btn-ver-mais" onclick="mostrarMaisGrade(this)">Mostrar mais produtos</button></div>`
+           <button type="button" class="btn-ver-mais" data-foco="mostrar-mais-grade" onclick="mostrarMaisGrade(this)">Mostrar mais produtos</button></div>`
         : (totalGrade > LOTE_GRADE
           ? `<div class="mostrar-mais"><p class="muted small">Mostrando todos os ${totalGrade} produtos</p></div>` : '');
     }
@@ -5743,8 +6446,24 @@ function subtotalCarrinhoCentavos() {
     && !quantidadePendenteDoItem(item, pendentes) ? soma
     : soma + centavosDe(precoItemCarrinho(item)) * item.quantidade), 0);
 }
+// Item coberto pela tentativa pendente (resposta perdida): a
+// quantidade dele já estava no envio que pode ter virado pedido.
+// Esse item não barra o reenvio da mesma chave — inativar o
+// produto ou ele ganhar opções depois da resposta perdida não
+// pode impedir a pessoa de recuperar a confirmação (o servidor,
+// com a mesma chave, devolve o pedido original). Quantidade
+// maior que a da tentativa não está coberta: é compra nova.
+function itemCobertoPorTentativaPendente(item, pendentes) {
+  const qtdPendente = quantidadePendenteDoItem(
+    item, pendentes || itensTentativaPendente());
+  return qtdPendente > 0 && qtdPendente >= item.quantidade;
+}
+// Indisponível que de fato barra abrir/confirmar: o da tentativa
+// pendente daquele item passa, para reenviar a chave.
 function itemCarrinhoIndisponivel() {
-  return carrinho.find((item) => item.indisponivel) || null;
+  const pendentes = itensTentativaPendente();
+  return carrinho.find((item) => item.indisponivel
+    && !itemCobertoPorTentativaPendente(item, pendentes)) || null;
 }
 function removerItemCarrinho(id, varianteId = null) {
   sincronizarCarrinhoOutraAba();
@@ -5830,7 +6549,10 @@ function atualizarCarrinho() {
             </select>
           </label>
         </span>` : '';
-      const indisponivel = !!item.indisponivel;
+      // Indisponível da tentativa pendente continua no total (é o
+      // reenvio da chave): só o indisponível comum fica fora.
+      const indisponivel = !!item.indisponivel
+        && !itemCobertoPorTentativaPendente(item);
       return `
       <div class="carrinho-item">
         ${p && p.imagem ? `<img src="${esc(p.imagem)}" alt="" loading="lazy" decoding="async" onerror="this.outerHTML='<span class=&quot;carrinho-sem-foto&quot;>Sem foto</span>'">` : '<span class="carrinho-sem-foto">Sem foto</span>'}
@@ -5905,10 +6627,16 @@ function selecionarOpcaoCarrinho(produtoId, varianteId) {
   conferirCarrinho(true);
 }
 
-// Ainda falta escolher opção em algum item? (conferido ou já conhecido)
+// Ainda falta escolher opção em algum item? (conferido ou já
+// conhecido). Item da tentativa pendente não barra: ele foi
+// enviado sem opção (o produto ganhou opções depois da resposta
+// perdida) e escolher opção agora mudaria a assinatura — chave
+// nova, pedido duplicado. O reenvio é com a mesma chave.
 function itemCarrinhoSemOpcao() {
+  const pendentes = itensTentativaPendente();
   return carrinho.find((item) => {
     if (item.variante_id) return false;
+    if (itemCobertoPorTentativaPendente(item, pendentes)) return false;
     if (item.precisa_opcao) return true;
     const p = produtos.find((x) => x.id === item.produto_id);
     return !!(p && (p.variantes || []).length);
@@ -6479,8 +7207,10 @@ function atualizarResumoCheckout(tipo) {
       const p = produtos.find((x) => x.id === item.produto_id);
       const nome = p ? p.nome : (item.nome || 'Produto');
       const rotulo = item.variante_rotulo ? ` — ${esc(item.variante_rotulo)}` : '';
-      return `<div class="linha"><span>${item.quantidade}x ${esc(nome)}${rotulo}${item.indisponivel ? ' (indisponível — fora do total)' : ''}</span>`
-        + `<strong>${item.indisponivel ? '—' : fmt(precoItemCarrinho(item) * item.quantidade)}</strong></div>`;
+      const indisponivelFora = item.indisponivel
+        && !itemCobertoPorTentativaPendente(item);
+      return `<div class="linha"><span>${item.quantidade}x ${esc(nome)}${rotulo}${indisponivelFora ? ' (indisponível — fora do total)' : ''}</span>`
+        + `<strong>${indisponivelFora ? '—' : fmt(precoItemCarrinho(item) * item.quantidade)}</strong></div>`;
     }).join('');
   }
   document.getElementById('ck-subtotal').textContent = fmt(subtotal);
@@ -6505,38 +7235,38 @@ function textoLocalLojaCliente() {
 // Previsão de horário do checkout: NÃO fica como frase longa na
 // tela (pedido do dono, 25/12/2026 — a pessoa não para para ler).
 // Ela aparece em pop-up quando a pessoa clica para confirmar, para
-// ela ver de verdade o dia/horário antes de fechar. A previsão
-// fica guardada: se o horário virar durante a conferência, a
-// confirmação para e pede de novo (e o pop-up mostra a nova).
+// ela ver de verdade o dia/horário antes de fechar. O pop-up
+// mostra a previsão calculada NA HORA do clique — não há trava
+// antes dele comparando com uma previsão que a pessoa nunca viu
+// (demorar preenchendo ou cruzar o fechamento só faz o pop-up
+// mostrar o dia/janela novos, que é o que ela confirma).
 let previsaoExibidaCheckout = null;
-// Previsão que a pessoa reconheceu: a que estava na tela quando o
-// checkout abriu (ou trocou Entrega/Retirada, ou ela reconfirmou).
-// O relógio de 30s atualiza o TEXTO (a janela anda na tela), mas
-// não troca a reconhecida em silêncio — senão checkout aberto das
-// 9h07 às 11h30 confirmava a janela nova sem reconfirmar. Na
-// confirmação, janela que andou 15+ minutos (ou qualquer outra
-// mudança da chave) para e pede reconfirmação uma vez; andar
-// poucos minutos não para, para não virar loop a cada minuto.
-let previsaoReconhecidaCheckout = null;
-const TOLERANCIA_JANELA_RECONFIRMAR_MIN = 15;
-function previsaoMudouParaReconfirmar(antes, agora) {
-  if (!antes || !agora || antes.chave === agora.chave) return false;
+// Depois do OK do pop-up a previsão é recalculada: quem lê devagar
+// não pode cair em 409 porque a janela andou enquanto lia. Só a
+// janela andando no mesmo dia/situação, até 15 minutos, envia sem
+// parar (com a previsão fresca no corpo — ela não entra na
+// assinatura da chave, então a chave continua a mesma, inclusive
+// no reenvio de tentativa pendente). Mudou o dia, a situação, o
+// período ou a janela andou mais que isso: o pop-up aparece de
+// novo com a previsão nova, e só o OK dele envia.
+const TOLERANCIA_JANELA_POS_POPUP_MIN = 15;
+function previsaoAceitavelAposPopup(mostrada, depois) {
+  if (!mostrada || !depois) return true;
+  if (mostrada.chave === depois.chave) return true;
   const semJanela = (chave) => String(chave).replace(/:janela-\d+-\d+$|:sem-janela$/, '');
-  if (semJanela(antes.chave) !== semJanela(agora.chave)) return true;
-  const inicioAntes = antes.prazo_entrega && antes.prazo_entrega.inicio_minutos;
-  const inicioAgora = agora.prazo_entrega && agora.prazo_entrega.inicio_minutos;
-  if (inicioAntes == null || inicioAgora == null) return true;
-  return Math.abs(inicioAgora - inicioAntes)
-    >= TOLERANCIA_JANELA_RECONFIRMAR_MIN;
+  if (semJanela(mostrada.chave) !== semJanela(depois.chave)) return false;
+  const inicioMostrada = mostrada.prazo_entrega
+    && mostrada.prazo_entrega.inicio_minutos;
+  const inicioDepois = depois.prazo_entrega
+    && depois.prazo_entrega.inicio_minutos;
+  if (inicioMostrada == null || inicioDepois == null) return false;
+  return Math.abs(inicioDepois - inicioMostrada)
+    <= TOLERANCIA_JANELA_POS_POPUP_MIN;
 }
-function atualizarInfoHorarioCheckout(opcoes = {}) {
+function atualizarInfoHorarioCheckout() {
   const tipo = tipoEntregaCheckout();
-  const previsao = previsaoRecebimentoCliente(tipo, horariosDaConfig(), new Date(), datasFechadasDaConfig(), horariosEspeciaisDaConfig());
+  const previsao = previsaoRecebimentoCliente(tipo, horariosDaConfig(), new Date(), datasFechadasDaConfig(), horariosEspeciaisDaConfig(), pausaDaConfig());
   previsaoExibidaCheckout = previsao;
-  if (!opcoes.manterReconhecida || !previsaoReconhecidaCheckout
-      || previsaoReconhecidaCheckout.tipo !== previsao.tipo) {
-    previsaoReconhecidaCheckout = previsao;
-  }
   return previsao;
 }
 // Pop-up de confirmação com a previsão: é aqui que a pessoa lê o
@@ -6560,9 +7290,7 @@ function confirmarPrevisaoNoPopup(tipo, previsao, total) {
 setInterval(() => {
   const backdrop = document.getElementById('checkout-backdrop');
   if (backdrop && !backdrop.hidden && !checkoutTravado) {
-    // Só o texto acompanha o relógio; a previsão reconhecida fica,
-    // para a confirmação comparar com o que a pessoa viu ao abrir.
-    atualizarInfoHorarioCheckout({ manterReconhecida: true });
+    atualizarInfoHorarioCheckout();
   }
 }, 30000);
 
@@ -6663,6 +7391,10 @@ async function abrirCheckoutConferido() {
     false, 9000);
   }
   if (carrinho.length === 0) { toast('Seu carrinho está vazio.'); abrirCarrinho(); return; }
+  // Os dois portões respeitam a tentativa pendente daquele item
+  // (ver itemCobertoPorTentativaPendente): reenviar a chave não
+  // pode ser barrado porque o produto inativou/ganhou opções
+  // depois da resposta perdida.
   const indisponivelAbertura = itemCarrinhoIndisponivel();
   if (indisponivelAbertura) {
     abrirCarrinho();
@@ -6986,9 +7718,6 @@ function itensTentativaPendente() {
   }
   return porChave;
 }
-function tentativaPedidoPendente() {
-  return itensTentativaPendente().size > 0;
-}
 function quantidadePendenteDoItem(item, pendentes) {
   const rotulo = String(item.variante_rotulo || '').trim().toLowerCase();
   return pendentes.get(`${item.produto_id}|${rotulo}`)
@@ -7193,7 +7922,7 @@ async function finalizarPedido(event) {
   }
   sincronizarCarrinhoOutraAba();
   const indisponivelEnvio = itemCarrinhoIndisponivel();
-  if (indisponivelEnvio && !tentativaPedidoPendente()) {
+  if (indisponivelEnvio) {
     fecharCheckout(true);
     abrirCarrinho();
     toast(`"${indisponivelEnvio.nome || 'Um produto'}" está indisponível no momento e não entra no pedido. Remova esse item do carrinho para continuar.`, false, 8000);
@@ -7213,12 +7942,6 @@ async function finalizarPedido(event) {
     : totalComEntrega(subtotalExibido, tipo);
   const pagamentoExibido = document.getElementById('ck-pagamento').value;
   const composicaoExibida = composicaoExibidaCheckout;
-  // Previsão que a pessoa está vendo AGORA, capturada ANTES da
-  // conferência: recarregar a config já redesenha o aviso e
-  // sobrescreve previsaoExibidaCheckout — ler depois comparava a
-  // previsão nova com ela mesma e o horário virando nessa janela
-  // (18h, horário editado) fechava sem reconfirmar.
-  const previsaoAntes = previsaoReconhecidaCheckout || previsaoExibidaCheckout;
   btn.textContent = 'Conferindo preços…';
   const [avisosConferencia, configOk] = await Promise.all(
     [conferirCarrinho(false), recarregarConfig()]);
@@ -7251,18 +7974,11 @@ async function finalizarPedido(event) {
     toast('A forma de recebimento mudou durante a conferência. Confira o resumo e confirme de novo.', false, 7000);
     return;
   }
-  // O horário virou durante a conferência (ex.: passou das 18h e a
-  // entrega de hoje acabou): atualiza o aviso e para aqui, para a
-  // pessoa confirmar de novo sabendo que o pedido sai no próximo
-  // dia de entrega — nunca fecha com previsão diferente da exibida.
-  // (previsaoAntes foi capturada antes da conferência, acima.)
+  // Previsão calculada agora, para o pop-up: se o horário virou
+  // durante o preenchimento/conferência (ex.: passou das 18h), o
+  // pop-up já mostra o próximo dia — sem trava antes dele pedindo
+  // um segundo confirmar para só então mostrar a previsão.
   const previsaoAgora = atualizarInfoHorarioCheckout();
-  if (previsaoMudouParaReconfirmar(previsaoAntes, previsaoAgora)) {
-    toast('O horário de entrega/retirada mudou enquanto você conferia. '
-      + 'Confirme de novo para ver a previsão atualizada no pop-up.',
-      false, 9000);
-    return;
-  }
   const pagamentoAgora = document.getElementById('ck-pagamento').value;
   const composicaoMudou = composicaoCarrinho() !== composicaoExibida;
   atualizarResumoCheckout(tipo);
@@ -7306,15 +8022,61 @@ async function finalizarPedido(event) {
   // Pop-up com a previsão (loja fechada, dia previsto, janela,
   // endereço da retirada): a pessoa confirma vendo, ou volta ao
   // checkout com tudo digitado. Só depois do OK o pedido é enviado.
-  if (!confirmarPrevisaoNoPopup(tipo, previsaoAgora, totalNovo)) {
-    return;
+  // Depois de CADA OK, antes de enviar:
+  // - outra aba pode ter fechado/mexido no carrinho enquanto o
+  //   pop-up estava aberto (o confirm nativo segura o aviso de
+  //   mudança): sincroniza e compara composição/total com o que
+  //   foi confirmado — mudou ou esvaziou, para com aviso em vez
+  //   de gerar um 2º pedido com a composição velha;
+  // - a previsão é recalculada: só a janela andando no mesmo
+  //   dia/situação até 15 min envia sem parar; mudou dia/situação
+  //   (ou a janela andou mais), o pop-up volta com a previsão
+  //   nova. A previsão fresca vai no corpo e não entra na
+  //   assinatura, então a chave de idempotência é a mesma de
+  //   sempre — tentativa pendente reenvia a mesma chave e o
+  //   servidor devolve o pedido original, sem duplicar.
+  let previsaoMostrada = previsaoAgora;
+  let previsaoParaEnvio = null;
+  while (!previsaoParaEnvio) {
+    if (!confirmarPrevisaoNoPopup(tipo, previsaoMostrada, totalNovo)) {
+      return;
+    }
+    sincronizarCarrinhoOutraAba();
+    const semOpcaoDepois = itemCarrinhoSemOpcao();
+    const indisponivelDepois = itemCarrinhoIndisponivel();
+    if (carrinho.length === 0 || semOpcaoDepois || indisponivelDepois) {
+      fecharCheckout(true);
+      abrirCarrinho();
+      toast(carrinho.length === 0
+        ? 'Seu carrinho mudou em outra aba e ficou vazio, então este pedido não foi enviado. Confira o carrinho para continuar.'
+        : semOpcaoDepois
+          ? `Escolha uma opção de "${semOpcaoDepois.nome || 'um produto'}" no carrinho para continuar.`
+          : `"${indisponivelDepois.nome || 'Um produto'}" está indisponível no momento e não entra no pedido. Remova esse item do carrinho para continuar.`,
+      false, 8000);
+      return;
+    }
+    const totalDepois = totalComEntrega(subtotalCarrinho(), tipo);
+    if (composicaoCarrinho() !== composicaoExibida
+        || centavosDe(totalDepois) !== centavosDe(totalNovo)) {
+      atualizarResumoCheckout(tipo);
+      toast(`Os itens do pedido mudaram (carrinho alterado em outra aba). Confira a lista e o total ${fmt(totalDepois)} e confirme de novo.`,
+        false, 8000);
+      return;
+    }
+    const previsaoDepois = atualizarInfoHorarioCheckout();
+    if (previsaoAceitavelAposPopup(previsaoMostrada, previsaoDepois)) {
+      previsaoParaEnvio = previsaoDepois;
+    } else {
+      previsaoMostrada = previsaoDepois;
+    }
   }
   const corpo = {
     total_esperado: centavosDe(totalNovo) / 100,
-    // Previsão exibida: se o horário virar entre a conferência e o
-    // envio, o servidor recusa (409) em vez de gravar outra previsão
-    // em silêncio. Não entra na chave de idempotência.
-    previsao_esperada: previsaoAgora ? previsaoAgora.chave : undefined,
+    // Previsão recalculada depois do OK: se o horário virar entre
+    // daqui e o envio, o servidor recusa (409) em vez de gravar
+    // outra previsão em silêncio. Não entra na chave de
+    // idempotência.
+    previsao_esperada: previsaoParaEnvio ? previsaoParaEnvio.chave : undefined,
     cliente_nome: document.getElementById('ck-nome').value.trim(),
     telefone: telefoneDoCampo('ck-telefone'),
     tipo_entrega: tipo,
@@ -7945,15 +8707,27 @@ for (const [formId, prefixo, incluirConta] of [
 // Uma opção por vez: a página abre no login; quem não tem conta
 // clica na mensagem embaixo e vai para o criar conta (e volta pelo
 // mesmo caminho).
+// Trocar Entrar <-> Criar conta foca o título do card que abre:
+// o botão clicado some com o card anterior e o foco do teclado
+// caía no corpo da página. Abrir a conta já no login (carga,
+// sair) não rouba foco (semFoco).
+function focarCardConta(idCard) {
+  const titulo = document.querySelector(`#${idCard} h3`);
+  if (!titulo) return;
+  if (!titulo.hasAttribute('tabindex')) titulo.setAttribute('tabindex', '-1');
+  titulo.focus({ preventScroll: true });
+}
 function mostrarCadastroCliente() {
   document.getElementById('card-entrar').hidden = true;
   document.getElementById('card-criar-conta').hidden = false;
   atualizarFaltandoCliente('reg', true);
+  focarCardConta('card-criar-conta');
 }
 
-function mostrarLoginCliente() {
+function mostrarLoginCliente(opcoes = {}) {
   document.getElementById('card-entrar').hidden = false;
   document.getElementById('card-criar-conta').hidden = true;
+  if (!opcoes.semFoco) focarCardConta('card-entrar');
 }
 
 // Abas da Minha conta: "Meus pedidos" logo de cara, "Meus dados"
@@ -8025,6 +8799,69 @@ let tokenPerfilClienteTela = '';
 // salvou no meio), em vez de a tela repovoar do servidor e a edição
 // sumir em silêncio. Senha nunca entra no rascunho.
 let rascunhoPerfilCliente = null;
+// O rascunho também mora na sessão do navegador (igual ao do
+// lojista): F5 no meio da edição não apaga o digitado em
+// silêncio. Preso ao id da conta que digitou, sem senha e sem
+// token guardado, válido por 24h e apagado ao sair — outro
+// cliente neste aparelho não herda o rascunho do anterior.
+const CHAVE_RASCUNHO_PERFIL_CLIENTE = 'rascunho_perfil_cliente';
+function idContaClienteAtual() {
+  try {
+    const t = tokenCliente();
+    if (!t) return null;
+    const id = JSON.parse(atob(
+      t.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).id;
+    return id == null ? null : id;
+  } catch (e) { return null; }
+}
+function gravarRascunhoPerfilClienteSessao() {
+  try {
+    if (!rascunhoPerfilCliente) {
+      sessionStorage.removeItem(CHAVE_RASCUNHO_PERFIL_CLIENTE);
+      return;
+    }
+    const contaId = idContaClienteAtual();
+    if (contaId == null) return;
+    sessionStorage.setItem(CHAVE_RASCUNHO_PERFIL_CLIENTE, JSON.stringify({
+      conta_id: contaId,
+      quando: Date.now(),
+      valores: rascunhoPerfilCliente.valores,
+      esperado: rascunhoPerfilCliente.esperado,
+    }));
+  } catch (e) { /* sem sessionStorage: vale o rascunho em memória */ }
+}
+function restaurarRascunhoPerfilClienteSessao() {
+  if (rascunhoPerfilCliente) return;
+  let dados = null;
+  try {
+    dados = JSON.parse(
+      sessionStorage.getItem(CHAVE_RASCUNHO_PERFIL_CLIENTE) || 'null');
+  } catch (e) { dados = null; }
+  if (!dados || typeof dados !== 'object') return;
+  const contaId = idContaClienteAtual();
+  const vale = (r) => r && typeof r === 'object' && !Array.isArray(r);
+  if (contaId == null || dados.conta_id !== contaId
+      || !Number.isFinite(Number(dados.quando))
+      || Date.now() - Number(dados.quando) > 24 * 60 * 60 * 1000
+      || !vale(dados.valores) || !vale(dados.esperado)) {
+    // Rascunho de outra conta (ou velho demais) não volta: apaga.
+    try {
+      sessionStorage.removeItem(CHAVE_RASCUNHO_PERFIL_CLIENTE);
+    } catch (e) { /* segue */ }
+    return;
+  }
+  const texto = (v) => String(v || '').slice(0, 500);
+  const campos = ['nome', 'telefone', 'cep', 'endereco', 'numero',
+    'bairro', 'cidade', 'complemento', 'ponto_referencia'];
+  const valores = {};
+  const esperado = {};
+  for (const campo of campos) {
+    valores[campo] = texto(dados.valores[campo]);
+    esperado[campo] = texto(dados.esperado[campo]);
+  }
+  valores.sem_numero = dados.valores.sem_numero === true;
+  rascunhoPerfilCliente = { valores, esperado, token: tokenCliente() };
+}
 function valoresPerfilClienteDaTela() {
   return {
     nome: document.getElementById('perfil-nome').value,
@@ -8059,8 +8896,17 @@ function capturarRascunhoPerfilCliente() {
     || texto(valores.ponto_referencia) !== texto(esperado.ponto_referencia);
   rascunhoPerfilCliente = sujo
     ? { valores, esperado, token: tokenCliente() } : null;
+  gravarRascunhoPerfilClienteSessao();
 }
+// F5/fechar a aba no meio da edição (inclusive endereço que a
+// busca de CEP preencheu sem digitação): captura antes de sair.
+window.addEventListener('pagehide', () => {
+  capturarRascunhoPerfilCliente();
+});
 function restaurarRascunhoPerfilCliente() {
+  // Depois do F5 o rascunho só existe na sessão: traz para a
+  // memória (conferindo a conta) antes de restaurar na tela.
+  restaurarRascunhoPerfilClienteSessao();
   if (!rascunhoPerfilCliente) return false;
   // Rascunho de outra conta (troca de login neste aparelho) nunca
   // volta por cima dos dados de quem entrou depois. Token reemitido
@@ -8140,7 +8986,7 @@ async function atualizarConta(abaDesejada = null) {
   document.getElementById('conta-subtitulo').hidden = logado;
   if (!logado) {
     document.getElementById('conta-titulo').textContent = 'Minha conta';
-    mostrarLoginCliente();
+    mostrarLoginCliente({ semFoco: true });
     return;
   }
   // Aba do endereço manda (atualizar em #/conta/dados volta para Meus
@@ -8256,9 +9102,13 @@ async function carregarMeusPedidos(reiniciar = false, botao = null) {
     erroMeusPedidos = true;
     if (reiniciar) temMaisMeusPedidos = false;
     renderMeusPedidos();
-    toast(reiniciar
-      ? 'Não consegui atualizar seus pedidos agora. Confira sua internet e tente de novo.'
-      : 'Não consegui carregar mais pedidos agora. Confira sua internet e tente de novo.');
+    // Recusa do servidor (ex.: busca longa demais) mostra o
+    // motivo dele, não um aviso de internet com a lista velha.
+    toast(e && e.status && e.status < 500 && e.message
+      ? e.message
+      : reiniciar
+        ? 'Não consegui atualizar seus pedidos agora. Confira sua internet e tente de novo.'
+        : 'Não consegui carregar mais pedidos agora. Confira sua internet e tente de novo.');
     return false;
   } finally {
     if (restaurar) restaurar();
@@ -8312,7 +9162,7 @@ function renderMeusPedidos() {
         </div>`).join('')
       + (temMaisMeusPedidos
         ? `<div class="mostrar-mais"><p class="muted small">Mostrando ${listaMeusPedidos.length} de ${totalMeusPedidos} pedidos</p>
-           <button type="button" class="btn-ver-mais" onclick="mostrarMaisMeusPedidos(this)">Mostrar mais pedidos</button></div>`
+           <button type="button" class="btn-ver-mais" data-foco="mostrar-mais-meus-pedidos" onclick="mostrarMaisMeusPedidos(this)">Mostrar mais pedidos</button></div>`
         : ''));
 }
 
@@ -8524,8 +9374,20 @@ async function registrarCliente(event) {
 }
 
 function sairCliente() {
+  // Edição não salva em Meus dados não some em silêncio ao sair:
+  // captura o que está na tela (ou o rascunho da sessão, depois
+  // do F5) e pergunta antes de descartar.
+  restaurarRascunhoPerfilClienteSessao();
+  capturarRascunhoPerfilCliente();
+  if (rascunhoPerfilCliente && !confirm(
+    'Você tem alterações não salvas em Meus dados. '
+    + 'Sair mesmo assim? As alterações serão descartadas.')) {
+    return;
+  }
   encerrarSessaoCliente(true);
   atualizarConta();
+  // O botão Sair some com a sessão: foco no card Entrar que abre.
+  focarCardConta('card-entrar');
 }
 
 // Perfil do cliente: salvar dados, trocar e-mail e trocar senha.
@@ -8575,6 +9437,7 @@ async function salvarDadosCliente(event) {
       // Outro aparelho alterou: formulário recarrega com os dados
       // atuais (nada foi gravado por cima) e a pessoa decide de novo.
       rascunhoPerfilCliente = null;
+      gravarRascunhoPerfilClienteSessao();
       preencherPerfilCliente(e.dados.perfil_atual);
       document.getElementById('conta-titulo').textContent =
         `Olá, ${e.dados.perfil_atual.nome}!`;
@@ -9917,7 +10780,7 @@ async function excluirSelecionados() {
   tratarProdutoEditandoExcluido(agregado.resultados.map((r) => r.id));
   await recarregarAposGravacaoAdmin(async () => {
     await recarregarAdminProdutosAbertos();
-    await carregarProdutos();
+    await carregarProdutos({ manterFiltro: true });
   }, 'A alteração foi salva! Só a lista não atualizou agora — ela pode estar desatualizada; toque na aba de novo para conferir. Não precisa repetir a ação.');
 }
 
@@ -10130,7 +10993,7 @@ async function aplicarEdicaoMassa() {
   }
   await recarregarAposGravacaoAdmin(async () => {
     await recarregarAdminProdutosAbertos();
-    await carregarProdutos();
+    await carregarProdutos({ manterFiltro: true });
   }, 'A alteração foi salva! Só a lista não atualizou agora — ela pode estar desatualizada; toque na aba de novo para conferir. Não precisa repetir a ação.');
 }
 
@@ -10490,7 +11353,7 @@ async function salvarProdutoInterno(event, assinaturaSalva) {
     }
     await recarregarAposGravacaoAdmin(async () => {
       await recarregarAdminProdutosAbertos();
-      await carregarProdutos();
+      await carregarProdutos({ manterFiltro: true });
     }, 'Produto salvo! Só a lista não atualizou agora — ela pode estar desatualizada; toque na aba Produtos de novo para conferir. Não precisa salvar de novo.');
   } catch (e) {
     if (id && e && e.status === 404) {
@@ -10601,7 +11464,7 @@ async function excluirProduto(id, botao) {
       tratarProdutoEditandoExcluido([id]);
       await recarregarAposGravacaoAdmin(async () => {
         await recarregarAdminProdutosAbertos();
-        await carregarProdutos();
+        await carregarProdutos({ manterFiltro: true });
       }, 'Produto excluído! Só a lista não atualizou agora — ela pode estar desatualizada; toque na aba Produtos de novo para conferir. Não precisa excluir de novo.');
     } catch (e) {
       if (e && e.status === 404) {
@@ -11080,7 +11943,7 @@ async function aplicarEdicaoMassaCategoriaAdmin() {
   if (!falhas.length) fecharEdicaoMassaCategoriaAdmin();
   await recarregarAposGravacaoAdmin(async () => {
     await carregarAdminCategorias();
-    await carregarProdutos();
+    await carregarProdutos({ manterFiltro: true });
   }, 'A alteração foi salva! Só a lista não atualizou agora — ela pode estar desatualizada; toque na aba de novo para conferir. Não precisa repetir a ação.');
 }
 
@@ -11113,7 +11976,7 @@ async function alterarCategoriaProdutoAdmin(id, select) {
   toast(`Produto movido para ${nomeNova}.`, true);
   const recarregou = await recarregarAposGravacaoAdmin(async () => {
     await carregarAdminCategorias();
-    await carregarProdutos();
+    await carregarProdutos({ manterFiltro: true });
   }, 'Produto movido! Só a lista não atualizou agora — ela pode estar desatualizada; toque na aba Categorias de novo para conferir. Não precisa mover de novo.');
   // Recarga falhou: o seletor antigo continua na tela e não pode
   // ficar desabilitado para sempre.
@@ -11139,7 +12002,7 @@ async function excluirProdutoDaCategoriaAdmin(id, botao) {
       tratarProdutoEditandoExcluido([id]);
       await recarregarAposGravacaoAdmin(async () => {
         await carregarAdminCategorias();
-        await carregarProdutos();
+        await carregarProdutos({ manterFiltro: true });
       }, 'Produto excluído! Só a lista não atualizou agora — ela pode estar desatualizada; toque na aba Categorias de novo para conferir. Não precisa excluir de novo.');
     } catch (e) {
       if (e && e.status === 404) {
@@ -11159,7 +12022,7 @@ async function recarregarCategoriasTela() {
   await carregarAdminCategorias();
   categorias = await api('/api/categorias');
   renderCategorias();
-  await carregarProdutos();
+  await carregarProdutos({ manterFiltro: true });
 }
 
 let criandoCategoriaAdmin = false;
@@ -12807,6 +13670,7 @@ function restaurarRascunhosAdminSessao() {
 // memória + sessão), sem esperar trocar de aba: é o F5 no meio da
 // edição que não pode perder o digitado.
 function iniciarRascunhoAdminSessao() {
+  renderHorarioFuncionamentoConfig();
   const abaConfig = document.getElementById('aba-config');
   if (abaConfig) {
     const guardar = () => capturarRascunhoConfigAdmin();
@@ -12823,41 +13687,209 @@ function iniciarRascunhoAdminSessao() {
 let solicitacoesAdmin = { itens: [], total: 0, temMais: false, cursor: null };
 let assinaturaEquipeAdmin = ''; // lista igual não redesenha no ciclo
 
-// Campos de horário do painel: [tipo, dia, campo início, campo fim].
-const CAMPOS_HORARIO_CONFIG = [
-  ['entrega', 'semana', 'cfg-hor-entrega-semana-inicio', 'cfg-hor-entrega-semana-fim'],
-  ['entrega', 'sabado', 'cfg-hor-entrega-sabado-inicio', 'cfg-hor-entrega-sabado-fim'],
-  ['entrega', 'domingo', 'cfg-hor-entrega-domingo-inicio', 'cfg-hor-entrega-domingo-fim'],
-  ['retirada', 'semana', 'cfg-hor-retirada-semana-inicio', 'cfg-hor-retirada-semana-fim'],
-  ['retirada', 'sabado', 'cfg-hor-retirada-sabado-inicio', 'cfg-hor-retirada-sabado-fim'],
-  ['retirada', 'domingo', 'cfg-hor-retirada-domingo-inicio', 'cfg-hor-retirada-domingo-fim'],
-];
-// Cada dia/tipo tem campos próprios e os dois vazios fecham só
-// aquele tipo naquele dia (ex.: sábado sem entrega, só retirada;
-// domingo vazio é o fechado de sempre). Fechar semana/sábado pede
-// confirmação ao salvar, para apagar sem querer não fechar em
-// silêncio — e cada tipo precisa de pelo menos um dia aberto.
-function horariosConfigDaTela() {
-  const horarios = {
-    entrega: { semana: null, sabado: null, domingo: null },
-    retirada: { semana: null, sabado: null, domingo: null },
-  };
-  for (const [tipo, dia, idInicio, idFim] of CAMPOS_HORARIO_CONFIG) {
-    const inicio = document.getElementById(idInicio).value;
-    const fim = document.getElementById(idFim).value;
-    horarios[tipo][dia] = !inicio && !fim ? null : [inicio, fim];
-  }
-  return horarios;
+// ---------------------------------------------------------------------------
+// Horário de funcionamento interativo (redesenho estilo iFood,
+// 26/12/2026): abas Horários / Pausas / Feriados dentro de
+// Configurações. Horários é a lista dos dias da semana
+// (Aberta/Fechada), cada dia clicável com liga/desliga e seletores
+// de horário de entrega e retirada separados. Feriados lista as
+// datas conhecidas (feriados nacionais, pontos facultativos e
+// vésperas deste ano e do próximo, mais as já cadastradas) para
+// fechar, abrir no horário normal ou abrir algumas horas, sem
+// digitar data — o botão discreto "Outra data" no fim da lista
+// abre o mesmo editor para uma data avulsa fora da lista (ex.:
+// reforma numa terça), decisão do dono em 26/12/2026. Pausas
+// cria/cancela a pausa temporária na hora
+// (não espera o "Salvar configurações"). O estado editado vive
+// aqui e entra no rascunho/salvamento de Configurações igual aos
+// outros campos; só o administrador total altera (lojista comum
+// vê, com os controles desligados).
+// ---------------------------------------------------------------------------
+let horariosConfigEstado = normalizarHorariosCliente(null);
+let datasFechadasConfigEstado = normalizarDatasFechadasCliente(null);
+let especiaisConfigEstado = normalizarHorariosEspeciaisCliente(null);
+let abaHorarioConfigAtual = 'horarios';
+let diaHorarioAbertoConfig = null;
+let feriadoAbertoConfig = null;
+let feriadoEdicaoConfig = null;
+// Data avulsa escolhida no botão "Outra data" e ainda não aplicada:
+// entra na lista só para abrir o editor de sempre; aplicar
+// fechada/algumas horas cadastra de verdade, cancelar ou aplicar
+// "horário normal" tira a linha (nada fica gravado).
+let outraDataPendenteConfig = null;
+let formularioOutraDataAbertoConfig = false;
+const ultimosPeriodosConfig = { entrega: {}, retirada: {} };
+const ORDEM_DIAS_CONFIG = [1, 2, 3, 4, 5, 6, 0]; // segunda a domingo
+function ehTotalConfig() {
+  return (adminEuGuardado() || {}).papel === 'total';
 }
-// Fechamentos parciais de um conjunto de horários/especiais, em
-// texto para a confirmação ("sábado sem entrega"): semana/sábado
-// sem um tipo e especial sem um tipo. Domingo fechado é o normal
-// e não entra.
+function nomeDiaConfig(dia) {
+  const nome = DIAS_SEMANA_CLIENTE[dia];
+  return nome.charAt(0).toUpperCase() + nome.slice(1);
+}
+function copiaProfundaConfig(valor) {
+  return JSON.parse(JSON.stringify(valor));
+}
+function abaHorarioConfig(aba, focar = false) {
+  if (!['horarios', 'pausas', 'feriados'].includes(aba)) return;
+  abaHorarioConfigAtual = aba;
+  for (const nome of ['horarios', 'pausas', 'feriados']) {
+    const botao = document.getElementById(`tab-horario-${nome}`);
+    const painel = document.getElementById(`painel-horario-${nome}`);
+    if (!botao || !painel) continue;
+    const ativa = nome === aba;
+    botao.classList.toggle('ativa', ativa);
+    botao.setAttribute('aria-selected', String(ativa));
+    botao.tabIndex = ativa ? 0 : -1;
+    painel.hidden = !ativa;
+    if (ativa && focar) botao.focus();
+  }
+  if (aba === 'pausas') renderPausaConfig();
+  capturarRascunhoConfigAdmin();
+}
+// Setas/Home/End entre as abas, igual às abas do lojista.
+function teclasAbaHorarioConfig(event) {
+  const abas = ['horarios', 'pausas', 'feriados'];
+  const atual = abas.indexOf(abaHorarioConfigAtual);
+  let destino = null;
+  if (event.key === 'ArrowRight') destino = abas[(atual + 1) % abas.length];
+  else if (event.key === 'ArrowLeft') {
+    destino = abas[(atual - 1 + abas.length) % abas.length];
+  } else if (event.key === 'Home') destino = abas[0];
+  else if (event.key === 'End') destino = abas[abas.length - 1];
+  if (!destino) return;
+  event.preventDefault();
+  abaHorarioConfig(destino, true);
+}
+function periodoPadraoConfig(tipo, dia) {
+  if (dia === 6) return tipo === 'entrega' ? ['08:00', '12:00'] : ['08:00', '13:00'];
+  if (dia === 0) return ['08:00', '12:00'];
+  return tipo === 'entrega' ? ['08:00', '18:00'] : ['08:00', '18:30'];
+}
+function resumoTipoConfig(tipo, periodo) {
+  const rotulo = tipo === 'entrega' ? 'Entrega' : 'Retirada';
+  if (!periodo) return `${rotulo} fechada`;
+  if (!periodo[0] || !periodo[1]) return `${rotulo} com horário incompleto`;
+  return `${rotulo} ${textoPeriodoCliente(periodo)}`;
+}
+function chipDiaConfig(dia) {
+  const entrega = horariosConfigEstado.entrega.dias[dia];
+  const retirada = horariosConfigEstado.retirada.dias[dia];
+  if (entrega && retirada) return { texto: 'Aberta', classe: 'aberta' };
+  if (entrega) return { texto: 'Só entrega', classe: 'parcial' };
+  if (retirada) return { texto: 'Só retirada', classe: 'parcial' };
+  return { texto: 'Fechada', classe: 'fechada' };
+}
+function editorTipoDiaConfig(tipo, dia) {
+  const periodo = horariosConfigEstado[tipo].dias[dia];
+  const lembrado = ultimosPeriodosConfig[tipo][dia]
+    || periodoPadraoConfig(tipo, dia);
+  const inicio = periodo ? periodo[0] : lembrado[0];
+  const fim = periodo ? periodo[1] : lembrado[1];
+  const rotulo = tipo === 'entrega' ? 'Entrega' : 'Retirada';
+  const desligado = !ehTotalConfig();
+  return `<div class="editor-tipo-horario">
+      <label class="check interruptor"><input type="checkbox" id="hor-${tipo}-${dia}-ligado" ${periodo ? 'checked' : ''} ${desligado ? 'disabled' : ''} onchange="alternarTipoDiaConfig('${tipo}', ${dia}, this.checked)"> ${rotulo} ${periodo ? 'aberta' : 'fechada'}</label>
+      <label class="campo-hora">Das <input type="time" id="hor-${tipo}-${dia}-inicio" value="${esc(inicio || '')}" ${!periodo || desligado ? 'disabled' : ''} oninput="atualizarPeriodoDiaConfig('${tipo}', ${dia})" aria-label="${rotulo} de ${esc(nomeDiaConfig(dia))}, início"></label>
+      <label class="campo-hora">Até <input type="time" id="hor-${tipo}-${dia}-fim" value="${esc(fim || '')}" ${!periodo || desligado ? 'disabled' : ''} oninput="atualizarPeriodoDiaConfig('${tipo}', ${dia})" aria-label="${rotulo} de ${esc(nomeDiaConfig(dia))}, fim"></label>
+    </div>`;
+}
+function renderDiasHorarioConfig(focoId = null) {
+  const lista = document.getElementById('lista-dias-horario');
+  if (!lista) return;
+  lista.innerHTML = ORDEM_DIAS_CONFIG.map((dia) => {
+    const chip = chipDiaConfig(dia);
+    const aberto = diaHorarioAbertoConfig === dia;
+    const resumo = `${resumoTipoConfig('entrega', horariosConfigEstado.entrega.dias[dia])} · ${resumoTipoConfig('retirada', horariosConfigEstado.retirada.dias[dia])}`;
+    return `<div class="linha-horario">
+      <button type="button" class="linha-horario-botao" id="linha-dia-${dia}" data-foco-admin="dia-horario-${dia}" aria-expanded="${aberto}" aria-controls="editor-dia-${dia}" onclick="alternarEditorDiaConfig(${dia})">
+        <span class="linha-horario-texto">
+          <span class="linha-horario-nome">${esc(nomeDiaConfig(dia))}</span>
+          <span class="linha-horario-resumo" id="resumo-dia-${dia}">${esc(resumo)}</span>
+        </span>
+        <span class="chip-horario ${chip.classe}" id="chip-dia-${dia}">${esc(chip.texto)}</span>
+        <span class="linha-horario-seta" aria-hidden="true">${aberto ? '▾' : '›'}</span>
+      </button>
+      ${aberto ? `<div class="editor-horario" id="editor-dia-${dia}">
+        <h4>${esc(nomeDiaConfig(dia))}</h4>
+        ${editorTipoDiaConfig('entrega', dia)}
+        ${editorTipoDiaConfig('retirada', dia)}
+        <div class="editor-horario-acoes">
+          ${dia >= 1 && dia <= 5 && ehTotalConfig()
+            ? `<button type="button" class="btn-small" id="aplicar-semana-${dia}" onclick="aplicarDiaParaSemanaConfig(${dia})">Aplicar este horário de segunda a sexta</button>` : ''}
+          <button type="button" class="btn-small" onclick="alternarEditorDiaConfig(${dia})">Fechar</button>
+        </div>
+      </div>` : ''}
+    </div>`;
+  }).join('');
+  if (focoId) document.getElementById(focoId)?.focus();
+}
+function alternarEditorDiaConfig(dia) {
+  diaHorarioAbertoConfig = diaHorarioAbertoConfig === dia ? null : dia;
+  renderDiasHorarioConfig(`linha-dia-${dia}`);
+  capturarRascunhoConfigAdmin();
+}
+function alternarTipoDiaConfig(tipo, dia, ligado) {
+  if (!ehTotalConfig()) return;
+  if (ligado) {
+    horariosConfigEstado[tipo].dias[dia] = copiaProfundaConfig(
+      ultimosPeriodosConfig[tipo][dia] || periodoPadraoConfig(tipo, dia));
+  } else {
+    const atual = horariosConfigEstado[tipo].dias[dia];
+    if (atual && atual[0] && atual[1]) {
+      ultimosPeriodosConfig[tipo][dia] = [...atual];
+    }
+    horariosConfigEstado[tipo].dias[dia] = null;
+  }
+  renderDiasHorarioConfig(`hor-${tipo}-${dia}-ligado`);
+  renderFeriadosConfig();
+  capturarRascunhoConfigAdmin();
+}
+function atualizarPeriodoDiaConfig(tipo, dia) {
+  if (!ehTotalConfig()) return;
+  const inicio = document.getElementById(`hor-${tipo}-${dia}-inicio`).value;
+  const fim = document.getElementById(`hor-${tipo}-${dia}-fim`).value;
+  horariosConfigEstado[tipo].dias[dia] = [inicio, fim];
+  if (inicio && fim) ultimosPeriodosConfig[tipo][dia] = [inicio, fim];
+  // Sem redesenhar a lista: o foco continua no seletor de horário.
+  const resumo = document.getElementById(`resumo-dia-${dia}`);
+  if (resumo) {
+    resumo.textContent = `${resumoTipoConfig('entrega', horariosConfigEstado.entrega.dias[dia])} · ${resumoTipoConfig('retirada', horariosConfigEstado.retirada.dias[dia])}`;
+  }
+  const chip = chipDiaConfig(dia);
+  const chipEl = document.getElementById(`chip-dia-${dia}`);
+  if (chipEl) {
+    chipEl.textContent = chip.texto;
+    chipEl.className = `chip-horario ${chip.classe}`;
+  }
+  capturarRascunhoConfigAdmin();
+}
+function aplicarDiaParaSemanaConfig(dia) {
+  if (!ehTotalConfig()) return;
+  for (const tipo of ['entrega', 'retirada']) {
+    const periodo = horariosConfigEstado[tipo].dias[dia];
+    for (let d = 1; d <= 5; d += 1) {
+      horariosConfigEstado[tipo].dias[d] = periodo ? [...periodo] : null;
+    }
+  }
+  renderDiasHorarioConfig(`aplicar-semana-${dia}`);
+  renderFeriadosConfig();
+  capturarRascunhoConfigAdmin();
+  toast('Horário aplicado de segunda a sexta. Toque em "Salvar configurações" para valer.', true);
+}
+// Fechamentos parciais em texto para a confirmação ("sábado sem
+// entrega"): dia sem um tipo, exceto domingo com os dois fechados
+// (o normal), e especial sem um tipo.
 function fechamentosParciaisConfig(horarios, especiais) {
+  const h = normalizarHorariosCliente(horarios);
   const lista = [];
   for (const tipo of ['entrega', 'retirada']) {
-    if (!horarios[tipo].semana) lista.push(`segunda a sexta sem ${tipo}`);
-    if (!horarios[tipo].sabado) lista.push(`sábado sem ${tipo}`);
+    const outro = tipo === 'entrega' ? 'retirada' : 'entrega';
+    for (let dia = 0; dia < 7; dia += 1) {
+      if (!h[tipo].dias[dia] && (dia !== 0 || h[outro].dias[dia])) {
+        lista.push(`${DIAS_SEMANA_CLIENTE[dia]} sem ${tipo}`);
+      }
+    }
   }
   for (const e of especiais || []) {
     for (const tipo of ['entrega', 'retirada']) {
@@ -12868,137 +13900,607 @@ function fechamentosParciaisConfig(horarios, especiais) {
   }
   return lista;
 }
-function preencherHorariosConfig(horarios) {
-  const h = normalizarHorariosCliente(horarios);
-  for (const [tipo, dia, idInicio, idFim] of CAMPOS_HORARIO_CONFIG) {
-    const periodo = h[tipo][dia];
-    document.getElementById(idInicio).value = periodo ? periodo[0] : '';
-    document.getElementById(idFim).value = periodo ? periodo[1] : '';
+
+// ---- Feriados ----
+function hojeISOConfig() {
+  const sp = partesSaoPauloCliente();
+  const p2 = (n) => String(n).padStart(2, '0');
+  return `${sp.ano}-${p2(sp.mes)}-${p2(sp.dia)}`;
+}
+function listaFeriadosConfig() {
+  const sp = partesSaoPauloCliente();
+  const hoje = hojeISOConfig();
+  const porData = new Map();
+  for (const ano of [sp.ano, sp.ano + 1]) {
+    for (const item of feriadosConhecidosCliente(ano)) {
+      if (item.data >= hoje) porData.set(item.data, { ...item });
+    }
+  }
+  for (const data of datasFechadasConfigEstado) {
+    if (!porData.has(data)) {
+      porData.set(data, { data, nome: 'Data fechada da loja', tipo: 'cadastrada' });
+    }
+  }
+  for (const especial of especiaisConfigEstado) {
+    if (!porData.has(especial.data)) {
+      porData.set(especial.data, {
+        data: especial.data, nome: 'Horário especial da loja', tipo: 'cadastrada',
+      });
+    }
+  }
+  if (outraDataPendenteConfig && !porData.has(outraDataPendenteConfig)) {
+    porData.set(outraDataPendenteConfig, {
+      data: outraDataPendenteConfig, nome: 'Outra data da loja', tipo: 'avulsa',
+    });
+  }
+  return [...porData.values()].sort((a, b) => a.data.localeCompare(b.data));
+}
+function statusFeriadoConfig(data) {
+  if (datasFechadasConfigEstado.includes(data)) return 'fechada';
+  if (especiaisConfigEstado.some((e) => e.data === data)) return 'especial';
+  return 'normal';
+}
+function rotuloTipoFeriadoConfig(tipo) {
+  return { feriado: 'feriado nacional', facultativo: 'ponto facultativo',
+    vespera: 'véspera', cadastrada: 'data cadastrada',
+    avulsa: 'data avulsa' }[tipo] || tipo;
+}
+function resumoFeriadoConfig(item) {
+  const [ano, mes, dia] = item.data.split('-').map(Number);
+  const diaSemana = new Date(Date.UTC(ano, mes - 1, dia)).getUTCDay();
+  const status = statusFeriadoConfig(item.data);
+  const base = `${nomeDiaConfig(diaSemana)}, ${item.data.slice(8, 10)}/${item.data.slice(5, 7)}/${ano} · ${rotuloTipoFeriadoConfig(item.tipo)}`;
+  if (status === 'fechada') return `${base} — sem entrega nem retirada`;
+  if (status === 'especial') {
+    const especial = especiaisConfigEstado.find((e) => e.data === item.data);
+    return `${base} — ${resumoTipoConfig('entrega', especial.entrega)} · ${resumoTipoConfig('retirada', especial.retirada)}`;
+  }
+  return `${base} — vale o horário de ${DIAS_SEMANA_CLIENTE[diaSemana]}: ${resumoTipoConfig('entrega', horariosConfigEstado.entrega.dias[diaSemana])} · ${resumoTipoConfig('retirada', horariosConfigEstado.retirada.dias[diaSemana])}`;
+}
+function chipFeriadoConfig(item) {
+  if (item.data < hojeISOConfig()) return { texto: 'Já passou', classe: 'fechada' };
+  const status = statusFeriadoConfig(item.data);
+  if (status === 'fechada') return { texto: 'Fechada', classe: 'fechada' };
+  if (status === 'especial') {
+    const especial = especiaisConfigEstado.find((e) => e.data === item.data);
+    if (especial.entrega && especial.retirada) {
+      return { texto: 'Algumas horas', classe: 'parcial' };
+    }
+    return especial.entrega
+      ? { texto: 'Só entrega', classe: 'parcial' }
+      : { texto: 'Só retirada', classe: 'parcial' };
+  }
+  const [ano, mes, dia] = item.data.split('-').map(Number);
+  const diaSemana = new Date(Date.UTC(ano, mes - 1, dia)).getUTCDay();
+  const entrega = horariosConfigEstado.entrega.dias[diaSemana];
+  const retirada = horariosConfigEstado.retirada.dias[diaSemana];
+  if (!entrega && !retirada) {
+    return { texto: `Fechada (${DIAS_SEMANA_CLIENTE[diaSemana]})`, classe: 'fechada' };
+  }
+  if (entrega && !retirada) return { texto: 'Só entrega', classe: 'parcial' };
+  if (retirada && !entrega) return { texto: 'Só retirada', classe: 'parcial' };
+  return { texto: 'Aberta (normal)', classe: 'aberta' };
+}
+function editorFeriadoConfig(item) {
+  const edicao = feriadoEdicaoConfig;
+  if (!edicao || edicao.data !== item.data) return '';
+  const desligado = !ehTotalConfig();
+  if (item.data < hojeISOConfig()) {
+    return `<div class="editor-horario" id="editor-feriado-${item.data}">
+      <h4>${esc(item.nome)}</h4>
+      <p class="muted small">Esta data já passou e não afeta mais a previsão. Remover tira ela da lista ao salvar.</p>
+      <div class="editor-horario-acoes">
+        ${ehTotalConfig() ? `<button type="button" class="btn-small perigo" onclick="aplicarFeriadoConfig('${item.data}', 'normal')">Remover esta data da lista</button>` : ''}
+        <button type="button" class="btn-small" onclick="alternarEditorFeriadoConfig('${item.data}')">Fechar</button>
+      </div>
+    </div>`;
+  }
+  const opcao = (valor, rotulo) => `<label class="opcao-horario"><input type="radio" name="feriado-modo-${item.data}" id="feriado-modo-${item.data}-${valor}" value="${valor}" ${edicao.modo === valor ? 'checked' : ''} ${desligado ? 'disabled' : ''} onchange="mudarModoFeriadoConfig('${item.data}', '${valor}')"> ${rotulo}</label>`;
+  const campoTipo = (tipo) => {
+    const periodo = edicao[tipo];
+    const lembrado = edicao[`ultimo_${tipo}`] || ['08:00', '14:00'];
+    const rotulo = tipo === 'entrega' ? 'Entrega' : 'Retirada';
+    return `<div class="editor-tipo-horario">
+      <label class="check interruptor"><input type="checkbox" id="feriado-${tipo}-${item.data}-ligado" ${periodo ? 'checked' : ''} ${desligado ? 'disabled' : ''} onchange="alternarTipoFeriadoConfig('${item.data}', '${tipo}', this.checked)"> ${rotulo} ${periodo ? 'aberta' : 'fechada'}</label>
+      <label class="campo-hora">Das <input type="time" id="feriado-${tipo}-${item.data}-inicio" value="${esc((periodo || lembrado)[0] || '')}" ${!periodo || desligado ? 'disabled' : ''} oninput="atualizarPeriodoFeriadoConfig('${item.data}', '${tipo}')" onkeydown="if (event.key === 'Enter') { event.preventDefault(); document.getElementById('aplicar-feriado-${item.data}')?.focus(); }" aria-label="${rotulo} em ${esc(item.nome)}, início"></label>
+      <label class="campo-hora">Até <input type="time" id="feriado-${tipo}-${item.data}-fim" value="${esc((periodo || lembrado)[1] || '')}" ${!periodo || desligado ? 'disabled' : ''} oninput="atualizarPeriodoFeriadoConfig('${item.data}', '${tipo}')" onkeydown="if (event.key === 'Enter') { event.preventDefault(); document.getElementById('aplicar-feriado-${item.data}')?.focus(); }" aria-label="${rotulo} em ${esc(item.nome)}, fim"></label>
+    </div>`;
+  };
+  return `<div class="editor-horario" id="editor-feriado-${item.data}">
+    <h4>${esc(item.nome)} — ${esc(item.data.slice(8, 10))}/${esc(item.data.slice(5, 7))}/${esc(item.data.slice(0, 4))}</h4>
+    <div class="opcoes-horario" role="radiogroup" aria-label="Como a loja funciona nesta data">
+      ${opcao('fechada', 'Fechada o dia todo')}
+      ${opcao('normal', 'Aberta no horário normal')}
+      ${opcao('especial', 'Aberta algumas horas')}
+    </div>
+    ${edicao.modo === 'especial' ? campoTipo('entrega') + campoTipo('retirada') : ''}
+    <div class="editor-horario-acoes">
+      ${ehTotalConfig() ? `<button type="button" class="btn-small" id="aplicar-feriado-${item.data}" onclick="aplicarFeriadoConfig('${item.data}')">Aplicar</button>` : ''}
+      <button type="button" class="btn-small" onclick="alternarEditorFeriadoConfig('${item.data}')">Cancelar</button>
+    </div>
+  </div>`;
+}
+function renderFeriadosConfig(focoId = null) {
+  const lista = document.getElementById('lista-feriados-config');
+  if (!lista) return;
+  lista.innerHTML = listaFeriadosConfig().map((item) => {
+    const chip = chipFeriadoConfig(item);
+    const aberto = feriadoAbertoConfig === item.data;
+    return `<div class="linha-horario">
+      <button type="button" class="linha-horario-botao" id="linha-feriado-${item.data}" data-foco-admin="feriado-${item.data}" aria-expanded="${aberto}" aria-controls="editor-feriado-${item.data}" onclick="alternarEditorFeriadoConfig('${item.data}')">
+        <span class="linha-horario-texto">
+          <span class="linha-horario-nome">${esc(item.nome)}</span>
+          <span class="linha-horario-resumo">${esc(resumoFeriadoConfig(item))}</span>
+        </span>
+        <span class="chip-horario ${chip.classe}">${esc(chip.texto)}</span>
+        <span class="linha-horario-seta" aria-hidden="true">${aberto ? '▾' : '›'}</span>
+      </button>
+      ${aberto ? editorFeriadoConfig(item) : ''}
+    </div>`;
+  }).join('');
+  atualizarAvisoDatasFechadasConfig();
+  renderFormularioOutraDataConfig();
+  if (focoId) document.getElementById(focoId)?.focus();
+}
+// Botão discreto "Outra data": só revela o seletor de data; quem
+// edita é o editor de feriado de sempre, na linha da data.
+function renderFormularioOutraDataConfig() {
+  const botao = document.getElementById('btn-outra-data-config');
+  const form = document.getElementById('form-outra-data-config');
+  const campo = document.getElementById('outra-data-config');
+  if (!botao || !form || !campo) return;
+  const desligado = !ehTotalConfig();
+  botao.disabled = desligado;
+  botao.setAttribute('aria-expanded',
+    String(formularioOutraDataAbertoConfig && !desligado));
+  form.hidden = !formularioOutraDataAbertoConfig || desligado;
+  campo.disabled = desligado;
+  campo.min = hojeISOConfig();
+  campo.max = limiteDataFuturaISOCliente();
+  for (const id of ['btn-abrir-outra-data-config']) {
+    const el = document.getElementById(id);
+    if (el) el.disabled = desligado;
   }
 }
-// Datas fechadas no painel: uma por linha em DD/MM/AAAA (como o
-// dono lê); guardadas e enviadas em ISO, ordenadas, sem repetir.
-function textoDatasFechadasConfig(datas) {
-  return normalizarDatasFechadasCliente(datas)
-    .map((iso) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}`)
-    .join('\n');
+function alternarFormularioOutraDataConfig(abrir = null) {
+  if (!ehTotalConfig()) return;
+  formularioOutraDataAbertoConfig = abrir == null
+    ? !formularioOutraDataAbertoConfig : !!abrir;
+  renderFormularioOutraDataConfig();
+  if (formularioOutraDataAbertoConfig) {
+    document.getElementById('outra-data-config')?.focus();
+  } else {
+    document.getElementById('btn-outra-data-config')?.focus();
+  }
+  capturarRascunhoConfigAdmin();
 }
-// Aviso das datas fechadas em Configurações: lista vazia/só passada
-// abre em feriado e o texto do cliente deixa de dizer "feriados
-// fechado"; lista sem data do ano que vem pede a atualização anual
-// (feriado não cadastrado é dia de loja aberta na previsão).
+function abrirOutraDataConfig() {
+  if (!ehTotalConfig()) return;
+  const campo = document.getElementById('outra-data-config');
+  const data = dataFechadaISOCliente(campo ? campo.value : '');
+  if (!data) {
+    toast('Escolha uma data válida para cadastrar fora da lista de feriados.', false, 9000);
+    campo?.focus();
+    return;
+  }
+  if (data < hojeISOConfig()) {
+    toast(`A data ${fmtDataBRCliente(data)} já passou: escolha hoje ou uma data futura para fechar ou abrir algumas horas.`, false, 9000);
+    campo?.focus();
+    return;
+  }
+  const distante = erroDataDistanteCliente(data, 'A data');
+  if (distante) {
+    toast(distante, false, 9000);
+    campo?.focus();
+    return;
+  }
+  // Edição aberta e mudada em outra data não some em silêncio ao
+  // pular para a data avulsa: aplica ou cancela primeiro.
+  if (feriadoEdicaoSujaConfig() && feriadoEdicaoConfig.data !== data) {
+    const aberta = feriadoEdicaoConfig.data;
+    toast(`Você mudou a data ${fmtDataBRCliente(aberta)} e ainda não tocou em Aplicar. Aplique (ou cancele) antes de abrir outra data — nada foi perdido.`, false, 9000);
+    document.getElementById(`aplicar-feriado-${aberta}`)?.focus();
+    return;
+  }
+  const jaNaLista = listaFeriadosConfig().some((item) => item.data === data);
+  if (!jaNaLista) outraDataPendenteConfig = data;
+  formularioOutraDataAbertoConfig = false;
+  if (feriadoAbertoConfig !== data) {
+    alternarEditorFeriadoConfig(data);
+  } else {
+    renderFeriadosConfig();
+    capturarRascunhoConfigAdmin();
+  }
+  // Foco no editor que abriu (a linha pode estar longe na lista).
+  const modo = feriadoEdicaoConfig ? feriadoEdicaoConfig.modo : 'normal';
+  document.getElementById(`feriado-modo-${data}-${modo}`)?.focus();
+}
+function alternarEditorFeriadoConfig(data) {
+  if (feriadoAbertoConfig === data) {
+    feriadoAbertoConfig = null;
+    feriadoEdicaoConfig = null;
+    // Cancelar/fechar a data avulsa ainda não aplicada tira a
+    // linha provisória: nada foi cadastrado.
+    if (outraDataPendenteConfig === data) {
+      outraDataPendenteConfig = null;
+      renderFeriadosConfig('btn-outra-data-config');
+      capturarRascunhoConfigAdmin();
+      return;
+    }
+  } else {
+    feriadoAbertoConfig = data;
+    const especial = especiaisConfigEstado.find((e) => e.data === data);
+    const [ano, mes, dia] = data.split('-').map(Number);
+    const diaSemana = new Date(Date.UTC(ano, mes - 1, dia)).getUTCDay();
+    const padraoTipo = (tipo) => (especial && especial[tipo])
+      || horariosConfigEstado[tipo].dias[diaSemana] || ['08:00', '14:00'];
+    feriadoEdicaoConfig = {
+      data,
+      modo: statusFeriadoConfig(data),
+      entrega: especial ? copiaProfundaConfig(especial.entrega)
+        : copiaProfundaConfig(padraoTipo('entrega')),
+      retirada: especial ? copiaProfundaConfig(especial.retirada)
+        : copiaProfundaConfig(padraoTipo('retirada')),
+      ultimo_entrega: copiaProfundaConfig(padraoTipo('entrega')),
+      ultimo_retirada: copiaProfundaConfig(padraoTipo('retirada')),
+    };
+  }
+  renderFeriadosConfig(`linha-feriado-${data}`);
+  capturarRascunhoConfigAdmin();
+}
+function mudarModoFeriadoConfig(data, modo) {
+  if (!feriadoEdicaoConfig || feriadoEdicaoConfig.data !== data) return;
+  feriadoEdicaoConfig.modo = modo;
+  renderFeriadosConfig(`feriado-modo-${data}-${modo}`);
+  capturarRascunhoConfigAdmin();
+}
+function alternarTipoFeriadoConfig(data, tipo, ligado) {
+  const edicao = feriadoEdicaoConfig;
+  if (!edicao || edicao.data !== data || !ehTotalConfig()) return;
+  if (ligado) {
+    edicao[tipo] = copiaProfundaConfig(edicao[`ultimo_${tipo}`] || ['08:00', '14:00']);
+  } else {
+    if (edicao[tipo] && edicao[tipo][0] && edicao[tipo][1]) {
+      edicao[`ultimo_${tipo}`] = [...edicao[tipo]];
+    }
+    edicao[tipo] = null;
+  }
+  renderFeriadosConfig(`feriado-${tipo}-${data}-ligado`);
+  capturarRascunhoConfigAdmin();
+}
+function atualizarPeriodoFeriadoConfig(data, tipo) {
+  const edicao = feriadoEdicaoConfig;
+  if (!edicao || edicao.data !== data || !ehTotalConfig()) return;
+  const inicio = document.getElementById(`feriado-${tipo}-${data}-inicio`).value;
+  const fim = document.getElementById(`feriado-${tipo}-${data}-fim`).value;
+  edicao[tipo] = [inicio, fim];
+  if (inicio && fim) edicao[`ultimo_${tipo}`] = [inicio, fim];
+  capturarRascunhoConfigAdmin();
+}
+function feriadoEdicaoSujaConfig() {
+  const edicao = feriadoEdicaoConfig;
+  if (!edicao) return false;
+  if (edicao.modo !== statusFeriadoConfig(edicao.data)) return true;
+  if (edicao.modo !== 'especial') return false;
+  const atual = especiaisConfigEstado.find((e) => e.data === edicao.data);
+  return !atual
+    || JSON.stringify(edicao.entrega) !== JSON.stringify(atual.entrega)
+    || JSON.stringify(edicao.retirada) !== JSON.stringify(atual.retirada);
+}
+function aplicarFeriadoConfig(data, modoForcado = null) {
+  if (!ehTotalConfig()) return;
+  const edicao = feriadoEdicaoConfig;
+  const modo = modoForcado || (edicao && edicao.data === data ? edicao.modo : null);
+  if (!modo) return;
+  if (modo === 'especial') {
+    for (const tipo of ['entrega', 'retirada']) {
+      const periodo = edicao[tipo];
+      if (!periodo) continue;
+      if (!periodo[0] || !periodo[1]
+          || minutosDaHoraCliente(periodo[0]) >= minutosDaHoraCliente(periodo[1])) {
+        toast(`Horário de ${tipo} nesta data inválido: informe início e fim, com o início antes do fim — ou desligue ${tipo} nesta data.`, false, 9000);
+        document.getElementById(`feriado-${tipo}-${data}-${periodo[0] ? 'fim' : 'inicio'}`)?.focus();
+        return;
+      }
+    }
+    if (!edicao.entrega && !edicao.retirada) {
+      toast('Entrega e retirada desligadas é dia todo fechado: escolha "Fechada o dia todo".', false, 9000);
+      return;
+    }
+  }
+  // Teto das listas conferido já no Aplicar (não só ao salvar):
+  // data nova além de 100 não entra fingindo que cadastrou.
+  if (modo === 'fechada' && !datasFechadasConfigEstado.includes(data)
+      && datasFechadasConfigEstado.length >= MAX_DATAS_FECHADAS_CLIENTE) {
+    toast(`São no máximo ${MAX_DATAS_FECHADAS_CLIENTE} datas fechadas. Remova datas que já passaram na aba Feriados e tente de novo.`, false, 9000);
+    return;
+  }
+  if (modo === 'especial'
+      && !especiaisConfigEstado.some((e) => e.data === data)
+      && especiaisConfigEstado.length >= MAX_HORARIOS_ESPECIAIS_CLIENTE) {
+    toast(`São no máximo ${MAX_HORARIOS_ESPECIAIS_CLIENTE} horários especiais. Remova datas que já passaram na aba Feriados e tente de novo.`, false, 9000);
+    return;
+  }
+  const eraAvulsaPendente = outraDataPendenteConfig === data;
+  const estavaCadastrada = datasFechadasConfigEstado.includes(data)
+    || especiaisConfigEstado.some((e) => e.data === data);
+  datasFechadasConfigEstado = datasFechadasConfigEstado
+    .filter((d) => d !== data);
+  especiaisConfigEstado = especiaisConfigEstado
+    .filter((e) => e.data !== data);
+  if (modo === 'fechada') {
+    datasFechadasConfigEstado.push(data);
+    datasFechadasConfigEstado.sort();
+  } else if (modo === 'especial') {
+    especiaisConfigEstado.push({
+      data,
+      entrega: copiaProfundaConfig(edicao.entrega),
+      retirada: copiaProfundaConfig(edicao.retirada),
+    });
+    especiaisConfigEstado.sort((a, b) => a.data.localeCompare(b.data));
+  }
+  if (eraAvulsaPendente) outraDataPendenteConfig = null;
+  feriadoAbertoConfig = null;
+  feriadoEdicaoConfig = null;
+  // Data fora da lista conhecida aplicada em "horário normal"
+  // (avulsa nova ou cadastrada removida) perde a linha: o foco
+  // volta para o botão "Outra data" em vez de cair no vazio.
+  const linhaSome = modo === 'normal'
+    && !listaFeriadosConfig().some((item) => item.data === data);
+  renderFeriadosConfig(linhaSome ? 'btn-outra-data-config' : `linha-feriado-${data}`);
+  capturarRascunhoConfigAdmin();
+  if (linhaSome && !estavaCadastrada) {
+    toast(`A data ${fmtDataBRCliente(data)} fica no horário normal: nada foi cadastrado.`, true);
+  } else {
+    toast('Data atualizada. Toque em "Salvar configurações" para valer.', true);
+  }
+}
+// Aviso das datas fechadas: nenhuma futura = feriado é dia aberto
+// e o texto do cliente perde o "feriados fechado"; sem fechamento
+// no ano que vem, lembra de conferir a lista do ano seguinte.
 function atualizarAvisoDatasFechadasConfig() {
   const aviso = document.getElementById('cfg-aviso-datas-fechadas');
   if (!aviso) return;
-  const linhas = document.getElementById('cfg-datas-fechadas').value
-    .split(/[\n,;]+/).map((l) => l.trim()).filter(Boolean);
-  const datas = linhas.map(dataFechadaISOCliente).filter(Boolean).sort();
+  const hoje = hojeISOConfig();
+  const futuras = datasFechadasConfigEstado.filter((d) => d >= hoje);
   const sp = partesSaoPauloCliente();
-  const p2 = (n) => String(n).padStart(2, '0');
-  const hojeISO = `${sp.ano}-${p2(sp.mes)}-${p2(sp.dia)}`;
-  const futuras = datas.filter((d) => d >= hojeISO);
   let texto = '';
-  if (!linhas.length) {
-    texto = 'Atenção: a lista está vazia — a loja abre em todo feriado e o texto para o cliente não diz mais "feriados fechado". Para fechar nos feriados, cadastre as datas (a lista já veio com os feriados nacionais de 2027).';
-  } else if (!futuras.length) {
-    texto = 'Atenção: só há datas que já passaram — feriado fora da lista é dia de loja aberta na previsão e o texto para o cliente não diz mais "feriados fechado". Cadastre os próximos feriados.';
+  if (!futuras.length) {
+    texto = 'Atenção: nenhuma data está fechada daqui para frente — a loja abre em todo feriado e o texto para o cliente não diz mais "feriados fechado". Toque num feriado abaixo e escolha "Fechada o dia todo" para fechar.';
   } else if (!futuras.some((d) => Number(d.slice(0, 4)) > sp.ano)) {
-    texto = `Lembrete: cadastre também os feriados de ${sp.ano + 1} antes da virada do ano — feriado fora da lista é dia de loja aberta na previsão.`;
+    texto = `Lembrete: confira também os feriados de ${sp.ano + 1} na lista abaixo antes da virada do ano — feriado em "Aberta (normal)" é dia de loja aberta na previsão.`;
   }
   aviso.textContent = texto;
   aviso.hidden = !texto;
 }
-function datasFechadasConfigDaTela() {
-  const linhas = document.getElementById('cfg-datas-fechadas').value
-    .split(/[\n,;]+/).map((l) => l.trim()).filter(Boolean);
-  if (linhas.length > 100) {
-    return { erro: 'São no máximo 100 datas fechadas. Apague as que já passaram e tente de novo.' };
+
+// ---- Pausas ----
+function rotuloEscopoPausaConfig(escopo) {
+  return { entrega: 'a entrega', retirada: 'a retirada',
+    ambos: 'a entrega e a retirada' }[escopo] || escopo;
+}
+function pausaAtualConfig() {
+  return normalizarPausaCliente(configAdminLida && configAdminLida.pausa);
+}
+function renderPausaConfig() {
+  const caixa = document.getElementById('pausa-atual-config');
+  const badge = document.getElementById('badge-aba-pausas');
+  const pausa = pausaAtualConfig();
+  if (badge) badge.hidden = !pausa;
+  if (caixa) {
+    if (pausa) {
+      const minutos = Math.max(1,
+        Math.ceil((new Date(pausa.ate) - Date.now()) / 60000));
+      const falta = minutos >= 120
+        ? `faltam cerca de ${Math.round(minutos / 60)} horas`
+        : minutos >= 60
+          ? `falta cerca de 1 hora${minutos > 60 ? ` e ${minutos - 60} minutos` : ''}`
+          : `faltam cerca de ${minutos} minutos`;
+      caixa.innerHTML = `<div class="pausa-ativa-config">
+        <p><strong>Pausa ativa:</strong> ${esc(rotuloEscopoPausaConfig(pausa.escopo))} pausada até ${esc(textoRetornoPausaCliente(pausa))} (${esc(falta)}). O cliente pode pedir mesmo assim: o pop-up avisa a pausa e a previsão sai para depois do retorno.</p>
+        <button type="button" class="btn-small perigo" id="btn-cancelar-pausa" data-foco-admin="cancelar-pausa" ${ehTotalConfig() ? '' : 'disabled'} onclick="cancelarPausaConfig(this)">Cancelar pausa e voltar agora</button>
+      </div>`;
+    } else {
+      caixa.innerHTML = '<p class="muted small">Nenhuma pausa ativa agora: entrega e retirada funcionam no horário normal.</p>';
+    }
   }
+  const desligado = !ehTotalConfig();
+  document.querySelectorAll('input[name="pausa-escopo"], input[name="pausa-duracao"]')
+    .forEach((campo) => { campo.disabled = desligado; });
+  const ateHora = document.getElementById('pausa-ate-hora');
+  if (ateHora) ateHora.disabled = desligado;
+  const btn = document.getElementById('btn-criar-pausa');
+  if (btn) btn.disabled = desligado;
+  atualizarFormularioPausaConfig(false);
+}
+function formularioPausaConfig() {
+  const escopo = document.querySelector('input[name="pausa-escopo"]:checked')?.value || 'entrega';
+  const duracao = document.querySelector('input[name="pausa-duracao"]:checked')?.value || '60';
+  const ateHora = document.getElementById('pausa-ate-hora')?.value || '';
+  return { escopo, duracao, ate_hora: ateHora };
+}
+function aplicarFormularioPausaConfig(formulario) {
+  const f = formulario || {};
+  for (const campo of document.querySelectorAll('input[name="pausa-escopo"]')) {
+    campo.checked = campo.value === (f.escopo || 'entrega');
+  }
+  for (const campo of document.querySelectorAll('input[name="pausa-duracao"]')) {
+    campo.checked = campo.value === String(f.duracao || '60');
+  }
+  const ateHora = document.getElementById('pausa-ate-hora');
+  if (ateHora) ateHora.value = f.ate_hora || '';
+  atualizarFormularioPausaConfig(false);
+}
+function atualizarFormularioPausaConfig(capturar = true) {
+  const campo = document.getElementById('pausa-ate-hora-campo');
+  if (campo) campo.hidden = formularioPausaConfig().duracao !== 'ate';
+  if (capturar) capturarRascunhoConfigAdmin();
+}
+// Pausa mudou em outro aparelho: busca só a pausa fresca (sem
+// descartar o rascunho das outras configurações) e mostra a atual.
+async function atualizarPausaDoServidorConfig(token) {
+  try {
+    const cfg = await api('/api/admin/config', { token });
+    if (tokenAdmin() !== token) return;
+    aplicarConfig(cfg);
+    if (configAdminLida) {
+      configAdminLida.pausa = normalizarPausaCliente(cfg.pausa);
+    }
+    renderPausaConfig();
+  } catch (e) { /* mantém a tela; salvar de novo confere igual */ }
+}
+async function criarPausaConfig(botao) {
+  if (!ehTotalConfig()) {
+    toast('Só o administrador total pode pausar o atendimento.');
+    return;
+  }
+  const formulario = formularioPausaConfig();
+  const pausa = formulario.duracao === 'ate'
+    ? { escopo: formulario.escopo, ate_hora: formulario.ate_hora }
+    : { escopo: formulario.escopo, duracao_minutos: Number(formulario.duracao) };
+  const validacao = validarPausaCliente(pausa);
+  if (validacao.erro) {
+    toast(validacao.erro, false, 9000);
+    if (formulario.duracao === 'ate') {
+      document.getElementById('pausa-ate-hora')?.focus();
+    }
+    return;
+  }
+  const atual = pausaAtualConfig();
+  if (!confirm(`Pausar ${rotuloEscopoPausaConfig(formulario.escopo)} agora? `
+    + `Volta ${textoRetornoPausaCliente(validacao.pausa)}. `
+    + 'Durante a pausa o cliente pode pedir, mas o pop-up avisa a pausa '
+    + 'e a previsão sai para depois do retorno.'
+    + (atual ? ' Isso substitui a pausa que já está ativa.' : ''))) {
+    return;
+  }
+  const token = tokenAdmin();
+  await comBotaoCarregando(botao, 'Pausando…', async () => {
+    seqConfigAdmin++; // carga em voo de antes não desfaz a pausa
+    try {
+      const cfg = await api('/api/admin/config', { metodo: 'PUT', corpo: {
+        pausa,
+        confirmar_pausa: true,
+        esperado: { pausa: configAdminLida ? configAdminLida.pausa : null },
+      }, token });
+      if (tokenAdmin() !== token) return;
+      seqConfigAdmin++;
+      aplicarConfig(cfg);
+      if (configAdminLida) {
+        configAdminLida.pausa = normalizarPausaCliente(cfg.pausa);
+      }
+      aplicarFormularioPausaConfig(null);
+      renderPausaConfig();
+      capturarRascunhoConfigAdmin();
+      const ativa = pausaAtualConfig();
+      toast(ativa
+        ? `Pausa ativa: ${rotuloEscopoPausaConfig(ativa.escopo)} volta ${textoRetornoPausaCliente(ativa)}.`
+        : 'Pausa criada.', true, 7000);
+    } catch (e) {
+      if (tokenAdmin() !== token) return;
+      if (e && e.dados && e.dados.config_alterada) {
+        toast('A pausa foi alterada em outro aparelho depois que esta tela abriu. Nada foi pausado por cima: confira a pausa atual e pause de novo se ainda quiser.', false, 9000);
+        await atualizarPausaDoServidorConfig(token);
+      } else {
+        toast(e.message, false, 9000);
+      }
+    }
+  });
+}
+async function cancelarPausaConfig(botao) {
+  if (!ehTotalConfig()) {
+    toast('Só o administrador total pode cancelar a pausa.');
+    return;
+  }
+  const atual = pausaAtualConfig();
+  if (!atual) { renderPausaConfig(); return; }
+  if (!confirm(`Cancelar a pausa e voltar ${rotuloEscopoPausaConfig(atual.escopo)} agora? `
+    + `Ela voltaria sozinha ${textoRetornoPausaCliente(atual)}.`)) {
+    return;
+  }
+  const token = tokenAdmin();
+  await comBotaoCarregando(botao, 'Cancelando…', async () => {
+    seqConfigAdmin++;
+    try {
+      const cfg = await api('/api/admin/config', { metodo: 'PUT', corpo: {
+        pausa: null,
+        confirmar_cancelar_pausa: true,
+        esperado: { pausa: configAdminLida ? configAdminLida.pausa : null },
+      }, token });
+      if (tokenAdmin() !== token) return;
+      seqConfigAdmin++;
+      aplicarConfig(cfg);
+      if (configAdminLida) configAdminLida.pausa = null;
+      renderPausaConfig();
+      capturarRascunhoConfigAdmin();
+      toast('Pausa cancelada: atendimento normal de volta.', true);
+      document.getElementById('btn-criar-pausa')?.focus();
+    } catch (e) {
+      if (tokenAdmin() !== token) return;
+      if (e && e.dados && e.dados.config_alterada) {
+        toast('A pausa foi alterada em outro aparelho depois que esta tela abriu. Confira a pausa atual antes de cancelar.', false, 9000);
+        await atualizarPausaDoServidorConfig(token);
+      } else {
+        toast(e.message, false, 9000);
+      }
+    }
+  });
+}
+// Pausa vencida some sozinha também com o painel aberto: confere
+// de 30 em 30 segundos e redesenha só a aba Pausas (sem tocar no
+// que o lojista está editando nas outras abas).
+setInterval(() => {
+  const painel = document.getElementById('painel-horario-pausas');
+  if (!painel || !tokenAdmin()) return;
+  const badge = document.getElementById('badge-aba-pausas');
+  const ativa = !!pausaAtualConfig();
+  if (badge && badge.hidden === ativa) renderPausaConfig();
+}, 30000);
+function renderHorarioFuncionamentoConfig() {
+  renderDiasHorarioConfig();
+  renderFeriadosConfig();
+  renderPausaConfig();
+  abaHorarioConfig(abaHorarioConfigAtual);
+}
+function preencherHorariosConfig(horarios, datasFechadas, especiais) {
+  horariosConfigEstado = normalizarHorariosCliente(horarios);
+  datasFechadasConfigEstado = normalizarDatasFechadasCliente(datasFechadas);
+  especiaisConfigEstado = normalizarHorariosEspeciaisCliente(especiais);
+  diaHorarioAbertoConfig = null;
+  feriadoAbertoConfig = null;
+  feriadoEdicaoConfig = null;
+  outraDataPendenteConfig = null;
+  formularioOutraDataAbertoConfig = false;
+  const campoOutraData = document.getElementById('outra-data-config');
+  if (campoOutraData) campoOutraData.value = '';
+  renderHorarioFuncionamentoConfig();
+}
+// Rascunho antigo (antes do redesenho) guardava datas/especiais
+// como texto de textarea: lê esse formato para não perder a
+// edição não salva de quem atualizar a página no meio.
+function datasFechadasDeTextoAntigoConfig(texto) {
   const datas = new Set();
-  const sp = partesSaoPauloCliente();
-  const p2 = (n) => String(n).padStart(2, '0');
-  const hojeISO = `${sp.ano}-${p2(sp.mes)}-${p2(sp.dia)}`;
-  const jaEstavam = new Set(configAdminLida?.datas_fechadas || []);
-  for (const linha of linhas) {
-    const iso = dataFechadaISOCliente(linha);
-    if (!iso) {
-      return { erro: `"${linha}" não é uma data válida. Use DD/MM/AAAA (ex.: 25/12/2026), uma data por linha.` };
-    }
-    // Data passada NOVA não entra em silêncio (25/12/2025 e a loja
-    // abre no Natal): nomeia e pede conferir o ano. A que já estava
-    // gravada e passou pode ficar ou sair, sem travar o salvar.
-    if (iso < hojeISO && !jaEstavam.has(iso)) {
-      return { erro: `A data fechada ${linha} já passou e não fecha dia nenhum daqui para frente. Confira o ano (feriado que se quer fechar é o próximo, não o do ano passado), tire ou corrija essa linha e salve de novo — nada foi salvo.` };
-    }
-    datas.add(iso);
+  for (const linha of String(texto || '').split(/[\n,;]+/)) {
+    const iso = dataFechadaISOCliente(linha.trim());
+    if (iso) datas.add(iso);
   }
-  return { datas_fechadas: [...datas].sort() };
+  return [...datas].sort();
 }
-// Horários especiais no painel: um por linha, no formato
-// "31/12/2026 entrega 08:00-14:00 retirada 08:00-14:00" (data e
-// abertura/fechamento dos dois tipos); guardados e enviados como
-// lista { data ISO, entrega: [início, fim], retirada: [...] }.
-function textoHorariosEspeciaisConfig(especiais) {
-  const periodo = (p) => (p ? `${p[0]}-${p[1]}` : 'fechado');
-  return normalizarHorariosEspeciaisCliente(especiais)
-    .map((e) => `${e.data.slice(8, 10)}/${e.data.slice(5, 7)}/${e.data.slice(0, 4)}`
-      + ` entrega ${periodo(e.entrega)}`
-      + ` retirada ${periodo(e.retirada)}`)
-    .join('\n');
-}
-function horariosEspeciaisConfigDaTela() {
-  const formato = 'Use o formato "31/12/2026 entrega 08:00-14:00 '
-    + 'retirada 08:00-14:00" (para fechar só um tipo na data: '
-    + '"31/12/2026 entrega fechado retirada 08:00-14:00"), '
-    + 'um horário especial por linha.';
-  const linhas = document.getElementById('cfg-horarios-especiais').value
-    .split('\n').map((l) => l.trim()).filter(Boolean);
-  if (linhas.length > 100) {
-    return { erro: 'São no máximo 100 horários especiais. Apague os que já passaram e tente de novo.' };
-  }
-  const porData = new Map();
-  for (const linha of linhas) {
+function especiaisDeTextoAntigoConfig(texto) {
+  const lista = [];
+  for (const linha of String(texto || '').split('\n')) {
     const m = /^(\d{2}\/\d{2}\/\d{4}|\d{4}-\d{2}-\d{2})\s+entrega\s+(?:(\d{2}:\d{2})\s*-\s*(\d{2}:\d{2})|fechad[oa])\s+retirada\s+(?:(\d{2}:\d{2})\s*-\s*(\d{2}:\d{2})|fechad[oa])$/i
-      .exec(linha);
-    if (!m) return { erro: `"${linha}" não está no formato do horário especial. ${formato}` };
+      .exec(linha.trim());
+    if (!m) continue;
     const data = dataFechadaISOCliente(m[1]);
-    if (!data) return { erro: `"${m[1]}" não é uma data válida. ${formato}` };
-    // Data passada NOVA não entra (ocupava a lista sem valer para
-    // pedido nenhum); a que já estava gravada e passou pode ficar
-    // ou ser apagada, sem travar salvar outra configuração.
-    const sp = partesSaoPauloCliente();
-    const p2 = (n) => String(n).padStart(2, '0');
-    const hojeISO = `${sp.ano}-${p2(sp.mes)}-${p2(sp.dia)}`;
-    const jaEstava = (configAdminLida?.horarios_especiais || [])
-      .some((e) => e.data === data);
-    if (data < hojeISO && !jaEstava) {
-      return { erro: `O horário especial de ${m[1]} já passou e não vale para nenhum pedido. Tire essa linha (ou corrija a data) e salve de novo — nada foi salvo.` };
-    }
-    const especial = {
+    if (!data) continue;
+    lista.push({
       data,
       entrega: m[2] ? [m[2], m[3]] : null,
       retirada: m[4] ? [m[4], m[5]] : null,
-    };
-    if (!especial.entrega && !especial.retirada) {
-      return { erro: `O horário especial de ${m[1]} fecha entrega e retirada: dia todo fechado vai na lista de datas fechadas, não nos horários especiais.` };
-    }
-    for (const tipo of ['entrega', 'retirada']) {
-      if (!especial[tipo]) continue;
-      if (!horaValidaCliente(especial[tipo][0])
-          || !horaValidaCliente(especial[tipo][1])
-          || minutosDaHoraCliente(especial[tipo][0])
-            >= minutosDaHoraCliente(especial[tipo][1])) {
-        return { erro: `Horário especial de ${tipo} em ${m[1]} inválido: informe início e fim (ex.: 08:00-14:00), com o início antes do fim — ou feche só ${tipo} nessa data ("${tipo} fechado").` };
-      }
-    }
-    const existente = porData.get(data);
-    if (existente && JSON.stringify(existente) !== JSON.stringify(especial)) {
-      return { erro: `A data ${m[1]} aparece duas vezes nos horários especiais, com horários diferentes. Deixe uma linha só para ela.` };
-    }
-    porData.set(data, especial);
+    });
   }
-  return { horarios_especiais: [...porData.values()]
-    .sort((a, b) => a.data.localeCompare(b.data)) };
+  return normalizarHorariosEspeciaisCliente(lista);
 }
 function snapshotConfigAdmin(cfg) {
   const habilitadas = new Set(((cfg && cfg.formas_pagamento) || []).map(chavePagamento));
@@ -13015,6 +14517,20 @@ function snapshotConfigAdmin(cfg) {
     datas_fechadas: normalizarDatasFechadasCliente(cfg && cfg.datas_fechadas),
     horarios_especiais: normalizarHorariosEspeciaisCliente(
       cfg && cfg.horarios_especiais),
+    pausa: normalizarPausaCliente(cfg && cfg.pausa),
+  };
+}
+// Esperado vindo de rascunho antigo pode ter horários agrupados e
+// não ter pausa: normaliza para o formato de hoje antes de usar.
+function normalizarSnapshotConfigAdmin(snapshot) {
+  if (!snapshot || typeof snapshot !== 'object') return snapshot;
+  return {
+    ...snapshot,
+    horarios: normalizarHorariosCliente(snapshot.horarios),
+    datas_fechadas: normalizarDatasFechadasCliente(snapshot.datas_fechadas),
+    horarios_especiais: normalizarHorariosEspeciaisCliente(
+      snapshot.horarios_especiais),
+    pausa: normalizarPausaCliente(snapshot.pausa),
   };
 }
 function valoresConfigAdminDaTela() {
@@ -13026,10 +14542,20 @@ function valoresConfigAdminDaTela() {
     ])),
     whatsapp: telefoneDoCampo('cfg-whatsapp'),
     endereco_loja: document.getElementById('cfg-endereco-loja').value,
-    horarios: horariosConfigDaTela(),
-    datas_fechadas_texto: document.getElementById('cfg-datas-fechadas').value,
-    horarios_especiais_texto:
-      document.getElementById('cfg-horarios-especiais').value,
+    horarios: copiaProfundaConfig(horariosConfigEstado),
+    datas_fechadas: [...datasFechadasConfigEstado],
+    horarios_especiais: copiaProfundaConfig(especiaisConfigEstado),
+    pausa_formulario: formularioPausaConfig(),
+    aba_horario: abaHorarioConfigAtual,
+    dia_aberto: diaHorarioAbertoConfig,
+    feriado_aberto: feriadoAbertoConfig,
+    feriado_edicao: feriadoEdicaoConfig
+      ? copiaProfundaConfig(feriadoEdicaoConfig) : null,
+    outra_data_pendente: outraDataPendenteConfig,
+    outra_data_formulario: {
+      aberto: formularioOutraDataAbertoConfig,
+      valor: document.getElementById('outra-data-config')?.value || '',
+    },
   };
 }
 function aplicarValoresConfigAdmin(valores) {
@@ -13044,16 +14570,48 @@ function aplicarValoresConfigAdmin(valores) {
   }
   preencherTelefone('cfg-whatsapp', valores.whatsapp);
   document.getElementById('cfg-endereco-loja').value = valores.endereco_loja || '';
-  preencherHorariosConfig(valores.horarios);
-  document.getElementById('cfg-datas-fechadas').value = valores.datas_fechadas_texto || '';
-  atualizarAvisoDatasFechadasConfig();
-  document.getElementById('cfg-horarios-especiais').value =
-    valores.horarios_especiais_texto || '';
+  horariosConfigEstado = valores.horarios
+      && Array.isArray(valores.horarios.entrega?.dias)
+      && Array.isArray(valores.horarios.retirada?.dias)
+    ? copiaProfundaConfig(valores.horarios)
+    : normalizarHorariosCliente(valores.horarios);
+  datasFechadasConfigEstado = Array.isArray(valores.datas_fechadas)
+    ? normalizarDatasFechadasCliente(valores.datas_fechadas)
+    : datasFechadasDeTextoAntigoConfig(valores.datas_fechadas_texto);
+  especiaisConfigEstado = Array.isArray(valores.horarios_especiais)
+    ? normalizarHorariosEspeciaisCliente(valores.horarios_especiais)
+    : especiaisDeTextoAntigoConfig(valores.horarios_especiais_texto);
+  diaHorarioAbertoConfig = Number.isInteger(valores.dia_aberto)
+    ? valores.dia_aberto : null;
+  feriadoAbertoConfig = null;
+  feriadoEdicaoConfig = null;
+  outraDataPendenteConfig = dataFechadaISOCliente(
+    valores.outra_data_pendente || '');
+  formularioOutraDataAbertoConfig = !!(
+    valores.outra_data_formulario && valores.outra_data_formulario.aberto);
+  const campoOutraData = document.getElementById('outra-data-config');
+  if (campoOutraData) {
+    campoOutraData.value = (valores.outra_data_formulario
+      && valores.outra_data_formulario.valor) || '';
+  }
+  aplicarFormularioPausaConfig(valores.pausa_formulario);
+  renderHorarioFuncionamentoConfig();
+  if (valores.feriado_aberto) {
+    alternarEditorFeriadoConfig(valores.feriado_aberto);
+    if (valores.feriado_edicao
+        && valores.feriado_edicao.data === valores.feriado_aberto) {
+      feriadoEdicaoConfig = copiaProfundaConfig(valores.feriado_edicao);
+      renderFeriadosConfig();
+    }
+  }
+  abaHorarioConfig(valores.aba_horario || 'horarios');
 }
 function capturarRascunhoConfigAdmin() {
   if (!configAdminLida) return;
   const valores = valoresConfigAdminDaTela();
   const centavos = (v) => (v == null ? null : Math.round(v * 100));
+  const formularioPadrao = JSON.stringify(
+    { escopo: 'entrega', duracao: '60', ate_hora: '' });
   const sujo = centavos(parseDinheiroCliente(valores.taxa_texto))
       !== centavos(configAdminLida.taxa_entrega)
     || centavos(parseDinheiroCliente(valores.gratis_texto))
@@ -13063,11 +14621,18 @@ function capturarRascunhoConfigAdmin() {
     || valores.whatsapp.replace(/\D/g, '')
       !== configAdminLida.whatsapp.replace(/\D/g, '')
     || valores.endereco_loja.trim() !== (configAdminLida.endereco_loja || '').trim()
-    || JSON.stringify(valores.horarios) !== JSON.stringify(configAdminLida.horarios)
-    || valores.datas_fechadas_texto.trim()
-      !== textoDatasFechadasConfig(configAdminLida.datas_fechadas)
-    || valores.horarios_especiais_texto.trim()
-      !== textoHorariosEspeciaisConfig(configAdminLida.horarios_especiais);
+    || JSON.stringify(valores.horarios)
+      !== JSON.stringify(normalizarHorariosCliente(configAdminLida.horarios))
+    || JSON.stringify(valores.datas_fechadas)
+      !== JSON.stringify(normalizarDatasFechadasCliente(configAdminLida.datas_fechadas))
+    || JSON.stringify(valores.horarios_especiais)
+      !== JSON.stringify(normalizarHorariosEspeciaisCliente(configAdminLida.horarios_especiais))
+    || JSON.stringify(valores.pausa_formulario) !== formularioPadrao
+    || !!valores.outra_data_pendente
+    || !!(valores.outra_data_formulario
+      && valores.outra_data_formulario.aberto
+      && valores.outra_data_formulario.valor)
+    || feriadoEdicaoSujaConfig();
   rascunhoConfigAdmin = sujo
     ? { valores, esperado: configAdminLida } : null;
   gravarRascunhosAdminSessao('config');
@@ -13112,12 +14677,12 @@ async function carregarAdminConfig(forcar = false) {
   const ehTotal = (adminEuGuardado() || {}).papel === 'total';
   document.getElementById('cfg-somente-total').hidden = ehTotal;
   for (const id of ['cfg-taxa', 'cfg-gratis', 'cfg-whatsapp',
-    'cfg-endereco-loja', 'cfg-datas-fechadas', 'cfg-horarios-especiais',
-    'btn-salvar-config',
-    ...CAMPOS_HORARIO_CONFIG.flatMap((c) => [c[2], c[3]]),
+    'cfg-endereco-loja', 'btn-salvar-config',
     ...PAGAMENTOS_FIXOS.map((f) => f.campo)]) {
     document.getElementById(id).disabled = !ehTotal;
   }
+  // Horários/Feriados/Pausas: lojista comum vê as listas, mas os
+  // controles nascem desligados (render usa ehTotalConfig).
   document.querySelectorAll('.pais-telefone[data-telefone-para="cfg-whatsapp"]')
     .forEach((sel) => { sel.disabled = !ehTotal; });
   const valoresAgora = valoresConfigAdminDaTela();
@@ -13127,18 +14692,21 @@ async function carregarAdminConfig(forcar = false) {
     // forçada) — salvar confere o esperado no servidor igual.
     const esperado = forcar
       ? snapshotConfigAdmin(cfg)
-      : ((rascunhoConfigAdmin && rascunhoConfigAdmin.esperado)
+      : normalizarSnapshotConfigAdmin(
+        (rascunhoConfigAdmin && rascunhoConfigAdmin.esperado)
         || configAdminLida || snapshotConfigAdmin(cfg));
     configAdminLida = esperado;
     rascunhoConfigAdmin = { valores: valoresAgora, esperado };
     gravarRascunhosAdminSessao('config');
+    renderHorarioFuncionamentoConfig();
     return;
   }
   if (rascunhoConfigAdmin && !forcar) {
     // Volta para a aba com edição não salva: restaura o digitado e
     // mantém o esperado de quando a tela abriu (se outro aparelho
     // salvou no meio, o servidor recusa e a tela recarrega).
-    configAdminLida = rascunhoConfigAdmin.esperado;
+    configAdminLida = normalizarSnapshotConfigAdmin(
+      rascunhoConfigAdmin.esperado);
     aplicarValoresConfigAdmin(rascunhoConfigAdmin.valores);
     return;
   }
@@ -13155,12 +14723,9 @@ async function carregarAdminConfig(forcar = false) {
   }
   preencherTelefone('cfg-whatsapp', cfg.whatsapp);
   document.getElementById('cfg-endereco-loja').value = cfg.endereco_loja || '';
-  preencherHorariosConfig(cfg.horarios);
-  document.getElementById('cfg-datas-fechadas').value =
-    textoDatasFechadasConfig(cfg.datas_fechadas);
-  atualizarAvisoDatasFechadasConfig();
-  document.getElementById('cfg-horarios-especiais').value =
-    textoHorariosEspeciaisConfig(cfg.horarios_especiais);
+  aplicarFormularioPausaConfig(null);
+  preencherHorariosConfig(cfg.horarios, cfg.datas_fechadas,
+    cfg.horarios_especiais);
 }
 
 async function salvarConfig(event) {
@@ -13229,56 +14794,63 @@ async function salvarConfig(event) {
     document.getElementById('cfg-endereco-loja').focus();
     return;
   }
-  // Dia com só um dos campos preenchidos: avisa aqui, nomeando o
-  // campo, em vez de deixar o servidor recusar genérico. Os dois
-  // vazios fecham só aquele tipo naquele dia.
-  const rotulosDia = { semana: 'de segunda a sexta', sabado: 'de sábado', domingo: 'de domingo' };
-  for (const [tipo, dia, idInicio, idFim] of CAMPOS_HORARIO_CONFIG) {
-    const inicio = document.getElementById(idInicio).value;
-    const fim = document.getElementById(idFim).value;
-    if (!!inicio !== !!fim) {
-      const rotulo = tipo === 'entrega' ? 'Entrega' : 'Retirada';
-      toast(`${rotulo} ${rotulosDia[dia]}: informe o início e o fim — ou deixe os dois vazios para fechar só ${tipo} nesse dia.`, false, 9000);
-      document.getElementById(inicio ? idFim : idInicio).focus();
-      return;
-    }
-    if (inicio && fim
-        && minutosDaHoraCliente(inicio) >= minutosDaHoraCliente(fim)) {
-      const rotulo = tipo === 'entrega' ? 'Entrega' : 'Retirada';
-      toast(`${rotulo} ${rotulosDia[dia]}: o início precisa ser antes do fim.`, false, 9000);
-      document.getElementById(idFim).focus();
-      return;
-    }
+  if (feriadoEdicaoSujaConfig()) {
+    const data = feriadoEdicaoConfig.data;
+    toast(`Você mudou a data ${data.slice(8, 10)}/${data.slice(5, 7)}/${data.slice(0, 4)} na aba Feriados e ainda não tocou em Aplicar. Aplique (ou cancele) antes de salvar as configurações — nada foi salvo.`, false, 9000);
+    abaHorarioConfig('feriados');
+    document.getElementById(`aplicar-feriado-${data}`)?.focus();
+    return;
   }
-  const horariosTela = horariosConfigDaTela();
+  // Horários por dia: período ligado precisa de início antes do
+  // fim, nomeando o dia e abrindo o editor dele; cada tipo precisa
+  // de pelo menos um dia aberto na semana.
+  const horariosTela = copiaProfundaConfig(horariosConfigEstado);
   for (const tipo of ['entrega', 'retirada']) {
-    if (!horariosTela[tipo].semana && !horariosTela[tipo].sabado
-        && !horariosTela[tipo].domingo) {
-      toast(`A loja ficaria sem ${tipo} em dia nenhum. Deixe pelo menos um dia com horário de ${tipo} (segunda a sexta, sábado ou domingo).`, false, 9000);
-      document.getElementById(`cfg-hor-${tipo}-semana-inicio`).focus();
+    for (let dia = 0; dia < 7; dia += 1) {
+      const periodo = horariosTela[tipo].dias[dia];
+      if (!periodo) continue;
+      if (!periodo[0] || !periodo[1]
+          || minutosDaHoraCliente(periodo[0])
+            >= minutosDaHoraCliente(periodo[1])) {
+        const rotulo = tipo === 'entrega' ? 'Entrega' : 'Retirada';
+        toast(`${rotulo} de ${DIAS_SEMANA_CLIENTE[dia]}: informe o início e o fim, com o início antes do fim — ou desligue ${tipo} nesse dia.`, false, 9000);
+        abaHorarioConfig('horarios');
+        diaHorarioAbertoConfig = dia;
+        renderDiasHorarioConfig(
+          `hor-${tipo}-${dia}-${periodo[0] ? 'fim' : 'inicio'}`);
+        return;
+      }
+    }
+    if (!horariosTela[tipo].dias.some(Boolean)) {
+      toast(`A loja ficaria sem ${tipo} em dia nenhum. Deixe pelo menos um dia da semana com horário de ${tipo}.`, false, 9000);
+      abaHorarioConfig('horarios');
+      diaHorarioAbertoConfig = 1;
+      renderDiasHorarioConfig(`hor-${tipo}-1-ligado`);
       return;
     }
   }
-  const datasFechadas = datasFechadasConfigDaTela();
-  if (datasFechadas.erro) {
-    toast(datasFechadas.erro, false, 9000);
-    document.getElementById('cfg-datas-fechadas').focus();
+  // Datas fechadas/especiais vêm da aba Feriados (lista conhecida
+  // ou botão "Outra data" para data avulsa):
+  // o estado já está no formato do servidor; confere os tetos e a
+  // contradição fechada x especial nomeando a data, igual servidor.
+  const datasFechadas = { datas_fechadas: [...datasFechadasConfigEstado] };
+  const horariosEspeciais = {
+    horarios_especiais: copiaProfundaConfig(especiaisConfigEstado),
+  };
+  if (datasFechadas.datas_fechadas.length > 100
+      || horariosEspeciais.horarios_especiais.length > 100) {
+    toast('São no máximo 100 datas fechadas e 100 horários especiais. Remova datas que já passaram na aba Feriados e tente de novo.', false, 9000);
+    abaHorarioConfig('feriados', true);
     return;
   }
-  const horariosEspeciais = horariosEspeciaisConfigDaTela();
-  if (horariosEspeciais.erro) {
-    toast(horariosEspeciais.erro, false, 9000);
-    document.getElementById('cfg-horarios-especiais').focus();
-    return;
-  }
-  // Data fechada e horário especial ao mesmo tempo é contradição:
-  // avisa aqui nomeando a data (o servidor recusa igual).
   const conflitoEspecial = horariosEspeciais.horarios_especiais
     .find((e) => datasFechadas.datas_fechadas.includes(e.data));
   if (conflitoEspecial) {
     const dataBR = `${conflitoEspecial.data.slice(8, 10)}/${conflitoEspecial.data.slice(5, 7)}/${conflitoEspecial.data.slice(0, 4)}`;
-    toast(`A data ${dataBR} está ao mesmo tempo nas datas fechadas e nos horários especiais: ou a loja fecha o dia todo, ou abre em horário especial. Tire a data de uma das duas listas e salve de novo — nada foi salvo.`, false, 9000);
-    document.getElementById('cfg-horarios-especiais').focus();
+    toast(`A data ${dataBR} está ao mesmo tempo fechada e com horário especial: ou a loja fecha o dia todo, ou abre em horário especial. Confira na aba Feriados e salve de novo — nada foi salvo.`, false, 9000);
+    abaHorarioConfig('feriados');
+    feriadoAbertoConfig = conflitoEspecial.data;
+    renderFeriadosConfig(`linha-feriado-${conflitoEspecial.data}`);
     return;
   }
   // Só agora, com tudo validado, as confirmações — uma vez cada:
@@ -13344,6 +14916,8 @@ async function salvarConfig(event) {
     configAdminLida = snapshotConfigAdmin(cfg);
     rascunhoConfigAdmin = null;
     gravarRascunhosAdminSessao('config');
+    preencherHorariosConfig(cfg.horarios, cfg.datas_fechadas,
+      cfg.horarios_especiais);
     toast('Configurações salvas!', true);
     // Fica no painel: recarregar tudo reaplicava a rota e jogava o
     // lojista para a vitrine ao salvar as configurações.
@@ -13809,6 +15383,7 @@ function alternarSenha(id, botao) {
   campo.type = mostrando ? 'text' : 'password';
   botao.classList.toggle('mostrando', mostrando);
   botao.setAttribute('aria-label', mostrando ? 'Ocultar senha' : 'Mostrar senha');
+  botao.setAttribute('aria-pressed', mostrando ? 'true' : 'false');
 }
 
 function ligarOlhosSenha() {
@@ -13823,6 +15398,7 @@ function ligarOlhosSenha() {
     botao.type = 'button';
     botao.className = 'btn-olho';
     botao.setAttribute('aria-label', 'Mostrar senha');
+    botao.setAttribute('aria-pressed', 'false');
     botao.innerHTML = OLHO_ABERTO + OLHO_FECHADO;
     botao.addEventListener('click', () => alternarSenha(campo.id, botao));
     envoltorio.appendChild(botao);
