@@ -30,6 +30,7 @@ const { emailValidoEntrada, senhaNovaValida, MENSAGEM_SENHA_NOVA, nomeEquipeVali
 const { validarHorarios, normalizarHorarios, previsaoRecebimento,
   validarDatasFechadas, normalizarDatasFechadas,
   validarHorariosEspeciais, normalizarHorariosEspeciais,
+  validarPausa, normalizarPausa,
   partesSaoPaulo } = require('./src/horarios');
 
 const app = express();
@@ -1003,6 +1004,33 @@ function loginSenhaErradaBloqueado(req, res, escopo, email, senhaOk) {
   if (senhaOk) return false;
   return loginBloqueado(req, res, escopo, email);
 }
+// Conta que nasce (cadastro, aprovação, adição direta) ou que é
+// removida não herda o passado daquele e-mail: palpites de antes de
+// a conta existir não trancam a conta nova na rede nova, e rede
+// reconhecida de um lojista removido não continua conferindo senha
+// se o mesmo e-mail voltar com outra senha. Esquece as redes
+// reconhecidas e os contadores DESTE e-mail (conta e IP+e-mail);
+// o teto só do IP fica, porque ele é da rede inteira, não da conta.
+function esquecerRedesEContadoresDoEmail(escopo, email, escoposExtras = []) {
+  const emailLimpo = String(email || '').trim().toLowerCase();
+  if (!emailLimpo) return;
+  const sufixo = `|${emailLimpo}`;
+  const prefixoReconhecido = `${escopo}-reconhecido|`;
+  for (const chave of [...loginsReconhecidos.keys()]) {
+    if (chave.startsWith(prefixoReconhecido) && chave.endsWith(sufixo)) {
+      loginsReconhecidos.delete(chave);
+    }
+  }
+  tentativas.delete(chaveTentativaConta(`${escopo}-conta`, emailLimpo));
+  for (const escopoTentativa of [escopo, ...escoposExtras]) {
+    const prefixo = `${escopoTentativa}|`;
+    for (const chave of [...tentativas.keys()]) {
+      if (chave.startsWith(prefixo) && chave.endsWith(sufixo)) {
+        tentativas.delete(chave);
+      }
+    }
+  }
+}
 // Trocar e-mail/senha confirmando a atual segue a mesma regra:
 // sessão aberta em rede nova não adivinha a senha atual depois do
 // limite; na rede reconhecida a certa continua passando.
@@ -1013,15 +1041,18 @@ function senhaAtualBloqueadaAntes(req, tabela, email, registro) {
 }
 // Contador ÚNICO da senha da conta: login, trocar senha e trocar
 // e-mail contam na mesma chave (a do login da conta). Antes cada um
-// tinha o seu teto e uma sessão roubada ganhava 5 + 5 palpites de
-// senha atual além dos do login. A confirmação da senha atual é
-// mais estrita (reserva só até 5 falhas no contador comum); o login
-// segue com o teto dele no mesmo contador.
+// tinha o seu teto e uma sessão roubada ganhava palpites de senha
+// atual além dos do login. A reserva da senha atual vai até o MESMO
+// teto do login (15), sem bloqueio antes dele: com teto próprio de
+// 5 sobre o contador comum, 6 senhas erradas no login — sem nenhum
+// bloqueio, a certa ainda entrava — já recusavam trocar senha/e-mail
+// com a senha atual CERTA. Palpite errado aqui continua contando no
+// contador comum e bloqueia junto, na 15ª falha.
 function chaveSenhaAtualConta(tabela, email) {
   const escopoLogin = tabela === 'admins' ? 'login-lojista' : 'login-cliente';
   return chaveTentativaConta(`${escopoLogin}-conta`, email);
 }
-const MAX_FALHAS_SENHA_ATUAL = 5;
+const MAX_FALHAS_SENHA_ATUAL = MAX_FALHAS_LOGIN_CONTA;
 function registrarFalhaLogin(req, escopo, email) {
   registrarFalhaTentativaConta(`${escopo}-conta`, email,
     MAX_FALHAS_LOGIN_CONTA, 15 * 60 * 1000);
@@ -1620,8 +1651,19 @@ function singularizarPalavraBusca(palavra) {
 // e "cortador de unha" acha o "ALICATE PARA CORTE DE UNHAS".
 const SINONIMOS_BUSCA = {
   cachorro: 'cao', cachorra: 'cao', caozinho: 'cao', canino: 'cao', dog: 'cao',
-  cachorrinho: 'cao', cachorrinha: 'cao',
+  cachorrinho: 'cao', cachorrinha: 'cao', cadela: 'cao', canina: 'cao',
   gatinho: 'gato', gatinha: 'gato', felino: 'gato', cat: 'gato',
+  gata: 'gato', felina: 'gato',
+  // Feminino de animal/adjetivo é a mesma busca do masculino, dos
+  // dois lados (índice e busca): o catálogo escreve "GATO
+  // CASTRADO", "ADULTO" e "MÉDIO", e quem procura "gata castrada",
+  // "ração adulta" ou "coleira média" achava zero. Par explícito,
+  // nunca regra de trocar o "a" final: "coleira" não vira "coleiro".
+  castrada: 'castrado', adulta: 'adulto', idosa: 'idoso',
+  media: 'medio', pequena: 'pequeno', filhota: 'filhote',
+  obesa: 'obeso', alergica: 'alergico', diabetica: 'diabetico',
+  urinaria: 'urinario', digestiva: 'digestivo', cardiaca: 'cardiaco',
+  hepatica: 'hepatico', hipoalergenica: 'hipoalergenico',
   // Cor no gênero trocado é a mesma cor: "bota branco" acha a
   // "BOTA BRANCA", "coleira roxa" acha a "ROXO".
   branca: 'branco', preta: 'preto', vermelha: 'vermelho', roxa: 'roxo',
@@ -1642,16 +1684,21 @@ const PALAVRAS_LIGACAO_BUSCA = new Set([
 ]);
 // Unidade por extenso e a grafia "GR" do catálogo viram a abreviação
 // de sempre, dos dois lados: "15 quilos" é "15kg", "1 litro" é "1l",
-// "85 gramas" e o sachê "85GR" são "85g". Quilo vira "kg" mesmo sem
-// número ("vendida por quilo" continua achável por "quilo"); litro e
-// grama só juntam com o número, porque sozinhos virariam "l"/"g" e
-// cairiam na regra de 1 letra (tamanho exato) — "litro" sozinho
-// continua achando quem diz "litro" no nome/descrição.
+// "85 gramas" e o sachê "85GR" são "85g" e "6 unidades", "6unid" e
+// "6 und" são o "6UN" do catálogo (igual ao protótipo). Quilo vira
+// "kg" mesmo sem número ("vendida por quilo" continua achável por
+// "quilo"); litro e grama só juntam com o número, porque sozinhos
+// virariam "l"/"g" e cairiam na regra de 1 letra (tamanho exato) —
+// "litro" sozinho continua achando quem diz "litro" no
+// nome/descrição. "Unidade" sozinha vira "un", igual a "kg"/"ml"
+// sozinhos: casa com qualquer medida em unidades.
 const UNIDADE_BUSCA_POR_EXTENSO = {
   gr: 'g', grs: 'g', gs: 'g', grama: 'g', gramas: 'g',
   litro: 'l', litros: 'l', ls: 'l',
   mililitro: 'ml', mililitros: 'ml',
   metro: 'm', metros: 'm',
+  unidade: 'un', unidades: 'un', unid: 'un', unids: 'un',
+  und: 'un', unds: 'un',
   comprimido: 'comp', comprimidos: 'comp', comp: 'comp',
 };
 // Unidades de medida que valem sozinhas na busca ("areia kg" acha a
@@ -1690,7 +1737,7 @@ function tokensParaBusca(s) {
   texto = texto.replace(/(\d)[.,](\d)/g, '$1,$2');
   texto = texto.replace(/\b(?:quilos?|kilos?)\b/g, 'kg');
   texto = texto.replace(
-    /(\d(?:,\d+)?)\s*(kgs|kg|mgs|mg|mls|ml|mililitros?|litros?|gramas?|grs|gr|gs|g|ls|l|uns|un|cms|cm|mms|mm|comprimidos?|comp|metros?|m)\b/g,
+    /(\d(?:,\d+)?)\s*(kgs|kg|mgs|mg|mls|ml|mililitros?|litros?|gramas?|grs|gr|gs|g|ls|l|unidades?|unids?|unds?|uns|un|cms|cm|mms|mm|comprimidos?|comp|metros?|m)\b/g,
     (_tudo, numero, unidade) => numero
       + (UNIDADE_BUSCA_POR_EXTENSO[unidade] || unidade.replace(/s$/, '')));
   texto = texto.replace(/\banti\s+/g, 'anti');
@@ -1719,7 +1766,8 @@ function tokensParaBusca(s) {
       // demais para o singularizador). Por extenso sozinho continua
       // palavra ("grama" também é a grama do jardim, não só peso).
       const palavra = SINONIMOS_BUSCA[singular] || SINONIMOS_BUSCA[t]
-        || { gr: 'g', grs: 'g', gs: 'g', ls: 'l' }[singular] || singular;
+        || { gr: 'g', grs: 'g', gs: 'g', ls: 'l',
+          unidade: 'un', unid: 'un', und: 'un' }[singular] || singular;
       // "antipulga" -> "anti" + "pulga"; "antisseptico" -> "anti" +
       // "septico" (o s/r dobrado é da junção com o prefixo, então
       // "anti-septico" acha o mesmo). Resto curto não decompõe:
@@ -1844,10 +1892,11 @@ function partesMedidaBusca(token) {
 // medida de mesmo número ("golden 15" acha o saco de 15kg,
 // "shampoo 500" o frasco de 500ml, "sachê 85" o de 85g — e as
 // sugestões não somem no meio de digitar "golden 15kg"), e unidade
-// sozinha casa com qualquer medida dela ("areia kg" acha a de 4kg;
-// "85g" é unidade "g", "15kg" não é). "g"/"l" sozinhos na busca
-// inteira continuam tamanho exato; junto de outra palavra
-// ("sachê g", "shampoo l") valem como unidade.
+// de 2+ letras sozinha casa com qualquer medida dela ("areia kg"
+// acha a de 4kg; "85g" é unidade "g", "15kg" não é). Letra sozinha
+// é SEMPRE tamanho exato, acompanhada ou não (decisão do dono):
+// "coleira g" é a coleira tamanho G, nunca a de 500GR/250GR — em
+// troca, "sachê g"/"shampoo l" não valem mais como unidade.
 function partesDimensaoBusca(token) {
   const m = String(token).match(/^(\d+(?:,\d+)?)x(\d+(?:,\d+)?)(cm|mm|m)?$/);
   return m ? { a: m[1], b: m[2], unidade: m[3] || '' } : null;
@@ -1871,8 +1920,10 @@ function dimensaoCasaBusca(token, palavra) {
       - valorComprimentoBusca(b.b, b.unidade)) < 0.001;
 }
 function tokenCasaPalavraBusca(token, palavra, totalPalavras = 2) {
+  // 1 letra é tamanho exato sempre ("coleira g" não traz gramas);
+  // unidade sozinha só vale com 2+ letras ("areia kg", "shampoo ml").
+  if (palavra.length === 1) return token === palavra;
   if (UNIDADES_BUSCA.has(palavra)) {
-    if (palavra.length === 1 && totalPalavras <= 1) return token === palavra;
     const medida = partesMedidaBusca(token);
     return token === palavra || (!!medida && medida.unidade === palavra);
   }
@@ -1880,7 +1931,6 @@ function tokenCasaPalavraBusca(token, palavra, totalPalavras = 2) {
     const medida = partesMedidaBusca(token);
     return token === palavra || (!!medida && medida.numero === palavra);
   }
-  if (palavra.length === 1) return token === palavra;
   if (partesDimensaoBusca(palavra)) {
     return dimensaoCasaBusca(token, palavra);
   }
@@ -1953,6 +2003,14 @@ function correspondePalavraBusca(texto, palavra, totalPalavras = 2) {
 const APELIDOS_BUSCA_CATEGORIA = {
   'Saúde e Veterinária': 'remedio medicamento',
 };
+// Quem digita "promoção", "ofertas" ou "desconto" quer ver as
+// ofertas, não um produto com essa palavra no nome (achava 0/1/0 e
+// ainda sugeria "proteção"/"descanso"). O termo vira o filtro de
+// promoções (promocao=1) e sai da busca: sozinho, abre as ofertas
+// por maior desconto; acompanhado ("ração em promoção"), filtra as
+// promoções pela palavra que sobrou. Plural já singulariza antes
+// ("promoções" -> "promocao", "ofertas" -> "oferta").
+const TERMOS_PROMOCAO_BUSCA = new Set(['promocao', 'oferta', 'desconto']);
 
 // ---------------------------------------------------------------------------
 // Catálogo leve: índice em memória + página como padrão.
@@ -2243,12 +2301,20 @@ app.get('/api/produtos', (req, res) => {
   } else if (idsCategorias) {
     entradas = entradas.filter((e) => idsCategorias.has(e.p.categoria_id));
   }
-  const palavras = palavrasDaBusca(busca);
+  const palavrasDigitadas = palavrasDaBusca(busca);
+  // Termo de promoção na busca liga o filtro de ofertas e sai das
+  // palavras procuradas (ver TERMOS_PROMOCAO_BUSCA): "promoção"
+  // sozinho é a grade de ofertas, não busca sem palavra válida.
+  const promocaoEfetiva = promocao === '1'
+    || palavrasDigitadas.some((palavra) => TERMOS_PROMOCAO_BUSCA.has(palavra));
+  const palavras = palavrasDigitadas
+    .filter((palavra) => !TERMOS_PROMOCAO_BUSCA.has(palavra));
   // Busca só com palavra de ligação, símbolo ou letra solta de
   // ligação ("para", "de", "!!!", "a") não tem palavra para
   // procurar: é nenhum resultado, nunca o catálogo inteiro despejado
   // como se fosse resposta. A tela recebe o aviso para explicar.
-  const buscaSemPalavraValida = !!String(busca).trim() && !palavras.length;
+  const buscaSemPalavraValida = !!String(busca).trim()
+    && !palavrasDigitadas.length;
   if (buscaSemPalavraValida) {
     entradas = [];
   } else if (palavras.length) {
@@ -2257,8 +2323,9 @@ app.get('/api/produtos', (req, res) => {
         || (e.juncoesNome || []).includes(palavra)
         || (e.juncoesDescricao || []).includes(palavra)));
   }
-  // promocao=1: só os produtos em promoção neste momento (a janela
-  // agendada é respeitada aqui, no servidor).
+  // promocao=1 (ou termo de promoção digitado na busca): só os
+  // produtos em promoção neste momento (a janela agendada é
+  // respeitada aqui, no servidor).
   // Maior desconto primeiro: "Melhores Promoções" é ordenada pelo
   // tamanho do desconto, não pela ordem de cadastro.
   // Desconto e "em promoção" consideram a promoção própria da opção
@@ -2267,7 +2334,7 @@ app.get('/api/produtos', (req, res) => {
   const descontoEntrada = (e) => descontoDoProduto(e.p, e.variantes, agora);
   const emPromoAgora = (e) => montarProduto(e.p, e.variantes, agora).em_promocao;
   const porDesconto = (a, b) => descontoEntrada(b) - descontoEntrada(a) || b.p.id - a.p.id;
-  if (promocao === '1') {
+  if (promocaoEfetiva) {
     entradas = entradas.filter(emPromoAgora);
     // Com busca, a relevância manda e o desconto desempata dentro do
     // grupo; sem busca, "Melhores Promoções" é maior desconto primeiro.
@@ -2340,14 +2407,14 @@ app.get('/api/produtos', (req, res) => {
   // página e outra, a próxima continua depois daquela posição,
   // sem pular o primeiro da página seguinte.
   const chaveCursor = (e) => {
-    if (promocao === '1' && !palavras.length) {
+    if (promocaoEfetiva && !palavras.length) {
       return [-descontoEntrada(e), -e.p.id];
     }
     if (palavras.length) {
       return [relevanciaBusca(e, palavras),
         produtoEsgotado(e.p, e.variantes) ? 1 : 0,
-        promocao === '1' ? -descontoEntrada(e) : 0,
-        promocao === '1' ? -e.p.id : 0,
+        promocaoEfetiva ? -descontoEntrada(e) : 0,
+        promocaoEfetiva ? -e.p.id : 0,
         String(e.p.nome), e.p.id];
     }
     return [produtoEsgotado(e.p, e.variantes) ? 1 : 0, String(e.p.nome), e.p.id];
@@ -2527,7 +2594,8 @@ function camposClienteFaltando(corpo, { incluirConta = false } = {}) {
     ['cidade', () => !!textoPerfil(dados.cidade)],
     ['CEP com 8 dígitos', () => cepValido(textoPerfil(dados.cep))],
     ...(incluirConta ? [
-      ['senha com pelo menos 6 caracteres', () => senhaNovaValida(dados.senha)],
+      ['senha com pelo menos 6 caracteres', () => senhaNovaValida(dados.senha,
+        { email: dados.email, telefone: dados.telefone })],
     ] : []),
   ];
   return campos.filter(([, valido]) => !valido()).map(([rotulo]) => rotulo);
@@ -2591,8 +2659,11 @@ app.post('/api/auth/registro', async (req, res) => {
   }
   // Sucesso limpa só o contador daquele e-mail (a conta acabou de
   // nascer); o da rede fica, e o sucesso entra no teto da rede.
+  // Palpite de login de antes de a conta existir também sai: conta
+  // recém-criada não nasce bloqueada na rede nova por chute alheio.
   limparTentativas(req, 'registro-cliente', email);
   registrarSucessoRegistroCliente(req);
+  esquecerRedesEContadoresDoEmail('login-cliente', emailNormalizado);
   reconhecerLogin(req, 'login-cliente', email);
   const cliente = db.prepare('SELECT * FROM clientes WHERE id = ?').get(r.lastInsertRowid);
   res.status(201).json({
@@ -2702,7 +2773,7 @@ async function trocarEmail(req, tabela, id, corpo, mensagemJaExiste) {
   if (senhaAtualBloqueadaAntes(req, tabela, conta.email, registro)) {
     return { status: 429, mensagem: 'Muitas tentativas com a senha atual errada. Tente de novo em alguns minutos.' };
   }
-  // Reserva antes do bcrypt: rajada simultânea não fura o teto de 5.
+  // Reserva antes do bcrypt: rajada simultânea não fura o teto comum.
   if (!reservarTentativaChave(chaveSenhaAtual, MAX_FALHAS_SENHA_ATUAL)) {
     return { status: 429, mensagem: 'Muitas tentativas com a senha atual errada. Tente de novo em alguns minutos.' };
   }
@@ -2778,13 +2849,20 @@ async function trocarSenha(req, tabela, id, corpo) {
   }
   const conta = db.prepare(`SELECT * FROM ${tabela} WHERE id = ?`).get(id);
   if (!conta) return { status: 401, mensagem: 'Conta não encontrada.' };
+  // Com a conta na mão, a nova senha também não pode ser o próprio
+  // telefone nem o começo do próprio e-mail — conferido antes de
+  // reservar tentativa, para senha óbvia não gastar palpite.
+  if (!senhaNovaValida(nova_senha,
+    { email: conta.email, telefone: conta.telefone })) {
+    return { status: 400, mensagem: MENSAGEM_SENHA_NOVA.replace('A senha', 'A nova senha') };
+  }
   // Contador único da conta, o mesmo do login e da troca de e-mail.
   const chaveSenhaAtual = chaveSenhaAtualConta(tabela, conta.email);
   const registro = tentativas.get(chaveSenhaAtual);
   if (senhaAtualBloqueadaAntes(req, tabela, conta.email, registro)) {
     return { status: 429, mensagem: 'Muitas tentativas com a senha atual errada. Tente de novo em alguns minutos.' };
   }
-  // Reserva antes do bcrypt: rajada simultânea não fura o teto de 5.
+  // Reserva antes do bcrypt: rajada simultânea não fura o teto comum.
   if (!reservarTentativaChave(chaveSenhaAtual, MAX_FALHAS_SENHA_ATUAL)) {
     return { status: 429, mensagem: 'Muitas tentativas com a senha atual errada. Tente de novo em alguns minutos.' };
   }
@@ -3696,7 +3774,7 @@ app.post('/api/pedidos', (req, res) => {
   // sem bloquear o pedido. Se a tela mostrou outra previsão (o
   // horário virou com o checkout aberto), para e pede confirmação
   // de novo vendo o aviso certo, igual à mudança de total.
-  const previsao = previsaoRecebimento(tipo_entrega, config.horarios, new Date(), config.datas_fechadas, config.horarios_especiais);
+  const previsao = previsaoRecebimento(tipo_entrega, config.horarios, new Date(), config.datas_fechadas, config.horarios_especiais, config.pausa);
   if (req.body.previsao_esperada != null
       && !previsaoEsperadaConfere(req.body.previsao_esperada, previsao.chave)) {
     return res.status(409).json({
@@ -4198,7 +4276,9 @@ app.post('/api/admin/solicitar-acesso', async (req, res) => {
   if (!textoOpcionalValido(telefone) || !telefoneCanonico(telefone)) {
     return erro(res, 400, MENSAGEM_TELEFONE);
   }
-  if (!senhaNovaValida(senha)) return erro(res, 400, MENSAGEM_SENHA_NOVA);
+  if (!senhaNovaValida(senha, { email, telefone })) {
+    return erro(res, 400, MENSAGEM_SENHA_NOVA);
+  }
   if (confirmar_senha != null && confirmar_senha !== senha) {
     return erro(res, 400, 'A senha e a confirmação não são iguais.');
   }
@@ -6006,7 +6086,7 @@ app.patch('/api/admin/pedidos/:id', exigirAdmin, (req, res) => {
     if (baixa || (voltaPendente && previsaoVencida)) {
       const cfg = getAllConfig();
       novaPrevisao = previsaoRecebimento(atual.tipo_entrega, cfg.horarios,
-        new Date(), cfg.datas_fechadas, cfg.horarios_especiais).texto;
+        new Date(), cfg.datas_fechadas, cfg.horarios_especiais, cfg.pausa).texto;
     }
     const upd = db.prepare(
       `UPDATE pedidos SET status = ?,
@@ -6726,8 +6806,9 @@ app.get('/api/admin/clientes/:id', exigirAdmin, (req, res) => {
 // Configurações da loja: lojista comum pode VER (é o que aparece
 // para o cliente), mas mudar taxa, frete grátis, pagamentos, o
 // WhatsApp que recebe os pedidos, o endereço/horário mostrados na
-// retirada, as datas fechadas ou os horários especiais por data é
-// só do administrador total.
+// retirada, os horários por dia da semana, as datas fechadas/
+// horários especiais (aba Feriados) ou a pausa temporária de
+// atendimento (aba Pausas) é só do administrador total.
 app.get('/api/admin/config', exigirAdmin, (_req, res) => {
   res.json(configPublica());
 });
@@ -6736,6 +6817,7 @@ app.put('/api/admin/config', exigirAdminTotal, (req, res) => {
   const { taxa_entrega, frete_gratis_acima, formas_pagamento, whatsapp,
     endereco_loja, horario_loja, horarios, datas_fechadas,
     horarios_especiais } = req.body;
+  const temPausa = Object.prototype.hasOwnProperty.call(req.body, 'pausa');
   // Valida TUDO antes de gravar qualquer campo: configuração pela
   // metade (taxa nova salva e WhatsApp recusado) não acontece mais.
   const novos = {};
@@ -6856,6 +6938,23 @@ app.put('/api/admin/config', exigirAdminTotal, (req, res) => {
     novos.horarios_especiais = JSON.stringify(validacaoEspeciais.horarios_especiais);
     novos.horario_loja = '';
   }
+  // Pausa temporária (aba Pausas): null cancela; objeto cria ou
+  // substitui a pausa de entrega/retirada/ambos, por duração ou até
+  // um horário (hora de Muriaé). Criar/substituir e cancelar pedem
+  // confirmação explícita da tela, igual trocar o WhatsApp — um
+  // toque sem querer não pausa a loja em silêncio. A pausa vencida
+  // some sozinha da leitura (normalizarPausa), sem precisar salvar.
+  if (temPausa) {
+    const validacaoPausa = validarPausa(req.body.pausa);
+    if (validacaoPausa.erro) return erro(res, 400, validacaoPausa.erro);
+    if (validacaoPausa.pausa && req.body.confirmar_pausa !== true) {
+      return erro(res, 400, 'Confirme na tela a pausa temporária do atendimento antes de pausar.');
+    }
+    if (!validacaoPausa.pausa && req.body.confirmar_cancelar_pausa !== true) {
+      return erro(res, 400, 'Confirme na tela o cancelamento da pausa antes de voltar ao atendimento normal.');
+    }
+    novos.pausa_atendimento = JSON.stringify(validacaoPausa.pausa);
+  }
   // Endereço da loja: texto livre de uma linha, opcional — vazio
   // limpa e a tela volta ao aviso genérico de Muriaé/MG. O texto
   // livre antigo de horário continua aceito pela API (compatibilidade),
@@ -6888,7 +6987,7 @@ app.put('/api/admin/config', exigirAdminTotal, (req, res) => {
   // PUT vazio ou só com campos desconhecidos/flags não é sucesso:
   // nada válido para salvar é erro claro, nunca 200 fingindo salvou.
   if (Object.keys(novos).length === 0) {
-    return erro(res, 400, 'Nada para salvar: informe taxa de entrega, frete grátis, formas de pagamento, WhatsApp, endereço, horários, datas fechadas e/ou horários especiais da loja.');
+    return erro(res, 400, 'Nada para salvar: informe taxa de entrega, frete grátis, formas de pagamento, WhatsApp, endereço, horários, datas fechadas, horários especiais e/ou a pausa temporária da loja.');
   }
   const atual = getAllConfig();
   // Tela velha não desfaz alteração de outro aparelho: a tela manda
@@ -6976,6 +7075,15 @@ app.put('/api/admin/config', exigirAdminTotal, (req, res) => {
         || JSON.stringify(validacaoEspeciaisEsperado.horarios_especiais)
           !== JSON.stringify(normalizarHorariosEspeciais(atual.horarios_especiais));
     }
+    if (temPausa && Object.prototype.hasOwnProperty.call(esperado, 'pausa')) {
+      // Pausa esperada x pausa atual (vencida conta como sem pausa
+      // dos dois lados): outro aparelho pausou, estendeu ou cancelou
+      // depois que esta tela abriu — não sobrescreve em silêncio.
+      const esperadaPausa = normalizarPausa(esperado.pausa);
+      const atualPausa = normalizarPausa(atual.pausa);
+      const chavePausa = (x) => (x ? `${x.escopo}|${x.ate}` : '');
+      divergiu = divergiu || chavePausa(esperadaPausa) !== chavePausa(atualPausa);
+    }
     if (divergiu) {
       return res.status(409).json({
         erro: 'As configurações foram alteradas em outro aparelho depois que esta tela abriu. Nada foi salvo por cima: a tela foi recarregada com os valores atuais — confira e salve de novo se ainda quiser mudar.',
@@ -7049,9 +7157,19 @@ app.put('/api/admin/config', exigirAdminTotal, (req, res) => {
   {
     const fechamentosParciais = (hor, esp) => {
       const lista = [];
+      const nomesDias = ['domingo', 'segunda-feira', 'terça-feira',
+        'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado'];
       for (const tipo of ['entrega', 'retirada']) {
-        if (!hor[tipo].semana) lista.push(`segunda a sexta sem ${tipo}`);
-        if (!hor[tipo].sabado) lista.push(`sábado sem ${tipo}`);
+        const outro = tipo === 'entrega' ? 'retirada' : 'entrega';
+        for (let dia = 0; dia < 7; dia += 1) {
+          // Domingo com os dois fechados é o normal e não pede
+          // confirmação; qualquer outro dia sem um tipo (ou domingo
+          // aberto só para um tipo) nomeia o fechamento parcial.
+          if (!hor[tipo].dias[dia]
+              && (dia !== 0 || hor[outro].dias[dia])) {
+            lista.push(`${nomesDias[dia]} sem ${tipo}`);
+          }
+        }
       }
       for (const e of esp) {
         for (const tipo of ['entrega', 'retirada']) {
@@ -7237,6 +7355,10 @@ app.post('/api/admin/solicitacoes/:id/aprovar', exigirAdminTotal, (req, res) => 
       .run(pedido.nome, pedido.email, pedido.senha_hash, pedido.telefone || '');
     db.prepare(`UPDATE solicitacoes_acesso SET status = 'aprovado' WHERE id = ?`).run(pedido.id);
     db.exec('COMMIT');
+    // Conta que acabou de nascer não herda palpite nem rede
+    // reconhecida de antes: aprovado entra na primeira tentativa,
+    // de qualquer rede, com a senha certa.
+    esquecerRedesEContadoresDoEmail('login-lojista', pedido.email);
     res.status(201).json(db.prepare('SELECT id, nome, email, telefone, papel, criado_em FROM admins WHERE id = ?').get(r.lastInsertRowid));
   } catch (err) {
     try { db.exec('ROLLBACK'); } catch { /* já sem transação */ }
@@ -7291,7 +7413,9 @@ app.post('/api/admin/equipe', exigirAdminTotal, async (req, res) => {
       || (telefoneLimpo && !telefoneCanonico(telefoneLimpo))) {
     return erro(res, 400, MENSAGEM_TELEFONE);
   }
-  if (!senhaNovaValida(senha)) return erro(res, 400, MENSAGEM_SENHA_NOVA);
+  if (!senhaNovaValida(senha, { email, telefone })) {
+    return erro(res, 400, MENSAGEM_SENHA_NOVA);
+  }
   if (confirmar_senha != null && confirmar_senha !== senha) {
     return erro(res, 400, 'A senha e a confirmação não são iguais.');
   }
@@ -7328,6 +7452,10 @@ app.post('/api/admin/equipe', exigirAdminTotal, async (req, res) => {
     }
     throw e;
   }
+  // Igual à aprovação: adicionado direto não nasce bloqueado por
+  // palpite de antes de a conta existir, nem herda rede reconhecida
+  // de um lojista antigo com o mesmo e-mail.
+  esquecerRedesEContadoresDoEmail('login-lojista', emailNormalizado);
   res.status(201).json(db.prepare('SELECT id, nome, email, telefone, papel, criado_em FROM admins WHERE id = ?').get(r.lastInsertRowid));
 });
 
@@ -7353,6 +7481,13 @@ app.delete('/api/admin/equipe/:id', exigirAdminTotal, (req, res) => {
     console.error(err);
     return erro(res, 500, 'Não foi possível remover o lojista.');
   }
+  // Remover esquece as redes reconhecidas e os contadores daquele
+  // e-mail: se o mesmo e-mail voltar um dia com outra senha, o IP
+  // antigo não continua "conhecido" conferindo palpite durante um
+  // bloqueio, nem o contador velho tranca a conta nova. O contador
+  // do pedir-acesso sai junto, para a pessoa poder pedir de novo.
+  esquecerRedesEContadoresDoEmail('login-lojista', alvo.email,
+    ['solicitar-acesso']);
   res.json({ ok: true });
 });
 

@@ -10,7 +10,8 @@ const { DatabaseSync } = require('node:sqlite');
 const { caminhoDoProjeto } = require('./env');
 const { HORARIOS_PADRAO, normalizarHorarios, textoHorario,
   DATAS_FECHADAS_PADRAO, normalizarDatasFechadas,
-  HORARIOS_ESPECIAIS_PADRAO, normalizarHorariosEspeciais } = require('./horarios');
+  HORARIOS_ESPECIAIS_PADRAO, normalizarHorariosEspeciais,
+  normalizarPausa, pausaAfetaTipo, textoRetornoPausa } = require('./horarios');
 
 const DB_PATH = caminhoDoProjeto(process.env.DB_PATH, path.join(__dirname, '..', 'data', 'loja.db'));
 fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
@@ -614,6 +615,9 @@ const PADROES = {
   // semeadura dos PADROES abaixo); lista esvaziada de propósito
   // pelo dono fica vazia, sem ressuscitar.
   horarios_especiais: JSON.stringify(HORARIOS_ESPECIAIS_PADRAO),
+  // Pausa temporária de atendimento (aba Pausas): nasce sem pausa;
+  // vencida, a leitura devolve null e ela some sozinha.
+  pausa_atendimento: 'null',
   // Texto antigo de horário (campo livre de antes): se o dono tiver
   // preenchido, ele continua valendo como texto da retirada até
   // salvar os horários novos no painel, que limpa este campo.
@@ -669,11 +673,21 @@ function getAllConfig() {
   let especiaisBrutos = null;
   try { especiaisBrutos = JSON.parse(out.horarios_especiais); } catch { especiaisBrutos = null; }
   out.horarios_especiais = normalizarHorariosEspeciais(especiaisBrutos);
+  // Pausa temporária ativa (entrega/retirada/ambos até um instante):
+  // vencida some da leitura sozinha, sem limpar o banco.
+  let pausaBruta = null;
+  try { pausaBruta = JSON.parse(out.pausa_atendimento); } catch { pausaBruta = null; }
+  out.pausa = normalizarPausa(pausaBruta);
+  delete out.pausa_atendimento;
   out.horario_entrega = textoHorario('entrega', out.horarios,
-    out.datas_fechadas, out.horarios_especiais);
+    out.datas_fechadas, out.horarios_especiais, new Date(), out.pausa);
+  const pausaRetirada = pausaAfetaTipo(out.pausa, 'retirada');
   out.horario_retirada = String(out.horario_loja || '').trim()
-    || textoHorario('retirada', out.horarios, out.datas_fechadas,
-      out.horarios_especiais);
+    ? String(out.horario_loja).trim()
+      + (pausaRetirada
+        ? `; retirada pausada até ${textoRetornoPausa(pausaRetirada)}` : '')
+    : textoHorario('retirada', out.horarios, out.datas_fechadas,
+      out.horarios_especiais, new Date(), out.pausa);
   out.horario_loja = out.horario_retirada;
   return out;
 }

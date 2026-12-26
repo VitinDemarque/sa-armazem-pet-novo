@@ -30,19 +30,33 @@
 // na previsão — nunca prometer entrega em dia fechado).
 //
 // Os horários ficam na configuração (Configurações, só o
-// administrador total altera) neste formato:
-//   { entrega:  { semana: ['08:00','18:00'], sabado: ['08:00','12:00'], domingo: null },
-//     retirada: { semana: ['08:00','18:30'], sabado: ['08:00','13:00'], domingo: null } }
-// domingo null = fechado; para abrir domingo um dia, basta gravar
-// ['08:00','12:00'] aqui (o texto e a previsão acompanham) — a tela
-// de Configurações tem os campos de domingo (vazios = fechado),
-// para salvar outra coisa nunca fechar um domingo aberto. Qualquer
-// dia pode fechar só um tipo (ex.: sábado sem entrega, só retirada):
-// periodo null naquele dia/tipo, com confirmação na tela ao salvar
-// — mas cada tipo precisa de pelo menos um dia aberto, senão a
-// previsão não teria dia nenhum para prometer. No horário especial
-// idem: um tipo pode vir null ("entrega fechado" na tela), os dois
-// null não — dia todo fechado é data fechada.
+// administrador total altera) dia a dia da semana, neste formato
+// (redesenho estilo iFood, 26/12/2026 — cada dia abre/fecha e tem
+// seu horário, entrega e retirada distintos):
+//   { entrega:  { dias: [null, ['08:00','18:00'], ..., ['08:00','12:00']] },
+//     retirada: { dias: [null, ['08:00','18:30'], ..., ['08:00','13:00']] } }
+// dias[0] é domingo, dias[1] segunda ... dias[6] sábado; null =
+// fechado naquele dia/tipo. O formato antigo agrupado
+// ({ semana, sabado, domingo } por tipo) continua aceito na
+// leitura e no salvamento e é expandido para os dias (semana vira
+// segunda a sexta iguais) — banco gravado antes do redesenho não
+// perde nada, e o próximo salvamento já grava no formato novo.
+// Qualquer dia pode fechar só um tipo (ex.: sábado sem entrega, só
+// retirada), com confirmação na tela ao salvar — mas cada tipo
+// precisa de pelo menos um dia aberto, senão a previsão não teria
+// dia nenhum para prometer. No horário especial idem: um tipo pode
+// vir null, os dois null não — dia todo fechado é data fechada.
+//
+// Pausa temporária (26/12/2026): o administrador total pode pausar
+// entrega, retirada ou os dois por um tempo (ex.: 1 hora de pausa
+// no delivery com muitos pedidos), por duração ou até um horário.
+// Fica na configuração como { escopo, ate, criada_em } (instantes
+// ISO); vencida, ela some sozinha da leitura — ninguém precisa
+// desligar. Pedido nunca é bloqueado: a previsão empurra o
+// recebimento para depois do retorno (respeitando fechamento,
+// domingo, feriado e horário especial) e o pop-up do checkout
+// avisa a pausa e a hora da volta; o servidor confere igual pela
+// chave da previsão.
 //
 // A conta é sempre no fuso da loja (America/Sao_Paulo), mesmo se o
 // servidor ou o aparelho do cliente estiver em outro fuso: quem
@@ -51,8 +65,12 @@
 // aqui, muda lá igual (o teste de paridade confere os dois).
 
 const HORARIOS_PADRAO = {
-  entrega: { semana: ['08:00', '18:00'], sabado: ['08:00', '12:00'], domingo: null },
-  retirada: { semana: ['08:00', '18:30'], sabado: ['08:00', '13:00'], domingo: null },
+  entrega: { dias: [null,
+    ['08:00', '18:00'], ['08:00', '18:00'], ['08:00', '18:00'],
+    ['08:00', '18:00'], ['08:00', '18:00'], ['08:00', '12:00']] },
+  retirada: { dias: [null,
+    ['08:00', '18:30'], ['08:00', '18:30'], ['08:00', '18:30'],
+    ['08:00', '18:30'], ['08:00', '18:30'], ['08:00', '13:00']] },
 };
 
 const DIAS_SEMANA = ['domingo', 'segunda-feira', 'terça-feira',
@@ -187,12 +205,42 @@ function periodoValido(valor) {
   if (minutosDaHora(inicio) >= minutosDaHora(fim)) return undefined;
   return [inicio, fim];
 }
+// Dias de um tipo no formato novo (dias[0]=domingo..dias[6]=
+// sábado) a partir do que veio: array `dias` de 7, ou o formato
+// antigo agrupado { semana, sabado, domingo } expandido (semana
+// vira segunda a sexta iguais). Devolve { dias } ou { erroDia }
+// com o índice do dia inválido.
+function diasDoTipoBruto(bruto) {
+  if (Array.isArray(bruto.dias)) {
+    if (bruto.dias.length !== 7) return { erroDia: -1 };
+    const dias = [];
+    for (let d = 0; d < 7; d += 1) {
+      const periodo = periodoValido(bruto.dias[d]);
+      if (periodo === undefined) return { erroDia: d };
+      dias.push(periodo);
+    }
+    return { dias };
+  }
+  if ('semana' in bruto || 'sabado' in bruto || 'domingo' in bruto) {
+    const semana = periodoValido(bruto.semana);
+    const sabado = periodoValido(bruto.sabado);
+    const domingo = periodoValido(bruto.domingo);
+    if (semana === undefined) return { erroDia: 1 };
+    if (sabado === undefined) return { erroDia: 6 };
+    if (domingo === undefined) return { erroDia: 0 };
+    const copia = (p) => (p ? [...p] : null);
+    return { dias: [copia(domingo), copia(semana), copia(semana),
+      copia(semana), copia(semana), copia(semana), copia(sabado)] };
+  }
+  return { erroDia: -1 };
+}
 // Valida o objeto inteiro vindo da tela/API. Cada dia pode vir
 // null (sem atendimento daquele tipo naquele dia — ex.: sábado sem
 // entrega, só retirada; a tela confirma antes de salvar), mas cada
 // tipo precisa de pelo menos um dia aberto: entrega ou retirada
 // fechada a semana inteira deixaria a previsão sem dia para
-// prometer. Período pela metade/invertido continua inválido.
+// prometer. Período pela metade/invertido continua inválido. O
+// formato antigo agrupado é aceito e sai expandido por dia.
 function validarHorarios(valor) {
   if (!valor || typeof valor !== 'object' || Array.isArray(valor)) {
     return { erro: 'Horários em formato inválido. Recarregue a página e tente de novo.' };
@@ -201,41 +249,54 @@ function validarHorarios(valor) {
   for (const tipo of ['entrega', 'retirada']) {
     const bruto = valor[tipo];
     if (!bruto || typeof bruto !== 'object' || Array.isArray(bruto)) {
-      return { erro: `Informe os horários de ${tipo} (segunda a sexta e sábado).` };
+      return { erro: `Informe os horários de ${tipo} de cada dia da semana.` };
     }
-    horarios[tipo] = {};
-    for (const dia of ['semana', 'sabado', 'domingo']) {
-      const periodo = periodoValido(bruto[dia]);
-      if (periodo === undefined) {
-        const rotuloDia = dia === 'semana' ? 'de segunda a sexta'
-          : dia === 'sabado' ? 'de sábado' : 'de domingo';
-        return { erro: `Horário de ${tipo} ${rotuloDia} inválido: informe início e fim (ex.: 08:00 às 18:00), com o início antes do fim — ou deixe os dois vazios para fechar só ${tipo} nesse dia.` };
-      }
-      horarios[tipo][dia] = periodo;
+    const { dias, erroDia } = diasDoTipoBruto(bruto);
+    if (!dias) {
+      const rotuloDia = erroDia >= 0
+        ? `de ${DIAS_SEMANA[erroDia]}` : 'da semana';
+      return { erro: `Horário de ${tipo} ${rotuloDia} inválido: informe início e fim (ex.: 08:00 às 18:00), com o início antes do fim — ou feche só ${tipo} nesse dia.` };
     }
-    if (!horarios[tipo].semana && !horarios[tipo].sabado
-        && !horarios[tipo].domingo) {
-      return { erro: `A loja ficaria sem ${tipo} em dia nenhum. Deixe pelo menos um dia com horário de ${tipo} (segunda a sexta, sábado ou domingo).` };
+    horarios[tipo] = { dias };
+    if (!dias.some(Boolean)) {
+      return { erro: `A loja ficaria sem ${tipo} em dia nenhum. Deixe pelo menos um dia da semana com horário de ${tipo}.` };
     }
   }
   return { horarios };
 }
 // Leitura da configuração gravada: o que estiver torto volta ao
 // padrão daquele pedaço, nunca quebra a loja nem fecha tudo.
+// Formato antigo agrupado expande para os dias (migração na
+// leitura; o próximo salvamento grava já no formato novo).
 function normalizarHorarios(valor) {
   const resultado = validarHorarios(valor);
   if (resultado.horarios) return resultado.horarios;
   const horarios = JSON.parse(JSON.stringify(HORARIOS_PADRAO));
   if (valor && typeof valor === 'object') {
     for (const tipo of ['entrega', 'retirada']) {
-      for (const dia of ['semana', 'sabado', 'domingo']) {
-        const periodo = periodoValido(valor[tipo] && valor[tipo][dia]);
-        if (periodo !== undefined) horarios[tipo][dia] = periodo;
+      const bruto = valor[tipo];
+      if (bruto && typeof bruto === 'object' && !Array.isArray(bruto)) {
+        if (Array.isArray(bruto.dias)) {
+          for (let d = 0; d < Math.min(7, bruto.dias.length); d += 1) {
+            const periodo = periodoValido(bruto.dias[d]);
+            if (periodo !== undefined) horarios[tipo].dias[d] = periodo;
+          }
+        } else {
+          const semana = periodoValido(bruto.semana);
+          const sabado = periodoValido(bruto.sabado);
+          const domingo = periodoValido(bruto.domingo);
+          if (semana !== undefined) {
+            for (let d = 1; d <= 5; d += 1) {
+              horarios[tipo].dias[d] = semana ? [...semana] : null;
+            }
+          }
+          if (sabado !== undefined) horarios[tipo].dias[6] = sabado;
+          if (domingo !== undefined) horarios[tipo].dias[0] = domingo;
+        }
       }
       // Tipo todo fechado gravado à mão não pode quebrar a
       // previsão: volta ao padrão daquele tipo.
-      if (!horarios[tipo].semana && !horarios[tipo].sabado
-          && !horarios[tipo].domingo) {
+      if (!horarios[tipo].dias.some(Boolean)) {
         horarios[tipo] = JSON.parse(JSON.stringify(HORARIOS_PADRAO[tipo]));
       }
     }
@@ -344,6 +405,163 @@ function temDataFechadaFutura(datasFechadas, agora = new Date()) {
   const hojeISO = `${sp.ano}-${p2(sp.mes)}-${p2(sp.dia)}`;
   return normalizarDatasFechadas(datasFechadas).some((d) => d >= hojeISO);
 }
+// ---- Pausa temporária de atendimento ----
+// { escopo: 'entrega'|'retirada'|'ambos', ate: ISO, criada_em: ISO }.
+// Vencida ou torta, a leitura devolve null: a pausa some sozinha,
+// sem ninguém precisar desligar nem limpar o banco.
+const ESCOPOS_PAUSA = ['entrega', 'retirada', 'ambos'];
+const MAX_PAUSA_MINUTOS = 7 * 24 * 60; // teto de 7 dias
+function normalizarPausa(valor, agora = new Date()) {
+  if (!valor || typeof valor !== 'object' || Array.isArray(valor)) return null;
+  if (!ESCOPOS_PAUSA.includes(valor.escopo)) return null;
+  const ate = new Date(valor.ate);
+  if (Number.isNaN(ate.getTime()) || ate <= agora) return null;
+  const criada = new Date(valor.criada_em);
+  return {
+    escopo: valor.escopo,
+    ate: ate.toISOString(),
+    criada_em: Number.isNaN(criada.getTime()) ? null : criada.toISOString(),
+  };
+}
+function pausaAfetaTipo(pausa, tipo, agora = new Date()) {
+  const p = normalizarPausa(pausa, agora);
+  return p && (p.escopo === 'ambos' || p.escopo === tipo) ? p : null;
+}
+// Instante (Date) de um horário de parede em Muriaé numa data:
+// converte pelo fuso de verdade, mesmo com servidor/aparelho em
+// outro fuso ("pausar até as 15h" é 15h de Muriaé).
+function instanteSaoPaulo(ano, mes, dia, hora, minuto) {
+  const alvo = Date.UTC(ano, mes - 1, dia, hora, minuto);
+  let chute = alvo;
+  for (let i = 0; i < 3; i += 1) {
+    const sp = partesSaoPaulo(new Date(chute));
+    const parede = Date.UTC(sp.ano, sp.mes - 1, sp.dia,
+      Math.floor(sp.minutos / 60), Math.floor(sp.minutos % 60));
+    const diferenca = alvo - parede;
+    if (!diferenca) break;
+    chute += diferenca;
+  }
+  return new Date(chute);
+}
+// Valida a pausa vinda da tela/API: null cancela; objeto cria/
+// substitui, com UM jeito de dizer o retorno — duracao_minutos
+// (ex.: 60), ate_hora "15:00" (hora de Muriaé; se já passou hoje,
+// vale amanhã nesse horário) ou ate ISO. Retorno no passado ou
+// além de 7 dias é recusado nomeando o problema.
+function validarPausa(valor, agora = new Date()) {
+  if (valor === null) return { pausa: null };
+  if (!valor || typeof valor !== 'object' || Array.isArray(valor)) {
+    return { erro: 'Pausa em formato inválido. Recarregue a página e tente de novo.' };
+  }
+  if (!ESCOPOS_PAUSA.includes(valor.escopo)) {
+    return { erro: 'Escolha o que pausar: entrega, retirada ou entrega e retirada.' };
+  }
+  const jeitos = ['duracao_minutos', 'ate_hora', 'ate']
+    .filter((campo) => valor[campo] != null);
+  if (jeitos.length !== 1) {
+    return { erro: 'Informe o retorno da pausa de um jeito só: por quanto tempo pausar ou até que horário.' };
+  }
+  let ate;
+  if (valor.duracao_minutos != null) {
+    const duracao = valor.duracao_minutos;
+    if (!Number.isInteger(duracao) || duracao < 5
+        || duracao > MAX_PAUSA_MINUTOS) {
+      return { erro: 'A pausa precisa durar de 5 minutos a 7 dias. Escolha uma duração (ex.: 1 hora) ou um horário de retorno.' };
+    }
+    ate = new Date(agora.getTime() + duracao * 60000);
+  } else if (valor.ate_hora != null) {
+    if (!horaValida(valor.ate_hora)) {
+      return { erro: 'Informe o horário de retorno da pausa (ex.: 15:00, hora de Muriaé).' };
+    }
+    const [hora, minuto] = valor.ate_hora.trim().split(':').map(Number);
+    const sp = partesSaoPaulo(agora);
+    ate = instanteSaoPaulo(sp.ano, sp.mes, sp.dia, hora, minuto);
+    if (ate <= agora) {
+      const amanha = somarDias(sp.ano, sp.mes, sp.dia, 1);
+      ate = instanteSaoPaulo(amanha.ano, amanha.mes, amanha.dia, hora, minuto);
+    }
+  } else {
+    ate = new Date(valor.ate);
+    if (Number.isNaN(ate.getTime())) {
+      return { erro: 'Horário de retorno da pausa inválido. Escolha uma duração (ex.: 1 hora) ou um horário de retorno.' };
+    }
+  }
+  if (ate <= agora) {
+    return { erro: 'O retorno da pausa já passou: escolha um horário daqui para frente.' };
+  }
+  if (ate.getTime() - agora.getTime() > MAX_PAUSA_MINUTOS * 60000) {
+    return { erro: 'A pausa pode durar no máximo 7 dias. Para fechar por mais tempo, use as datas fechadas em Feriados.' };
+  }
+  return { pausa: {
+    escopo: valor.escopo,
+    ate: ate.toISOString(),
+    criada_em: agora.toISOString(),
+  } };
+}
+// "sábado, 26/12/2026, às 15h" — o retorno na hora de Muriaé, com
+// data absoluta (o texto fica gravado no pedido).
+function textoRetornoPausa(pausa) {
+  const sp = partesSaoPaulo(new Date(pausa.ate));
+  return `${DIAS_SEMANA[sp.diaSemana]}, ${p2(sp.dia)}/${p2(sp.mes)}/${sp.ano}, `
+    + `às ${fmtMinutosDia(Math.ceil(sp.minutos))}`;
+}
+
+// ---- Feriados e datas conhecidas (aba Feriados) ----
+// A aba lista as datas sem o dono digitar data nenhuma: feriados
+// nacionais do ano (com a Sexta-feira Santa calculada pela
+// Páscoa), pontos facultativos (Carnaval e Corpus Christi —
+// nascem abertos, só fecham se o dono fechar) e as vésperas de
+// Natal/Ano Novo (24/12 é dia normal; 31/12 tem o especial até as
+// 14h). Fechar/abrir continua sendo as listas de datas fechadas e
+// horários especiais de sempre — esta lista só nomeia as datas.
+function domingoDePascoa(ano) {
+  const a = ano % 19;
+  const b = Math.floor(ano / 100);
+  const c = ano % 100;
+  const d = Math.floor(b / 4);
+  const e = b % 4;
+  const f = Math.floor((b + 8) / 25);
+  const g = Math.floor((b - f + 1) / 3);
+  const h = (19 * a + b - d - g + 15) % 30;
+  const i = Math.floor(c / 4);
+  const k = c % 4;
+  const l = (32 + 2 * e + 2 * i - h - k) % 7;
+  const m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const mes = Math.floor((h + l - 7 * m + 114) / 31);
+  const dia = ((h + l - 7 * m + 114) % 31) + 1;
+  return { mes, dia };
+}
+function feriadosConhecidos(ano) {
+  const pascoa = domingoDePascoa(ano);
+  const deslocada = (dias) => {
+    const d = new Date(Date.UTC(ano, pascoa.mes - 1, pascoa.dia + dias));
+    return { mes: d.getUTCMonth() + 1, dia: d.getUTCDate() };
+  };
+  const sextaSanta = deslocada(-2);
+  const carnaval = deslocada(-47); // terça-feira de Carnaval
+  const corpusChristi = deslocada(60);
+  const lista = [
+    { mes: 1, dia: 1, nome: 'Confraternização Universal (Ano Novo)', tipo: 'feriado' },
+    { ...carnaval, nome: 'Carnaval (terça-feira)', tipo: 'facultativo' },
+    { ...sextaSanta, nome: 'Sexta-feira Santa', tipo: 'feriado' },
+    { mes: 4, dia: 21, nome: 'Tiradentes', tipo: 'feriado' },
+    { mes: 5, dia: 1, nome: 'Dia do Trabalho', tipo: 'feriado' },
+    { ...corpusChristi, nome: 'Corpus Christi', tipo: 'facultativo' },
+    { mes: 9, dia: 7, nome: 'Independência do Brasil', tipo: 'feriado' },
+    { mes: 10, dia: 12, nome: 'Nossa Senhora Aparecida', tipo: 'feriado' },
+    { mes: 11, dia: 2, nome: 'Finados', tipo: 'feriado' },
+    { mes: 11, dia: 15, nome: 'Proclamação da República', tipo: 'feriado' },
+    { mes: 11, dia: 20, nome: 'Consciência Negra', tipo: 'feriado' },
+    { mes: 12, dia: 24, nome: 'Véspera de Natal', tipo: 'vespera' },
+    { mes: 12, dia: 25, nome: 'Natal', tipo: 'feriado' },
+    { mes: 12, dia: 31, nome: 'Véspera de Ano Novo', tipo: 'vespera' },
+  ];
+  return lista
+    .map((item) => ({ data: `${ano}-${p2(item.mes)}-${p2(item.dia)}`,
+      nome: item.nome, tipo: item.tipo }))
+    .sort((a, b) => a.data.localeCompare(b.data));
+}
+
 // Texto que o cliente lê, na mesma redação do protótipo: "de
 // segunda a sexta das 8h às 18h e sábado das 8h às 12h; domingos e
 // feriados fechado". O trecho dos feriados só entra com data
@@ -356,26 +574,53 @@ function temDataFechadaFutura(datasFechadas, agora = new Date()) {
 // (fechada vence). A previsão, essa sim, vale para qualquer data
 // da lista, perto ou longe.
 function textoHorario(tipo, horarios, datasFechadas, horariosEspeciais,
-  agora = new Date()) {
+  agora = new Date(), pausa) {
   const h = normalizarHorarios(horarios)[tipo];
-  // Dia fechado só para este tipo entra nomeado ("sábado sem
-  // entrega") em vez de sumir do texto — o cliente não pode ler
-  // sábado aberto onde não há entrega. O padrão continua igual:
-  // "de segunda a sexta das 8h às 18h e sábado das 8h às 12h;
-  // domingos e feriados fechado".
-  const abertos = [];
-  if (h.semana) abertos.push(`de segunda a sexta das ${textoPeriodo(h.semana)}`);
-  if (h.sabado) abertos.push(`sábado das ${textoPeriodo(h.sabado)}`);
-  if (h.domingo) abertos.push(`domingo das ${textoPeriodo(h.domingo)}`);
-  let texto = abertos.join(' e ');
+  // Dias na ordem que a pessoa lê (segunda a domingo), agrupando
+  // vizinhos com o mesmo período: o padrão continua o texto de
+  // sempre — "de segunda a sexta das 8h às 18h e sábado das 8h às
+  // 12h; domingos e feriados fechado". Dia fechado só para este
+  // tipo entra nomeado ("quarta-feira sem entrega", "sábado sem
+  // entrega") em vez de sumir do texto.
+  const ordem = [1, 2, 3, 4, 5, 6, 0];
+  const grupos = [];
+  for (const dia of ordem) {
+    const periodo = h.dias[dia];
+    const ultimo = grupos[grupos.length - 1];
+    if (ultimo && JSON.stringify(ultimo.periodo) === JSON.stringify(periodo)) {
+      ultimo.fim = dia;
+      ultimo.dias.push(dia);
+    } else {
+      grupos.push({ inicio: dia, fim: dia, dias: [dia], periodo });
+    }
+  }
+  const rotuloGrupo = (g) => {
+    if (g.dias.length === 1) return DIAS_SEMANA[g.inicio];
+    if (g.inicio === 1 && g.fim === 5) return 'de segunda a sexta';
+    if (g.dias.length === 2) {
+      return `${DIAS_SEMANA[g.inicio]} e ${DIAS_SEMANA[g.fim]}`;
+    }
+    return `de ${DIAS_SEMANA[g.inicio]} a ${DIAS_SEMANA[g.fim]}`;
+  };
+  const abertos = grupos.filter((g) => g.periodo)
+    .map((g) => `${rotuloGrupo(g)} das ${textoPeriodo(g.periodo)}`);
+  let texto = abertos.length <= 2 ? abertos.join(' e ')
+    : `${abertos.slice(0, -1).join(', ')} e ${abertos[abertos.length - 1]}`;
   const feriados = temDataFechadaFutura(datasFechadas, agora);
   const fechados = [];
-  if (!h.semana) fechados.push(`de segunda a sexta sem ${tipo}`);
-  if (!h.sabado) fechados.push(`sábado sem ${tipo}`);
-  if (!h.domingo && feriados && !fechados.length) {
+  const gruposFechados = grupos.filter((g) => !g.periodo);
+  const soDomingoFechado = gruposFechados.length === 1
+    && gruposFechados[0].inicio === 0;
+  if (soDomingoFechado && feriados) {
     fechados.push('domingos e feriados fechado');
   } else {
-    if (!h.domingo) fechados.push('domingos fechado');
+    for (const g of gruposFechados) {
+      if (g.inicio === 0 && g.dias.length === 1) {
+        fechados.push('domingos fechado');
+      } else {
+        fechados.push(`${rotuloGrupo(g)} sem ${tipo}`);
+      }
+    }
     if (feriados) fechados.push('feriados fechado');
   }
   if (fechados.length) texto += `; ${fechados.join('; ')}`;
@@ -393,6 +638,12 @@ function textoHorario(tipo, horarios, datasFechadas, horariosEspeciais,
       + `${p2(dia)}/${p2(mes)}/${ano}, `
       + (especial[tipo]
         ? `das ${textoPeriodo(especial[tipo])}` : `sem ${tipo}`);
+  }
+  // Pausa ativa deste tipo entra no texto que o cliente lê (home,
+  // rodapé): ninguém conta com entrega agora sem saber da volta.
+  const pausaAtiva = pausaAfetaTipo(pausa, tipo, agora);
+  if (pausaAtiva) {
+    texto += `; ${tipo} pausada até ${textoRetornoPausa(pausaAtiva)}`;
   }
   return texto;
 }
@@ -419,9 +670,7 @@ function partesSaoPaulo(agora = new Date()) {
   };
 }
 function periodoDoDia(horariosTipo, diaSemana) {
-  if (diaSemana === 0) return horariosTipo.domingo;
-  if (diaSemana === 6) return horariosTipo.sabado;
-  return horariosTipo.semana;
+  return horariosTipo.dias[diaSemana];
 }
 function somarDias(ano, mes, dia, dias) {
   const d = new Date(Date.UTC(ano, mes - 1, dia + dias));
@@ -436,7 +685,7 @@ function somarDias(ano, mes, dia, dias) {
 // atendimento daquele tipo, a partir da abertura. Devolve também o
 // aviso pronto para o checkout mostrar ANTES de confirmar.
 function previsaoRecebimento(tipo, horarios, agora = new Date(), datasFechadas,
-  horariosEspeciais) {
+  horariosEspeciais, pausa) {
   const horariosNorm = normalizarHorarios(horarios);
   const h = horariosNorm[tipo === 'retirada' ? 'retirada' : 'entrega'];
   // O outro tipo no mesmo dia: sábado sem entrega mas com retirada
@@ -480,6 +729,52 @@ function previsaoRecebimento(tipo, horarios, agora = new Date(), datasFechadas,
       deslocamento += 1;
     } while (!periodoNaData(dataDe(deslocamento)) && deslocamento < 1600);
   }
+  // Pausa temporária ativa deste tipo: o recebimento nunca é antes
+  // do retorno. Se o retorno cai dentro de um período de
+  // atendimento, sai dele (janela de 1 a 2 horas conta do retorno);
+  // se cai depois do fechamento/domingo/feriado, sai na abertura do
+  // próximo dia de atendimento. Pausa que volta antes da abertura
+  // de hoje não atrasa nada — mas o aviso nomeia a pausa igual.
+  const pausaAtiva = pausaAfetaTipo(pausa, rotulo, agora);
+  let inicioServicoMinutos = null; // começo do atendimento (pausa)
+  let inicioEhRetornoPausa = false;
+  if (pausaAtiva) {
+    const spPausa = partesSaoPaulo(new Date(pausaAtiva.ate));
+    const deslocamentoPausa = Math.round(
+      (Date.UTC(spPausa.ano, spPausa.mes - 1, spPausa.dia)
+        - Date.UTC(agoraSP.ano, agoraSP.mes - 1, agoraSP.dia)) / 86400000);
+    let candidato = null;
+    for (let d = Math.max(0, deslocamentoPausa); d < 1600; d += 1) {
+      const periodoDia = periodoNaData(dataDe(d));
+      if (!periodoDia) continue;
+      const inicio = d === deslocamentoPausa
+        ? Math.max(minutosDaHora(periodoDia[0]), Math.ceil(spPausa.minutos))
+        : minutosDaHora(periodoDia[0]);
+      if (inicio < minutosDaHora(periodoDia[1])) {
+        candidato = { deslocamento: d, inicio,
+          ehRetorno: d === deslocamentoPausa
+            && inicio === Math.ceil(spPausa.minutos) };
+        break;
+      }
+    }
+    // Momento em que sairia sem pausa, para saber se ela atrasa:
+    // dentro do horário sairia agora; senão, na abertura prevista.
+    const periodoNormal = periodoNaData(dataDe(deslocamento));
+    const momentoNormal = periodoNormal
+      ? deslocamento * 1440 + (situacao === 'dentro_horario'
+        ? agoraSP.minutos : minutosDaHora(periodoNormal[0]))
+      : Infinity;
+    if (!candidato) {
+      deslocamento = 1600; // cai no "a combinar" abaixo, com a pausa nomeada
+      situacao = 'pausa';
+    } else if (candidato.deslocamento * 1440 + candidato.inicio
+        > momentoNormal) {
+      deslocamento = candidato.deslocamento;
+      situacao = 'pausa';
+      inicioServicoMinutos = candidato.inicio;
+      inicioEhRetornoPausa = candidato.ehRetorno;
+    }
+  }
   const data = dataDe(deslocamento);
   const periodo = periodoNaData(data);
   if (!periodo) {
@@ -493,9 +788,14 @@ function previsaoRecebimento(tipo, horarios, agora = new Date(), datasFechadas,
       data: null,
       chave: `${rotulo}:sem-previsao`,
       texto: 'a combinar com a loja',
-      aviso: `Não consegui calcular o próximo dia de ${rotulo} com os horários e datas fechadas atuais da loja. Você pode confirmar o pedido agora e a loja combina o dia com você pelo WhatsApp.`,
+      aviso: (pausaAtiva
+        ? `A ${rotulo} está pausada agora e volta ${textoRetornoPausa(pausaAtiva)}. `
+        : '')
+        + `Não consegui calcular o próximo dia de ${rotulo} com os horários e datas fechadas atuais da loja. Você pode confirmar o pedido agora e a loja combina o dia com você pelo WhatsApp.`,
       especial_hoje: false,
       fechamentos: [],
+      pausa: pausaAtiva
+        ? { ...pausaAtiva, retorno: textoRetornoPausa(pausaAtiva) } : null,
     };
   }
   const dataISO = data.iso;
@@ -522,7 +822,9 @@ function previsaoRecebimento(tipo, horarios, agora = new Date(), datasFechadas,
     // 10h07 e 11h07): arredondar para cima empurrava a janela um
     // minuto a cada segundo passado do minuto.
     const base = situacao === 'dentro_horario'
-      ? Math.floor(agoraSP.minutos) : minutosDaHora(periodo[0]);
+      ? Math.floor(agoraSP.minutos)
+      : situacao === 'pausa' && inicioServicoMinutos != null
+        ? inicioServicoMinutos : minutosDaHora(periodo[0]);
     const inicio = base + 60;
     const fim = base + 120;
     return {
@@ -530,18 +832,27 @@ function previsaoRecebimento(tipo, horarios, agora = new Date(), datasFechadas,
       fim_minutos: fim,
       janela: `entre ${fmtMinutosDia(inicio)} e ${fmtMinutosDia(fim)}`
         + (fim >= 1440 ? ' do dia seguinte' : ''),
-      a_partir_da_abertura: situacao !== 'dentro_horario',
+      a_partir_da_abertura: situacao !== 'dentro_horario'
+        && !(situacao === 'pausa' && inicioEhRetornoPausa),
     };
   })() : null;
   const textoPrazo = prazoEntrega
     ? `, entrega ${prazoEntrega.janela} (prazo de 1 a 2 horas`
-      + `${prazoEntrega.a_partir_da_abertura ? ' a partir da abertura' : ' após o pedido'})`
+      + `${situacao === 'pausa' && inicioEhRetornoPausa
+          ? ' após o retorno da pausa'
+        : prazoEntrega.a_partir_da_abertura
+          ? ' a partir da abertura' : ' após o pedido'})`
     : '';
   const texto = (situacao === 'dentro_horario'
     ? `${diaTexto}, dentro do horário ${especialPrevisao ? 'especial ' : ''}de ${rotulo} (${textoPeriodo(periodo)})`
-    : `${diaTexto}, a partir das ${fmtHora(periodo[0])}`
-      + (especialPrevisao
-        ? ` (horário especial, das ${textoPeriodo(periodo)})` : '')) + textoPrazo;
+    : situacao === 'pausa'
+      ? `${diaTexto}, a partir das ${fmtMinutosDia(inicioServicoMinutos)}`
+        + (inicioEhRetornoPausa ? ` (retorno da pausa de ${rotulo})` : '')
+        + (especialPrevisao
+          ? ` (horário especial, das ${textoPeriodo(periodo)})` : '')
+      : `${diaTexto}, a partir das ${fmtHora(periodo[0])}`
+        + (especialPrevisao
+          ? ` (horário especial, das ${textoPeriodo(periodo)})` : '')) + textoPrazo;
   // Dias fechados entre hoje e a previsão (hoje incluído quando a
   // loja já está fechada): o aviso nomeia o feriado em vez de só
   // dizer "próximo dia", para ninguém esperar entrega no Natal.
@@ -597,7 +908,11 @@ function previsaoRecebimento(tipo, horarios, agora = new Date(), datasFechadas,
     ? ` Nesse dia vale horário especial de ${rotulo}, das ${textoPeriodo(periodo)}.`
     : '';
   let aviso;
-  if (situacao === 'dentro_horario' && especialHoje) {
+  if (situacao === 'pausa' && pausaAtiva) {
+    aviso = tipo === 'retirada'
+      ? `A retirada está pausada agora (pausa temporária da loja) e volta ${textoRetornoPausa(pausaAtiva)}.${textoFechamentos}${textoEspecialPrevisao} Você pode confirmar agora e retirar ${texto}.`
+      : `A entrega está pausada agora (pausa temporária da loja) e volta ${textoRetornoPausa(pausaAtiva)}.${textoFechamentos}${textoEspecialPrevisao} Você pode confirmar agora: seu pedido sai ${texto}.`;
+  } else if (situacao === 'dentro_horario' && especialHoje) {
     aviso = tipo === 'retirada'
       ? `Hoje é horário especial de retirada: das ${textoPeriodo(periodoHoje)}. Pedindo agora, você retira hoje na loja.`
       : `Hoje é horário especial de entrega: das ${textoPeriodo(periodoHoje)}. Pedindo agora, a entrega é hoje.`;
@@ -664,6 +979,13 @@ function previsaoRecebimento(tipo, horarios, agora = new Date(), datasFechadas,
   if (prazoEntrega && situacao === 'dentro_horario') {
     aviso += ` Prazo de entrega: ${prazoEntrega.janela} (1 a 2 horas após o pedido).`;
   }
+  // Pausa ativa que volta antes da abertura: não atrasa a previsão,
+  // mas a pessoa fica sabendo da pausa e da volta igual.
+  if (pausaAtiva && situacao !== 'pausa') {
+    aviso = `A ${rotulo} está pausada agora (pausa temporária da loja) `
+      + `e volta ${textoRetornoPausa(pausaAtiva)}, antes do próximo `
+      + `horário de ${rotulo}. ${aviso}`;
+  }
   return {
     tipo: rotulo,
     situacao,
@@ -686,6 +1008,7 @@ function previsaoRecebimento(tipo, horarios, agora = new Date(), datasFechadas,
       especialHoje ? 'especial-hoje' : 'normal-hoje',
       especialPrevisao ? 'especial-previsao' : 'normal-previsao',
       fechamentos.map((f) => f.iso).join(','),
+      pausaAtiva ? `pausa-${pausaAtiva.escopo}-${pausaAtiva.ate}` : 'sem-pausa',
       prazoEntrega
         ? `janela-${prazoEntrega.inicio_minutos}-${prazoEntrega.fim_minutos}`
         : 'sem-janela'].join(':'),
@@ -693,6 +1016,8 @@ function previsaoRecebimento(tipo, horarios, agora = new Date(), datasFechadas,
     aviso,
     especial_hoje: especialHoje,
     fechamentos: fechamentos.map((f) => f.iso),
+    pausa: pausaAtiva
+      ? { ...pausaAtiva, retorno: textoRetornoPausa(pausaAtiva) } : null,
   };
 }
 
@@ -701,5 +1026,7 @@ module.exports = {
   DATAS_FECHADAS_PADRAO, validarDatasFechadas, normalizarDatasFechadas,
   HORARIOS_ESPECIAIS_PADRAO, validarHorariosEspeciais,
   normalizarHorariosEspeciais,
+  validarPausa, normalizarPausa, pausaAfetaTipo, textoRetornoPausa,
+  feriadosConhecidos,
   textoHorario, previsaoRecebimento, partesSaoPaulo, temDataFechadaFutura,
 };
