@@ -41,7 +41,9 @@
        nacionais): fininha, só texto, nas páginas do cliente e sem
        cobrir carrinho nem checkout. Não aparece na área do lojista.
        Quem preenche e esconde é o app.js (mensagemFestivaCliente);
-       fora da janela da data, some. -->
+       fora da janela da data, some. Na primeira entrada do
+       período, antes dela, um pop-up grande de boas-vindas recebe
+       a pessoa uma única vez (ver popup-festivo-backdrop). -->
   <div class="faixa-festiva" id="faixa-festiva" hidden></div>
 
   <!-- ============================ VITRINE ============================ -->
@@ -702,7 +704,6 @@
           <label class="check"><input type="radio" name="tipo_entrega" value="entrega" checked onchange="alternarEndereco()"> Entrega</label>
           <label class="check"><input type="radio" name="tipo_entrega" value="retirada" onchange="alternarEndereco()"> Retirada na loja (grátis)</label>
         </fieldset>
-        <p class="aviso" id="ck-horario-info" role="status" aria-live="polite"></p>
         <label>Nome completo <input type="text" id="ck-nome" autocomplete="name" maxlength="120" required></label>
         <label>Telefone (WhatsApp) <span class="campo-telefone"><select class="pais-telefone" data-telefone-para="ck-telefone" aria-label="País do telefone"></select><input type="tel" inputmode="tel" autocomplete="tel-national" id="ck-telefone" placeholder="(32) 98853-2033" required></span></label>
         <div id="ck-endereco-campos">
@@ -759,6 +760,21 @@
       <a id="btn-whatsapp" class="btn-whatsapp" href="#" target="_blank" rel="noopener">Enviar pedido no WhatsApp da loja</a>
       <button class="btn-secondary btn-block" type="button" id="btn-whats-ja-enviei" onclick="marcarWhatsConfirmacaoEnviado()">Já enviei pelo WhatsApp</button>
       <button class="btn-ghost btn-block" type="button" onclick="fecharConfirmacao()">Voltar à loja</button>
+    </div>
+  </div>
+
+  <!-- Pop-up grande de boas-vindas da data festiva: aparece só na
+       primeira entrada do período (Natal, Ano Novo, Páscoa e
+       feriados), só para o cliente; ao fechar, fica só a faixa
+       fininha no topo. Quem preenche, mostra uma vez e lembra o
+       período visto é o app.js (mostrarPopupFestivoBoasVindas). -->
+  <div class="modal-backdrop" id="popup-festivo-backdrop" onclick="if(event.target===this) fecharPopupFestivo()" hidden>
+    <div class="modal modal-festivo" id="popup-festivo" role="dialog" aria-modal="true" aria-labelledby="popup-festivo-titulo" aria-describedby="popup-festivo-texto">
+      <button type="button" class="popup-festivo-x" id="btn-fechar-popup-festivo-x" onclick="fecharPopupFestivo()" aria-label="Fechar saudação">✕</button>
+      <img src="/logo.svg" alt="" class="popup-festivo-logo" aria-hidden="true">
+      <h3 class="popup-festivo-titulo" id="popup-festivo-titulo"></h3>
+      <p class="popup-festivo-texto" id="popup-festivo-texto"></p>
+      <button class="btn-primary btn-block popup-festivo-fechar" type="button" id="btn-fechar-popup-festivo" onclick="fecharPopupFestivo()">Fechar</button>
     </div>
   </div>
 

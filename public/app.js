@@ -2598,8 +2598,13 @@ function renderBannersHome() {
   // escuta o fim como reserva. Sem isso, a pausa "toque" ficava
   // presa (carrossel parado na sessão) e o próximo pointerup
   // trocava o slide com a distância antiga do arraste.
+  // A captura só entra DEPOIS que o arraste passa do limiar: capturar
+  // já no pointerdown faz o navegador entregar o clique ao carrossel
+  // em vez do botão/bolinha clicado — era o erro de 25/12/2026, em
+  // que "Ver remédios/rações/produtos" e as bolinhas não respondiam.
   let inicioX = null;
   let ponteiroArraste = null;
+  let capturouArraste = false;
   const terminarArraste = (e, trocar) => {
     if (ponteiroArraste == null) return;
     if (e && e.pointerId != null && e.pointerId !== ponteiroArraste) return;
@@ -2610,15 +2615,26 @@ function renderBannersHome() {
     }
     inicioX = null;
     ponteiroArraste = null;
+    capturouArraste = false;
     pausarBanner('toque', false);
   };
   carrossel.addEventListener('pointerdown', (e) => {
     if (ponteiroArraste != null) return; // segundo dedo não rouba o arraste
     inicioX = e.clientX;
     ponteiroArraste = e.pointerId;
+    capturouArraste = false;
     bannerArrastou = false;
-    try { carrossel.setPointerCapture(e.pointerId); } catch (err) { /* reserva na janela */ }
     pausarBanner('toque', true);
+  });
+  carrossel.addEventListener('pointermove', (e) => {
+    if (ponteiroArraste == null || e.pointerId !== ponteiroArraste) return;
+    if (capturouArraste || inicioX == null) return;
+    // Passou do limiar: é arraste, não clique — captura para o
+    // pointerup chegar aqui mesmo soltando fora do banner.
+    if (Math.abs(e.clientX - inicioX) > 10) {
+      capturouArraste = true;
+      try { carrossel.setPointerCapture(e.pointerId); } catch (err) { /* reserva na janela */ }
+    }
   });
   carrossel.addEventListener('pointerup', (e) => terminarArraste(e, true));
   carrossel.addEventListener('pointercancel', (e) => terminarArraste(e, false));
@@ -3112,6 +3128,13 @@ function previsaoRecebimentoCliente(tipo, horarios, agora = new Date(), datasFec
 // fininha no topo das páginas do cliente — meio-termo, nem invisível nem
 // chamativa demais — e, ao finalizar a compra perto da data, a
 // saudação maior na tela de confirmação, depois que a venda fechou.
+// Ajuste do dono em 25/12/2026: na PRIMEIRA entrada no site dentro
+// do período festivo, um pop-up grande de boas-vindas recebe a
+// pessoa (a faixa fininha pode passar despercebida); ao fechar,
+// fica só a faixa. O navegador lembra o período já visto
+// (localStorage), então não repete a cada visita — véspera e dia
+// são o mesmo período (24 e 25/12 veem uma vez só), e a Sexta-feira
+// Santa entra no período da Páscoa.
 // Janelas: Natal, Ano Novo e Páscoa na véspera e no dia (a véspera
 // dessas é festa); feriados nacionais só no dia (véspera de feriado
 // comum não é festa e a faixa não pode virar paisagem). Sexta-feira
@@ -3120,7 +3143,7 @@ function previsaoRecebimentoCliente(tipo, horarios, agora = new Date(), datasFec
 // saudação maior na confirmação: dia de luto não combina com
 // "feliz". Carnaval e Corpus Christi ficam fora — são ponto
 // facultativo, não feriado nacional, mesmo critério da lista de
-// datas fechadas. A faixa é só texto, sem botão nem pop-up, fica
+// datas fechadas. A faixa é só texto, sem botão, fica
 // atrás do carrinho e do checkout (não atrapalha a compra), some
 // sozinha no dia seguinte e NÃO aparece na área do lojista (ajuste
 // do dono no mesmo dia: saudação é só para o cliente). A conta é na
@@ -3164,6 +3187,9 @@ function eventosFestivosDoAnoCliente(ano) {
       vespera: true, prioridade: 30,
       faixaVespera: 'Véspera de Ano Novo — Feliz Ano Novo! Que o ano que chega traga saúde e alegria para você e seu pet.',
       faixaDia: 'Feliz Ano Novo! A S/A Armazém Pet deseja um ano de saúde e alegria para você, sua família e seu pet.',
+      popupTitulo: 'Feliz Ano Novo!',
+      popupTextoVespera: 'Que o ano que chega traga saúde e alegria para você, sua família e seu pet.',
+      popupTexto: 'A S/A Armazém Pet deseja um ano de saúde e alegria para você, sua família e seu pet.',
       confTitulo: 'Feliz Ano Novo!',
       confTextoVespera: 'Obrigado pela compra! Que o ano que chega traga saúde e alegria para você, sua família e seu pet.',
       confTexto: 'Obrigado pela compra! Que este ano traga saúde e alegria para você, sua família e seu pet.',
@@ -3173,6 +3199,8 @@ function eventosFestivosDoAnoCliente(ano) {
       mes: sextaSanta.getUTCMonth() + 1, dia: sextaSanta.getUTCDate(),
       vespera: false, prioridade: 20,
       faixaDia: 'Sexta-feira Santa — desejamos um fim de semana de Páscoa de paz para você e sua família.',
+      popupTitulo: 'Sexta-feira Santa',
+      popupTexto: 'Desejamos um fim de semana de Páscoa de paz para você e sua família.',
       confTitulo: 'Feliz Páscoa!',
       confTexto: 'Obrigado pela compra! Que seu fim de semana de Páscoa seja de paz e alegria, para você, sua família e seu pet.',
     },
@@ -3181,6 +3209,9 @@ function eventosFestivosDoAnoCliente(ano) {
       vespera: true, prioridade: 30,
       faixaVespera: 'Véspera de Páscoa — Feliz Páscoa! Que seu fim de semana seja de paz e alegria, para você e seu pet.',
       faixaDia: 'Feliz Páscoa! A S/A Armazém Pet deseja um domingo de paz e alegria para você, sua família e seu pet.',
+      popupTitulo: 'Feliz Páscoa!',
+      popupTextoVespera: 'Que seu fim de semana de Páscoa seja de paz e alegria, para você, sua família e seu pet.',
+      popupTexto: 'A S/A Armazém Pet deseja um domingo de paz e alegria para você, sua família e seu pet.',
       confTitulo: 'Feliz Páscoa!',
       confTextoVespera: 'Obrigado pela compra! Que seu fim de semana de Páscoa seja de paz e alegria, para você, sua família e seu pet.',
       confTexto: 'Obrigado pela compra! Que seu domingo de Páscoa seja de paz e alegria, para você, sua família e seu pet.',
@@ -3189,6 +3220,7 @@ function eventosFestivosDoAnoCliente(ano) {
       chave: 'tiradentes', tema: 'feriado', mes: 4, dia: 21,
       vespera: false, prioridade: 10,
       faixaDia: '21 de abril — Dia de Tiradentes. A S/A Armazém Pet deseja um bom feriado para você e seu pet.',
+      popupTitulo: 'Dia de Tiradentes',
       confTitulo: 'Bom feriado!',
       confTexto: 'Obrigado pela compra! Hoje é o Dia de Tiradentes — aproveite o feriado com quem você gosta (e com seu pet).',
     },
@@ -3196,6 +3228,7 @@ function eventosFestivosDoAnoCliente(ano) {
       chave: 'dia-do-trabalho', tema: 'feriado', mes: 5, dia: 1,
       vespera: false, prioridade: 10,
       faixaDia: '1º de maio — Dia do Trabalho. Parabéns a quem trabalha todos os dias, inclusive cuidando dos animais!',
+      popupTitulo: 'Feliz Dia do Trabalho!',
       confTitulo: 'Feliz Dia do Trabalho!',
       confTexto: 'Obrigado pela compra! Parabéns a quem trabalha todos os dias, inclusive cuidando dos animais.',
     },
@@ -3203,6 +3236,7 @@ function eventosFestivosDoAnoCliente(ano) {
       chave: 'independencia', tema: 'brasil', mes: 9, dia: 7,
       vespera: false, prioridade: 10,
       faixaDia: '7 de setembro — Dia da Independência do Brasil. A S/A Armazém Pet celebra com você: viva o Brasil!',
+      popupTitulo: 'Viva o Brasil!',
       confTitulo: 'Viva o Brasil!',
       confTexto: 'Obrigado pela compra! Hoje celebramos a Independência do Brasil. Bom feriado para você, sua família e seu pet.',
     },
@@ -3210,6 +3244,7 @@ function eventosFestivosDoAnoCliente(ano) {
       chave: 'aparecida', tema: 'feriado', mes: 10, dia: 12,
       vespera: false, prioridade: 10,
       faixaDia: '12 de outubro — Dia de Nossa Senhora Aparecida, padroeira do Brasil, e Dia das Crianças. Bom feriado para toda a família!',
+      popupTitulo: 'Bom feriado!',
       confTitulo: 'Bom feriado!',
       confTexto: 'Obrigado pela compra! Hoje é o Dia de Nossa Senhora Aparecida e o Dia das Crianças — bom feriado para toda a família.',
     },
@@ -3217,13 +3252,17 @@ function eventosFestivosDoAnoCliente(ano) {
       chave: 'finados', tema: 'finados', mes: 11, dia: 2,
       vespera: false, prioridade: 10,
       faixaDia: '2 de novembro — Dia de Finados. Nosso respeito e carinho a quem guarda saudade de alguém querido.',
-      // Sem saudação maior na confirmação: dia de luto.
+      // Sem saudação maior na confirmação: dia de luto. O pop-up de
+      // boas-vindas também é respeitoso, sem "feliz".
+      popupTitulo: 'Dia de Finados',
+      popupTexto: 'Nosso respeito e carinho a quem guarda saudade de alguém querido.',
       confTitulo: null, confTexto: null,
     },
     {
       chave: 'proclamacao-da-republica', tema: 'brasil', mes: 11, dia: 15,
       vespera: false, prioridade: 10,
       faixaDia: '15 de novembro — Dia da Proclamação da República. A S/A Armazém Pet deseja um bom feriado para você e seu pet.',
+      popupTitulo: 'Bom feriado!',
       confTitulo: 'Bom feriado!',
       confTexto: 'Obrigado pela compra! Hoje é o Dia da Proclamação da República — aproveite o feriado com quem você gosta (e com seu pet).',
     },
@@ -3231,6 +3270,7 @@ function eventosFestivosDoAnoCliente(ano) {
       chave: 'consciencia-negra', tema: 'consciencia', mes: 11, dia: 20,
       vespera: false, prioridade: 10,
       faixaDia: '20 de novembro — Dia da Consciência Negra. Respeito e igualdade todos os dias.',
+      popupTitulo: 'Dia da Consciência Negra',
       confTitulo: 'Dia da Consciência Negra',
       confTexto: 'Obrigado pela compra! Hoje é o Dia da Consciência Negra: respeito e igualdade todos os dias.',
     },
@@ -3239,6 +3279,9 @@ function eventosFestivosDoAnoCliente(ano) {
       vespera: true, prioridade: 30,
       faixaVespera: 'Véspera de Natal — a S/A Armazém Pet deseja um Feliz Natal para você, sua família e seu pet!',
       faixaDia: 'Feliz Natal! A S/A Armazém Pet deseja um Natal de paz e alegria para você, sua família e seu pet.',
+      popupTitulo: 'Feliz Natal!',
+      popupTextoVespera: 'A S/A Armazém Pet deseja um Feliz Natal para você, sua família e seu pet!',
+      popupTexto: 'A S/A Armazém Pet deseja um Natal de paz e alegria para você, sua família e seu pet.',
       confTitulo: 'Feliz Natal!',
       confTexto: 'Obrigado pela compra! Que seu Natal seja de paz e alegria, para você, sua família e seu pet.',
     },
@@ -3258,7 +3301,7 @@ function mensagemFestivaCliente(ano, mes, dia) {
       const momento = diferenca === 0 ? 'dia'
         : (diferenca === 1 && evento.vespera ? 'vespera' : null);
       if (!momento) continue;
-      const candidato = { evento, momento, diferenca };
+      const candidato = { evento, momento, diferenca, anoEvento };
       if (!melhor
           || evento.prioridade > melhor.evento.prioridade
           || (evento.prioridade === melhor.evento.prioridade
@@ -3268,13 +3311,27 @@ function mensagemFestivaCliente(ano, mes, dia) {
     }
   }
   if (!melhor) return null;
-  const { evento, momento } = melhor;
+  const { evento, momento, anoEvento } = melhor;
   const naVespera = momento === 'vespera';
+  const faixa = naVespera ? evento.faixaVespera : evento.faixaDia;
+  // Período do pop-up de boas-vindas (uma vez só): véspera e dia
+  // são o mesmo período, com o ano DO EVENTO (31/12 e 01/01 caem
+  // no mesmo Ano Novo); a Sexta-feira Santa faz parte do período
+  // da Páscoa, para não receber a pessoa duas vezes no mesmo fim
+  // de semana.
+  const chavePeriodo = evento.chave === 'sexta-feira-santa'
+    ? 'pascoa' : evento.chave;
   return {
     chave: evento.chave,
     tema: evento.tema,
     momento,
-    faixa: naVespera ? evento.faixaVespera : evento.faixaDia,
+    periodo: `${chavePeriodo}-${anoEvento}`,
+    faixa,
+    boasVindas: {
+      titulo: evento.popupTitulo || evento.confTitulo || faixa,
+      texto: (naVespera && evento.popupTextoVespera)
+        || evento.popupTexto || faixa,
+    },
     confirmacao: evento.confTitulo ? {
       titulo: (naVespera && evento.confTituloVespera) || evento.confTitulo,
       texto: (naVespera && evento.confTextoVespera) || evento.confTexto,
@@ -3317,6 +3374,104 @@ setInterval(atualizarFaixaFestiva, 60 * 1000);
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) atualizarFaixaFestiva();
 });
+// Pop-up grande de boas-vindas da data festiva (pedido do dono,
+// 25/12/2026): só na primeira entrada do período festivo, só para
+// o cliente (nunca na área do lojista). O período visto fica
+// gravado neste navegador; fechar (botão, ✕, clique fora ou Esc)
+// deixa só a faixa fininha no topo. Marca como visto ANTES de
+// abrir: se o navegador não deixar gravar, não abre — melhor não
+// mostrar do que repetir a cada visita. Entrada é a abertura da
+// página: virar a meia-noite com a página aberta só troca a faixa,
+// sem interromper quem já está comprando com um pop-up.
+const CHAVE_POPUP_FESTIVO_VISTO = 'popup_festivo_visto';
+let popupFestivoAberto = false;
+let focoAntesPopupFestivo = null;
+function periodosFestivosVistos() {
+  try {
+    const lista = JSON.parse(
+      localStorage.getItem(CHAVE_POPUP_FESTIVO_VISTO) || '[]');
+    return Array.isArray(lista)
+      ? lista.filter((item) => typeof item === 'string') : [];
+  } catch (e) {
+    return null; // sem acesso ao armazenamento: não dá para lembrar
+  }
+}
+function marcarPeriodoFestivoVisto(periodo) {
+  const vistos = periodosFestivosVistos();
+  if (vistos === null) return false;
+  if (vistos.includes(periodo)) return false;
+  try {
+    // Guarda só os períodos recentes (a lista não cresce para sempre).
+    localStorage.setItem(CHAVE_POPUP_FESTIVO_VISTO,
+      JSON.stringify([...vistos, periodo].slice(-12)));
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+function mostrarPopupFestivoBoasVindas() {
+  const fundo = document.getElementById('popup-festivo-backdrop');
+  if (!fundo || popupFestivoAberto) return;
+  const areaLojista = document.getElementById('view-admin');
+  if (areaLojista && !areaLojista.hidden) return;
+  // Outro painel aberto na entrada (não é o caminho normal): não
+  // empilha pop-up por cima nem marca como visto.
+  const outroAberto = ['carrinho', 'checkout-backdrop',
+    'confirmacao-backdrop'].some((id) => {
+    const el = document.getElementById(id);
+    return el && !el.hidden;
+  });
+  if (outroAberto) return;
+  const mensagem = mensagemFestivaAgoraCliente();
+  if (!mensagem || !mensagem.boasVindas) return;
+  if (!marcarPeriodoFestivoVisto(mensagem.periodo)) return;
+  const cartao = document.getElementById('popup-festivo');
+  cartao.className = `modal modal-festivo festa-${mensagem.tema}`;
+  document.getElementById('popup-festivo-titulo').textContent =
+    mensagem.boasVindas.titulo;
+  document.getElementById('popup-festivo-texto').textContent =
+    mensagem.boasVindas.texto;
+  focoAntesPopupFestivo = document.activeElement;
+  fundo.hidden = false;
+  popupFestivoAberto = true;
+  document.body.style.overflow = 'hidden';
+  document.getElementById('btn-fechar-popup-festivo').focus();
+}
+function fecharPopupFestivo() {
+  const fundo = document.getElementById('popup-festivo-backdrop');
+  if (!fundo || !popupFestivoAberto) return;
+  fundo.hidden = true;
+  popupFestivoAberto = false;
+  document.body.style.overflow = '';
+  // Fechou o pop-up, fica a faixa minimalista no topo.
+  atualizarFaixaFestiva();
+  if (focoAntesPopupFestivo
+      && typeof focoAntesPopupFestivo.focus === 'function'
+      && document.contains(focoAntesPopupFestivo)) {
+    focoAntesPopupFestivo.focus();
+  }
+  focoAntesPopupFestivo = null;
+}
+document.addEventListener('keydown', (e) => {
+  if (!popupFestivoAberto) return;
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    fecharPopupFestivo();
+    return;
+  }
+  // Tab preso dentro do pop-up (✕ e Fechar) enquanto ele está aberto.
+  if (e.key !== 'Tab') return;
+  const botoes = ['btn-fechar-popup-festivo-x', 'btn-fechar-popup-festivo']
+    .map((id) => document.getElementById(id)).filter(Boolean);
+  if (!botoes.length) return;
+  const indice = botoes.indexOf(document.activeElement);
+  e.preventDefault();
+  const proximo = e.shiftKey
+    ? botoes[(indice <= 0 ? botoes.length : indice) - 1]
+    : botoes[(indice + 1) % botoes.length];
+  proximo.focus();
+});
+mostrarPopupFestivoBoasVindas();
 // Saudação maior da confirmação: preenchida a cada pedido fechado
 // (mostrarConfirmacao), escondida fora das janelas e no Finados.
 function preencherSaudacaoFestivaConfirmacao() {
@@ -4277,6 +4432,9 @@ function filtrarCategoria(id) {
   // (mouse não tem captura automática como o toque), e a janela
   // escuta o fim como reserva. Sem isso, a faixa continuava
   // seguindo o mouse depois de soltar e engolia o próximo clique.
+  // A captura só entra depois que moveu (arraste de verdade):
+  // capturar já no pointerdown entrega o clique ao trilho em vez
+  // do botão da categoria — mesmo erro dos banners em 25/12/2026.
   // O "moveu" fica só até o clique que vem logo depois do arraste
   // (para ele não ativar a categoria); se esse clique não vier —
   // soltou fora da janela —, o temporizador limpa e o próximo
@@ -4300,12 +4458,14 @@ function filtrarCategoria(id) {
     ponteiroArraste = e.pointerId;
     inicioX = e.clientX;
     inicioScroll = trilho.scrollLeft;
-    try { trilho.setPointerCapture(e.pointerId); } catch (err) { /* reserva na janela */ }
   });
   trilho.addEventListener('pointermove', (e) => {
     if (!arrastando || e.pointerId !== ponteiroArraste) return;
     const dx = e.clientX - inicioX;
-    if (Math.abs(dx) > 6) moveu = true;
+    if (!moveu && Math.abs(dx) > 6) {
+      moveu = true;
+      try { trilho.setPointerCapture(e.pointerId); } catch (err) { /* reserva na janela */ }
+    }
     if (moveu) trilho.scrollLeft = inicioScroll - dx;
   });
   trilho.addEventListener('pointerup', parar);
@@ -6342,12 +6502,12 @@ function textoLocalLojaCliente() {
   const endereco = enderecoLojaCliente();
   return [endereco, textoHorarioRetiradaCliente()].filter(Boolean).join(' · ');
 }
-// Aviso de horário do checkout, sempre visível para o tipo escolhido:
-// dentro do horário confirma o dia; fora dele (depois do fechamento
-// da entrega, sábado à tarde, domingo fechado) avisa ANTES de
-// confirmar que o pedido sai no próximo dia de atendimento — sem
-// bloquear a compra. A previsão exibida fica guardada: se o horário
-// virar durante a conferência, a confirmação para e pede de novo.
+// Previsão de horário do checkout: NÃO fica como frase longa na
+// tela (pedido do dono, 25/12/2026 — a pessoa não para para ler).
+// Ela aparece em pop-up quando a pessoa clica para confirmar, para
+// ela ver de verdade o dia/horário antes de fechar. A previsão
+// fica guardada: se o horário virar durante a conferência, a
+// confirmação para e pede de novo (e o pop-up mostra a nova).
 let previsaoExibidaCheckout = null;
 // Previsão que a pessoa reconheceu: a que estava na tela quando o
 // checkout abriu (ou trocou Entrega/Retirada, ou ela reconfirmou).
@@ -6370,8 +6530,6 @@ function previsaoMudouParaReconfirmar(antes, agora) {
     >= TOLERANCIA_JANELA_RECONFIRMAR_MIN;
 }
 function atualizarInfoHorarioCheckout(opcoes = {}) {
-  const info = document.getElementById('ck-horario-info');
-  if (!info) return null;
   const tipo = tipoEntregaCheckout();
   const previsao = previsaoRecebimentoCliente(tipo, horariosDaConfig(), new Date(), datasFechadasDaConfig(), horariosEspeciaisDaConfig());
   previsaoExibidaCheckout = previsao;
@@ -6379,11 +6537,23 @@ function atualizarInfoHorarioCheckout(opcoes = {}) {
       || previsaoReconhecidaCheckout.tipo !== previsao.tipo) {
     previsaoReconhecidaCheckout = previsao;
   }
-  info.hidden = false;
-  info.textContent = tipo === 'retirada'
-    ? `${previsao.aviso} Retirada na loja: ${textoLocalLojaCliente() || 'Muriaé/MG'} — sem taxa de entrega.`
-    : previsao.aviso;
   return previsao;
+}
+// Pop-up de confirmação com a previsão: é aqui que a pessoa lê o
+// que está acontecendo (loja fechada hoje, dia previsto, janela de
+// 1 a 2 horas, endereço da retirada) — não numa frase perdida no
+// meio do formulário. Cancelar volta ao checkout com tudo digitado.
+function confirmarPrevisaoNoPopup(tipo, previsao, total) {
+  const linhas = [
+    tipo === 'retirada' ? 'Confira a retirada:' : 'Confira a entrega:',
+    '',
+    previsao ? previsao.aviso : '',
+  ];
+  if (tipo === 'retirada') {
+    linhas.push('', `Retirada na loja: ${textoLocalLojaCliente() || 'Muriaé/MG'} — sem taxa de entrega.`);
+  }
+  linhas.push('', `Total do pedido: ${fmt(total)}`, '', 'Confirmar o pedido?');
+  return confirm(linhas.filter((l, i) => l !== '' || linhas[i - 1] !== '').join('\n'));
 }
 // Checkout aberto atravessando o fechamento: o aviso acompanha o
 // relógio (a cada 30s), para ninguém confirmar vendo previsão velha.
@@ -7088,7 +7258,8 @@ async function finalizarPedido(event) {
   // (previsaoAntes foi capturada antes da conferência, acima.)
   const previsaoAgora = atualizarInfoHorarioCheckout();
   if (previsaoMudouParaReconfirmar(previsaoAntes, previsaoAgora)) {
-    toast(`${previsaoAgora.aviso} Confira e confirme de novo se estiver de acordo.`,
+    toast('O horário de entrega/retirada mudou enquanto você conferia. '
+      + 'Confirme de novo para ver a previsão atualizada no pop-up.',
       false, 9000);
     return;
   }
@@ -7130,6 +7301,12 @@ async function finalizarPedido(event) {
   if (trocoPara != null && centavosDe(trocoPara) > centavosDe(totalNovo + 500)) {
     toast(`O valor para o troco está alto demais para este pedido (no máximo ${fmt(totalNovo + 500)}). Confira o valor ou deixe o campo vazio.`);
     focarCampoCheckout('ck-troco');
+    return;
+  }
+  // Pop-up com a previsão (loja fechada, dia previsto, janela,
+  // endereço da retirada): a pessoa confirma vendo, ou volta ao
+  // checkout com tudo digitado. Só depois do OK o pedido é enviado.
+  if (!confirmarPrevisaoNoPopup(tipo, previsaoAgora, totalNovo)) {
     return;
   }
   const corpo = {
