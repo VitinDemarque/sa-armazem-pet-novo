@@ -481,12 +481,26 @@ function dinheiro(valor, maximo = LIMITES.preco) {
 function ehTexto(valor) { return typeof valor === 'string'; }
 function textoLimpo(valor) { return ehTexto(valor) ? valor.trim() : ''; }
 function textoOpcionalValido(valor) { return valor == null || ehTexto(valor); }
+// Caracteres invisíveis de direção de texto (bidi: U+202A–202E,
+// U+2066–2069, marcas U+200E/U+200F e U+061C) saem de tudo que é
+// gravado: eles invertem a leitura do que vem depois sem aparecer
+// na tela — endereço/observação/nome com bidi escondido mostra uma
+// coisa no painel e no WhatsApp e guarda outra. Só o caractere de
+// controle de direção sai; as letras de qualquer alfabeto (árabe,
+// hebraico, cirílico...) ficam intactas.
+const BIDI_INVISIVEL = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+function semBidiInvisivel(valor) {
+  return String(valor || '').replace(BIDI_INVISIVEL, '');
+}
 // Texto de uma linha só, para nome/endereço/observações do pedido:
 // quebra de linha digitada pelo cliente não pode enfiar linhas falsas
 // ("Total: R$ 0,01") na mensagem de WhatsApp nem quebrar a leitura no
-// painel. Caracteres de controle também saem e espaços repetidos viram um.
+// painel. Caracteres de controle e bidi invisível também saem e
+// espaços repetidos viram um. É o funil de quase tudo que grava texto
+// (pedido, cadastro, perfil, produto, categoria, opção, config), então
+// a limpeza vale em todos esses caminhos de uma vez.
 function textoUmaLinha(valor) {
-  return textoLimpo(valor)
+  return semBidiInvisivel(textoLimpo(valor))
     .replace(/[\u0000-\u001f\u007f]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -521,6 +535,16 @@ function ruaEntregaValida(valor) {
   return t.length >= 3 && quantidadeLetras(t) >= 2;
 }
 function bairroEntregaValido(valor) {
+  const t = textoUmaLinha(textoPerfil(valor));
+  return t.length >= 2 && quantidadeLetras(t) >= 2;
+}
+// Cidade com o mesmo rigor do bairro: pelo menos duas letras.
+// "1", "12345" e só emoji não são cidade — antes o cadastro só
+// pedia a cidade preenchida e gravava qualquer coisa, que depois
+// pré-preenchia a entrega e a busca de clientes do lojista.
+// Cidade de verdade curta passa ("Sé" não é cidade, mas "Iúna",
+// "Ubá" e nome com hífen/apóstrofo têm 2+ letras e passam).
+function cidadeValida(valor) {
   const t = textoUmaLinha(textoPerfil(valor));
   return t.length >= 2 && quantidadeLetras(t) >= 2;
 }
@@ -599,6 +623,14 @@ function telefoneBrasileiroValido(nacional) {
 function telefoneCanonico(valor) {
   if (!ehTexto(valor) && typeof valor !== 'number') return null;
   const texto = String(valor).trim();
+  // Teto de comprimento do texto digitado, igual ao protótipo:
+  // telefone formatado de verdade ("+55 (32) 99138-2020", outro
+  // país com código longo) cabe folgado em 32 caracteres; espaços
+  // enormes no meio ("+55" + 200 espaços + número) são recusados
+  // em vez de aceitos só porque os dígitos conferem. Vale em todo
+  // caminho que usa esta função: cadastro, perfil, checkout,
+  // equipe/lojista e WhatsApp da loja.
+  if (texto.length > 32) return null;
   // Letras ou símbolos estranhos não são telefone.
   if (!/^[+()\-\s.\d]+$/.test(texto)) return null;
   let digitos = texto.replace(/\D/g, '');
@@ -657,10 +689,19 @@ function cepDigitos(valor) {
   if (!ehTexto(valor) && typeof valor !== 'number') return '';
   return String(valor).replace(/\D/g, '');
 }
-function cepValido(valor) { return cepDigitos(valor).length === 8; }
+// CEP só no formato padrão, igual ao protótipo: 8 dígitos, com ou
+// sem o hífen depois do quinto ("36880-003" ou "36880003", que é o
+// que a máscara da tela manda). Ponto/espaço no meio ("36.880.003",
+// "36880 003") ou letra junto é recusado — antes qualquer texto
+// com 8 dígitos escondidos passava e gravava o CEP "certo" de um
+// endereço digitado errado. cepDigitos continua extraindo para
+// comparar/gravar o que já foi validado e para dado antigo.
+function cepValido(valor) {
+  return ehTexto(valor) && /^\d{5}-?\d{3}$/.test(valor.trim());
+}
 function cepEhMuriae(valor) {
+  if (!cepValido(valor)) return false;
   const d = cepDigitos(valor);
-  if (d.length !== 8) return false;
   const prefixo = Number(d.slice(0, 5));
   return prefixo >= 36880 && prefixo <= 36889;
 }
@@ -1529,6 +1570,153 @@ function fatiarPagina(lista, pag) {
   return lista.slice(inicio, inicio + pag.porPagina);
 }
 
+// Cursor do "Mostrar mais" de produtos (vitrine e lojista) por
+// INSTANTÂNEO da ordem: a primeira página guarda no servidor a
+// lista de ids NA ORDEM mostrada e o cursor_proxima (opaco para a
+// tela, que só devolve em depois_de/cursor) carrega token +
+// posição nessa lista. Antes o cursor era a chave de ordenação
+// do último mostrado, COM o grupo de estoque (disponível antes
+// do esgotado): item ainda não mostrado que mudava de grupo
+// entre uma página e outra (esgotado que volta ao estoque, ou o
+// contrário) passava para antes do cursor e era PULADO para
+// sempre no "Mostrar mais" — só recarregar achava. Com o
+// instantâneo, mudar estoque/relevância/desconto/nome não move
+// ninguém de lugar no meio da paginação: cada item aparece uma
+// vez, na posição em que a lista nasceu; item inativado/excluído
+// no meio só sai (a página puxa o seguinte para preencher) e
+// item novo entra na próxima recarga da lista, como numa
+// paginação estável. Repetir o mesmo cursor devolve a mesma
+// página (nada é consumido). Instantâneo vive em memória, com
+// teto e validade; se vencer (ou o servidor reiniciar), o cursor
+// traz também a chave reserva SEM o grupo de estoque
+// (relevância/desconto/nome/id) e a página continua depois dela,
+// já nascendo um instantâneo novo — nunca volta para a primeira
+// página nem repete a lista inteira.
+const INSTANTANEOS_PAGINA = new Map(); // token -> { ids, assinatura, expira }
+const MAX_INSTANTANEOS_PAGINA = 100;
+const VALIDADE_INSTANTANEO_PAGINA_MS = 2 * 60 * 60 * 1000;
+function criarInstantaneoPagina(entradas, assinatura) {
+  const agora = Date.now();
+  for (const [token, snap] of INSTANTANEOS_PAGINA) {
+    if (snap.expira <= agora) INSTANTANEOS_PAGINA.delete(token);
+  }
+  while (INSTANTANEOS_PAGINA.size >= MAX_INSTANTANEOS_PAGINA) {
+    INSTANTANEOS_PAGINA.delete(INSTANTANEOS_PAGINA.keys().next().value);
+  }
+  const token = crypto.randomBytes(12).toString('base64url');
+  INSTANTANEOS_PAGINA.set(token, {
+    ids: entradas.map((e) => e.p.id),
+    assinatura,
+    expira: agora + VALIDADE_INSTANTANEO_PAGINA_MS,
+  });
+  return token;
+}
+function codificarCursorPagina(token, posicao, chaveReserva) {
+  return Buffer.from(JSON.stringify(
+    { v: 2, s: token, o: posicao, k: chaveReserva })).toString('base64url');
+}
+const COMPARADOR_CURSOR_PAGINA = new Intl.Collator('pt-BR',
+  { sensitivity: 'base', numeric: true });
+function compararChavesPagina(a, b) {
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    const x = a[i]; const y = b[i];
+    if (x === y) continue;
+    if (typeof x === 'string' && typeof y === 'string') {
+      const c = COMPARADOR_CURSOR_PAGINA.compare(x, y);
+      if (c) return c;
+      continue;
+    }
+    return (Number(x) || 0) - (Number(y) || 0);
+  }
+  return 0;
+}
+// Fatia da página + cursor da próxima, pelo instantâneo quando o
+// cursor traz um válido para ESTE filtro (assinatura); senão pela
+// chave reserva/legada, e a resposta já nasce com instantâneo
+// novo. `converterLegado` traduz o cursor antigo (array com o
+// grupo de estoque) para a chave reserva sem esse grupo.
+function paginarComCursorPagina({
+  entradas, pag, cursorBruto, assinatura, chaveReserva,
+  converterLegado = null, cursorIdLegado = false,
+}) {
+  const porId = new Map(entradas.map((e) => [e.p.id, e]));
+  const comInstantaneoNovo = (fatia, posicao) => ({
+    fatia,
+    temMais: entradas.length > posicao,
+    cursorProxima: fatia.length
+      ? codificarCursorPagina(
+        criarInstantaneoPagina(entradas, assinatura), posicao,
+        chaveReserva(fatia[fatia.length - 1]))
+      : null,
+  });
+  // Cursor legado só com o id do último mostrado (tela antiga sem
+  // cursor_proxima): continua depois dele na ordem de agora.
+  if (cursorIdLegado && cursorBruto && /^\d+$/.test(cursorBruto)) {
+    const idx = entradas.findIndex((e) => e.p.id === Number(cursorBruto));
+    if (idx >= 0) {
+      const fatia = entradas.slice(idx + 1, idx + 1 + pag.porPagina);
+      return comInstantaneoNovo(fatia, idx + 1 + fatia.length);
+    }
+  }
+  let cursor = null;
+  if (cursorBruto) {
+    try {
+      cursor = JSON.parse(
+        Buffer.from(cursorBruto, 'base64url').toString('utf8'));
+    } catch { cursor = null; }
+  }
+  if (cursor && !Array.isArray(cursor) && cursor.v === 2
+      && typeof cursor.s === 'string'
+      && Number.isInteger(cursor.o) && cursor.o >= 0) {
+    const snap = INSTANTANEOS_PAGINA.get(cursor.s);
+    if (snap && snap.expira > Date.now()
+        && snap.assinatura === assinatura) {
+      // Uso renova a vez na fila do teto (lista aberta não é a
+      // primeira a ser despejada por visitas novas).
+      INSTANTANEOS_PAGINA.delete(cursor.s);
+      INSTANTANEOS_PAGINA.set(cursor.s, snap);
+      const fatia = [];
+      let posicao = Math.min(cursor.o, snap.ids.length);
+      while (posicao < snap.ids.length && fatia.length < pag.porPagina) {
+        const entrada = porId.get(snap.ids[posicao]);
+        posicao++;
+        if (entrada) fatia.push(entrada);
+      }
+      const restantes = snap.ids.slice(posicao)
+        .some((id) => porId.has(id));
+      return {
+        fatia,
+        temMais: restantes,
+        cursorProxima: fatia.length
+          ? codificarCursorPagina(cursor.s, posicao,
+            chaveReserva(fatia[fatia.length - 1]))
+          : null,
+      };
+    }
+    // Instantâneo vencido/desconhecido (reinício, teto): cai para
+    // a chave reserva que o próprio cursor carrega.
+    cursor = Array.isArray(cursor.k) ? cursor.k : null;
+  } else if (Array.isArray(cursor) && converterLegado) {
+    cursor = converterLegado(cursor);
+  }
+  if (Array.isArray(cursor) && cursor.length && cursor.length <= 6
+      && cursor.every((v) => typeof v === 'number' || typeof v === 'string')) {
+    const restantes = entradas.filter(
+      (e) => compararChavesPagina(chaveReserva(e), cursor) > 0);
+    const fatia = restantes.slice(0, pag.porPagina);
+    const ultimo = fatia[fatia.length - 1];
+    const posicao = ultimo ? entradas.indexOf(ultimo) + 1 : entradas.length;
+    const resultado = comInstantaneoNovo(fatia, posicao);
+    resultado.temMais = restantes.length > pag.porPagina;
+    return resultado;
+  }
+  // Sem cursor (ou cursor ilegível, como antes): página pelo
+  // deslocamento, já com instantâneo para o "Mostrar mais".
+  const fatia = fatiarPagina(entradas, pag);
+  return comInstantaneoNovo(
+    fatia, (pag.pagina - 1) * pag.porPagina + fatia.length);
+}
+
 // ---------------------------------------------------------------------------
 // Rotas públicas: configurações, categorias e produtos
 // ---------------------------------------------------------------------------
@@ -1731,6 +1919,70 @@ function normalizarNumeroBusca(token) {
   const decimal = (m[2] || '').replace(/0+$/, '');
   return inteiro + (decimal ? `,${decimal}` : '') + m[3];
 }
+// Fração e "meio" são medida de verdade: "meio quilo", "1/2kg",
+// "½kg" e "metade do litro" são "0,5kg"/"0,5l" dos dois lados
+// (índice e busca) — antes "meio quilo" virava [meio, kg] (kg
+// sozinho casa com qualquer peso), "1/2kg" virava [1, 2kg] e
+// "½kg" perdia o ½ na quebra e sobrava só o kg (centenas de
+// resultados, nenhum deles o de meio quilo). Inteiro com fração
+// também vale: "1½kg" e "1 1/2kg" são "1,5kg"; "quilo e meio" e
+// "2kg e meio" são "1,5kg"/"2,5kg".
+const FRACOES_BUSCA = {
+  '½': 1 / 2, '¼': 1 / 4, '¾': 3 / 4, '⅓': 1 / 3, '⅔': 2 / 3,
+  '⅕': 1 / 5, '⅖': 2 / 5, '⅗': 3 / 5, '⅘': 4 / 5, '⅙': 1 / 6,
+  '⅚': 5 / 6, '⅛': 1 / 8, '⅜': 3 / 8, '⅝': 5 / 8, '⅞': 7 / 8,
+};
+const UNIDADE_FRACAO_BUSCA = 'quilos?|kilos?|kgs?|mililitros?|mls?|litros?|gramas?|grs?|gs?|mgs?|cms?|mms?|unidades?|unids?|unds?|uns?|comprimidos?|comp|metros?|kg|mg|ml|cm|mm|un|g|l|m';
+function unidadeCanonicaBusca(unidade) {
+  if (!unidade) return '';
+  if (/^(quilos?|kilos?|kgs?)$/.test(unidade)) return 'kg';
+  return UNIDADE_BUSCA_POR_EXTENSO[unidade]
+    || unidade.replace(/s$/, '');
+}
+function numeroDecimalBusca(valor) {
+  return String(Math.round(valor * 10000) / 10000).replace('.', ',');
+}
+function fracoesParaBusca(texto) {
+  const fracao = '[½¼¾⅓⅔⅕⅖⅗⅘⅙⅚⅛⅜⅝⅞]';
+  let t = texto;
+  // Inteiro + fração unicode ("1½kg", "1 ½ kg") antes da fração
+  // sozinha, senão o inteiro grudava no decimal ("10,5kg").
+  t = t.replace(new RegExp(
+    `\\b(\\d+)\\s*(${fracao})\\s*(${UNIDADE_FRACAO_BUSCA})?(?![a-z0-9])`, 'g'),
+  (_tudo, inteiro, simbolo, unidade) => numeroDecimalBusca(
+    Number(inteiro) + FRACOES_BUSCA[simbolo])
+    + unidadeCanonicaBusca(unidade));
+  t = t.replace(new RegExp(
+    `(${fracao})\\s*(${UNIDADE_FRACAO_BUSCA})?(?![a-z0-9])`, 'g'),
+  (_tudo, simbolo, unidade) => numeroDecimalBusca(FRACOES_BUSCA[simbolo])
+    + unidadeCanonicaBusca(unidade));
+  // Fração escrita ("1/2kg", "1 1/2 kg"): denominador de medida
+  // (2,3,4,5,6,8) e sem outra barra grudada — data "1/2/2026" e
+  // fórmula não viram decimal.
+  t = t.replace(new RegExp(
+    `(?<![\\d/])\\b(\\d+)\\s+(\\d)\\/([234568])\\s*(${UNIDADE_FRACAO_BUSCA})?\\b(?!\\/)`, 'g'),
+  (_tudo, inteiro, numerador, denominador, unidade) =>
+    numeroDecimalBusca(Number(inteiro) + numerador / denominador)
+    + unidadeCanonicaBusca(unidade));
+  t = t.replace(new RegExp(
+    `(?<![\\d/])\\b(\\d{1,2})\\/([234568])\\s*(${UNIDADE_FRACAO_BUSCA})?\\b(?!\\/)`, 'g'),
+  (_tudo, numerador, denominador, unidade) =>
+    numeroDecimalBusca(numerador / denominador)
+    + unidadeCanonicaBusca(unidade));
+  // "meio quilo"/"meia unidade"/"metade do litro" = 0,5 da unidade.
+  // "Meio" sem unidade continua palavra ("meio ambiente" não vira
+  // medida).
+  t = t.replace(new RegExp(
+    `\\b(?:mei[oa]\\s+|metade\\s+(?:de\\s+|do\\s+|da\\s+)?)(${UNIDADE_FRACAO_BUSCA})\\b`, 'g'),
+  (_tudo, unidade) => `0,5${unidadeCanonicaBusca(unidade)}`);
+  // "quilo e meio"/"2kg e meio" = unidade + 0,5.
+  t = t.replace(new RegExp(
+    `\\b(\\d+(?:[.,]\\d+)?)?\\s*(${UNIDADE_FRACAO_BUSCA})\\s+e\\s+mei[oa]\\b`, 'g'),
+  (_tudo, numero, unidade) => numeroDecimalBusca(
+    (numero ? parseFloat(numero.replace(',', '.')) : 1) + 0.5)
+    + unidadeCanonicaBusca(unidade));
+  return t;
+}
 // Medida é token único e exato: "10,1kg" não vira "10 1kg" (senão
 // "gato 1kg" sugeria saco de 10,1kg) e "85 g" vira "85g" (não casa
 // com 855ml). Unidade no plural vale igual ("15kgs", "500 mls" são
@@ -1744,6 +1996,19 @@ function tokensParaBusca(s) {
   // "p/" do catálogo é "para" (ligação), não tamanho P: "COLEIRA
   // P/ CAES" não pode entrar na busca "coleira p".
   texto = texto.replace(/\bp\/\s*/g, 'para ');
+  // Fração/"meio quilo" vira decimal com unidade (ver
+  // fracoesParaBusca) antes de qualquer outra quebra.
+  texto = fracoesParaBusca(texto);
+  // Ponto de milhar não é decimal: "1.500g" é 1500g e
+  // "1.500,5g" é 1500,5g — ponto seguido de grupo de exatamente
+  // 3 dígitos (e sem dígito depois do grupo) é milhar, igual ao
+  // dinheiro. "1.5kg"/"1.50kg" continuam decimal (grupo de 1-2
+  // dígitos) e viram "1,5kg" na troca de baixo. Antes, "1.500g"
+  // virava "1,500g" -> "1,5g" e não achava o produto de 1500g.
+  texto = texto.replace(
+    /(?<![\d.,])(\d{1,3}(?:\.\d{3})+)(,\d+)?(?!\d)/g,
+    (_tudo, inteiro, decimal) => inteiro.replace(/\./g, '')
+      + (decimal || ''));
   // Dimensão de qualquer grafia é o mesmo token: "50 x 65",
   // "50x65cm" e "2em1"/"2 x 1" viram "50x65cm"/"2x1" dos dois lados.
   texto = texto.replace(/\b(\d+)\s*em\s*(\d+)\b/g, '$1x$2');
@@ -1849,6 +2114,29 @@ function juncoesVizinhasBusca(tokens) {
 // Tokens de um campo para o índice: os normalizados mais as junções
 // de vizinhas (sem repetir). É o que entra em nome/descrição/
 // categoria/opções do catálogo indexado.
+// Expansão só do ÍNDICE (a busca digitada não muda): palavra que
+// o cliente usa como gênero/tamanho equivalente entra como token
+// a mais no produto, sem apagar o token original.
+// - Peitoral é coleira/guia de peito: os 50 "GUIA PEITORAL" do
+//   catálogo não dizem "coleira" em lugar nenhum, e "coleira
+//   peitoral" achava zero. O produto com "peitoral" também é
+//   indexado como "coleira" — o contrário não vale (buscar
+//   "peitoral" não traz toda coleira).
+// - XG é o GG/EXG do catálogo (nenhum produto diz XG): quem
+//   procura "roupa xg"/"cama xg" quer o tamanho grande de
+//   verdade. Produto/opção GG ou EXG também é indexado como
+//   "xg"; produto que um dia diga XG também entra como GG e EXG,
+//   para a busca por qualquer grafia achar. GG e EXG entre si
+//   continuam distintos ("gg" não traz só-EXG e vice-versa).
+function expansoesIndiceBusca(canonicos) {
+  const extras = [];
+  for (const t of canonicos) {
+    if (t === 'peitoral') extras.push('coleira');
+    if (t === 'gg' || t === 'exg') extras.push('xg');
+    if (t === 'xg') extras.push('gg', 'exg');
+  }
+  return extras;
+}
 function tokensBuscaIndexados(s, comJuncoes = true) {
   const canonicos = tokensParaBusca(s);
   const brutos = normalizarBusca(s)
@@ -1856,6 +2144,7 @@ function tokensBuscaIndexados(s, comJuncoes = true) {
     .filter((t) => t && !PALAVRAS_LIGACAO_BUSCA.has(t));
   return [...new Set([
     ...canonicos,
+    ...expansoesIndiceBusca(canonicos),
     // As partes da fórmula também entram no índice: quem procura
     // "fertilizante 10" ou "10 10 10" (com espaço) continua
     // achando o "10-10-10" — só a busca COM hífen é que exige a
@@ -2412,62 +2701,43 @@ app.get('/api/produtos', (req, res) => {
   // Sem página pedida, vem a primeira página — o catálogo inteiro
   // nunca é a resposta padrão.
   const pag = lerPaginacao(req, 48) || { pagina: 1, porPagina: 48 };
-  // Cursor do "Mostrar mais": continua DEPOIS do último produto
-  // mostrado, não por deslocamento — se o lojista inativar um item
-  // da página anterior, o deslocamento pulava um produto em
-  // silêncio. Cursor que sumiu da lista cai no deslocamento antigo.
-  // Chave de ordenação da lista como ela está ordenada agora: o
-  // cursor guarda a POSIÇÃO (grupo/esgotado/desconto/nome/id) do
-  // último mostrado, não só o id — se ele sair do ar entre uma
-  // página e outra, a próxima continua depois daquela posição,
-  // sem pular o primeiro da página seguinte.
-  const chaveCursor = (e) => {
+  // Cursor do "Mostrar mais" por instantâneo da ordem (ver
+  // paginarComCursorPagina): item que muda de grupo de estoque
+  // entre páginas não é pulado nem repetido. A chave reserva que
+  // o cursor carrega para o caso de o instantâneo vencer NÃO tem
+  // o grupo de estoque — relevância/desconto/nome/id, na ordem
+  // desta lista. Nome cortado em 60 letras só na chave reserva,
+  // para o cursor nunca passar do teto de depois_de.
+  const chaveReserva = (e) => {
     if (promocaoEfetiva && !palavras.length) {
       return [-descontoEntrada(e), -e.p.id];
     }
     if (palavras.length) {
       return [relevanciaBusca(e, palavras),
-        produtoEsgotado(e.p, e.variantes) ? 1 : 0,
         promocaoEfetiva ? -descontoEntrada(e) : 0,
         promocaoEfetiva ? -e.p.id : 0,
-        String(e.p.nome), e.p.id];
+        String(e.p.nome).slice(0, 60), e.p.id];
     }
-    return [produtoEsgotado(e.p, e.variantes) ? 1 : 0, String(e.p.nome), e.p.id];
+    return [String(e.p.nome).slice(0, 60), e.p.id];
   };
-  const comparadorCursor = new Intl.Collator('pt-BR',
-    { sensitivity: 'base', numeric: true });
-  const compararChaves = (a, b) => {
-    for (let i = 0; i < Math.max(a.length, b.length); i++) {
-      const x = a[i]; const y = b[i];
-      if (x === y) continue;
-      if (typeof x === 'string' && typeof y === 'string') {
-        const c = comparadorCursor.compare(x, y);
-        if (c) return c;
-        continue;
-      }
-      return (Number(x) || 0) - (Number(y) || 0);
+  // Cursor antigo (array com o grupo de estoque) vira chave
+  // reserva tirando esse grupo: busca tinha 6 campos
+  // [relevância, esgotado, desconto, id, nome, id], grade sem
+  // busca 3 [esgotado, nome, id] e ofertas 2 [-desconto, -id].
+  const converterLegado = (chave) => {
+    if (chave.length === 6) {
+      return [chave[0], chave[2], chave[3],
+        String(chave[4]).slice(0, 60), chave[5]];
     }
-    return 0;
+    if (chave.length === 3) return [String(chave[1]).slice(0, 60), chave[2]];
+    return chave;
   };
-  let fatia = fatiarPagina(entradas, pag);
-  if (depois_de && /^\d+$/.test(depois_de)) {
-    const idx = entradas.findIndex((e) => e.p.id === Number(depois_de));
-    if (idx >= 0) fatia = entradas.slice(idx + 1, idx + 1 + pag.porPagina);
-  } else if (depois_de) {
-    let chave = null;
-    try {
-      chave = JSON.parse(Buffer.from(depois_de, 'base64url').toString('utf8'));
-    } catch (e) { chave = null; }
-    if (Array.isArray(chave) && chave.length && chave.length <= 6
-        && chave.every((v) => typeof v === 'number' || typeof v === 'string')) {
-      fatia = entradas.filter((e) => compararChaves(chaveCursor(e), chave) > 0)
-        .slice(0, pag.porPagina);
-    }
-  }
-  const ultimoFatia = fatia[fatia.length - 1];
-  const cursorProxima = ultimoFatia
-    ? Buffer.from(JSON.stringify(chaveCursor(ultimoFatia))).toString('base64url')
-    : null;
+  const { fatia, cursorProxima } = paginarComCursorPagina({
+    entradas, pag, cursorBruto: depois_de || null,
+    assinatura: JSON.stringify(
+      ['vitrine', palavras.join(' '), categoria, promocaoEfetiva]),
+    chaveReserva, converterLegado, cursorIdLegado: true,
+  });
   // Erro de digitação de 1 letra não pode zerar a busca sem saída:
   // sem resultado, sugere a palavra do catálogo a 1 edição de
   // distância ("rcao" -> "racao", "wiskas" -> "whiskas") quando a
@@ -2606,7 +2876,7 @@ function camposClienteFaltando(corpo, { incluirConta = false } = {}) {
     ['endereço de verdade (rua/avenida)', () => ruaEntregaValida(dados.endereco)],
     ['número válido (ou marque Sem número)', () => numeroEntregaValido(dados)],
     ['bairro de verdade', () => bairroEntregaValido(dados.bairro)],
-    ['cidade', () => !!textoPerfil(dados.cidade)],
+    ['cidade de verdade (pelo menos duas letras)', () => cidadeValida(dados.cidade)],
     ['CEP com 8 dígitos', () => cepValido(textoPerfil(dados.cep))],
     ...(incluirConta ? [
       ['senha com pelo menos 6 caracteres', () => senhaNovaValida(dados.senha,
@@ -3654,6 +3924,11 @@ app.post('/api/pedidos', (req, res) => {
     const problemaEndereco = problemaCoerenciaEndereco(
       { cidade: cidade || 'Muriaé', cep, uf });
     if (problemaEndereco) return erro(res, 400, problemaEndereco);
+  } else if (textoUmaLinha(cidade) && !cidadeValida(cidade)) {
+    // Retirada grava a cidade de onde a pessoa vem (quando manda):
+    // "1"/"12345"/só emoji não entra, igual ao cadastro/perfil.
+    // Vazia continua valendo e grava Muriaé, como antes.
+    return erro(res, 400, 'Informe a cidade de verdade (pelo menos duas letras) ou deixe o campo vazio.');
   }
   // Só os três interruptores fixos, e só os ligados: Pix, Dinheiro
   // ou Cartão. Nome antigo ("Cartão de crédito") é aceito e gravado
@@ -4976,50 +5251,31 @@ function consultarAdminProdutos({ busca, categoria, semFoto, quebradas, soIds, p
   }
   // Sem página pedida, vem a primeira página — nunca o catálogo todo.
   const pagina = pag || { pagina: 1, porPagina: 60 };
-  // Cursor do "Mostrar mais" do lojista, igual à vitrine: continua
-  // DEPOIS da posição (relevância/esgotado/nome/id na busca, nome/id
-  // sem busca) do último mostrado — outro aparelho excluir um da
-  // página anterior não pula o primeiro da seguinte.
-  const chaveCursorAdmin = (e) => (palavras.length
+  // Cursor do "Mostrar mais" do lojista, igual à vitrine:
+  // instantâneo da ordem (ver paginarComCursorPagina) — excluir
+  // ou mudar o estoque de um item entre páginas não pula nem
+  // repete ninguém. Chave reserva sem o grupo de estoque
+  // (relevância/nome/id na busca, nome/id sem busca), para o
+  // instantâneo vencido. A assinatura amarra o instantâneo a
+  // este filtro (busca/categoria/sem foto/quebradas): cursor de
+  // outro filtro não continua nesta lista.
+  const chaveReservaAdmin = (e) => (palavras.length
     ? [relevanciaBusca(e, palavras),
-      produtoEsgotado(e.p, e.variantes) ? 1 : 0, String(e.p.nome), e.p.id]
-    : [String(e.p.nome), e.p.id]);
-  const comparadorAdmin = new Intl.Collator('pt-BR',
-    { sensitivity: 'base', numeric: true });
-  const compararChavesAdmin = (a, b) => {
-    for (let i = 0; i < Math.max(a.length, b.length); i++) {
-      const x = a[i]; const y = b[i];
-      if (x === y) continue;
-      if (typeof x === 'string' && typeof y === 'string') {
-        const c = comparadorAdmin.compare(x, y);
-        if (c) return c;
-        continue;
-      }
-      return (Number(x) || 0) - (Number(y) || 0);
-    }
-    return 0;
-  };
-  let restantes = null;
-  if (cursor) {
-    let chave = null;
-    try { chave = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')); }
-    catch { chave = null; }
-    if (Array.isArray(chave) && chave.length
-        && chave.every((v) => typeof v === 'number' || typeof v === 'string')) {
-      restantes = entradas.filter(
-        (e) => compararChavesAdmin(chaveCursorAdmin(e), chave) > 0);
-    }
-  }
-  const fatia = restantes
-    ? restantes.slice(0, pagina.porPagina)
-    : fatiarPagina(entradas, pagina);
-  const ultimoFatia = fatia[fatia.length - 1];
-  const cursorProxima = ultimoFatia
-    ? Buffer.from(JSON.stringify(chaveCursorAdmin(ultimoFatia)))
-      .toString('base64url') : null;
-  const temMais = restantes
-    ? restantes.length > pagina.porPagina
-    : entradas.length > pagina.pagina * pagina.porPagina;
+      String(e.p.nome).slice(0, 60), e.p.id]
+    : [String(e.p.nome).slice(0, 60), e.p.id]);
+  const converterLegadoAdmin = (chave) => (chave.length === 4
+    ? [chave[0], String(chave[2]).slice(0, 60), chave[3]]
+    : chave);
+  const assinaturaAdmin = crypto.createHash('sha256').update(JSON.stringify([
+    'admin', palavras.join(' '), categoria || '', !!semFoto,
+    [...quebradas.entries()].sort((a, b) => a[0] - b[0]),
+  ])).digest('hex');
+  const { fatia, cursorProxima, temMais } = paginarComCursorPagina({
+    entradas, pag: pagina, cursorBruto: cursor,
+    assinatura: assinaturaAdmin,
+    chaveReserva: chaveReservaAdmin,
+    converterLegado: converterLegadoAdmin,
+  });
   const paginaProdutos = entradasComOpcoes(fatia, agora)
     .map((produto) => ({ ...produto, sem_foto: ehSemFoto(produto) }));
   return envelopePagina('produtos', paginaProdutos, entradas.length, pagina, {
@@ -5190,7 +5446,8 @@ function lerProdutoDoForm(req, atual = null) {
   const ativoValido = [true, false, 1, 0, '1', '0'].includes(ativo);
   const nomeLimpo = textoUmaLinha(nome);
   const descricaoLimpa = ehTexto(descricao)
-    ? descricao.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, ' ').trim() : '';
+    ? semBidiInvisivel(descricao)
+      .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, ' ').trim() : '';
   return {
     nome: nomeLimpo,
     descricao: descricaoLimpa,

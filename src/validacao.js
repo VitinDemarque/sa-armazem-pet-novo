@@ -114,7 +114,12 @@ const MENSAGEM_SENHA_NOVA = `A senha precisa ter de 6 a ${LIMITE_SENHA_NOVA} car
 // (valor vazio disfarçado de texto) não são nome de ninguém.
 function nomeEquipeValido(nome) {
   if (!ehTexto(nome)) return false;
-  const limpo = nome.replace(/[\u0000-\u001f\u007f]+/g, ' ')
+  // Bidi invisível não conta nem esconde letra: sai antes de
+  // conferir (o nome gravado também sai sem ele, pelo
+  // textoUmaLinha do servidor).
+  const limpo = nome
+    .replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '')
+    .replace(/[\u0000-\u001f\u007f]+/g, ' ')
     .replace(/\s+/g, ' ').trim();
   if (/^(null|undefined)$/i.test(limpo)) return false;
   const letras = limpo.match(/\p{L}/gu) || [];

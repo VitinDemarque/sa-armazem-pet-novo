@@ -222,8 +222,15 @@ if (!colunasCategorias.includes('slug')) {
 }
 // Chave de identidade do produto do seed: nome sem acento/caixa/espaço
 // repetido. "RACAO  X", "Ração x" e "racao x" são o mesmo produto.
+// Bidi invisível fora de tudo que o seed grava (nome, descrição,
+// categoria): igual ao textoUmaLinha do servidor — ele inverte a
+// leitura sem aparecer. Letras de qualquer alfabeto ficam.
+function semBidiInvisivelDb(valor) {
+  return String(valor || '')
+    .replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '');
+}
 function chaveNomeSeed(nome) {
-  return String(nome || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+  return semBidiInvisivelDb(nome).normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     .toLowerCase().replace(/\s+/g, ' ').trim();
 }
 // Chave do PAINEL para nome de produto: só letras/números contam,
@@ -241,7 +248,7 @@ function nomeSeedValido(nome) {
     && /[\p{L}\p{N}]/u.test(nome);
 }
 function slugCategoria(nome) {
-  const base = String(nome || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+  const base = semBidiInvisivelDb(nome).normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     .toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '');
   return base || 'categoria';
 }
@@ -771,7 +778,7 @@ function categoriaId(nome) {
   // Categoria só de símbolos ("!!!") não nasce pelo seed: mesma
   // regra do painel (precisa ter pelo menos uma letra ou número).
   if (!/[\p{L}\p{N}]/u.test(nome)) return null;
-  const limpo = nome.trim();
+  const limpo = semBidiInvisivelDb(nome).trim();
   const slug = slugCategoria(limpo);
   const existente = db.prepare('SELECT id FROM categorias WHERE slug = ?').get(slug)
     || db.prepare('SELECT id FROM categorias WHERE nome = ?').get(limpo);
@@ -910,7 +917,7 @@ function importarSeedProdutos() {
       // também é duplicado, igual ao painel.
       const chavePainel = chaveNomePainel(p.nome);
       if (!chave || chavesVistas.has(chave) || chavesVistas.has(`painel:${chavePainel}`)
-          || existe.get(p.nome.trim())) continue;
+          || existe.get(semBidiInvisivelDb(p.nome).trim())) continue;
       // Mesmo crivo da reimportação (tarde 25/12): descrição acima
       // do teto não é cortada em silêncio, imagem que não é link
       // http/https nem foto nossa não grava, categoria com quebra
@@ -961,15 +968,15 @@ function importarSeedProdutos() {
       chavesVistas.add(chave);
       chavesVistas.add(`painel:${chavePainel}`);
       const r = inserir.run(
-        p.nome.trim(),
-        typeof p.descricao === 'string' ? p.descricao : '',
+        semBidiInvisivelDb(p.nome).trim(),
+        typeof p.descricao === 'string' ? semBidiInvisivelDb(p.descricao) : '',
         preco,
         categoriaId(categoria),
         imagemSeed,
         Math.trunc(p.estoque),
         p.ativo ? 1 : 0,
       );
-      gravarMapa.run(chave, p.nome.trim(), r.lastInsertRowid);
+      gravarMapa.run(chave, semBidiInvisivelDb(p.nome).trim(), r.lastInsertRowid);
       inseridos++;
     }
     gravarMarcadorSemeadura('catalogo_semeado');

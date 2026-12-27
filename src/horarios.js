@@ -447,7 +447,13 @@ function instanteComFuso(valor) {
 function motivoPausaValido(valor) {
   if (valor == null || valor === '') return '';
   if (typeof valor !== 'string') return null;
-  const limpo = valor.replace(/\s+/g, ' ').trim();
+  // Bidi invisível (U+202A–202E, U+2066–2069, U+200E/U+200F,
+  // U+061C) sai do motivo: ele é anunciado ao cliente no checkout
+  // e não pode inverter a leitura sem aparecer. Letras de
+  // qualquer alfabeto ficam.
+  const limpo = valor
+    .replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '')
+    .replace(/\s+/g, ' ').trim();
   if (limpo.length > MAX_MOTIVO_PAUSA
       || /[\u0000-\u001f\u007f]/.test(valor)) return null;
   return limpo;
