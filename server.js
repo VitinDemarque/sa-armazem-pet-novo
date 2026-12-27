@@ -3254,7 +3254,16 @@ app.put('/api/auth/perfil', exigirCliente, (req, res) => {
     if (!atual) return erro(res, 401, 'Conta não encontrada.');
     const fotoAtual = fotoPerfilCliente(atual);
     const fotoEsperada = fotoPerfilCliente(req.body.esperado);
-    if (Object.keys(fotoAtual).some((campo) => fotoAtual[campo] !== fotoEsperada[campo])) {
+    // Resposta perdida do salvamento anterior: o enviado já é o
+    // gravado — sucesso de novo, não 409 (igual ao perfil do
+    // lojista e às configurações).
+    const fotoEnviada = fotoPerfilCliente({
+      ...req.body, numero: numeroEnderecoParaGuardar(req.body),
+    });
+    const jaSalvoIgual = Object.keys(fotoAtual)
+      .every((campo) => fotoAtual[campo] === fotoEnviada[campo]);
+    if (!jaSalvoIgual && Object.keys(fotoAtual)
+      .some((campo) => fotoAtual[campo] !== fotoEsperada[campo])) {
       return res.status(409).json({
         erro: 'Seus dados foram alterados em outro aparelho enquanto esta tela estava aberta. Recarreguei o formulário com os dados atuais — confira e salve de novo se ainda quiser mudar.',
         perfil_atual: clientePublico(atual),
@@ -4197,8 +4206,15 @@ function semUfDaBusca(palavras) {
     ? palavras.filter((palavra) => !UFS_BUSCA.has(palavra)) : palavras;
 }
 function pedidoCasaBusca(p, busca) {
-  const textoBruto = String(busca || '').trim();
-  if (!textoBruto) return true;
+  // "+55" explícito é código do país, não DDD/pedaço do número:
+  // sai ANTES das regras de telefone, senão "+55 32 2033" (8
+  // dígitos) não casava com nada, embora "32 2033" achasse.
+  // Sem o "+", "55 ..." continua podendo ser DDD 55.
+  const textoBruto = String(busca || '').trim()
+    .replace(/(^|\s)\+\s*55(?=[\s(]|$)/g, '$1')
+    .replace(/\s+/g, ' ').trim();
+  // Só "+55" não é busca: ninguém, em vez da lista inteira.
+  if (!textoBruto) return !/\d/.test(String(busca || ''));
   // Data do pedido também é buscável, em Meus pedidos e no painel
   // (mesmo mecanismo): "05/11/2026", "05/11", "5/11/26",
   // "2026-11-05", "novembro", "novembro 2026", "05 novembro" e só
@@ -4293,6 +4309,9 @@ function pedidoCasaBusca(p, busca) {
     const semPaisTel = digitosTel.startsWith('55')
       ? digitosTel.slice(2) : digitosTel;
     if (semPaisTel.includes(digitosBusca)) return true;
+    // DDD + pedaço colado ("322033"): idem, sem espaço no meio.
+    if (semPaisTel.startsWith(digitosBusca.slice(0, 2))
+        && semPaisTel.includes(digitosBusca.slice(2))) return true;
     // DDD + pedaço separado ("32 2033", "(32) 2033"): o DDD casa o
     // começo do número e o pedaço casa em qualquer parte dele.
     const partesNumero = palavras.filter((palavra) => /^\d+$/.test(palavra));
@@ -4796,7 +4815,16 @@ app.put('/api/admin/perfil', exigirAdmin, async (req, res) => {
       && textoUmaLinha(esperado.nome) !== textoUmaLinha(atual && atual.nome);
     const telefoneMudou = esperado.telefone != null
       && digitos(esperado.telefone) !== digitos(atual && atual.telefone);
-    if (nomeMudou || telefoneMudou) {
+    // Resposta perdida do salvamento anterior: o que esta tela
+    // manda já é exatamente o que está gravado — é sucesso de
+    // novo, não 409 que descarta o rascunho. Só diverge de
+    // verdade quem mandaria valor diferente do atual.
+    const jaSalvoIgual = atual
+      && textoUmaLinha(nome) === textoUmaLinha(atual.nome)
+      && (telefone == null
+        || digitos(telefoneLimpo ? telefoneCanonico(telefoneLimpo) : '')
+          === digitos(atual.telefone));
+    if ((nomeMudou || telefoneMudou) && !jaSalvoIgual) {
       return res.status(409).json({
         erro: 'Seu perfil foi alterado em outro aparelho depois que esta tela abriu. Nada foi salvo por cima: a tela foi recarregada com os dados atuais — confira e salve de novo se ainda quiser mudar.',
         perfil_alterado: true,
@@ -5075,10 +5103,13 @@ app.put('/api/admin/categorias/:id', exigirAdmin, (req, res) => {
       `A posição da categoria precisa ser de 1 a ${totalCategorias} (1 é a primeira da vitrine).`);
   }
   // Trava de tela velha (igual ao protótipo): a tela manda em
-  // `esperado` o nome/ícone/posição que ela leu; se outro aparelho
-  // salvou no meio, nada é gravado e volta 409 para a tela recarregar
-  // — renomear/trocar ícone/mudar posição não desfaz o outro em
-  // silêncio. Sem `esperado`, vale o comportamento antigo (parcial).
+  // `esperado` o valor que ela leu do campo que vai mudar; se outro
+  // aparelho mudou ESSE campo no meio, nada é gravado e volta 409
+  // para a tela recarregar — renomear/trocar ícone/mudar posição
+  // não desfaz o outro em silêncio. Campo que esta gravação não
+  // toca não é conferido: trocar só o ícone não é barrado porque
+  // outro aparelho mexeu na posição (nem renomear, pelo ícone).
+  // Sem `esperado`, vale o comportamento antigo (parcial).
   const esperado = req.body.esperado;
   if (esperado != null) {
     if (typeof esperado !== 'object' || Array.isArray(esperado)) {
@@ -5086,12 +5117,13 @@ app.put('/api/admin/categorias/:id', exigirAdmin, (req, res) => {
     }
     const iconeAtual = atual.icone || iconePadraoCategoria(atual.slug, atual.nome);
     const divergiu =
-      (esperado.nome != null && (!ehTexto(esperado.nome)
+      (nome != null && esperado.nome != null && (!ehTexto(esperado.nome)
         || textoUmaLinha(esperado.nome) !== atual.nome))
-      || (esperado.icone != null && esperado.icone !== iconeAtual)
-      || (esperado.posicao != null
+      || (icone != null && esperado.icone != null
+        && esperado.icone !== iconeAtual)
+      || (posicao != null && esperado.posicao != null
         && lerInteiroEstrito(esperado.posicao, 1) !== posicaoAtualCategoria(atual.id))
-      || (esperado.ordem != null
+      || (posicao != null && esperado.ordem != null
         && lerInteiroEstrito(esperado.ordem, 0) !== atual.ordem);
     if (divergiu) {
       return res.status(409).json({
@@ -5174,6 +5206,22 @@ app.delete('/api/admin/categorias/:id', exigirAdmin, (req, res) => {
   const produtosAfetados = db.prepare(
     'SELECT COUNT(*) AS n FROM produtos WHERE categoria_id = ?')
     .get(atual.id).n;
+  // Contagem que a confirmação da tela mostrou (`esperado_total`):
+  // outro aparelho moveu produtos para cá (ou tirou) depois, a
+  // confirmação velha não vale — 409 nomeando a contagem atual,
+  // para ninguém ficar sem categoria sem pergunta. Sem o campo,
+  // vale o comportamento antigo.
+  const esperadoTotalBruto = (req.body || {}).esperado_total
+    ?? req.query.esperado_total;
+  if (esperadoTotalBruto != null && esperadoTotalBruto !== ''
+      && lerInteiroEstrito(esperadoTotalBruto, 0) !== produtosAfetados) {
+    return res.status(409).json({
+      erro: `A categoria "${atual.nome}" mudou em outro aparelho depois que esta tela abriu: agora ela tem ${produtosAfetados} produto(s), que ficariam sem categoria. Nada foi excluído — recarregue a lista e confira antes de excluir.`,
+      codigo: 'categoria_alterada',
+      categoria: { id: atual.id, nome: atual.nome, slug: atual.slug,
+        total_produtos: produtosAfetados },
+    });
+  }
   db.prepare('DELETE FROM categorias WHERE id = ?').run(req.params.id);
   res.json({ ok: true, produtos_sem_categoria: produtosAfetados });
 });
@@ -5351,12 +5399,34 @@ app.post('/api/admin/produtos/consulta', exigirAdmin, (req, res) => {
 // conferir no navegador (igual ao protótipo): sem isso, link quebrado
 // ainda não desenhado na tela não entrava no filtro "Sem foto".
 app.get('/api/admin/produtos/fotos-externas', exigirAdmin, (_req, res) => {
-  const linhas = db.prepare(
-    `SELECT id, imagem FROM produtos
-      WHERE imagem LIKE 'http://%' OR imagem LIKE 'https://%'
-      ORDER BY id`).all()
-    .filter((p) => !/fbcdn|facebook|instagram/i.test(p.imagem));
-  res.json({ fotos: linhas, total: linhas.length });
+  const todas = db.prepare(
+    'SELECT id, imagem FROM produtos ORDER BY id').all();
+  const linhas = todas.filter((p) => /^https?:\/\//i.test(String(p.imagem || '').trim())
+    && !imagemEhSemFoto(p.imagem));
+  // O que fica FORA da verificação vai contado na resposta, para a
+  // tela dizer em vez de excluir calado: link de Facebook/Instagram
+  // (expirado, já conta como "Sem foto") e foto nossa (/uploads/)
+  // com o arquivo sumido do servidor (idem). Foto nossa com o
+  // arquivo no lugar não precisa de verificação no navegador.
+  let redesSociais = 0;
+  let uploadsSumidos = 0;
+  for (const p of todas) {
+    const imagem = String(p.imagem || '').trim();
+    if (imagem.startsWith('/uploads/')) {
+      if (imagemEhSemFoto(imagem)) uploadsSumidos++;
+    } else if (/^https?:\/\//i.test(imagem) && imagemEhSemFoto(imagem)) {
+      redesSociais++;
+    }
+  }
+  res.json({
+    fotos: linhas,
+    total: linhas.length,
+    fora_da_verificacao: {
+      redes_sociais: redesSociais,
+      uploads_sumidos: uploadsSumidos,
+      total: redesSociais + uploadsSumidos,
+    },
+  });
 });
 
 app.get('/api/admin/produtos/:id', exigirAdmin, (req, res) => {
@@ -5784,9 +5854,15 @@ app.put('/api/admin/produtos/:id', exigirAdmin, uploadFotoProduto, (req, res) =>
         rotulo_novo: v.rotuloNovo })),
       ...(ganhouOpcoes ? [{ tipo: 'ganhou_opcoes',
         produto_id: atual.id, nome_atual: atual.nome }] : []),
-      ...(dados.nome !== atual.nome ? [{ tipo: 'produto_renomeado',
-        produto_id: atual.id, nome_atual: atual.nome,
-        nome_novo: dados.nome }] : []),
+      // Renomear só a caixa ("ração" -> "Ração") não muda o item no
+      // carrinho de ninguém: sem aviso à toa. Nome de verdade
+      // diferente continua avisando nomeando os carrinhos.
+      ...(dados.nome !== atual.nome
+          && dados.nome.toLocaleLowerCase('pt-BR')
+            !== atual.nome.toLocaleLowerCase('pt-BR')
+        ? [{ tipo: 'produto_renomeado',
+          produto_id: atual.id, nome_atual: atual.nome,
+          nome_novo: dados.nome }] : []),
     ];
     if (mudancasCarrinho.length
         && !confirmarAvisoRecebido(req.body.confirmar_aviso)) {
@@ -6272,14 +6348,34 @@ app.post('/api/admin/produtos/excluir-massa', exigirAdmin, (req, res) => {
     (req.body || {}).confirmar_aviso);
   const buscar = db.prepare('SELECT * FROM produtos WHERE id = ?');
   const atuais = new Map(ids.map((id) => [id, buscar.get(id) || null]));
+  // Só conferir os carrinhos afetados, sem excluir nada: a tela usa
+  // para o total ÚNICO de carrinhos do conjunto inteiro (somar por
+  // produto contava o mesmo cliente duas vezes — 1 cliente com 2
+  // produtos selecionados virava "2 carrinhos", também entre lotes).
+  if ((req.body || {}).apenas_conferir_carrinhos === true) {
+    const mudancas = ids.filter((id) => atuais.get(id)).map((id) => ({
+      tipo: 'produto_excluido', produto_id: id,
+      nome_atual: atuais.get(id).nome,
+    }));
+    const { total_carrinhos, detalhes } = carrinhosAfetadosPorMudancas(mudancas);
+    return res.json({
+      ok: true,
+      apenas_conferir_carrinhos: true,
+      carrinhos_afetados_total: total_carrinhos,
+      detalhes_carrinhos: detalhes,
+    });
+  }
   // Carrinhos afetados de TODOS de uma vez (uma leitura só).
   const carrinhosPorProduto = new Map();
+  let carrinhosAfetadosTotal = 0;
   if (!confirmarCarrinhos) {
     const mudancas = ids.filter((id) => atuais.get(id)).map((id) => ({
       tipo: 'produto_excluido', produto_id: id,
       nome_atual: atuais.get(id).nome,
     }));
-    for (const d of carrinhosAfetadosPorMudancas(mudancas).detalhes) {
+    const afetados = carrinhosAfetadosPorMudancas(mudancas);
+    carrinhosAfetadosTotal = afetados.total_carrinhos;
+    for (const d of afetados.detalhes) {
       carrinhosPorProduto.set(d.produto_id, d);
     }
   }
@@ -6338,10 +6434,25 @@ app.post('/api/admin/produtos/excluir-massa', exigirAdmin, (req, res) => {
     return erro(res, 500, 'Não foi possível excluir os produtos. Nada foi excluído — tente de novo.');
   }
   for (const imagem of fotosParaApagar) apagarArquivo(imagem);
+  // Total ÚNICO de carrinhos entre os que ficaram esperando a
+  // confirmação (quem falhou por outro motivo não entra na conta).
+  const idsAguardandoCarrinhos = falhas
+    .filter((f) => f.codigo === 'carrinhos_afetados').map((f) => f.id);
+  if (idsAguardandoCarrinhos.length
+      && idsAguardandoCarrinhos.length !== carrinhosPorProduto.size) {
+    carrinhosAfetadosTotal = carrinhosAfetadosPorMudancas(
+      idsAguardandoCarrinhos.map((id) => ({
+        tipo: 'produto_excluido', produto_id: id,
+        nome_atual: atuais.get(id)?.nome,
+      }))).total_carrinhos;
+  } else if (!idsAguardandoCarrinhos.length) {
+    carrinhosAfetadosTotal = 0;
+  }
   res.json({
     ok: true,
     total: ids.length,
     excluidos: resultados.length,
+    carrinhos_afetados_total: carrinhosAfetadosTotal,
     resultados,
     falhas,
     nao_encontrados: naoEncontrados,
@@ -6967,7 +7078,9 @@ app.get('/api/admin/lembretes', exigirAdmin, (_req, res) => {
       // mensagem pronta usa este número.
       dias_sem_comprar: dias,
       dias: dias,
-      mensagem_sugerida: `Olá, ${primeiroNome}! Aqui é da S/A Armazém Pet 🐾 Faz ${dias} dias da sua última compra com a gente. Está precisando de ração ou de alguma coisa para o seu pet? É só chamar por aqui que a gente entrega aí!`,
+      // Texto neutro, igual à tela: nada de prometer entrega para
+      // quem retira na loja ou mora fora de Muriaé.
+      mensagem_sugerida: `Olá, ${primeiroNome}! Aqui é da S/A Armazém Pet 🐾 Faz ${dias} dias da sua última compra com a gente. Está precisando de ração ou de alguma coisa para o seu pet? É só chamar por aqui!`,
       pedido_id: p.id,
       itens: (Array.isArray(itens) ? itens : []).map((i) => ({
         nome: i.variante_rotulo ? `${i.nome} — ${i.variante_rotulo}` : i.nome,
@@ -6986,12 +7099,14 @@ app.get('/api/admin/lembretes', exigirAdmin, (_req, res) => {
 // de envio (etapa 4, igual ao protótipo): abrir o WhatsApp não basta,
 // porque a mensagem pode nunca ter sido enviada e o cliente sumiria
 // da lista sem ser lembrado. A tela confirma ("já enviei") e manda
-// confirmado: true; sem confirmação, nada é registrado. E só
-// registra quem AINDA está elegível na hora do registro: com lista
-// velha (comprou de novo ontem, abriu um pedido, outro aparelho já
-// lembrou), gravar suprimiria o lembrete futuro — então recusa com
-// o motivo e a tela recarrega a lista. Já lembrado depois da última
-// compra é duplicado idempotente (dois aparelhos não duplicam).
+// confirmado: true; sem confirmação, nada é registrado. A tela
+// reconfere a lista fresca ANTES de abrir o WhatsApp, então o que
+// muda DEPOIS do envio (o dia virou e os dias sem comprar mudaram,
+// nome/telefone trocou, comprou ou abriu pedido) não pode impedir
+// registrar o já enviado da MESMA pessoa: não registrar é o que
+// faz lembrar de novo depois. Só não registra quem não dá para
+// identificar como a mesma pessoa com compra entregue. Já
+// lembrado depois da última compra é duplicado idempotente.
 app.post('/api/admin/lembretes', exigirAdmin, (req, res) => {
   const corpo = req.body || {};
   const confirmado = corpo.confirmado === true
@@ -7014,41 +7129,57 @@ app.post('/api/admin/lembretes', exigirAdmin, (req, res) => {
   if (situacao.motivo === 'ja_lembrado') {
     return res.json({ ok: true, id: situacao.lembrado.id, duplicado: true });
   }
-  if (situacao.elegivel) {
-    // Reconferir o que a tela viu: telefone/nome mandados e a
-    // conferência da lista precisam bater com o cadastro de hoje.
-    const telefoneVisto = corpo.telefone == null ? null
-      : telefoneCanonico(corpo.telefone);
-    const divergiu = (telefoneVisto
-        && telefoneVisto !== telefoneCanonico(grupo.telefone))
-      || (nome && nome !== textoUmaLinha(grupo.nome))
-      || corpo.conferencia !== conferenciaLembrete(grupo, situacao);
-    if (divergiu) {
-      return res.status(409).json({
-        erro: 'Não registrei o lembrete: os dados deste cliente mudaram depois que a lista carregou (nome, telefone ou dias da última compra). A lista foi recarregada — confira a mensagem nova antes de enviar e registrar.',
-        lembrete_nao_elegivel: true,
-        motivo: 'dados_mudaram',
-        codigo: 'conferencia_divergente',
-      });
-    }
-  }
-  if (!situacao.elegivel) {
-    const mensagem = situacao.motivo === 'pedido_aberto'
-      ? `Não registrei o lembrete: este cliente tem o pedido #${situacao.aberto.id} ainda em aberto (${situacao.aberto.status.replace('_', ' ')}). Resolva esse pedido primeiro; a lista foi recarregada.`
-      : situacao.motivo === 'compra_recente'
-        ? `Não registrei o lembrete: a última compra entregue deste cliente foi há ${situacao.dias} dia(s), menos de ${DIAS_LEMBRETE}. Registrar agora esconderia o lembrete futuro; a lista foi recarregada.`
-        : 'Não registrei o lembrete: este cliente não tem compra entregue há 30 dias ou mais na lista atual. A lista foi recarregada.';
+  if (!grupo || !situacao.compra) {
     return res.status(409).json({
-      erro: mensagem,
+      erro: 'Não registrei o lembrete: não encontrei este cliente com compra entregue na lista atual. A lista foi recarregada — confira antes de enviar de novo.',
       lembrete_nao_elegivel: true,
-      motivo: situacao.motivo,
+      motivo: situacao.motivo || 'sem_compra_entregue',
     });
   }
-  const r = db.prepare(
-    'INSERT INTO lembretes_enviados (telefone, nome, cliente_id) VALUES (?, ?, ?)'
-  ).run(telefoneCanonico(grupo.telefone), textoUmaLinha(grupo.nome) || nome,
-    grupo.cliente_id);
-  res.status(201).json({ ok: true, id: r.lastInsertRowid });
+  // Mesma pessoa identificada (conta ou telefone já usado por ela):
+  // divergência com o que a tela viu, ou inelegibilidade surgida
+  // depois do envio, só marca o registro — não o impede.
+  const telefoneVisto = corpo.telefone == null ? null
+    : telefoneCanonico(corpo.telefone);
+  const divergiu = (telefoneVisto
+      && telefoneVisto !== telefoneCanonico(grupo.telefone))
+    || (nome && nome !== textoUmaLinha(grupo.nome))
+    || (situacao.elegivel
+      && corpo.conferencia !== conferenciaLembrete(grupo, situacao));
+  const aposMudanca = divergiu || !situacao.elegivel;
+  const telefoneRegistro = telefoneCanonico(grupo.telefone)
+    || telefoneVisto || telefone || soDigitos(grupo.telefone);
+  // Compra entregue recente DEPOIS do envio: gravar com a hora de
+  // agora (depois dessa compra) esconderia o lembrete de daqui a
+  // 30 dias. Grava um segundo antes dela: o envio já feito fica
+  // registrado, quem comprou não volta antes dos 30 dias e o ciclo
+  // futuro continua valendo.
+  let criadoEm = null;
+  if (situacao.motivo === 'compra_recente') {
+    const compra = new Date(
+      String(dataCompraPedido(situacao.compra)).replace(' ', 'T'));
+    if (!Number.isNaN(compra.getTime())) {
+      const antes = new Date(compra.getTime() - 1000);
+      const p2 = (n) => String(n).padStart(2, '0');
+      criadoEm = `${antes.getFullYear()}-${p2(antes.getMonth() + 1)}-`
+        + `${p2(antes.getDate())} ${p2(antes.getHours())}:`
+        + `${p2(antes.getMinutes())}:${p2(antes.getSeconds())}`;
+    }
+  }
+  const r = criadoEm
+    ? db.prepare(
+      `INSERT INTO lembretes_enviados (telefone, nome, cliente_id, criado_em)
+       VALUES (?, ?, ?, ?)`)
+      .run(telefoneRegistro, textoUmaLinha(grupo.nome) || nome,
+        grupo.cliente_id, criadoEm)
+    : db.prepare(
+      'INSERT INTO lembretes_enviados (telefone, nome, cliente_id) VALUES (?, ?, ?)')
+      .run(telefoneRegistro, textoUmaLinha(grupo.nome) || nome,
+        grupo.cliente_id);
+  res.status(201).json({
+    ok: true, id: r.lastInsertRowid,
+    ...(aposMudanca ? { registrado_apos_mudanca: true } : {}),
+  });
 });
 
 // Carrinhos esquecidos (admin): cliente logado que montou carrinho e
@@ -7070,8 +7201,11 @@ function prepararCarrinhoEsquecido(linha) {
   // Opção removida e recriada com o mesmo rótulo (id novo) remapeia
   // pelo rótulo guardado, igual ao espelho do cliente: o carrinho
   // esquecido não morre porque o lojista editou as opções. Rótulo
-  // que não existe mais: o item sai da lista (não é oferecido nem
-  // entra no total/mensagem). Produto inativo continua no espelho,
+  // que não existe mais: o item não é oferecido nem entra no
+  // total, mas continua nomeado como indisponível na lista e numa
+  // linha de aviso da mensagem — sumir em silêncio fazia o cliente
+  // achar que o carrinho dele era só o resto. Produto inativo
+  // continua no espelho,
   // mas aqui entra só como indisponível (estoque 0 abaixo), nunca
   // como disponível para lembrar. Dois itens que remapeiam para a
   // mesma opção somam antes do teto de estoque, para a mensagem
@@ -7082,14 +7216,18 @@ function prepararCarrinhoEsquecido(linha) {
     const produto = db.prepare('SELECT * FROM produtos WHERE id = ?')
       .get(item.produto_id);
     let variante = null;
+    let opcaoRemovida = false;
     if (produto && (item.variante_id || textoUmaLinha(item.variante_rotulo))) {
       variante = varianteDoCarrinho(
         produto.id, item.variante_id || null, item.variante_rotulo || '');
-      // Opção sumida (inclusive removendo TODAS) sai da lista:
-      // nunca é oferecida pelo preço base sem o rótulo escolhido.
-      if (!variante) continue;
+      // Opção sumida (inclusive removendo TODAS): nunca oferecida
+      // pelo preço base sem o rótulo escolhido — fica como
+      // indisponível nomeado, fora do total.
+      if (!variante) opcaoRemovida = true;
     }
-    const chave = `${item.produto_id}|${variante ? variante.id : ''}`;
+    const chave = opcaoRemovida
+      ? `${item.produto_id}|removida:${textoUmaLinha(item.variante_rotulo)}`
+      : `${item.produto_id}|${variante ? variante.id : ''}`;
     const existente = resolvidosPorChave.get(chave);
     if (existente) {
       existente.item = {
@@ -7098,18 +7236,20 @@ function prepararCarrinhoEsquecido(linha) {
           + (Number(item.quantidade) || 0),
       };
     } else {
-      resolvidosPorChave.set(chave, { item, produto, variante });
+      resolvidosPorChave.set(chave, { item, produto, variante, opcaoRemovida });
     }
   }
-  const itens = [...resolvidosPorChave.values()].map(({ item, produto, variante }) => {
+  const itens = [...resolvidosPorChave.values()]
+    .map(({ item, produto, variante, opcaoRemovida }) => {
     // Item antigo sem opção escolhida, de produto que ganhou opções:
     // o preço mostrado é o "a partir de" das opções com estoque e a
     // tela avisa que falta escolher — igual ao carrinho do cliente.
-    const opcoes = produto && !variante ? variantesDe(produto.id) : [];
+    const opcoes = produto && !variante && !opcaoRemovida
+      ? variantesDe(produto.id) : [];
     const precisaOpcao = opcoes.length > 0;
     let preco = Number(item.preco) || 0;
     let estoque = 0;
-    if (produto && produto.ativo === 1) {
+    if (produto && produto.ativo === 1 && !opcaoRemovida) {
       if (variante) {
         estoque = variante ? Math.max(0, variante.estoque || 0) : 0;
         if (variante) preco = precoVarianteVigente(produto, variante);
@@ -7147,9 +7287,11 @@ function prepararCarrinhoEsquecido(linha) {
       produto_id: item.produto_id,
       variante_id: variante ? variante.id : null,
       nome: produto ? produto.nome : (item.nome || 'Produto'),
-      // Opção removida (produto ficou sem opções): o rótulo velho
-      // não é prometido pelo preço base na lista nem na mensagem.
-      variante_rotulo: variante ? variante.rotulo : '',
+      // Rótulo guardado só nomeia o indisponível (opção removida,
+      // produto excluído): nunca é prometido pelo preço base.
+      variante_rotulo: variante
+        ? variante.rotulo : textoUmaLinha(item.variante_rotulo),
+      opcao_removida: !!opcaoRemovida,
       quantidade,
       quantidade_disponivel: quantidadeDisponivel,
       estoque,
@@ -7168,6 +7310,17 @@ function prepararCarrinhoEsquecido(linha) {
   const temAPartirDe = itens.some((i) => i.disponivel && i.preco_a_partir_de);
   const linhasItens = itens.filter((i) => i.disponivel).map((i) =>
     `• ${i.quantidade_disponivel}x ${i.nome}${i.variante_rotulo ? ` — ${i.variante_rotulo}` : ''}${i.precisa_opcao ? ' (escolher a opção; preço a partir de)' : ''}${i.limitado_ao_estoque ? ` (só temos ${i.estoque} em estoque agora — no carrinho estavam ${i.quantidade})` : ''} — ${i.preco_a_partir_de ? 'a partir de ' : ''}${formatarReais(i.subtotal)}`);
+  // Indisponível/opção removida não some em silêncio da mensagem:
+  // linha nomeando o que ficou fora da lista e do total.
+  const indisponiveis = itens.filter(
+    (i) => !i.disponivel && i.quantidade > 0);
+  const linhaIndisponiveis = indisponiveis.length
+    ? `\nObs.: ${indisponiveis.map((i) =>
+      `${i.quantidade}x ${i.nome}${i.variante_rotulo ? ` — ${i.variante_rotulo}` : ''}`).join('; ')}`
+      + (indisponiveis.length > 1
+        ? ' não estão disponíveis agora e ficaram fora dessa lista e do total.'
+        : ' não está disponível agora e ficou fora dessa lista e do total.')
+    : '';
   const criado = new Date(String(linha.criado_em || '').replace(' ', 'T'));
   const atualizado = new Date(
     String(linha.atualizado_em || '').replace(' ', 'T'));
@@ -7194,6 +7347,11 @@ function prepararCarrinhoEsquecido(linha) {
         i.produto_id, i.variante_id, i.nome, i.variante_rotulo,
         i.quantidade_disponivel, i.preco, i.precisa_opcao,
         i.preco_a_partir_de, i.limitado_ao_estoque ? i.estoque : null]),
+      // A linha de aviso também é promessa da mensagem: mudou o
+      // conjunto de indisponíveis, a conferência muda junto.
+      indisponiveis: indisponiveis.map((i) => [
+        i.produto_id, i.nome, i.variante_rotulo, i.quantidade,
+        !!i.opcao_removida]),
     }),
     criado_em: linha.criado_em,
     criado_em_iso: Number.isNaN(criado.getTime()) ? null : criado.toISOString(),
@@ -7204,7 +7362,7 @@ function prepararCarrinhoEsquecido(linha) {
     ultima_atividade_em_iso: Number.isNaN(ultimaAtividade.getTime())
       ? null : ultimaAtividade.toISOString(),
     total_a_partir_de: temAPartirDe,
-    mensagem_sugerida: `Olá, ${primeiroNome}! Aqui é da S/A Armazém Pet 🐾 Vi que você montou um carrinho na nossa loja e não finalizou:\n${linhasItens.join('\n')}\nTotal dos itens: ${temAPartirDe ? 'a partir de ' : ''}${formatarReais(total)} (sem a entrega). Quer que eu separe para você ou prefere finalizar pelo site? É só chamar por aqui!`,
+    mensagem_sugerida: `Olá, ${primeiroNome}! Aqui é da S/A Armazém Pet 🐾 Vi que você montou um carrinho na nossa loja e não finalizou:\n${linhasItens.join('\n')}${linhaIndisponiveis}\nTotal dos itens: ${temAPartirDe ? 'a partir de ' : ''}${formatarReais(total)} (sem a entrega). Quer que eu separe para você ou prefere finalizar pelo site? É só chamar por aqui!`,
   };
 }
 
@@ -7234,11 +7392,14 @@ app.get('/api/admin/carrinhos-esquecidos', exigirAdmin, (_req, res) => {
 
 // Registra que o lojista lembrou o carrinho — SÓ depois da
 // confirmação de envio, igual aos Lembretes: abrir o WhatsApp não
-// basta. A tela manda a assinatura do carrinho que ela viu: se o
-// cliente mudou o carrinho (ou comprou/esvaziou) com a lista aberta,
-// registrar esconderia um carrinho que ninguém lembrou — então
-// recusa com o motivo e a tela recarrega. Já lembrado nesta mesma
-// composição é duplicado idempotente (dois aparelhos não duplicam).
+// basta. A tela reconfere a lista fresca ANTES de abrir o
+// WhatsApp e manda a assinatura do carrinho que ela viu: mesma
+// assinatura é o mesmo carrinho, e mudança DEPOIS do envio
+// (preço/estoque/telefone, item esgotou, cliente voltou ao site)
+// não impede registrar o já enviado — não registrar é o que faz
+// lembrar de novo. Assinatura diferente é outro carrinho, que
+// ninguém lembrou: aí recusa e a tela recarrega. Já lembrado
+// nesta mesma composição é duplicado idempotente.
 app.post('/api/admin/carrinhos-esquecidos/lembrar', exigirAdmin, (req, res) => {
   const corpo = req.body || {};
   const confirmado = corpo.confirmado === true
@@ -7264,76 +7425,44 @@ app.post('/api/admin/carrinhos-esquecidos/lembrar', exigirAdmin, (req, res) => {
       motivo: 'carrinho_sumiu',
     });
   }
-  if (!telefoneCanonico(linha.telefone)) {
-    return res.status(409).json({
-      erro: 'Não registrei o lembrete: este cliente não tem celular válido no cadastro. A lista foi recarregada.',
-      carrinho_nao_elegivel: true,
-      motivo: 'sem_telefone',
-    });
-  }
   if (linha.lembrado_em && linha.lembrado_assinatura === linha.assinatura) {
-    if (corpo.assinatura === linha.assinatura) {
-      return res.json({ ok: true, duplicado: true });
-    }
-    return res.status(409).json({
-      erro: 'Não registrei o lembrete: este carrinho já foi lembrado e depois mudou. A lista foi recarregada.',
-      carrinho_nao_elegivel: true,
-      motivo: 'carrinho_mudou',
-    });
+    // Carrinho atual já lembrado: registrar de novo (mesma
+    // assinatura ou uma anterior já enviada) não duplica nada.
+    return res.json({ ok: true, duplicado: true });
   }
   if (corpo.assinatura !== linha.assinatura) {
     return res.status(409).json({
-      erro: 'Não registrei o lembrete: o cliente mudou o carrinho depois que a lista carregou. Confira o carrinho novo na lista recarregada antes de lembrar.',
+      erro: 'Não registrei o lembrete: o cliente mudou o carrinho depois do envio, então este carrinho novo ainda não foi lembrado. Confira o carrinho novo na lista recarregada antes de lembrar.',
       carrinho_nao_elegivel: true,
       motivo: 'carrinho_mudou',
     });
   }
-  if (!prepararCarrinhoEsquecido(linha).itens.some((i) => i.disponivel)) {
-    return res.status(409).json({
-      erro: 'Não registrei o lembrete: nenhum item deste carrinho está disponível agora. A lista foi recarregada.',
-      carrinho_nao_elegivel: true,
-      motivo: 'sem_item_disponivel',
-    });
-  }
-  // Preço/estoque/telefone de hoje x o que a lista mostrou: mudou,
-  // não registra com a mensagem velha — recarrega e confere de novo.
+  // Mesmo carrinho: o que mudou depois do envio só marca o
+  // registro, não o impede.
   const preparadoAtual = prepararCarrinhoEsquecido(linha);
   const telefoneVisto = corpo.telefone == null ? null
     : telefoneCanonico(corpo.telefone);
-  if (corpo.conferencia !== preparadoAtual.conferencia
-      || (telefoneVisto
-        && telefoneVisto !== preparadoAtual.telefone_digitos)) {
-    return res.status(409).json({
-      erro: 'Não registrei o lembrete: preço, estoque ou telefone deste carrinho mudou depois que a lista carregou. A lista foi recarregada — confira a mensagem nova antes de enviar e registrar.',
-      carrinho_nao_elegivel: true,
-      motivo: 'carrinho_mudou',
-      codigo: 'conferencia_divergente',
-      atual: {
-        nome: preparadoAtual.nome,
-        telefone_digitos: preparadoAtual.telefone_digitos,
-        total: preparadoAtual.total,
-      },
-    });
-  }
   const aindaRecente = db.prepare(
     `SELECT 1 AS recente FROM carrinhos_clientes
       WHERE cliente_id = ?
         AND COALESCE(ultima_atividade_em, atualizado_em)
             > datetime('now', 'localtime', ?)`).get(
     clienteId, `-${MINUTOS_PARA_CARRINHO_ESQUECIDO} minutes`);
-  if (aindaRecente) {
-    return res.status(409).json({
-      erro: 'Não registrei o lembrete: o cliente voltou ao site ou mexeu no carrinho há menos de 2 horas, então ele ainda não conta como esquecido. A lista foi recarregada.',
-      carrinho_nao_elegivel: true,
-      motivo: 'carrinho_recente',
-    });
-  }
+  const aposMudanca = !telefoneCanonico(linha.telefone)
+    || !preparadoAtual.itens.some((i) => i.disponivel)
+    || corpo.conferencia !== preparadoAtual.conferencia
+    || (telefoneVisto
+      && telefoneVisto !== preparadoAtual.telefone_digitos)
+    || !!aindaRecente;
   db.prepare(
     `UPDATE carrinhos_clientes
         SET lembrado_em = datetime('now', 'localtime'),
             lembrado_assinatura = assinatura
       WHERE cliente_id = ?`).run(clienteId);
-  return res.json({ ok: true });
+  return res.json({
+    ok: true,
+    ...(aposMudanca ? { registrado_apos_mudanca: true } : {}),
+  });
 });
 
 // Clientes cadastrados (admin): lista para o lojista achar uma
@@ -7391,8 +7520,13 @@ app.get('/api/admin/clientes', exigirAdmin, (req, res) => {
   // depender de acento/caixa, por começo de palavra. Telefone casa
   // pelos dígitos, então "(32) 99138", "3299138", "99138-2020" e
   // "maria 99138" acham o mesmo cadastro.
-  const termo = normalizarBusca(busca).trim().replace(/\s+/g, ' ');
-  const palavras = semUfDaBusca(palavrasDaBusca(busca));
+  // Idem Pedidos: "+55" explícito sai antes da regra do telefone
+  // ("+55 32 2033" acha igual a "32 2033"); sem "+", 55 pode ser DDD.
+  const buscaSemPais = String(busca)
+    .replace(/(^|\s)\+\s*55(?=[\s(]|$)/g, '$1')
+    .replace(/\s+/g, ' ').trim();
+  const termo = normalizarBusca(buscaSemPais).trim().replace(/\s+/g, ' ');
+  const palavras = semUfDaBusca(palavrasDaBusca(buscaSemPais));
   const palavrasTexto = palavras.filter((palavra) => /[a-z]/.test(palavra));
   // Telefone com hífen ("99138-2020") vira sequência numérica de
   // um token só na tokenização da vitrine; aqui as partes voltam a
@@ -7403,13 +7537,14 @@ app.get('/api/admin/clientes', exigirAdmin, (req, res) => {
     return [];
   });
   const digitosNumericos = numerosBusca.join('');
-  const filtrados = (termo
+  const filtrados = (String(busca).trim()
     ? linhas.filter((c) => {
       const texto = normalizarBusca(`${c.nome} ${c.email} ${c.cidade || ''}`);
-      if (texto.includes(termo)) return true;
-      // Só ligação/símbolo ("para", "!!!") não é busca: ninguém,
-      // em vez da lista inteira disfarçada de resultado.
+      // Só ligação/símbolo ("para", "!!!", só "+55") não é busca:
+      // ninguém, em vez da lista inteira disfarçada de resultado
+      // (frase vazia casaria com todo mundo no includes abaixo).
       if (!palavras.length) return false;
+      if (termo && texto.includes(termo)) return true;
       const tokens = tokensBuscaIndexados(
         `${c.nome} ${c.email} ${c.cidade || ''}`);
       if (!palavrasTexto.every((palavra) =>
@@ -7420,8 +7555,18 @@ app.get('/api/admin/clientes', exigirAdmin, (req, res) => {
       // Número junto de palavra é telefone (ou número no e-mail):
       // precisa casar também, não basta o nome.
       const digitosTelefone = String(c.telefone || '').replace(/\D/g, '');
+      const semPaisTelefone = digitosTelefone.startsWith('55')
+        ? digitosTelefone.slice(2) : digitosTelefone;
+      // DDD + pedaço do número ("32 2020", "+55 32 2020", "322020"),
+      // igual a Pedidos: DDD casa o começo e o pedaço casa em
+      // qualquer parte — os dígitos juntos não são contíguos no
+      // telefone guardado.
+      const dddEPedaco = digitosNumericos.length >= 6
+        && digitosNumericos.length <= 8
+        && semPaisTelefone.startsWith(digitosNumericos.slice(0, 2))
+        && semPaisTelefone.includes(digitosNumericos.slice(2));
       return (digitosNumericos.length >= 3
-          && digitosTelefone.includes(digitosNumericos))
+          && (digitosTelefone.includes(digitosNumericos) || dddEPedaco))
         || numerosBusca.every((numero) =>
           correspondePalavraBusca(tokens, numero, palavras.length));
     })
@@ -7868,7 +8013,51 @@ app.put('/api/admin/config', exigirAdminTotal, (req, res) => {
       const chavePausa = (x) => (x ? `${x.escopo}|${x.ate}` : '');
       divergiu = divergiu || chavePausa(esperadaPausa) !== chavePausa(atualPausa);
     }
-    if (divergiu) {
+    // Resposta perdida do salvamento anterior (configurações ou
+    // criar/cancelar pausa): o `esperado` ficou velho porque o
+    // salvamento JÁ entrou, e o que esta tela manda de novo é
+    // exatamente o que está gravado — é sucesso, não 409 que
+    // descarta o rascunho. Só diverge de verdade quem mandaria
+    // algum valor diferente do atual.
+    const chaveListaPausas = (lista) => normalizarPausas(lista)
+      .map((x) => `${x.startsAt}|${x.endsAt}|${x.fulfillment}|${x.reason}`)
+      .sort().join(';');
+    const jaSalvoIgual = Object.entries(novos).every(([chave, valor]) => {
+      switch (chave) {
+        case 'taxa_entrega':
+          return centavos(valor) === centavos(atual.taxa_entrega);
+        case 'frete_gratis_acima':
+          return centavos(valor) === centavos(atual.frete_gratis_acima);
+        case 'formas_pagamento':
+          return valor === JSON.stringify(atual.formas_pagamento);
+        case 'whatsapp':
+          return digitos(valor) === digitos(atual.whatsapp);
+        case 'endereco_loja':
+          return textoUmaLinha(valor) === textoUmaLinha(atual.endereco_loja);
+        case 'horario_loja':
+          // Limpeza do texto antigo ao salvar horários/especiais é
+          // efeito colateral já feito no salvamento anterior.
+          return (valor === '' && (novos.horarios_funcionamento != null
+              || novos.horarios_especiais != null))
+            || textoUmaLinha(valor) === textoUmaLinha(atual.horario_loja);
+        case 'horarios_funcionamento':
+          return valor === JSON.stringify(normalizarHorarios(atual.horarios));
+        case 'datas_fechadas':
+          return valor
+            === JSON.stringify(normalizarDatasFechadas(atual.datas_fechadas));
+        case 'horarios_especiais':
+          return valor === JSON.stringify(
+            normalizarHorariosEspeciais(atual.horarios_especiais));
+        case 'pausas_atendimento':
+          return chaveListaPausas(JSON.parse(valor))
+            === chaveListaPausas(atual.pausas);
+        case 'pausa_atendimento':
+          return true; // chave antiga, sempre limpa ao salvar pausas
+        default:
+          return false;
+      }
+    });
+    if (divergiu && !jaSalvoIgual) {
       return res.status(409).json({
         erro: 'As configurações foram alteradas em outro aparelho depois que esta tela abriu. Nada foi salvo por cima: a tela foi recarregada com os valores atuais — confira e salve de novo se ainda quiser mudar.',
         config_alterada: true,

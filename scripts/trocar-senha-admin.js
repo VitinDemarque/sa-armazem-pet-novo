@@ -29,15 +29,18 @@ if (!emailValidoEntrada(email)) {
   console.error('Informe um e-mail válido.');
   process.exit(1);
 }
-if (!senhaNovaValida(novaSenha)) {
-  console.error(MENSAGEM_SENHA_NOVA.replace('A senha', 'A senha nova'));
-  process.exit(1);
-}
-
 const emailNormalizado = email.trim().toLowerCase();
-const admin = db.prepare('SELECT id, nome, papel FROM admins WHERE email = ?').get(emailNormalizado);
+const admin = db.prepare('SELECT id, nome, papel, telefone FROM admins WHERE email = ?').get(emailNormalizado);
 if (!admin) {
   console.error(`Não achei nenhum administrador com o e-mail ${emailNormalizado}.`);
+  process.exit(1);
+}
+// Com o contexto da conta, igual à página: senha que é o próprio
+// telefone ou o começo do próprio e-mail também é recusada pelo
+// terminal — a página recusaria essa senha na troca.
+if (!senhaNovaValida(novaSenha,
+  { email: emailNormalizado, telefone: admin.telefone })) {
+  console.error(MENSAGEM_SENHA_NOVA.replace('A senha', 'A senha nova'));
   process.exit(1);
 }
 

@@ -47,7 +47,10 @@ if (!emailValidoEntrada(email)) {
   console.error('Informe um e-mail válido (o mesmo que a pessoa vai usar para entrar na página).');
   process.exit(1);
 }
-if (!senhaNovaValida(senha)) {
+// Com o contexto da conta, igual à página: senha que é o começo do
+// próprio e-mail (sozinha ou com número no fim) também é recusada
+// pelo terminal — a página recusaria essa senha na troca.
+if (!senhaNovaValida(senha, { email })) {
   console.error(MENSAGEM_SENHA_NOVA);
   process.exit(1);
 }
