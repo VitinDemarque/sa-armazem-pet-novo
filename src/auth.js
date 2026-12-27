@@ -83,8 +83,12 @@ async function confereSenha(senha, hash, rede) {
   const alvo = hash || HASH_FALSO;
   return comFilaBcrypt(async () => {
     if (await bcryptCompare(resumoSenha(senha), alvo)) return !!hash;
-    if (!hash) return false; // e-mail inexistente: 1 conferência só
-    return bcryptCompare(String(senha), alvo); // conta antiga sem resumo
+    // Senha errada de conta existente paga a 2ª conferência (legado
+    // sem resumo); e-mail inexistente paga a MESMA 2ª contra o hash
+    // falso — senão o tempo de resposta revelava se a conta existe
+    // (~250ms com conta, ~128ms sem, cliente e lojista).
+    const legado = await bcryptCompare(String(senha), alvo);
+    return !!hash && legado; // conta antiga sem resumo
   }, rede);
 }
 

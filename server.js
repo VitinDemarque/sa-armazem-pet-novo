@@ -30,7 +30,7 @@ const { emailValidoEntrada, senhaNovaValida, MENSAGEM_SENHA_NOVA, nomeEquipeVali
 const { validarHorarios, normalizarHorarios, previsaoRecebimento,
   validarDatasFechadas, normalizarDatasFechadas,
   validarHorariosEspeciais, normalizarHorariosEspeciais,
-  validarPausa, normalizarPausa,
+  validarPausa, normalizarPausa, validarPausas, normalizarPausas,
   partesSaoPaulo } = require('./src/horarios');
 
 const app = express();
@@ -1304,6 +1304,21 @@ function comVariantes(p, agora, publico = false) {
 function descontoDoProduto(p, variantes, agora) {
   return montarProduto(p, variantes, agora).desconto_percentual;
 }
+// Desconto REAL (sem o teto de 99% do selo) só para ORDENAR as
+// promoções: 100 -> 0,01 é 99,99% e vem antes de 100 -> 1,00
+// (99%), embora os dois selos mostrem 99%. Mesma regra do selo:
+// opção com estoque em promoção, ou o produto sem opções.
+function descontoRealDoProduto(p, variantes, agora) {
+  const a = agora || agoraLocal();
+  const real = (preco, promo) => (preco > 0 && promo != null
+    ? Math.max(0, (1 - promo / preco) * 100) : 0);
+  if (variantes && variantes.length) {
+    const comEstoque = variantes.filter((v) => v.estoque > 0 && emPromocao(v, a));
+    return comEstoque.length
+      ? Math.max(...comEstoque.map((v) => real(v.preco, v.preco_promocional))) : 0;
+  }
+  return p.estoque > 0 && emPromocao(p, a) ? real(p.preco, p.preco_promocional) : 0;
+}
 function produtoEsgotado(p, variantes) {
   if (variantes && variantes.length) return variantes.every((v) => !(v.estoque > 0));
   return !(p.estoque > 0);
@@ -1415,7 +1430,7 @@ function lerVariantes(valor, rotulosExistentes = new Set(), estoquesExistentes =
       return { lista: [], erro: `A opção "${rotulo}" tem data de promoção sem preço promocional. Preencha o preço promocional da opção ou apague as datas.` };
     }
     if (inicioPromo.erro || fimPromo.erro) {
-      return { lista: [], erro: `Data de início ou fim da promoção da opção "${rotulo}" inválida.` };
+      return { lista: [], erro: `Opção "${rotulo}": ${inicioPromo.erro || fimPromo.erro}` };
     }
     if (inicioPromo.valor && fimPromo.valor && fimPromo.valor <= inicioPromo.valor) {
       return { lista: [], erro: `O fim da promoção da opção "${rotulo}" precisa ser depois do início.` };
@@ -2331,7 +2346,7 @@ app.get('/api/produtos', (req, res) => {
   // Desconto e "em promoção" consideram a promoção própria da opção
   // (com estoque) e, sem opções, a do produto — o mesmo cálculo do
   // cartão, para a oferta da opção aparecer em ofertas/sugestões.
-  const descontoEntrada = (e) => descontoDoProduto(e.p, e.variantes, agora);
+  const descontoEntrada = (e) => descontoRealDoProduto(e.p, e.variantes, agora);
   const emPromoAgora = (e) => montarProduto(e.p, e.variantes, agora).em_promocao;
   const porDesconto = (a, b) => descontoEntrada(b) - descontoEntrada(a) || b.p.id - a.p.id;
   if (promocaoEfetiva) {
@@ -3111,8 +3126,10 @@ function itemEspelhoResolvido(item) {
   if (item.variante_id || textoUmaLinha(item.variante_rotulo)) {
     variante = varianteDoCarrinho(
       produto.id, item.variante_id || null, item.variante_rotulo || '');
-    if (!variante && variantesDe(produto.id).length) return null;
-    // Sem opções hoje: item volta a valer pelo estoque base.
+    // Opção sumida sai do espelho — inclusive quando removeram
+    // TODAS as opções: item de "15kg R$ 150" não vira produto base
+    // de R$ 50 sem rótulo em silêncio.
+    if (!variante) return null;
   }
   return {
     produto_id: produto.id,
@@ -3692,19 +3709,23 @@ app.post('/api/pedidos', (req, res) => {
     let varianteRotulo = '';
     // Produto com opções exige a opção escolhida: sem ela, o pedido
     // sairia pelo preço base e baixaria o estoque errado.
-    if ((item.variante_id == null || item.variante_id === '')
+    // Opção escolhida pode vir só pelo RÓTULO (sem id): ele vale
+    // igual ao id. Só exige escolher quando não veio id NEM rótulo.
+    const rotuloPedido = textoUmaLinha(item.variante_rotulo);
+    if ((item.variante_id == null || item.variante_id === '') && !rotuloPedido
         && db.prepare('SELECT 1 FROM variantes WHERE produto_id = ? LIMIT 1').get(produto.id)) {
       return erro(res, 400, `Escolha uma opção de ${produto.nome} (ex.: tamanho ou peso) para continuar.`);
     }
-    if (item.variante_id != null && item.variante_id !== ''
-        || textoUmaLinha(item.variante_rotulo)) {
+    if ((item.variante_id != null && item.variante_id !== '') || rotuloPedido) {
       variante = varianteDoCarrinho(produto.id,
-        item.variante_id || null, item.variante_rotulo || '');
+        item.variante_id || null, rotuloPedido);
       if (!variante) {
-        const temOpcoes = db.prepare('SELECT 1 FROM variantes WHERE produto_id = ? LIMIT 1').get(produto.id);
-        if (temOpcoes) return erro(res, 400, `A opção escolhida de ${produto.nome} não existe mais. Escolha outra opção e tente de novo.`);
-        // Opções removidas: vende pelo estoque base.
-      } else varianteRotulo = variante.rotulo;
+        // Opção que sumiu (inclusive removendo TODAS as opções) NÃO
+        // vira venda pelo preço/estoque base em silêncio: o cliente
+        // escolheu aquela opção, não o produto sem opção.
+        return erro(res, 400, `A opção escolhida de ${produto.nome} não existe mais. Escolha outra opção e tente de novo.`);
+      }
+      varianteRotulo = variante.rotulo;
     }
     // O preço é o vigente na hora do pedido: promocional só quando a
     // promoção está dentro da janela agendada; fora dela, o normal.
@@ -3774,7 +3795,7 @@ app.post('/api/pedidos', (req, res) => {
   // sem bloquear o pedido. Se a tela mostrou outra previsão (o
   // horário virou com o checkout aberto), para e pede confirmação
   // de novo vendo o aviso certo, igual à mudança de total.
-  const previsao = previsaoRecebimento(tipo_entrega, config.horarios, new Date(), config.datas_fechadas, config.horarios_especiais, config.pausa);
+  const previsao = previsaoRecebimento(tipo_entrega, config.horarios, new Date(), config.datas_fechadas, config.horarios_especiais, config.pausas);
   if (req.body.previsao_esperada != null
       && !previsaoEsperadaConfere(req.body.previsao_esperada, previsao.chave)) {
     return res.status(409).json({
@@ -3987,6 +4008,25 @@ function pedidoCasaBusca(p, busca) {
   if (querNumeroPedido && digitosBusca) return Number(digitosBusca) === p.id;
   // Sequência longa de dígitos (ou telefone com pontuação) é busca
   // por telefone; número curto continua casando id/texto como antes.
+  // DDD + pedaço do número ("(32) 98853", "32 2033", "32 98853")
+  // também é telefone, igual a Clientes: 6-7 dígitos que são o
+  // começo/pedaço do telefone do pedido acham o pedido. Se não
+  // casar como telefone, cai nas regras abaixo (CEP/número/texto),
+  // sem bloquear a busca.
+  if (digitosBusca.length >= 6 && digitosBusca.length <= 8) {
+    const digitosTel = String(p.telefone || '').replace(/\D/g, '');
+    const semPaisTel = digitosTel.startsWith('55')
+      ? digitosTel.slice(2) : digitosTel;
+    if (semPaisTel.includes(digitosBusca)) return true;
+    // DDD + pedaço separado ("32 2033", "(32) 2033"): o DDD casa o
+    // começo do número e o pedaço casa em qualquer parte dele.
+    const partesNumero = palavras.filter((palavra) => /^\d+$/.test(palavra));
+    if (partesNumero.length >= 2 && partesNumero[0].length === 2) {
+      const pedaco = partesNumero.slice(1).join('');
+      if (pedaco.length >= 4 && semPaisTel.startsWith(partesNumero[0])
+          && semPaisTel.includes(pedaco)) return true;
+    }
+  }
   const pareceTelefone = digitosBusca.length >= 9
     || (digitosBusca.length >= 8 && /[()+\-]/.test(textoBusca));
   if (pareceTelefone) {
@@ -4843,9 +4883,24 @@ app.put('/api/admin/categorias/:id', exigirAdmin, (req, res) => {
 });
 
 app.delete('/api/admin/categorias/:id', exigirAdmin, (req, res) => {
-  const r = db.prepare('DELETE FROM categorias WHERE id = ?').run(req.params.id);
-  if (r.changes === 0) return erro(res, 404, 'Categoria não encontrada.');
-  res.json({ ok: true });
+  const atual = db.prepare('SELECT * FROM categorias WHERE id = ?')
+    .get(req.params.id);
+  if (!atual) return erro(res, 404, 'Categoria não encontrada.');
+  // Excluir pela tela velha: categoria renomeada em outro aparelho
+  // não some pela confirmação genérica — 409 nomeando o nome atual.
+  const esperado = esperadoExclusao(req);
+  if (esperado.nome != null && esperado.nome !== atual.nome) {
+    return res.status(409).json({
+      erro: `A categoria foi renomeada em outro aparelho depois que esta tela abriu: agora ela se chama "${atual.nome}". Nada foi excluído — recarregue a lista e confira antes de excluir.`,
+      codigo: 'categoria_alterada',
+      categoria: { id: atual.id, nome: atual.nome, slug: atual.slug },
+    });
+  }
+  const produtosAfetados = db.prepare(
+    'SELECT COUNT(*) AS n FROM produtos WHERE categoria_id = ?')
+    .get(atual.id).n;
+  db.prepare('DELETE FROM categorias WHERE id = ?').run(req.params.id);
+  res.json({ ok: true, produtos_sem_categoria: produtosAfetados });
 });
 
 // Produtos (admin) — lista TODOS, inclusive inativos, paginados no
@@ -5082,6 +5137,23 @@ function lerDataPromo(valor) {
       || data.getUTCHours() !== hora || data.getUTCMinutes() !== minuto) {
     return { valor: null, erro: 'Data de início ou fim da promoção inválida.' };
   }
+  // Teto de 3 anos à frente (hora de Muriaé), igual às datas
+  // fechadas/especiais: início daqui a 10 anos ou fim em 9999 era
+  // aceito calado e a promoção nunca entrava/terminava como o
+  // lojista achava. 29/02 no limite cai para 28/02.
+  const agora = agoraLocal();
+  const anoLimite = Number(agora.slice(0, 4)) + 3;
+  const mesLimite = agora.slice(5, 7);
+  let diaLimite = Number(agora.slice(8, 10));
+  const ultimoDia = new Date(Date.UTC(anoLimite, Number(mesLimite), 0))
+    .getUTCDate();
+  diaLimite = Math.min(diaLimite, ultimoDia);
+  const limite = `${anoLimite}-${mesLimite}-`
+    + `${String(diaLimite).padStart(2, '0')}${agora.slice(10)}`;
+  if (s > limite) {
+    return { valor: null,
+      erro: 'Data de início ou fim da promoção longe demais: só dá para agendar promoção até 3 anos à frente. Confira se o ano não foi digitado errado e tente de novo.' };
+  }
   return { valor: s, erro: null };
 }
 
@@ -5293,24 +5365,96 @@ function avisoInativarComPedidoAberto(atual) {
   };
 }
 
-// Carrinhos guardados (cliente logado) com esta opção: renomear a
-// opção trocaria o item do carrinho em silêncio (1kg virando 15kg
-// pelo preço do 1kg, resolvido pelo id). Conta os carrinhos para
-// nomear na recusa.
-function carrinhosComOpcao(produtoId, variante) {
-  let total = 0;
-  for (const linha of db.prepare('SELECT itens FROM carrinhos_clientes').all()) {
-    let itens = [];
-    try { itens = JSON.parse(linha.itens); } catch { itens = []; }
-    if (!Array.isArray(itens)) continue;
-    if (itens.some((i) => i && Number(i.produto_id) === Number(produtoId)
-        && (Number(i.variante_id) === Number(variante.id)
-          || (i.variante_rotulo
-            && chaveNome(i.variante_rotulo) === chaveNome(variante.rotulo))))) {
-      total += 1;
+// Carrinhos guardados (cliente logado) afetados por uma mudança do
+// lojista: remover opção, excluir produto, renomear produto/opção
+// ou ganhar opções mexia no carrinho do cliente em silêncio (item
+// sumia, trocava de nome ou virava base). Agora essas ações voltam
+// 409 nomeando quantos carrinhos são afetados e só gravam com
+// confirmar_aviso (a tela pergunta e reenvia o mesmo pedido com a
+// flag) — igual ao aviso de inativar com pedido aberto.
+// `mudancas`: [{ tipo, produto_id, nome_atual, nome_novo, variante,
+// rotulo_novo }] com tipo em produto_excluido | produto_renomeado |
+// opcao_removida | opcao_renomeada | ganhou_opcoes.
+function carrinhosAfetadosPorMudancas(mudancas) {
+  const linhas = db.prepare(
+    'SELECT cliente_id, itens FROM carrinhos_clientes').all()
+    .map((linha) => {
+      let itens = [];
+      try { itens = JSON.parse(linha.itens); } catch { itens = []; }
+      return { cliente_id: linha.cliente_id,
+        itens: Array.isArray(itens) ? itens.filter((i) => i && typeof i === 'object') : [] };
+    });
+  const itemDaOpcao = (item, mudanca) => Number(item.produto_id) === Number(mudanca.produto_id)
+    && (Number(item.variante_id) === Number(mudanca.variante.id)
+      || (item.variante_rotulo
+        && chaveNome(item.variante_rotulo) === chaveNome(mudanca.variante.rotulo)));
+  const casa = (item, mudanca) => {
+    if (Number(item.produto_id) !== Number(mudanca.produto_id)) return false;
+    if (mudanca.tipo === 'opcao_removida' || mudanca.tipo === 'opcao_renomeada') {
+      return itemDaOpcao(item, mudanca);
+    }
+    if (mudanca.tipo === 'ganhou_opcoes') {
+      return !item.variante_id && !textoUmaLinha(item.variante_rotulo);
+    }
+    return true; // produto_excluido / produto_renomeado: qualquer item dele
+  };
+  const clientes = new Set();
+  const detalhes = [];
+  for (const mudanca of mudancas) {
+    const clientesMudanca = new Set();
+    let itens = 0;
+    for (const linha of linhas) {
+      const doItem = linha.itens.filter((i) => casa(i, mudanca));
+      if (doItem.length) {
+        clientesMudanca.add(linha.cliente_id);
+        clientes.add(linha.cliente_id);
+        itens += doItem.length;
+      }
+    }
+    if (clientesMudanca.size) {
+      detalhes.push({
+        tipo: mudanca.tipo,
+        produto_id: mudanca.produto_id,
+        nome_atual: mudanca.nome_atual || null,
+        nome_novo: mudanca.nome_novo || null,
+        rotulo: mudanca.variante ? mudanca.variante.rotulo : null,
+        rotulo_novo: mudanca.rotulo_novo || null,
+        carrinhos: clientesMudanca.size,
+        itens,
+      });
     }
   }
-  return total;
+  return { total_carrinhos: clientes.size, detalhes };
+}
+function textoDetalheCarrinho(d) {
+  const n = `${d.carrinhos} carrinho(s) guardado(s) de cliente(s)`;
+  if (d.tipo === 'opcao_removida') {
+    return `remover a opção "${d.rotulo}" de "${d.nome_atual}" tira esse item de ${n}`;
+  }
+  if (d.tipo === 'opcao_renomeada') {
+    return `renomear a opção "${d.rotulo}" para "${d.rotulo_novo}" de "${d.nome_atual}" troca o nome do item em ${n}`;
+  }
+  if (d.tipo === 'produto_renomeado') {
+    return `renomear "${d.nome_atual}" para "${d.nome_novo}" troca o nome do item em ${n}`;
+  }
+  if (d.tipo === 'ganhou_opcoes') {
+    return `adicionar opções a "${d.nome_atual}" deixa o item sem opção escolhida em ${n} (o cliente vai precisar escolher uma opção para comprar)`;
+  }
+  return `excluir "${d.nome_atual}" tira esse produto de ${n}`;
+}
+// Objeto de aviso 409 pronto para a tela: pergunta nomeando os
+// carrinhos e, confirmando, reenvia com confirmar_aviso: true.
+function avisoCarrinhosAfetados(mudancas) {
+  const { total_carrinhos, detalhes } = carrinhosAfetadosPorMudancas(mudancas);
+  if (!total_carrinhos) return null;
+  return {
+    erro: `Atenção: ${detalhes.map(textoDetalheCarrinho).join('; ')}. `
+      + 'Continuar mesmo assim?',
+    aviso_confirmar: true,
+    codigo: 'carrinhos_afetados',
+    carrinhos_afetados: total_carrinhos,
+    detalhes_carrinhos: detalhes,
+  };
 }
 
 app.put('/api/admin/produtos/:id', exigirAdmin, uploadFotoProduto, (req, res) => {
@@ -5371,16 +5515,36 @@ app.put('/api/admin/produtos/:id', exigirAdmin, uploadFotoProduto, (req, res) =>
           return erro(res, 409, `Não dá para ${ganhouOpcoes ? 'adicionar opções a' : 'remover opções de'} "${atual.nome}" agora: o pedido #${pedido.id} ainda está em aberto com este produto e a devolução de estoque dele depende das opções atuais. Entregue ou cancele esse pedido primeiro, ou edite só preço/estoque das opções que já existem.`);
         }
       }
-      // Renomear opção que está no carrinho guardado de cliente
-      // trocaria o item dele em silêncio: recusa nomeando, igual ao
-      // pedido aberto. (Carrinho de convidado, só no aparelho, a
-      // conferência da tela avisa da troca de nome.)
-      for (const renomeada of renomeadas) {
-        const carrinhos = carrinhosComOpcao(atual.id, renomeada);
-        if (carrinhos > 0) {
-          apagarUploadNovo(req);
-          return erro(res, 409, `Não dá para renomear a opção "${renomeada.rotulo}" para "${renomeada.rotuloNovo}" de "${atual.nome}" agora: ela está no carrinho de ${carrinhos} cliente(s) e o item trocaria de nome sem o cliente perceber. Mantenha o nome da opção e edite só preço/estoque.`);
-        }
+    }
+    // Mudanças que mexem no carrinho guardado do cliente: remover
+    // opção (inclusive todas), renomear opção/produto e ganhar
+    // opções. Sem confirmação, volta 409 nomeando os carrinhos.
+    const mudancasCarrinho = [
+      ...removidas.map((v) => ({ tipo: 'opcao_removida',
+        produto_id: atual.id, nome_atual: atual.nome, variante: v })),
+      ...renomeadas.map((v) => ({ tipo: 'opcao_renomeada',
+        produto_id: atual.id, nome_atual: atual.nome, variante: v,
+        rotulo_novo: v.rotuloNovo })),
+      ...(ganhouOpcoes ? [{ tipo: 'ganhou_opcoes',
+        produto_id: atual.id, nome_atual: atual.nome }] : []),
+      ...(dados.nome !== atual.nome ? [{ tipo: 'produto_renomeado',
+        produto_id: atual.id, nome_atual: atual.nome,
+        nome_novo: dados.nome }] : []),
+    ];
+    if (mudancasCarrinho.length
+        && !confirmarAvisoRecebido(req.body.confirmar_aviso)) {
+      const avisoCarrinhos = avisoCarrinhosAfetados(mudancasCarrinho);
+      if (avisoCarrinhos) {
+        // Inativando junto com pedido aberto: uma pergunta só,
+        // nomeando os dois efeitos, e um confirmar_aviso cobre.
+        const avisoInativar = atual.ativo && !dados.ativo
+          ? avisoInativarComPedidoAberto(atual) : null;
+        apagarUploadNovo(req);
+        return res.status(409).json(avisoInativar
+          ? { ...avisoCarrinhos,
+              erro: `${avisoCarrinhos.erro} ${avisoInativar.erro}`,
+              pedido_aberto: avisoInativar.pedido_aberto }
+          : avisoCarrinhos);
       }
     }
   }
@@ -5434,6 +5598,56 @@ app.put('/api/admin/produtos/:id', exigirAdmin, uploadFotoProduto, (req, res) =>
 // um produto e pelo lote em massa: mesma regra nos dois caminhos.
 // Devolve { aviso } (nada gravado, pede confirmação) ou
 // { alterado, ignorados, recusados }. Quem chama decide a transação.
+// Trava de tela velha POR CAMPO na edição parcial/massa: a tela
+// manda em `esperado` o valor que leu de cada campo que vai mudar
+// ({ categoria_id, ativo, preco, estoque }); se outro aparelho
+// mudou aquele campo no meio, ele NÃO é sobrescrito — volta em
+// recusados com codigo 'alterado_outro_aparelho', esperado e atual,
+// e os outros campos do mesmo produto continuam aplicando. Campo
+// que já está no valor novo não conflita (nada seria desfeito).
+function normalizarValorCampo(campo, valor) {
+  if (campo === 'categoria_id') {
+    return valor === '' || valor == null ? null : lerInteiroEstrito(valor, 1);
+  }
+  if (campo === 'ativo') {
+    return [true, 1, '1'].includes(valor) ? 1
+      : [false, 0, '0'].includes(valor) ? 0 : null;
+  }
+  if (campo === 'preco') {
+    const v = dinheiro(valor);
+    return v == null ? null : Math.round(v * 100);
+  }
+  return lerInteiroEstrito(valor, 0); // estoque
+}
+function valorAtualCampo(atual, campo) {
+  if (campo === 'categoria_id') return atual.categoria_id ?? null;
+  if (campo === 'ativo') return atual.ativo ? 1 : 0;
+  if (campo === 'preco') return Math.round(atual.preco * 100);
+  return atual.estoque;
+}
+const ROTULOS_CAMPO_PRODUTO = {
+  categoria_id: 'a categoria', ativo: 'o ativo/inativo',
+  preco: 'o preço', estoque: 'o estoque',
+};
+function conflitoEsperadoCampo(atual, corpo, campo) {
+  const esperado = corpo && corpo.esperado;
+  if (!esperado || typeof esperado !== 'object' || Array.isArray(esperado)
+      || !Object.prototype.hasOwnProperty.call(esperado, campo)) return null;
+  const valorEsperado = normalizarValorCampo(campo, esperado[campo]);
+  const valorAtual = valorAtualCampo(atual, campo);
+  if (valorEsperado !== null && valorEsperado === valorAtual) return null;
+  if (campo === 'categoria_id' && valorEsperado === null
+      && (esperado[campo] === '' || esperado[campo] == null)
+      && valorAtual === null) return null;
+  return {
+    campo: campo === 'categoria_id' ? 'categoria' : campo,
+    codigo: 'alterado_outro_aparelho',
+    motivo: `${ROTULOS_CAMPO_PRODUTO[campo]} de "${atual.nome}" foi alterado em outro aparelho depois que esta tela abriu — não sobrescrevi. Recarregue a lista e confira o valor atual antes de mudar de novo`,
+    esperado: campo === 'preco' && valorEsperado != null
+      ? valorEsperado / 100 : valorEsperado,
+    atual: campo === 'preco' ? valorAtual / 100 : valorAtual,
+  };
+}
 function aplicarCamposProduto(atual, corpo) {
   const campos = ['categoria_id', 'ativo', 'preco', 'estoque']
     .filter((c) => Object.prototype.hasOwnProperty.call(corpo, c));
@@ -5455,10 +5669,9 @@ function aplicarCamposProduto(atual, corpo) {
         && !db.prepare('SELECT 1 FROM categorias WHERE id = ?').get(categoriaId)) {
       recusados.push({ campo: 'categoria', motivo: 'a categoria escolhida não existe mais' });
     } else if (categoriaId !== (atual.categoria_id ?? null)) {
-      // Mesmo valor não grava nem sobe a versão: aplicar em massa o
-      // que já está assim não pode gerar conflito falso para outro
-      // lojista editando o produto.
-      sets.push('categoria_id = ?'); params.push(categoriaId);
+      const conflito = conflitoEsperadoCampo(atual, corpo, 'categoria_id');
+      if (conflito) recusados.push(conflito);
+      else { sets.push('categoria_id = ?'); params.push(categoriaId); }
     }
   }
   if (campos.includes('ativo')) {
@@ -5471,14 +5684,19 @@ function aplicarCamposProduto(atual, corpo) {
       // nomeando o pedido e só grava com confirmação: volta o aviso
       // sem aplicar campo nenhum deste produto, a tela pergunta e
       // reenvia com confirmar_aviso se o lojista confirmar.
-      if (atual.ativo && !ativoNovo
-          && !confirmarAvisoRecebido(corpo.confirmar_aviso)) {
-        const aviso = avisoInativarComPedidoAberto(atual);
-        if (aviso) return { aviso };
-      }
       if (ativoNovo !== (atual.ativo ? 1 : 0)) {
-        sets.push('ativo = ?');
-        params.push(ativoNovo);
+        const conflito = conflitoEsperadoCampo(atual, corpo, 'ativo');
+        if (conflito) {
+          recusados.push(conflito);
+        } else {
+          if (atual.ativo && !ativoNovo
+              && !confirmarAvisoRecebido(corpo.confirmar_aviso)) {
+            const aviso = avisoInativarComPedidoAberto(atual);
+            if (aviso) return { aviso };
+          }
+          sets.push('ativo = ?');
+          params.push(ativoNovo);
+        }
       }
     }
   }
@@ -5493,9 +5711,11 @@ function aplicarCamposProduto(atual, corpo) {
         // Preço igual ao atual: sem mudança, sem gravar/subir versão.
       } else if (atual.preco_promocional != null && atual.preco_promocional >= preco) {
         recusados.push({ campo: 'preco',
-          motivo: `preço novo ficaria menor ou igual ao promocional atual (${atual.preco_promocional})` });
+          motivo: `preço novo ficaria menor ou igual ao promocional atual (${formatarReais(atual.preco_promocional)})` });
       } else {
-        sets.push('preco = ?'); params.push(preco);
+        const conflito = conflitoEsperadoCampo(atual, corpo, 'preco');
+        if (conflito) recusados.push(conflito);
+        else { sets.push('preco = ?'); params.push(preco); }
       }
     }
   }
@@ -5513,7 +5733,9 @@ function aplicarCamposProduto(atual, corpo) {
         recusados.push({ campo: 'estoque',
           motivo: `estoque precisa ser inteiro de 0 a ${LIMITES.estoque}` });
       } else if (estoque !== atual.estoque) {
-        sets.push('estoque = ?'); params.push(estoque);
+        const conflito = conflitoEsperadoCampo(atual, corpo, 'estoque');
+        if (conflito) recusados.push(conflito);
+        else { sets.push('estoque = ?'); params.push(estoque); }
       }
     }
   }
@@ -5554,6 +5776,17 @@ app.patch('/api/admin/produtos/:id/campos', exigirAdmin, (req, res) => {
   const r = aplicarCamposProduto(atual, corpo);
   if (r.aviso) return res.status(409).json(r.aviso);
   if (!r.alterado && r.recusados.length && !r.ignorados.length) {
+    const conflito = r.recusados.some(
+      (x) => x.codigo === 'alterado_outro_aparelho');
+    if (conflito) {
+      return res.status(409).json({
+        erro: `Nada foi aplicado neste produto: ${r.recusados.map((x) => x.motivo).join('; ')}.`,
+        codigo: 'alterado_outro_aparelho',
+        recusados: r.recusados,
+        produto: comVariantes(db.prepare(
+          'SELECT * FROM produtos WHERE id = ?').get(atual.id)),
+      });
+    }
     return erro(res, 400,
       `Nada foi aplicado neste produto: ${r.recusados.map((x) => x.motivo).join('; ')}.`);
   }
@@ -5587,12 +5820,14 @@ function lerIdsMassa(corpo) {
 app.post('/api/admin/produtos/resumos', exigirAdmin, (req, res) => {
   const ids = lerIdsMassa(req.body || {});
   if (!ids) return erro(res, 400, 'Lista de produtos inválida. Recarregue a lista e tente de novo.');
-  const buscar = db.prepare('SELECT id, nome FROM produtos WHERE id = ?');
+  const buscar = db.prepare(
+    `SELECT id, nome, versao, categoria_id, ativo, preco, estoque
+       FROM produtos WHERE id = ?`);
   const resumos = [];
   const naoEncontrados = [];
   for (const id of ids) {
     const linha = buscar.get(id);
-    if (linha) resumos.push({ id: linha.id, nome: linha.nome });
+    if (linha) resumos.push(linha);
     else naoEncontrados.push(id);
   }
   res.json({ resumos, nao_encontrados: naoEncontrados });
@@ -5621,6 +5856,15 @@ app.post('/api/admin/produtos/massa', exigirAdmin, (req, res) => {
   if (!ids || campos.length === 0) {
     return erro(res, 400, 'Informe os produtos e pelo menos um campo para alterar em massa.');
   }
+  // Esperado POR PRODUTO: { esperados: { "<id>": { preco, estoque,
+  // categoria_id, ativo } } } — o valor que a tela leu de cada um.
+  const esperados = corpo.esperados == null ? {}
+    : (typeof corpo.esperados === 'object' && !Array.isArray(corpo.esperados)
+      ? corpo.esperados : null);
+  if (!esperados || Object.values(esperados).some(
+    (e) => !e || typeof e !== 'object' || Array.isArray(e))) {
+    return erro(res, 400, 'Dados da tela inválidos. Recarregue a lista e tente de novo.');
+  }
   const buscar = db.prepare('SELECT * FROM produtos WHERE id = ?');
   const atuais = new Map(ids.map((id) => [id, buscar.get(id) || null]));
   const naoEncontrados = ids.filter((id) => !atuais.get(id));
@@ -5640,7 +5884,21 @@ app.post('/api/admin/produtos/massa', exigirAdmin, (req, res) => {
     }
   }
   if (corpo.apenas_conferir === true) {
-    return res.json({ ok: true, apenas_conferir: true, avisos, nao_encontrados: naoEncontrados, total: ids.length });
+    // Conflitos de tela velha por campo, sem gravar: campo que a
+    // massa mudaria, mas outro aparelho já mudou depois da leitura.
+    const conflitos = [];
+    for (const id of ids) {
+      const atual = atuais.get(id);
+      if (!atual) continue;
+      for (const campo of campos) {
+        const novo = normalizarValorCampo(campo, camposCorpo[campo]);
+        if (novo === valorAtualCampo(atual, campo)) continue;
+        const conflito = conflitoEsperadoCampo(
+          atual, { esperado: esperados[id] }, campo);
+        if (conflito) conflitos.push({ id, nome: atual.nome, ...conflito });
+      }
+    }
+    return res.json({ ok: true, apenas_conferir: true, avisos, conflitos, nao_encontrados: naoEncontrados, total: ids.length });
   }
   if (avisos.length) {
     return res.status(409).json({
@@ -5660,7 +5918,8 @@ app.post('/api/admin/produtos/massa', exigirAdmin, (req, res) => {
     for (const id of ids) {
       const atual = atuais.get(id);
       if (!atual) continue;
-      const r = aplicarCamposProduto(atual, camposAplicar);
+      const r = aplicarCamposProduto(atual,
+        { ...camposAplicar, esperado: esperados[id] });
       if (r.aviso) {
         // Não deveria acontecer (avisos conferidos antes), mas se
         // acontecer, o item entra no relatório sem travar o lote.
@@ -5674,8 +5933,12 @@ app.post('/api/admin/produtos/massa', exigirAdmin, (req, res) => {
       });
       if (r.recusados.length) {
         falhas.push({
-          id, nome: atual.nome, status: 400,
+          id, nome: atual.nome,
+          status: r.recusados.some(
+            (x) => x.codigo === 'alterado_outro_aparelho') ? 409 : 400,
+          codigo: r.recusados.find((x) => x.codigo)?.codigo || undefined,
           motivo: r.recusados.map((x) => x.motivo).join('; '),
+          recusados: r.recusados,
         });
       }
     }
@@ -5697,6 +5960,42 @@ app.post('/api/admin/produtos/massa', exigirAdmin, (req, res) => {
   });
 });
 
+// Esperado da exclusão (nome/versão que a tela leu): corpo
+// { esperado: { nome, versao } } ou { esperado_nome, esperado_versao },
+// ou query ?esperado_nome=&esperado_versao= no DELETE um a um.
+// Produto/categoria renomeado em outro aparelho não é excluído pela
+// confirmação genérica da tela velha: volta 409 nomeando o atual.
+function esperadoExclusao(req, esperadoBruto) {
+  const corpo = req.body || {};
+  const esperado = esperadoBruto
+    || (corpo.esperado && typeof corpo.esperado === 'object'
+      ? corpo.esperado : null);
+  const nome = esperado && esperado.nome != null ? esperado.nome
+    : (corpo.esperado_nome ?? req.query.esperado_nome);
+  const versao = esperado && esperado.versao != null ? esperado.versao
+    : (corpo.esperado_versao ?? req.query.esperado_versao);
+  return {
+    nome: nome == null ? null : textoUmaLinha(nome),
+    versao: versao == null || versao === '' ? null
+      : lerInteiroEstrito(versao, 1),
+    versaoInvalida: versao != null && versao !== ''
+      && lerInteiroEstrito(versao, 1) == null,
+  };
+}
+function conflitoExclusaoProduto(atual, esperado) {
+  if (!esperado) return null;
+  if (esperado.versaoInvalida
+      || (esperado.nome != null && esperado.nome !== atual.nome)
+      || (esperado.versao != null && esperado.versao !== atual.versao)) {
+    return {
+      erro: `O produto foi alterado em outro aparelho depois que esta tela abriu: agora ele se chama "${atual.nome}" (versão ${atual.versao}). Nada foi excluído — recarregue a lista e confira antes de excluir.`,
+      codigo: 'produto_alterado',
+      produto: { id: atual.id, nome: atual.nome, versao: atual.versao },
+    };
+  }
+  return null;
+}
+
 // Exclusão em massa em LOTE: uma requisição, uma transação,
 // relatório por item com id+nome. Quem tem pedido em aberto não
 // exclui (mesma regra da exclusão um a um) e volta em `falhas`
@@ -5705,7 +6004,28 @@ app.post('/api/admin/produtos/massa', exigirAdmin, (req, res) => {
 app.post('/api/admin/produtos/excluir-massa', exigirAdmin, (req, res) => {
   const ids = lerIdsMassa(req.body || {});
   if (!ids) return erro(res, 400, 'Lista de produtos inválida. Recarregue a lista e tente de novo.');
+  const esperados = (req.body || {}).esperados == null ? {}
+    : (typeof req.body.esperados === 'object'
+        && !Array.isArray(req.body.esperados) ? req.body.esperados : null);
+  if (!esperados || Object.values(esperados).some(
+    (e) => !e || typeof e !== 'object' || Array.isArray(e))) {
+    return erro(res, 400, 'Dados da tela inválidos. Recarregue a lista e tente de novo.');
+  }
+  const confirmarCarrinhos = confirmarAvisoRecebido(
+    (req.body || {}).confirmar_aviso);
   const buscar = db.prepare('SELECT * FROM produtos WHERE id = ?');
+  const atuais = new Map(ids.map((id) => [id, buscar.get(id) || null]));
+  // Carrinhos afetados de TODOS de uma vez (uma leitura só).
+  const carrinhosPorProduto = new Map();
+  if (!confirmarCarrinhos) {
+    const mudancas = ids.filter((id) => atuais.get(id)).map((id) => ({
+      tipo: 'produto_excluido', produto_id: id,
+      nome_atual: atuais.get(id).nome,
+    }));
+    for (const d of carrinhosAfetadosPorMudancas(mudancas).detalhes) {
+      carrinhosPorProduto.set(d.produto_id, d);
+    }
+  }
   const resultados = [];
   const falhas = [];
   const naoEncontrados = [];
@@ -5713,7 +6033,7 @@ app.post('/api/admin/produtos/excluir-massa', exigirAdmin, (req, res) => {
   db.exec('BEGIN');
   try {
     for (const id of ids) {
-      const atual = buscar.get(id);
+      const atual = atuais.get(id);
       if (!atual) {
         naoEncontrados.push(id);
         falhas.push({
@@ -5722,11 +6042,31 @@ app.post('/api/admin/produtos/excluir-massa', exigirAdmin, (req, res) => {
         });
         continue;
       }
+      const conflito = conflitoExclusaoProduto(
+        atual, esperadoExclusao(req, esperados[id]));
+      if (conflito) {
+        falhas.push({
+          id, nome: atual.nome, status: 409, codigo: conflito.codigo,
+          motivo: conflito.erro, produto: conflito.produto,
+        });
+        continue;
+      }
       const pedidoAberto = pedidoAbertoComProduto(atual.id);
       if (pedidoAberto) {
         falhas.push({
           id, nome: atual.nome, status: 409,
           motivo: `pedido #${pedidoAberto.id} ainda está em aberto com este produto`,
+        });
+        continue;
+      }
+      const detalheCarrinho = carrinhosPorProduto.get(id);
+      if (detalheCarrinho) {
+        falhas.push({
+          id, nome: atual.nome, status: 409,
+          codigo: 'carrinhos_afetados',
+          carrinhos_afetados: detalheCarrinho.carrinhos,
+          detalhes_carrinhos: [detalheCarrinho],
+          motivo: `excluir "${atual.nome}" tira esse produto de ${detalheCarrinho.carrinhos} carrinho(s) guardado(s) de cliente(s) — confirme para excluir mesmo assim`,
         });
         continue;
       }
@@ -5759,9 +6099,19 @@ app.post('/api/admin/produtos/excluir-massa', exigirAdmin, (req, res) => {
 app.delete('/api/admin/produtos/:id', exigirAdmin, (req, res) => {
   const atual = db.prepare('SELECT * FROM produtos WHERE id = ?').get(req.params.id);
   if (!atual) return erro(res, 404, 'Produto não encontrado.');
+  const conflito = conflitoExclusaoProduto(atual, esperadoExclusao(req));
+  if (conflito) return res.status(409).json(conflito);
   const pedidoAberto = pedidoAbertoComProduto(atual.id);
   if (pedidoAberto) {
-    return erro(res, 409, `Não dá para excluir "${atual.nome}" agora: o pedido #${pedidoAberto.id} ainda está em aberto com este produto e a devolução de estoque dele depende do produto existir. Entregue ou cancele esse pedido primeiro; se quiser tirar o produto da vitrine agora, desative ele (o site avisa do pedido em aberto e pede confirmação).`);
+        return erro(res, 409, `Não dá para excluir "${atual.nome}" agora: o pedido #${pedidoAberto.id} ainda está em aberto com este produto e a devolução de estoque dele depende do produto existir. Entregue ou cancele esse pedido primeiro; se quiser tirar o produto da vitrine agora, desative ele (o site avisa do pedido em aberto e pede confirmação).`);
+  }
+  if (!confirmarAvisoRecebido((req.body || {}).confirmar_aviso)
+      && !confirmarAvisoRecebido(req.query.confirmar_aviso)) {
+    const aviso = avisoCarrinhosAfetados([{
+      tipo: 'produto_excluido', produto_id: atual.id,
+      nome_atual: atual.nome,
+    }]);
+    if (aviso) return res.status(409).json(aviso);
   }
   db.prepare('DELETE FROM produtos WHERE id = ?').run(req.params.id);
   if (atual.imagem) apagarArquivo(atual.imagem);
@@ -6060,23 +6410,62 @@ app.patch('/api/admin/pedidos/:id', exigirAdmin, (req, res) => {
       const m = /(\d{2})\/(\d{2})\/(\d{4})/.exec(texto);
       if (m) {
         const dataPrevisao = `${m[3]}-${m[2]}-${m[1]}`;
-        if (dataPrevisao < agora.slice(0, 10)) return true;
-        if (dataPrevisao > agora.slice(0, 10)) return false;
-        // Previsão de HOJE cuja janela já passou (entrega entre 10h
-        // e 11h, voltando para pendente às 20h) também venceu: não
-        // volta como promessa de hoje. Sem janela no texto
-        // (retirada), vale o fim do horário gravado, se houver.
-        const janela = /entre (\d{1,2})h(\d{2})? e (\d{1,2})h(\d{2})?/.exec(texto);
-        const minutosAgora = Number(agora.slice(11, 13)) * 60 + Number(agora.slice(14, 16));
+        const minutosAgora = Number(agora.slice(11, 13)) * 60
+          + Number(agora.slice(14, 16));
+        const diasDiff = Math.round(
+          (Date.UTC(Number(m[3]), Number(m[2]) - 1, Number(m[1]))
+            - Date.UTC(Number(agora.slice(0, 4)),
+              Number(agora.slice(5, 7)) - 1,
+              Number(agora.slice(8, 10)))) / 86400000);
+        // Janela de entrega: "entre 10h e 11h" e também a que vira
+        // a meia-noite ("entre 23h e 0h do dia seguinte") — essa só
+        // vence depois da 0h do dia seguinte, nunca às 23h30 do dia
+        // da previsão nem na virada do dia.
+        const janela = /entre (\d{1,2})h(\d{2})? e (\d{1,2})h(\d{2})?( do dia seguinte)?/
+          .exec(texto);
         if (janela) {
-          const fimJanela = Number(janela[3]) * 60 + Number(janela[4] || 0);
-          return minutosAgora > fimJanela;
+          const inicioJanela = Number(janela[1]) * 60
+            + Number(janela[2] || 0);
+          let fimJanela = Number(janela[3]) * 60
+            + Number(janela[4] || 0);
+          if (janela[5] || fimJanela <= inicioJanela) fimJanela += 1440;
+          return minutosAgora > diasDiff * 1440 + fimJanela;
         }
-        const periodo = /\((\d{1,2})h(\d{2})? às (\d{1,2})h(\d{2})?\)/.exec(texto);
+        if (diasDiff < 0) return true;
+        if (diasDiff > 0) return false;
+        // Previsão de HOJE "a partir das X" (retorno da pausa,
+        // abertura, horário especial): passou das X, o texto ficou
+        // velho o resto do dia — recalcula (ex.: retirada "a partir
+        // das 12h30 (retorno da pausa)" voltando às 15h).
+        const aPartir = /a partir das (\d{1,2})h(\d{2})?/.exec(texto);
+        if (aPartir) {
+          return minutosAgora
+            > Number(aPartir[1]) * 60 + Number(aPartir[2] || 0);
+        }
+        // "dentro do horário ... (8h às 13h)" e "horário especial
+        // das 8h às 14h" em qualquer posição do texto.
+        const periodo = /(?:das |\()(\d{1,2})h(\d{2})? às (\d{1,2})h(\d{2})?/
+          .exec(texto);
         if (periodo) {
-          return minutosAgora > Number(periodo[3]) * 60 + Number(periodo[4] || 0);
+          return minutosAgora
+            > Number(periodo[3]) * 60 + Number(periodo[4] || 0);
         }
-        return false;
+        // Sem hora nenhuma no texto: vale o fechamento de hoje na
+        // configuração (especial manda; data fechada = vencida).
+        const cfg = getAllConfig();
+        if (normalizarDatasFechadas(cfg.datas_fechadas)
+          .includes(dataPrevisao)) return true;
+        const especial = normalizarHorariosEspeciais(
+          cfg.horarios_especiais).find((e) => e.data === dataPrevisao);
+        const tipo = atual.tipo_entrega === 'retirada'
+          ? 'retirada' : 'entrega';
+        const diaSemana = new Date(Date.UTC(
+          Number(m[3]), Number(m[2]) - 1, Number(m[1]))).getUTCDay();
+        const periodoHoje = especial ? especial[tipo]
+          : normalizarHorarios(cfg.horarios)[tipo].dias[diaSemana];
+        if (!periodoHoje) return true;
+        const [horaFim, minutoFim] = periodoHoje[1].split(':').map(Number);
+        return minutosAgora > horaFim * 60 + minutoFim;
       }
       if (/^(hoje|amanhã)\b/.test(texto)) {
         return String(atual.criado_em || '').slice(0, 10) < agora.slice(0, 10);
@@ -6086,7 +6475,7 @@ app.patch('/api/admin/pedidos/:id', exigirAdmin, (req, res) => {
     if (baixa || (voltaPendente && previsaoVencida)) {
       const cfg = getAllConfig();
       novaPrevisao = previsaoRecebimento(atual.tipo_entrega, cfg.horarios,
-        new Date(), cfg.datas_fechadas, cfg.horarios_especiais, cfg.pausa).texto;
+        new Date(), cfg.datas_fechadas, cfg.horarios_especiais, cfg.pausas).texto;
     }
     const upd = db.prepare(
       `UPDATE pedidos SET status = ?,
@@ -6148,6 +6537,34 @@ function dataCompraPedido(p) {
 // registrado vale pela conta (cliente_id gravado) ou, nos antigos
 // só com telefone, por qualquer telefone que a conta já usou nos
 // pedidos ou usa hoje no cadastro.
+// Conferência do que a tela viu na lista (preço/estoque/telefone/
+// nome/total): a lista devolve `conferencia` (hash do estado que a
+// mensagem pronta promete) e o registro exige a mesma conferência
+// de volta. Se preço subiu, estoque caiu, telefone/nome trocou ou
+// o total mudou com a lista aberta, o hash não bate e NADA é
+// registrado — a tela recarrega e o lojista confere a mensagem nova
+// antes de enviar, em vez de registrar lembrete com promessa velha.
+function hashConferencia(dados) {
+  return crypto.createHash('sha256')
+    .update(JSON.stringify(dados)).digest('hex');
+}
+function conferenciaLembrete(grupo, situacao) {
+  const p = grupo.ultimaCompra;
+  let itens = [];
+  try { itens = JSON.parse(p.itens); } catch { itens = []; }
+  return hashConferencia({
+    chave: grupo.chave,
+    cliente_id: grupo.cliente_id,
+    nome: grupo.nome,
+    telefone: telefoneCanonico(grupo.telefone),
+    pedido_id: p.id,
+    ultima_compra: dataCompraPedido(p),
+    dias_sem_comprar: situacao.dias,
+    total: p.total,
+    itens: (Array.isArray(itens) ? itens : []).map((i) => [
+      i.nome, i.variante_rotulo || '', i.quantidade, i.preco]),
+  });
+}
 function mapaLembretes() {
   const pedidos = db.prepare(
     "SELECT * FROM pedidos WHERE status <> 'cancelado' ORDER BY criado_em DESC, id DESC"
@@ -6281,6 +6698,7 @@ app.get('/api/admin/lembretes', exigirAdmin, (_req, res) => {
     try { itens = JSON.parse(p.itens); } catch { itens = []; }
     const primeiroNome = String(grupo.nome || '').trim().split(/\s+/)[0] || '';
     lista.push({
+      conferencia: conferenciaLembrete(grupo, situacao),
       chave: grupo.chave,
       cliente_id: grupo.cliente_id,
       nome: grupo.nome,
@@ -6339,6 +6757,24 @@ app.post('/api/admin/lembretes', exigirAdmin, (req, res) => {
   if (situacao.motivo === 'ja_lembrado') {
     return res.json({ ok: true, id: situacao.lembrado.id, duplicado: true });
   }
+  if (situacao.elegivel) {
+    // Reconferir o que a tela viu: telefone/nome mandados e a
+    // conferência da lista precisam bater com o cadastro de hoje.
+    const telefoneVisto = corpo.telefone == null ? null
+      : telefoneCanonico(corpo.telefone);
+    const divergiu = (telefoneVisto
+        && telefoneVisto !== telefoneCanonico(grupo.telefone))
+      || (nome && nome !== textoUmaLinha(grupo.nome))
+      || corpo.conferencia !== conferenciaLembrete(grupo, situacao);
+    if (divergiu) {
+      return res.status(409).json({
+        erro: 'Não registrei o lembrete: os dados deste cliente mudaram depois que a lista carregou (nome, telefone ou dias da última compra). A lista foi recarregada — confira a mensagem nova antes de enviar e registrar.',
+        lembrete_nao_elegivel: true,
+        motivo: 'dados_mudaram',
+        codigo: 'conferencia_divergente',
+      });
+    }
+  }
   if (!situacao.elegivel) {
     const mensagem = situacao.motivo === 'pedido_aberto'
       ? `Não registrei o lembrete: este cliente tem o pedido #${situacao.aberto.id} ainda em aberto (${situacao.aberto.status.replace('_', ' ')}). Resolva esse pedido primeiro; a lista foi recarregada.`
@@ -6392,7 +6828,9 @@ function prepararCarrinhoEsquecido(linha) {
     if (produto && (item.variante_id || textoUmaLinha(item.variante_rotulo))) {
       variante = varianteDoCarrinho(
         produto.id, item.variante_id || null, item.variante_rotulo || '');
-      if (!variante && variantesDe(produto.id).length) continue;
+      // Opção sumida (inclusive removendo TODAS) sai da lista:
+      // nunca é oferecida pelo preço base sem o rótulo escolhido.
+      if (!variante) continue;
     }
     const chave = `${item.produto_id}|${variante ? variante.id : ''}`;
     const existente = resolvidosPorChave.get(chave);
@@ -6487,6 +6925,19 @@ function prepararCarrinhoEsquecido(linha) {
     itens,
     total,
     assinatura: linha.assinatura,
+    // Hash do que a mensagem pronta promete hoje (nome, telefone,
+    // itens disponíveis com preço e quantidade que o estoque
+    // aguenta, total): o registro exige esta conferência de volta.
+    conferencia: hashConferencia({
+      cliente_id: linha.cliente_id,
+      nome: linha.nome,
+      telefone: telefoneCanonico(linha.telefone),
+      total,
+      itens: itens.filter((i) => i.disponivel).map((i) => [
+        i.produto_id, i.variante_id, i.nome, i.variante_rotulo,
+        i.quantidade_disponivel, i.preco, i.precisa_opcao,
+        i.preco_a_partir_de, i.limitado_ao_estoque ? i.estoque : null]),
+    }),
     criado_em: linha.criado_em,
     criado_em_iso: Number.isNaN(criado.getTime()) ? null : criado.toISOString(),
     atualizado_em: linha.atualizado_em,
@@ -6585,6 +7036,26 @@ app.post('/api/admin/carrinhos-esquecidos/lembrar', exigirAdmin, (req, res) => {
       erro: 'Não registrei o lembrete: nenhum item deste carrinho está disponível agora. A lista foi recarregada.',
       carrinho_nao_elegivel: true,
       motivo: 'sem_item_disponivel',
+    });
+  }
+  // Preço/estoque/telefone de hoje x o que a lista mostrou: mudou,
+  // não registra com a mensagem velha — recarrega e confere de novo.
+  const preparadoAtual = prepararCarrinhoEsquecido(linha);
+  const telefoneVisto = corpo.telefone == null ? null
+    : telefoneCanonico(corpo.telefone);
+  if (corpo.conferencia !== preparadoAtual.conferencia
+      || (telefoneVisto
+        && telefoneVisto !== preparadoAtual.telefone_digitos)) {
+    return res.status(409).json({
+      erro: 'Não registrei o lembrete: preço, estoque ou telefone deste carrinho mudou depois que a lista carregou. A lista foi recarregada — confira a mensagem nova antes de enviar e registrar.',
+      carrinho_nao_elegivel: true,
+      motivo: 'carrinho_mudou',
+      codigo: 'conferencia_divergente',
+      atual: {
+        nome: preparadoAtual.nome,
+        telefone_digitos: preparadoAtual.telefone_digitos,
+        total: preparadoAtual.total,
+      },
     });
   }
   const aindaRecente = db.prepare(
@@ -6818,6 +7289,9 @@ app.put('/api/admin/config', exigirAdminTotal, (req, res) => {
     endereco_loja, horario_loja, horarios, datas_fechadas,
     horarios_especiais } = req.body;
   const temPausa = Object.prototype.hasOwnProperty.call(req.body, 'pausa');
+  const temPausas = Object.prototype.hasOwnProperty.call(req.body, 'pausas')
+    || Object.prototype.hasOwnProperty.call(req.body, 'storePauses');
+  const atual = getAllConfig();
   // Valida TUDO antes de gravar qualquer campo: configuração pela
   // metade (taxa nova salva e WhatsApp recusado) não acontece mais.
   const novos = {};
@@ -6938,12 +7412,52 @@ app.put('/api/admin/config', exigirAdminTotal, (req, res) => {
     novos.horarios_especiais = JSON.stringify(validacaoEspeciais.horarios_especiais);
     novos.horario_loja = '';
   }
-  // Pausa temporária (aba Pausas): null cancela; objeto cria ou
-  // substitui a pausa de entrega/retirada/ambos, por duração ou até
-  // um horário (hora de Muriaé). Criar/substituir e cancelar pedem
-  // confirmação explícita da tela, igual trocar o WhatsApp — um
-  // toque sem querer não pausa a loja em silêncio. A pausa vencida
-  // some sozinha da leitura (normalizarPausa), sem precisar salvar.
+  // Pausas de atendimento (aba Pausas, modelo do protótipo): a tela
+  // manda a LISTA inteira em `pausas` (ou `storePauses`), até 50
+  // pausas agendadas { startsAt, endsAt, fulfillment, reason } com
+  // fuso explícito. Criar/editar pede confirmar_pausa; só remover
+  // pede confirmar_cancelar_pausa (confirmar_pausa também cobre).
+  // O campo antigo `pausa` (uma imediata ou null) continua aceito e
+  // substitui a lista por essa uma — nunca os dois jeitos juntos.
+  if (temPausa && temPausas) {
+    return erro(res, 400, 'Informe as pausas de um jeito só: a lista de pausas agendadas ou a pausa imediata antiga.');
+  }
+  const chavePausaCanonica = (lista) => normalizarPausas(lista)
+    .map((x) => `${x.startsAt}|${x.endsAt}|${x.fulfillment}|${x.reason}`);
+  if (temPausas) {
+    const listaBruta = req.body.pausas ?? req.body.storePauses;
+    if (!Array.isArray(listaBruta)) {
+      return erro(res, 400, 'Pausas em formato inválido. Recarregue a página e tente de novo.');
+    }
+    // Pausa que estava gravada e venceu com a tela aberta sai da
+    // lista sem travar o salvamento; pausa vencida NOVA é recusada
+    // pela validação, nomeando o período.
+    const chavesAtuais = new Set(chavePausaCanonica(atual.pausas));
+    const lista = listaBruta.filter((item) => {
+      if (!item || typeof item !== 'object') return true;
+      const fim = new Date(item.endsAt ?? item.fim ?? item.ate);
+      if (Number.isNaN(fim.getTime()) || fim > new Date()) return true;
+      const canonica = normalizarPausas([item],
+        new Date(fim.getTime() - 60000));
+      return !(canonica.length
+        && chavesAtuais.has(chavePausaCanonica(canonica)[0]));
+    });
+    const validacao = validarPausas(lista);
+    if (validacao.erro) return erro(res, 400, validacao.erro);
+    const novasChaves = new Set(chavePausaCanonica(validacao.pausas));
+    const adicionou = [...novasChaves].some((c) => !chavesAtuais.has(c));
+    const removeu = [...chavesAtuais].some((c) => !novasChaves.has(c));
+    if (adicionou && req.body.confirmar_pausa !== true) {
+      return erro(res, 400, 'Confirme na tela a pausa do atendimento antes de pausar.');
+    }
+    if (removeu && !adicionou
+        && req.body.confirmar_cancelar_pausa !== true
+        && req.body.confirmar_pausa !== true) {
+      return erro(res, 400, 'Confirme na tela o cancelamento da pausa antes de voltar ao atendimento normal.');
+    }
+    novos.pausas_atendimento = JSON.stringify(validacao.pausas);
+    novos.pausa_atendimento = 'null';
+  }
   if (temPausa) {
     const validacaoPausa = validarPausa(req.body.pausa);
     if (validacaoPausa.erro) return erro(res, 400, validacaoPausa.erro);
@@ -6953,7 +7467,8 @@ app.put('/api/admin/config', exigirAdminTotal, (req, res) => {
     if (!validacaoPausa.pausa && req.body.confirmar_cancelar_pausa !== true) {
       return erro(res, 400, 'Confirme na tela o cancelamento da pausa antes de voltar ao atendimento normal.');
     }
-    novos.pausa_atendimento = JSON.stringify(validacaoPausa.pausa);
+    novos.pausas_atendimento = JSON.stringify(validacaoPausa.pausas);
+    novos.pausa_atendimento = 'null';
   }
   // Endereço da loja: texto livre de uma linha, opcional — vazio
   // limpa e a tela volta ao aviso genérico de Muriaé/MG. O texto
@@ -6987,9 +7502,8 @@ app.put('/api/admin/config', exigirAdminTotal, (req, res) => {
   // PUT vazio ou só com campos desconhecidos/flags não é sucesso:
   // nada válido para salvar é erro claro, nunca 200 fingindo salvou.
   if (Object.keys(novos).length === 0) {
-    return erro(res, 400, 'Nada para salvar: informe taxa de entrega, frete grátis, formas de pagamento, WhatsApp, endereço, horários, datas fechadas, horários especiais e/ou a pausa temporária da loja.');
+    return erro(res, 400, 'Nada para salvar: informe taxa de entrega, frete grátis, formas de pagamento, WhatsApp, endereço, horários, datas fechadas, horários especiais e/ou as pausas de atendimento da loja.');
   }
-  const atual = getAllConfig();
   // Tela velha não desfaz alteração de outro aparelho: a tela manda
   // em `esperado` os valores que leu ao abrir; se o banco já mudou,
   // recusa (409) e a tela avisa e recarrega, sem sobrescrever.
@@ -7075,12 +7589,25 @@ app.put('/api/admin/config', exigirAdminTotal, (req, res) => {
         || JSON.stringify(validacaoEspeciaisEsperado.horarios_especiais)
           !== JSON.stringify(normalizarHorariosEspeciais(atual.horarios_especiais));
     }
+    if ((temPausa || temPausas)
+        && (Object.prototype.hasOwnProperty.call(esperado, 'pausas')
+          || Object.prototype.hasOwnProperty.call(esperado, 'storePauses'))) {
+      // Lista esperada x lista atual (vencida some dos dois lados):
+      // outro aparelho agendou/cancelou pausa depois que esta tela
+      // abriu — não sobrescreve em silêncio.
+      const esperadas = esperado.pausas ?? esperado.storePauses;
+      if (!Array.isArray(esperadas)) {
+        return erro(res, 400, 'Configurações em formato inválido. Recarregue a página e tente de novo.');
+      }
+      const chaveLista = (lista) => normalizarPausas(lista)
+        .map((x) => `${x.startsAt}|${x.endsAt}|${x.fulfillment}|${x.reason}`)
+        .sort().join(';');
+      divergiu = divergiu || chaveLista(esperadas) !== chaveLista(atual.pausas);
+    }
     if (temPausa && Object.prototype.hasOwnProperty.call(esperado, 'pausa')) {
-      // Pausa esperada x pausa atual (vencida conta como sem pausa
-      // dos dois lados): outro aparelho pausou, estendeu ou cancelou
-      // depois que esta tela abriu — não sobrescreve em silêncio.
+      // Pausa vigente esperada x atual (formato antigo).
       const esperadaPausa = normalizarPausa(esperado.pausa);
-      const atualPausa = normalizarPausa(atual.pausa);
+      const atualPausa = normalizarPausa(atual.pausas);
       const chavePausa = (x) => (x ? `${x.escopo}|${x.ate}` : '');
       divergiu = divergiu || chavePausa(esperadaPausa) !== chavePausa(atualPausa);
     }
@@ -7129,6 +7656,37 @@ app.put('/api/admin/config', exigirAdminTotal, (req, res) => {
     if (passadaNova) {
       const dataBR = `${passadaNova.data.slice(8, 10)}/${passadaNova.data.slice(5, 7)}/${passadaNova.data.slice(0, 4)}`;
       return erro(res, 400, `O horário especial de ${dataBR} já passou e não vale para nenhum pedido. Tire essa linha (ou corrija a data) e salve de novo — nada foi salvo.`);
+    }
+  }
+  // Horário especial de HOJE já encerrado (ex.: às 15h37, especial
+  // hoje das 8h às 9h) não entra novo/alterado sem confirmação: ele
+  // anuncia horário especial ao cliente, mas a previsão pula o dia
+  // — para fechar o resto de hoje o caminho é Pausas ou fechar a
+  // data. Especial que já estava gravado igual não pede de novo.
+  if (novos.horarios_especiais != null
+      && req.body.confirmar_especial_hoje_encerrado !== true) {
+    const sp = partesSaoPaulo();
+    const p2 = (n) => String(n).padStart(2, '0');
+    const hojeISO = `${sp.ano}-${p2(sp.mes)}-${p2(sp.dia)}`;
+    const atuaisPorData = new Map(
+      normalizarHorariosEspeciais(atual.horarios_especiais)
+        .map((e) => [e.data, JSON.stringify(e)]));
+    const encerradoHoje = JSON.parse(novos.horarios_especiais)
+      .find((e) => e.data === hojeISO
+        && atuaisPorData.get(e.data) !== JSON.stringify(e)
+        && ['entrega', 'retirada'].every((tipo) => !e[tipo]
+          || sp.minutos >= Number(e[tipo][1].slice(0, 2)) * 60
+            + Number(e[tipo][1].slice(3, 5))));
+    if (encerradoHoje) {
+      const periodos = ['entrega', 'retirada']
+        .map((tipo) => encerradoHoje[tipo]
+          ? `${tipo} das ${encerradoHoje[tipo][0]} às ${encerradoHoje[tipo][1]}`
+          : `${tipo} fechada`).join(', ');
+      return res.status(400).json({
+        erro: `O horário especial de hoje (${periodos}) já encerrou: ele seria anunciado ao cliente, mas nenhum pedido de hoje sairia nesse horário. Para fechar o resto de hoje, use Pausas ou feche a data em Feriados. Se é isso mesmo, confirme na tela (confirmar_especial_hoje_encerrado) e salve de novo — nada foi salvo.`,
+        codigo: 'especial_hoje_encerrado',
+        confirmar_especial_hoje_encerrado: true,
+      });
     }
   }
   // Data fechada em dia que já passou não entra NOVA: entrava em

@@ -91,6 +91,19 @@ if (!Array.isArray(produtos)) {
 }
 
 const { db, categoriaId, slugCategoria, chaveNomeSeed, chaveNomePainel, nomeSeedValido, DB_PATH } = require('../src/db');
+const { caminhoDoProjeto } = require('../src/env');
+const PASTA_UPLOADS = caminhoDoProjeto(process.env.UPLOADS_DIR,
+  path.join(__dirname, '..', 'uploads'));
+// Foto do seed como ela grava: http vira https (http pode ser
+// bloqueado com o site em https); /uploads/ precisa existir no disco.
+function imagemSeedParaGravar(valor) {
+  const texto = typeof valor === 'string' ? valor.trim() : '';
+  return /^http:\/\//i.test(texto) ? `https://${texto.slice(7)}` : texto;
+}
+function fotoUploadsExiste(texto) {
+  return !texto.startsWith('/uploads/')
+    || fs.existsSync(path.join(PASTA_UPLOADS, path.basename(texto)));
+}
 console.log(`Banco: ${DB_PATH}`);
 console.log(confirmar
   ? 'Modo: APLICAR (com backup do banco antes).'
@@ -258,8 +271,9 @@ for (const p of produtos) {
   }
   if (p.categoria != null && (typeof p.categoria !== 'string'
       || p.categoria.trim().length > 80
-      || /[\u0000-\u001f\u007f]/.test(p.categoria))) {
-    invalido('categoria inválida (precisa ser texto de até 80 caracteres, sem quebra de linha)'); continue;
+      || /[\u0000-\u001f\u007f]/.test(p.categoria)
+      || (p.categoria.trim() && !/[\p{L}\p{N}]/u.test(p.categoria)))) {
+    invalido('categoria inválida (precisa ser texto de até 80 caracteres, sem quebra de linha e com pelo menos uma letra ou número — categoria só de símbolos não entra)'); continue;
   }
   // Descrição torta não corta calado nem some: mais de 2.000
   // caracteres (limite do painel) ou não-texto é relatado e pulado.
@@ -275,6 +289,10 @@ for (const p of produtos) {
   if (p.imagem != null && (typeof p.imagem !== 'string'
       || (p.imagem.trim() && !imagemSeedValida(p.imagem)))) {
     invalido(`imagem inválida (${trecho(String(p.imagem), 80)}) — precisa ser link http/https ou arquivo /uploads/`); continue;
+  }
+  if (typeof p.imagem === 'string' && p.imagem.trim()
+      && !fotoUploadsExiste(p.imagem.trim())) {
+    invalido(`foto ${trecho(p.imagem.trim(), 80)} não está no disco (arquivo /uploads/ sumido) — item pulado para não gravar foto quebrada`); continue;
   }
   const chave = chaveNomeSeed(p.nome);
   if (chavesSeedVistas.has(chave)) { invalido('nome repetido no seed (mesmo produto duas vezes)'); continue; }
@@ -345,7 +363,7 @@ for (const p of produtos) {
     ? (p.descricao.trim() ? p.descricao : '')
     : (atual.descricao || '');
   const img = (typeof p.imagem === 'string' && p.imagem.trim())
-    ? p.imagem.trim() : (atual.imagem || '');
+    ? imagemSeedParaGravar(p.imagem) : (atual.imagem || '');
   // Inativando quem tem pedido em aberto: aviso forte na prévia e
   // confirmação extra para aplicar, igual ao painel (409 nomeando).
   const pedidosAbertosInativar = (atual.ativo && !ativo)
@@ -607,7 +625,7 @@ const atualizarStmt = sincronizarEstoque
             ? item.p.descricao : '',
           item.preco,
           categoriaId(item.categoria),
-          typeof item.p.imagem === 'string' ? item.p.imagem.trim() : '',
+          imagemSeedParaGravar(item.p.imagem),
           item.estoque,
           item.ativo,
         );

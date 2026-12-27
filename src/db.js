@@ -11,7 +11,8 @@ const { caminhoDoProjeto } = require('./env');
 const { HORARIOS_PADRAO, normalizarHorarios, textoHorario,
   DATAS_FECHADAS_PADRAO, normalizarDatasFechadas,
   HORARIOS_ESPECIAIS_PADRAO, normalizarHorariosEspeciais,
-  normalizarPausa, pausaAfetaTipo, textoRetornoPausa } = require('./horarios');
+  normalizarPausa, normalizarPausas, pausaAfetaTipo, textoRetornoPausa,
+  textoMotivoPausa } = require('./horarios');
 
 const DB_PATH = caminhoDoProjeto(process.env.DB_PATH, path.join(__dirname, '..', 'data', 'loja.db'));
 fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
@@ -615,8 +616,12 @@ const PADROES = {
   // semeadura dos PADROES abaixo); lista esvaziada de propósito
   // pelo dono fica vazia, sem ressuscitar.
   horarios_especiais: JSON.stringify(HORARIOS_ESPECIAIS_PADRAO),
-  // Pausa temporária de atendimento (aba Pausas): nasce sem pausa;
-  // vencida, a leitura devolve null e ela some sozinha.
+  // Pausas de atendimento (aba Pausas, modelo do protótipo): lista
+  // de pausas agendadas { startsAt, endsAt, fulfillment, reason },
+  // nasce vazia; vencida, a pausa some sozinha da leitura.
+  pausas_atendimento: '[]',
+  // Chave antiga da pausa imediata única: só para migrar o que já
+  // estava gravado para a lista (getAllConfig migra e limpa).
   pausa_atendimento: 'null',
   // Texto antigo de horário (campo livre de antes): se o dono tiver
   // preenchido, ele continua valendo como texto da retirada até
@@ -673,21 +678,38 @@ function getAllConfig() {
   let especiaisBrutos = null;
   try { especiaisBrutos = JSON.parse(out.horarios_especiais); } catch { especiaisBrutos = null; }
   out.horarios_especiais = normalizarHorariosEspeciais(especiaisBrutos);
-  // Pausa temporária ativa (entrega/retirada/ambos até um instante):
-  // vencida some da leitura sozinha, sem limpar o banco.
-  let pausaBruta = null;
-  try { pausaBruta = JSON.parse(out.pausa_atendimento); } catch { pausaBruta = null; }
-  out.pausa = normalizarPausa(pausaBruta);
+  // Pausas agendadas (modelo do protótipo): lista lida e normalizada
+  // (vencida some sozinha). Banco antigo com a pausa imediata única
+  // gravada migra para a lista na primeira leitura e a chave antiga
+  // é limpa — o retorno já prometido não se perde nem ressuscita.
+  let pausasBrutas = null;
+  try { pausasBrutas = JSON.parse(out.pausas_atendimento); } catch { pausasBrutas = null; }
+  out.pausas = normalizarPausas(pausasBrutas);
+  if (!out.pausas.length) {
+    let pausaAntiga = null;
+    try { pausaAntiga = JSON.parse(out.pausa_atendimento); } catch { pausaAntiga = null; }
+    const migradas = normalizarPausas(pausaAntiga);
+    if (migradas.length) {
+      out.pausas = migradas;
+      setConfig('pausas_atendimento', JSON.stringify(migradas));
+      setConfig('pausa_atendimento', 'null');
+    }
+  }
+  out.storePauses = out.pausas;
+  // Compatibilidade: `pausa` continua sendo a pausa VIGENTE agora
+  // (ou null), no formato antigo + campos novos.
+  out.pausa = normalizarPausa(out.pausas);
+  delete out.pausas_atendimento;
   delete out.pausa_atendimento;
   out.horario_entrega = textoHorario('entrega', out.horarios,
-    out.datas_fechadas, out.horarios_especiais, new Date(), out.pausa);
-  const pausaRetirada = pausaAfetaTipo(out.pausa, 'retirada');
+    out.datas_fechadas, out.horarios_especiais, new Date(), out.pausas);
+  const pausaRetirada = pausaAfetaTipo(out.pausas, 'retirada');
   out.horario_retirada = String(out.horario_loja || '').trim()
     ? String(out.horario_loja).trim()
       + (pausaRetirada
-        ? `; retirada pausada até ${textoRetornoPausa(pausaRetirada)}` : '')
+        ? `; retirada pausada até ${textoRetornoPausa(pausaRetirada)}${textoMotivoPausa(pausaRetirada)}` : '')
     : textoHorario('retirada', out.horarios, out.datas_fechadas,
-      out.horarios_especiais, new Date(), out.pausa);
+      out.horarios_especiais, new Date(), out.pausas);
   out.horario_loja = out.horario_retirada;
   return out;
 }
@@ -746,6 +768,9 @@ preencherIconeOrdemCategorias();
 // diferentes com o mesmo slug) antes de chegar aqui.
 function categoriaId(nome) {
   if (typeof nome !== 'string' || !nome.trim()) return null;
+  // Categoria só de símbolos ("!!!") não nasce pelo seed: mesma
+  // regra do painel (precisa ter pelo menos uma letra ou número).
+  if (!/[\p{L}\p{N}]/u.test(nome)) return null;
   const limpo = nome.trim();
   const slug = slugCategoria(limpo);
   const existente = db.prepare('SELECT id FROM categorias WHERE slug = ?').get(slug)
@@ -906,7 +931,22 @@ function importarSeedProdutos() {
       if (p.categoria != null && p.categoria !== ''
           && (typeof p.categoria !== 'string'
             || /[\u0000-\u001f\u007f]/.test(p.categoria)
-            || p.categoria.trim().length > 80)) continue;
+            || p.categoria.trim().length > 80
+            || !/[\p{L}\p{N}]/u.test(p.categoria))) continue;
+      // Foto http vira https (http pode ser bloqueado quando o site
+      // hospedado abrir em https) e arquivo /uploads/ que não está
+      // no disco não entra como foto — item pulado, igual aos outros
+      // campos tortos, em vez de nascer "sem foto" disfarçado.
+      let imagemSeed = typeof p.imagem === 'string' ? p.imagem.trim() : '';
+      if (/^http:\/\//i.test(imagemSeed)) {
+        imagemSeed = `https://${imagemSeed.slice(7)}`;
+      }
+      if (imagemSeed.startsWith('/uploads/')) {
+        const pastaUploads = caminhoDoProjeto(process.env.UPLOADS_DIR,
+          path.join(__dirname, '..', 'uploads'));
+        if (!fs.existsSync(path.join(
+          pastaUploads, path.basename(imagemSeed)))) continue;
+      }
       // Categoria do seed cujo slug colide com outra categoria
       // ("Pet-Shop" x "Pet Shop") entra sem categoria, sem derrubar
       // tudo. Só caixa/acento diferente ("RACOES PARA CAES") não é
@@ -925,7 +965,7 @@ function importarSeedProdutos() {
         typeof p.descricao === 'string' ? p.descricao : '',
         preco,
         categoriaId(categoria),
-        typeof p.imagem === 'string' ? p.imagem : '',
+        imagemSeed,
         Math.trunc(p.estoque),
         p.ativo ? 1 : 0,
       );

@@ -66,6 +66,25 @@ function imagemEhSemFoto(imagem) {
     || host.includes('fbcdn') || host.includes('cdninstagram');
 }
 const fotoValida = (url) => typeof url === 'string' && !imagemEhSemFoto(url);
+// Foto como ela grava: http vira https (http pode ser bloqueado
+// pelo navegador com o site hospedado em https).
+const paraHttps = (url) => (/^http:\/\//i.test(url)
+  ? `https://${url.slice(7)}` : url);
+// Por que a foto atual conta como "sem foto", para o relatório
+// dizer a causa em vez de só "sem foto".
+function motivoSemFoto(imagem) {
+  const valor = String(imagem || '').trim();
+  if (!valor) return 'sem foto cadastrada';
+  if (valor.startsWith('/uploads/')) {
+    return `arquivo ${valor} sumiu do disco`;
+  }
+  let url;
+  try { url = new URL(valor); } catch { return 'link de foto inválido'; }
+  if (!['http:', 'https:'].includes(url.protocol)) {
+    return 'link de foto inválido';
+  }
+  return 'link temporário de rede social (expira e para de carregar)';
+}
 
 // Fotos válidas do seed, por chave de nome normalizada e por nome
 // exato. Nome repetido no seed (mesma chave) com fotos diferentes é
@@ -76,15 +95,21 @@ const seedPorChave = new Map();
 const seedPorNomeExato = new Map();
 const chavesAmbiguasSeed = new Set();
 const chavesSeedSemFotoValida = new Set();
+const motivosSeedSemFoto = new Map();
 for (const p of produtosSeed) {
   if (!p || typeof p.nome !== 'string' || !p.nome.trim()) continue;
   const nome = p.nome.trim();
   const chave = chaveNomeSeed(nome);
   if (!fotoValida(p.imagem)) {
     chavesSeedSemFotoValida.add(chave);
+    if (typeof p.imagem === 'string'
+        && p.imagem.trim().startsWith('/uploads/')) {
+      motivosSeedSemFoto.set(chave,
+        `foto do seed ${p.imagem.trim()} não está no disco`);
+    }
     continue;
   }
-  const entrada = { nome, chave, imagem: p.imagem.trim() };
+  const entrada = { nome, chave, imagem: paraHttps(p.imagem.trim()) };
   const existente = seedPorChave.get(chave);
   if (existente) {
     if (existente.imagem !== entrada.imagem) chavesAmbiguasSeed.add(chave);
@@ -162,7 +187,11 @@ function casarFotoSeed(p) {
   if (chavesSeedSemFotoValida.has(chave)
       || (chavesMapaPorProduto.get(p.id) || [])
         .some((c) => chavesSeedSemFotoValida.has(c))) {
-    return { motivo: 'produto está no seed, mas sem foto válida lá' };
+    const motivoSeed = motivosSeedSemFoto.get(chave)
+      || (chavesMapaPorProduto.get(p.id) || [])
+        .map((c) => motivosSeedSemFoto.get(c)).find(Boolean);
+    return { motivo: motivoSeed
+      || 'produto está no seed, mas sem foto válida lá' };
   }
   return { motivo: 'sem produto correspondente no seed (nem pelo mapa, nem pelo nome)' };
 }
@@ -172,8 +201,10 @@ function casarFotoSeed(p) {
 const atualizar = db.prepare('UPDATE produtos SET imagem = ?, versao = versao + 1 WHERE id = ?');
 
 let atualizados = 0;
+let httpParaHttps = 0;
 const atualizadosPorVia = new Map();
 const aindaSemFoto = []; // { nome, motivo }
+const externaDiferente = []; // { nome, atual, seed }
 const chavesSeedCasadas = new Set();
 db.exec('BEGIN');
 try {
@@ -182,23 +213,34 @@ try {
     const casamento = casarFotoSeed(p);
     const nova = casamento.entrada ? casamento.entrada.imagem : null;
     if (casamento.entrada) chavesSeedCasadas.add(casamento.entrada.chave);
-    // Mesma foto, só que em https: troca para não ser bloqueada
-    // quando o site hospedado abrir em https.
-    if (atual.startsWith('http://') && nova === `https://${atual.slice(7)}`) {
-      atualizar.run(nova, p.id);
-      atualizados++;
-      atualizadosPorVia.set(casamento.via,
-        (atualizadosPorVia.get(casamento.via) || 0) + 1);
+    if (!imagemEhSemFoto(atual)) {
+      // Já tem foto válida: http vira https mesmo sem casamento no
+      // seed (http pode ser bloqueado com o site em https).
+      let atualFinal = atual;
+      if (/^http:\/\//i.test(atual)) {
+        atualFinal = paraHttps(atual);
+        atualizar.run(atualFinal, p.id);
+        httpParaHttps++;
+      }
+      // Foto externa válida no formato, mas DIFERENTE da do seed:
+      // este script não confere o link na rede, então ela pode
+      // estar quebrada sem o "Sem foto" saber — relata em vez de
+      // dizer que está tudo certo, e não troca sem o dono conferir.
+      if (nova && nova !== atualFinal
+          && /^https?:\/\//i.test(atualFinal)) {
+        externaDiferente.push(
+          { nome: p.nome, atual: atualFinal, seed: nova });
+      }
       continue;
     }
-    if (!imagemEhSemFoto(atual)) continue; // já tem foto válida
     if (nova) {
       atualizar.run(nova, p.id);
       atualizados++;
       atualizadosPorVia.set(casamento.via,
         (atualizadosPorVia.get(casamento.via) || 0) + 1);
     } else {
-      aindaSemFoto.push({ nome: p.nome, motivo: casamento.motivo });
+      aindaSemFoto.push({ nome: p.nome,
+        motivo: `${motivoSemFoto(atual)}; ${casamento.motivo}` });
     }
   }
   db.exec('COMMIT');
@@ -233,6 +275,14 @@ for (const entrada of seedComFoto) {
 const detalheVia = [...atualizadosPorVia.entries()]
   .map(([via, n]) => `${n} por ${via}`).join(', ');
 console.log(`Fotos atualizadas: ${atualizados}${detalheVia ? ` (${detalheVia})` : ''}`);
+console.log(`Fotos http trocadas para https: ${httpParaHttps}`);
+console.log(`Fotos externas diferentes da do seed (não conferidas na rede — podem estar quebradas; não troquei): ${externaDiferente.length}`);
+for (const item of externaDiferente.slice(0, 20)) {
+  console.log(`  externa diferente: ${item.nome} — atual: ${item.atual} | seed: ${item.seed}`);
+}
+if (externaDiferente.length > 20) {
+  console.log(`  ... e mais ${externaDiferente.length - 20} fotos externas diferentes da do seed.`);
+}
 console.log(`Produtos ainda sem foto válida: ${aindaSemFoto.length}`);
 for (const item of aindaSemFoto.slice(0, 20)) {
   console.log(`  sem foto: ${item.nome} — ${item.motivo}`);

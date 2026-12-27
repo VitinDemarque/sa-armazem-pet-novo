@@ -47,15 +47,15 @@
 // dia nenhum para prometer. No horário especial idem: um tipo pode
 // vir null, os dois null não — dia todo fechado é data fechada.
 //
-// Pausa temporária (26/12/2026): o administrador total pode pausar
-// entrega, retirada ou os dois por um tempo (ex.: 1 hora de pausa
-// no delivery com muitos pedidos), por duração ou até um horário.
-// Fica na configuração como { escopo, ate, criada_em } (instantes
-// ISO); vencida, ela some sozinha da leitura — ninguém precisa
-// desligar. Pedido nunca é bloqueado: a previsão empurra o
-// recebimento para depois do retorno (respeitando fechamento,
-// domingo, feriado e horário especial) e o pop-up do checkout
-// avisa a pausa e a hora da volta; o servidor confere igual pela
+// Pausas de atendimento (modelo do protótipo, decisão do dono
+// 26/12/2026): lista de até 50 pausas AGENDADAS
+// { startsAt, endsAt, fulfillment, reason }, substituindo a pausa
+// imediata única do web (migrada na leitura). Pedido nunca é
+// bloqueado: a previsão empurra o recebimento para depois do
+// retorno da pausa vigente — e da futura que cobre a abertura ou
+// a janela prevista — respeitando fechamento, domingo, feriado e
+// horário especial; o pop-up do checkout avisa a pausa (com o
+// motivo) e a hora da volta, e o servidor confere igual pela
 // chave da previsão.
 //
 // A conta é sempre no fuso da loja (America/Sao_Paulo), mesmo se o
@@ -405,27 +405,130 @@ function temDataFechadaFutura(datasFechadas, agora = new Date()) {
   const hojeISO = `${sp.ano}-${p2(sp.mes)}-${p2(sp.dia)}`;
   return normalizarDatasFechadas(datasFechadas).some((d) => d >= hojeISO);
 }
-// ---- Pausa temporária de atendimento ----
-// { escopo: 'entrega'|'retirada'|'ambos', ate: ISO, criada_em: ISO }.
-// Vencida ou torta, a leitura devolve null: a pausa some sozinha,
-// sem ninguém precisar desligar nem limpar o banco.
+// ---- Pausas de atendimento (modelo do protótipo, decisão do dono
+// 26/12/2026): LISTA de pausas agendadas, até 50, cada uma
+// { id, startsAt, endsAt, fulfillment, reason } — fulfillment é
+// 'entrega' | 'retirada' | 'ambos' (aceita também delivery/pickup/
+// both na entrada), reason é o motivo opcional de até 80 caracteres
+// mostrado ao cliente. startsAt/endsAt são instantes ISO COM fuso
+// explícito (Z ou ±HH:MM): número solto ou ISO sem fuso é recusado,
+// nunca lido no fuso do servidor. Pausa vigente empurra a previsão
+// para depois do retorno; pausa futura que cobre a abertura/janela
+// prevista também empurra, e a próxima pausa futura é anunciada
+// quando cabe (texto de horários e aviso do checkout). Vencida, a
+// pausa some sozinha da leitura. O modelo antigo (uma pausa
+// imediata { escopo, ate, criada_em }) é migrado na leitura para
+// uma pausa da lista, sem perder o retorno já prometido.
+// Segundos são truncados na gravação/leitura: pausa de 60 minutos
+// criada às 15h34:27 volta às 16h34, nunca promete 16h35.
 const ESCOPOS_PAUSA = ['entrega', 'retirada', 'ambos'];
-const MAX_PAUSA_MINUTOS = 7 * 24 * 60; // teto de 7 dias
-function normalizarPausa(valor, agora = new Date()) {
-  if (!valor || typeof valor !== 'object' || Array.isArray(valor)) return null;
-  if (!ESCOPOS_PAUSA.includes(valor.escopo)) return null;
-  const ate = new Date(valor.ate);
-  if (Number.isNaN(ate.getTime()) || ate <= agora) return null;
-  const criada = new Date(valor.criada_em);
+const FULFILLMENT_PAUSA = {
+  entrega: 'entrega', delivery: 'entrega',
+  retirada: 'retirada', pickup: 'retirada',
+  ambos: 'ambos', both: 'ambos',
+};
+const MAX_PAUSAS = 50;
+const MAX_MOTIVO_PAUSA = 80;
+const MAX_PAUSA_MINUTOS = 7 * 24 * 60; // teto de 7 dias por pausa
+function truncarMinuto(data) {
+  return new Date(Math.floor(data.getTime() / 60000) * 60000);
+}
+// Instante ISO com fuso explícito, ou null. Sem fuso não vale:
+// "2026-12-27T15:00" lido no fuso do servidor (UTC na hospedagem)
+// pausaria 3 horas fora do que o lojista pediu.
+function instanteComFuso(valor) {
+  if (typeof valor !== 'string') return null;
+  const texto = valor.trim();
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$/i
+    .test(texto)) return null;
+  const data = new Date(texto);
+  return Number.isNaN(data.getTime()) ? null : data;
+}
+function motivoPausaValido(valor) {
+  if (valor == null || valor === '') return '';
+  if (typeof valor !== 'string') return null;
+  const limpo = valor.replace(/\s+/g, ' ').trim();
+  if (limpo.length > MAX_MOTIVO_PAUSA
+      || /[\u0000-\u001f\u007f]/.test(valor)) return null;
+  return limpo;
+}
+// Uma pausa em forma canônica, ou null se torta/vencida. Aceita o
+// formato novo e o antigo { escopo, ate, criada_em } (migração).
+function normalizarUmaPausa(item, agora = new Date()) {
+  if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
+  const fulfillment = FULFILLMENT_PAUSA[
+    String(item.fulfillment ?? item.escopo ?? '').trim().toLowerCase()];
+  if (!fulfillment) return null;
+  const reason = motivoPausaValido(item.reason ?? item.motivo);
+  if (reason == null) return null;
+  let inicio = instanteComFuso(item.startsAt ?? item.inicio);
+  let fim = instanteComFuso(item.endsAt ?? item.fim ?? item.ate);
+  if (!fim) return null;
+  fim = truncarMinuto(fim);
+  if (!inicio) {
+    // Legado sem startsAt: vale a criada_em; sem ela, começa agora
+    // (a pausa antiga já estava valendo quando foi gravada).
+    inicio = instanteComFuso(item.criada_em) || agora;
+  }
+  inicio = truncarMinuto(inicio);
+  if (fim <= inicio) inicio = new Date(fim.getTime() - 60000);
+  if (fim <= agora) return null; // vencida some sozinha
+  if (fim.getTime() - inicio.getTime() > MAX_PAUSA_MINUTOS * 60000) {
+    return null;
+  }
+  const idBruto = item.id == null ? '' : String(item.id);
+  const id = /^[A-Za-z0-9_-]{1,64}$/.test(idBruto) ? idBruto
+    : `pausa-${inicio.getTime()}-${fim.getTime()}-${fulfillment}`;
   return {
-    escopo: valor.escopo,
-    ate: ate.toISOString(),
-    criada_em: Number.isNaN(criada.getTime()) ? null : criada.toISOString(),
+    id,
+    startsAt: inicio.toISOString(),
+    endsAt: fim.toISOString(),
+    fulfillment,
+    escopo: fulfillment,
+    reason,
+    motivo: reason,
+    ate: fim.toISOString(),
+    criada_em: inicio.toISOString(),
   };
 }
-function pausaAfetaTipo(pausa, tipo, agora = new Date()) {
-  const p = normalizarPausa(pausa, agora);
-  return p && (p.escopo === 'ambos' || p.escopo === tipo) ? p : null;
+function normalizarPausas(valor, agora = new Date()) {
+  const lista = Array.isArray(valor) ? valor
+    : (valor && typeof valor === 'object' ? [valor] : []);
+  const vistas = new Set();
+  const pausas = [];
+  for (const item of lista) {
+    const pausa = normalizarUmaPausa(item, agora);
+    if (!pausa) continue;
+    const chave = `${pausa.startsAt}|${pausa.endsAt}|${pausa.fulfillment}|${pausa.reason}`;
+    if (vistas.has(chave)) continue;
+    vistas.add(chave);
+    pausas.push(pausa);
+  }
+  return pausas
+    .sort((a, b) => a.startsAt.localeCompare(b.startsAt)
+      || a.endsAt.localeCompare(b.endsAt))
+    .slice(0, MAX_PAUSAS);
+}
+// Pausas (vigentes e futuras) que afetam um tipo, em ordem.
+function pausasDoTipo(pausas, tipo, agora = new Date()) {
+  return normalizarPausas(pausas, agora)
+    .filter((p) => p.fulfillment === 'ambos' || p.fulfillment === tipo);
+}
+// Pausa VIGENTE deste tipo agora (a que volta por último, se houver
+// sobrepostas), ou null.
+function pausaAfetaTipo(pausas, tipo, agora = new Date()) {
+  const vigentes = pausasDoTipo(pausas, tipo, agora)
+    .filter((p) => new Date(p.startsAt) <= agora);
+  if (!vigentes.length) return null;
+  return vigentes.sort((a, b) => b.endsAt.localeCompare(a.endsAt))[0];
+}
+// Compatibilidade: a pausa vigente (qualquer tipo) no formato
+// antigo { escopo, ate, criada_em } + campos novos, ou null.
+function normalizarPausa(valor, agora = new Date()) {
+  const vigentes = normalizarPausas(valor, agora)
+    .filter((p) => new Date(p.startsAt) <= agora);
+  if (!vigentes.length) return null;
+  return vigentes.sort((a, b) => b.endsAt.localeCompare(a.endsAt))[0];
 }
 // Instante (Date) de um horário de parede em Muriaé numa data:
 // converte pelo fuso de verdade, mesmo com servidor/aparelho em
@@ -443,18 +546,90 @@ function instanteSaoPaulo(ano, mes, dia, hora, minuto) {
   }
   return new Date(chute);
 }
-// Valida a pausa vinda da tela/API: null cancela; objeto cria/
-// substitui, com UM jeito de dizer o retorno — duracao_minutos
-// (ex.: 60), ate_hora "15:00" (hora de Muriaé; se já passou hoje,
-// vale amanhã nesse horário) ou ate ISO. Retorno no passado ou
-// além de 7 dias é recusado nomeando o problema.
+// Valida a lista de pausas vinda da tela/API (modelo do protótipo).
+// Cada pausa: startsAt/endsAt ISO com fuso, fim depois do início,
+// no máximo 7 dias, início no máximo 3 anos à frente, fulfillment
+// válido e reason de até 80 caracteres. Pausa já vencida é recusada
+// nomeando o período (quem salva de novo a lista com uma pausa que
+// venceu no meio deve tirá-la — a rota de config já descarta as que
+// estavam gravadas e venceram, antes de chamar aqui).
+function validarPausas(valor, agora = new Date()) {
+  if (!Array.isArray(valor)) {
+    return { erro: 'Pausas em formato inválido. Recarregue a página e tente de novo.' };
+  }
+  if (valor.length > MAX_PAUSAS) {
+    return { erro: `São no máximo ${MAX_PAUSAS} pausas agendadas. Apague as que já passaram e tente de novo.` };
+  }
+  const limiteInicio = new Date(agora.getTime()
+    + MAX_ANOS_DATA_FUTURA * 366 * 24 * 60 * 60000);
+  const pausas = [];
+  for (const item of valor) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      return { erro: 'Pausa em formato inválido. Recarregue a página e tente de novo.' };
+    }
+    const fulfillment = FULFILLMENT_PAUSA[
+      String(item.fulfillment ?? item.escopo ?? '').trim().toLowerCase()];
+    if (!fulfillment) {
+      return { erro: 'Escolha o que pausar: entrega, retirada ou entrega e retirada.' };
+    }
+    const inicioBruto = instanteComFuso(item.startsAt ?? item.inicio);
+    const fimBruto = instanteComFuso(item.endsAt ?? item.fim ?? item.ate);
+    if (!inicioBruto || !fimBruto) {
+      return { erro: 'Informe o início e o fim da pausa com data, hora e fuso (ex.: 2026-12-27T15:00:00-03:00). Horário sem fuso não entra, para a pausa não cair na hora errada.' };
+    }
+    const inicio = truncarMinuto(inicioBruto);
+    const fim = truncarMinuto(fimBruto);
+    if (fim <= inicio) {
+      return { erro: 'O fim da pausa precisa ser depois do início. Confira os horários e tente de novo.' };
+    }
+    if (fim.getTime() - inicio.getTime() > MAX_PAUSA_MINUTOS * 60000) {
+      return { erro: 'Cada pausa pode durar no máximo 7 dias. Para fechar por mais tempo, use as datas fechadas em Feriados.' };
+    }
+    if (inicio > limiteInicio) {
+      return { erro: `A pausa está longe demais: só dá para agendar pausa até ${MAX_ANOS_DATA_FUTURA} anos à frente. Confira se a data não foi digitada errada.` };
+    }
+    const reason = motivoPausaValido(item.reason ?? item.motivo);
+    if (reason == null) {
+      return { erro: `O motivo da pausa precisa ser um texto de até ${MAX_MOTIVO_PAUSA} caracteres.` };
+    }
+    if (fim <= agora) {
+      return { erro: `A pausa de ${fulfillment} que terminava ${textoRetornoPausa({ endsAt: fim.toISOString() })} já passou e não vale para nenhum pedido. Tire essa pausa da lista e salve de novo.` };
+    }
+    const pausa = normalizarUmaPausa(
+      { ...item, fulfillment, reason,
+        startsAt: inicio.toISOString(), endsAt: fim.toISOString() },
+      agora);
+    if (!pausa) {
+      return { erro: 'Pausa em formato inválido. Recarregue a página e tente de novo.' };
+    }
+    pausas.push(pausa);
+  }
+  return { pausas: normalizarPausas(pausas, agora) };
+}
+// Valida a pausa ÚNICA antiga (compatibilidade da API): null
+// cancela; objeto cria uma pausa começando agora, por
+// duracao_minutos, ate_hora "15:00" (hora de Muriaé) ou ate ISO
+// COM fuso. Devolve também a lista de uma pausa só, para a rota
+// gravar no modelo novo.
 function validarPausa(valor, agora = new Date()) {
-  if (valor === null) return { pausa: null };
+  if (valor === null) return { pausa: null, pausas: [] };
   if (!valor || typeof valor !== 'object' || Array.isArray(valor)) {
     return { erro: 'Pausa em formato inválido. Recarregue a página e tente de novo.' };
   }
-  if (!ESCOPOS_PAUSA.includes(valor.escopo)) {
+  // Já veio no modelo novo (startsAt/endsAt): valida como lista de 1.
+  if (valor.startsAt != null || valor.endsAt != null) {
+    const r = validarPausas([valor], agora);
+    if (r.erro) return r;
+    return { pausa: r.pausas[0] || null, pausas: r.pausas };
+  }
+  const fulfillment = FULFILLMENT_PAUSA[
+    String(valor.fulfillment ?? valor.escopo ?? '').trim().toLowerCase()];
+  if (!fulfillment) {
     return { erro: 'Escolha o que pausar: entrega, retirada ou entrega e retirada.' };
+  }
+  const reason = motivoPausaValido(valor.reason ?? valor.motivo);
+  if (reason == null) {
+    return { erro: `O motivo da pausa precisa ser um texto de até ${MAX_MOTIVO_PAUSA} caracteres.` };
   }
   const jeitos = ['duracao_minutos', 'ate_hora', 'ate']
     .filter((campo) => valor[campo] != null);
@@ -468,7 +643,8 @@ function validarPausa(valor, agora = new Date()) {
         || duracao > MAX_PAUSA_MINUTOS) {
       return { erro: 'A pausa precisa durar de 5 minutos a 7 dias. Escolha uma duração (ex.: 1 hora) ou um horário de retorno.' };
     }
-    ate = new Date(agora.getTime() + duracao * 60000);
+    // Sem +1 minuto: 60 min às 15h34:27 volta às 16h34 (truncado).
+    ate = truncarMinuto(new Date(agora.getTime() + duracao * 60000));
   } else if (valor.ate_hora != null) {
     if (!horaValida(valor.ate_hora)) {
       return { erro: 'Informe o horário de retorno da pausa (ex.: 15:00, hora de Muriaé).' };
@@ -481,10 +657,11 @@ function validarPausa(valor, agora = new Date()) {
       ate = instanteSaoPaulo(amanha.ano, amanha.mes, amanha.dia, hora, minuto);
     }
   } else {
-    ate = new Date(valor.ate);
-    if (Number.isNaN(ate.getTime())) {
-      return { erro: 'Horário de retorno da pausa inválido. Escolha uma duração (ex.: 1 hora) ou um horário de retorno.' };
+    ate = instanteComFuso(valor.ate);
+    if (!ate) {
+      return { erro: 'Horário de retorno da pausa inválido: informe data e hora com fuso (ex.: 2026-12-27T15:00:00-03:00), ou escolha uma duração (ex.: 1 hora).' };
     }
+    ate = truncarMinuto(ate);
   }
   if (ate <= agora) {
     return { erro: 'O retorno da pausa já passou: escolha um horário daqui para frente.' };
@@ -492,18 +669,56 @@ function validarPausa(valor, agora = new Date()) {
   if (ate.getTime() - agora.getTime() > MAX_PAUSA_MINUTOS * 60000) {
     return { erro: 'A pausa pode durar no máximo 7 dias. Para fechar por mais tempo, use as datas fechadas em Feriados.' };
   }
-  return { pausa: {
-    escopo: valor.escopo,
-    ate: ate.toISOString(),
-    criada_em: agora.toISOString(),
-  } };
+  const pausa = normalizarUmaPausa({
+    startsAt: truncarMinuto(agora).toISOString(),
+    endsAt: ate.toISOString(), fulfillment, reason,
+  }, agora);
+  return { pausa, pausas: pausa ? [pausa] : [] };
 }
-// "sábado, 26/12/2026, às 15h" — o retorno na hora de Muriaé, com
-// data absoluta (o texto fica gravado no pedido).
-function textoRetornoPausa(pausa) {
-  const sp = partesSaoPaulo(new Date(pausa.ate));
+// "sábado, 26/12/2026, às 15h" — instante na hora de Muriaé, com
+// data absoluta (o texto fica gravado no pedido). Minuto truncado,
+// nunca arredondado para cima.
+function textoInstantePausa(iso) {
+  const sp = partesSaoPaulo(new Date(iso));
   return `${DIAS_SEMANA[sp.diaSemana]}, ${p2(sp.dia)}/${p2(sp.mes)}/${sp.ano}, `
-    + `às ${fmtMinutosDia(Math.ceil(sp.minutos))}`;
+    + `às ${fmtMinutosDia(Math.floor(sp.minutos))}`;
+}
+function textoRetornoPausa(pausa) {
+  return textoInstantePausa(pausa.endsAt || pausa.ate);
+}
+function textoInicioPausa(pausa) {
+  return textoInstantePausa(pausa.startsAt || pausa.criada_em);
+}
+// Período da pausa para o cliente: "sábado, 26/12/2026, das 15h às
+// 16h" no mesmo dia; atravessando o dia, nomeia os dois.
+function textoPeriodoPausa(pausa) {
+  const ini = partesSaoPaulo(new Date(pausa.startsAt));
+  const fim = partesSaoPaulo(new Date(pausa.endsAt || pausa.ate));
+  const mesmoDia = ini.ano === fim.ano && ini.mes === fim.mes
+    && ini.dia === fim.dia;
+  if (mesmoDia) {
+    return `${DIAS_SEMANA[ini.diaSemana]}, ${p2(ini.dia)}/${p2(ini.mes)}/${ini.ano}, `
+      + `das ${fmtMinutosDia(Math.floor(ini.minutos))} às ${fmtMinutosDia(Math.floor(fim.minutos))}`;
+  }
+  return `de ${textoInicioPausa(pausa)} até ${textoRetornoPausa(pausa)}`;
+}
+function textoMotivoPausa(pausa) {
+  const reason = pausa && (pausa.reason || pausa.motivo);
+  return reason ? ` (motivo: ${reason})` : '';
+}
+// Pausas que o texto de horários anuncia para um tipo: a vigente e
+// a próxima futura em até 60 dias. É a mesma lista que entra na
+// chave de conferência da previsão quando o aviso usa esse texto.
+function pausasAnunciadasTextoHorario(tipo, pausas, agora = new Date()) {
+  const doTipo = pausasDoTipo(pausas, tipo, agora);
+  const vigente = doTipo.filter((p) => new Date(p.startsAt) <= agora)
+    .sort((a, b) => b.endsAt.localeCompare(a.endsAt))[0] || null;
+  const limite = agora.getTime() + 60 * 24 * 60 * 60000;
+  const proxima = doTipo
+    .filter((p) => new Date(p.startsAt) > agora
+      && new Date(p.startsAt).getTime() <= limite)
+    .sort((a, b) => a.startsAt.localeCompare(b.startsAt))[0] || null;
+  return { vigente, proxima };
 }
 
 // ---- Feriados e datas conhecidas (aba Feriados) ----
@@ -639,11 +854,18 @@ function textoHorario(tipo, horarios, datasFechadas, horariosEspeciais,
       + (especial[tipo]
         ? `das ${textoPeriodo(especial[tipo])}` : `sem ${tipo}`);
   }
-  // Pausa ativa deste tipo entra no texto que o cliente lê (home,
-  // rodapé): ninguém conta com entrega agora sem saber da volta.
-  const pausaAtiva = pausaAfetaTipo(pausa, tipo, agora);
-  if (pausaAtiva) {
-    texto += `; ${tipo} pausada até ${textoRetornoPausa(pausaAtiva)}`;
+  // Pausa vigente deste tipo entra no texto que o cliente lê
+  // (home, rodapé), com o motivo; a próxima pausa futura em até
+  // 60 dias também é anunciada, para ninguém ser pego de surpresa.
+  const { vigente, proxima } = pausasAnunciadasTextoHorario(
+    tipo, pausa, agora);
+  if (vigente) {
+    texto += `; ${tipo} pausada até ${textoRetornoPausa(vigente)}`
+      + textoMotivoPausa(vigente);
+  }
+  if (proxima) {
+    texto += `; pausa programada de ${tipo} ${textoPeriodoPausa(proxima)}`
+      + textoMotivoPausa(proxima);
   }
   return texto;
 }
@@ -729,50 +951,86 @@ function previsaoRecebimento(tipo, horarios, agora = new Date(), datasFechadas,
       deslocamento += 1;
     } while (!periodoNaData(dataDe(deslocamento)) && deslocamento < 1600);
   }
-  // Pausa temporária ativa deste tipo: o recebimento nunca é antes
-  // do retorno. Se o retorno cai dentro de um período de
-  // atendimento, sai dele (janela de 1 a 2 horas conta do retorno);
-  // se cai depois do fechamento/domingo/feriado, sai na abertura do
+  // Pausas deste tipo (vigente e futuras agendadas): o recebimento
+  // nunca cai dentro de uma pausa. Pausa vigente empurra para
+  // depois do retorno; pausa futura que cobre a abertura prevista
+  // ou a janela de entrega (1 a 2 horas) também empurra — prometer
+  // janela atravessando a pausa seria promessa falsa. Se o retorno
+  // cai depois do fechamento/domingo/feriado, sai na abertura do
   // próximo dia de atendimento. Pausa que volta antes da abertura
-  // de hoje não atrasa nada — mas o aviso nomeia a pausa igual.
+  // não atrasa nada — mas o aviso nomeia a pausa igual.
+  const pausasTipo = pausasDoTipo(pausa, rotulo, agora);
   const pausaAtiva = pausaAfetaTipo(pausa, rotulo, agora);
   let inicioServicoMinutos = null; // começo do atendimento (pausa)
   let inicioEhRetornoPausa = false;
-  if (pausaAtiva) {
-    const spPausa = partesSaoPaulo(new Date(pausaAtiva.ate));
-    const deslocamentoPausa = Math.round(
-      (Date.UTC(spPausa.ano, spPausa.mes - 1, spPausa.dia)
+  let pausaQueAtrasou = null;
+  const absolutoPausa = (iso) => {
+    const sp = partesSaoPaulo(new Date(iso));
+    const dias = Math.round(
+      (Date.UTC(sp.ano, sp.mes - 1, sp.dia)
         - Date.UTC(agoraSP.ano, agoraSP.mes - 1, agoraSP.dia)) / 86400000);
-    let candidato = null;
-    for (let d = Math.max(0, deslocamentoPausa); d < 1600; d += 1) {
-      const periodoDia = periodoNaData(dataDe(d));
-      if (!periodoDia) continue;
-      const inicio = d === deslocamentoPausa
-        ? Math.max(minutosDaHora(periodoDia[0]), Math.ceil(spPausa.minutos))
-        : minutosDaHora(periodoDia[0]);
-      if (inicio < minutosDaHora(periodoDia[1])) {
-        candidato = { deslocamento: d, inicio,
-          ehRetorno: d === deslocamentoPausa
-            && inicio === Math.ceil(spPausa.minutos) };
-        break;
+    return dias * 1440 + Math.floor(sp.minutos);
+  };
+  const intervalosPausa = pausasTipo.map((p) => ({
+    pausa: p,
+    inicio: absolutoPausa(p.startsAt),
+    fim: absolutoPausa(p.endsAt),
+  }));
+  const periodoNormal = periodoNaData(dataDe(deslocamento));
+  const momentoNormal = periodoNormal
+    ? deslocamento * 1440 + (situacao === 'dentro_horario'
+      ? Math.floor(agoraSP.minutos) : minutosDaHora(periodoNormal[0]))
+    : Infinity;
+  let candidatoAbs = momentoNormal;
+  if (intervalosPausa.length && Number.isFinite(momentoNormal)) {
+    let abs = momentoNormal;
+    let ehRetorno = false;
+    let atrasou = null;
+    for (let volta = 0; volta < 500; volta += 1) {
+      const dia = Math.floor(abs / 1440);
+      if (dia >= 1600) { abs = 1600 * 1440; break; }
+      const periodoDia = periodoNaData(dataDe(dia));
+      if (!periodoDia) {
+        // Próximo dia com atendimento, na abertura dele.
+        let d = dia + 1;
+        while (d < 1600 && !periodoNaData(dataDe(d))) d += 1;
+        if (d >= 1600) { abs = 1600 * 1440; break; }
+        abs = d * 1440 + minutosDaHora(periodoNaData(dataDe(d))[0]);
+        ehRetorno = false;
+        continue;
       }
+      const abertura = dia * 1440 + minutosDaHora(periodoDia[0]);
+      const fechamento = dia * 1440 + minutosDaHora(periodoDia[1]);
+      if (abs < abertura) { abs = abertura; ehRetorno = false; continue; }
+      if (abs >= fechamento) {
+        abs = (dia + 1) * 1440;
+        ehRetorno = false;
+        continue;
+      }
+      // Conflito: o começo do atendimento dentro da pausa, ou (na
+      // entrega) a janela de 1 a 2 horas atravessando a pausa.
+      const janelaInicio = rotulo === 'entrega' ? abs + 60 : abs;
+      const janelaFim = rotulo === 'entrega' ? abs + 120 : abs;
+      const conflito = intervalosPausa.find((iv) =>
+        (abs >= iv.inicio && abs < iv.fim)
+        || (rotulo === 'entrega'
+          && iv.inicio < janelaFim && iv.fim > janelaInicio));
+      if (!conflito) break;
+      abs = conflito.fim;
+      ehRetorno = true;
+      atrasou = conflito.pausa;
     }
-    // Momento em que sairia sem pausa, para saber se ela atrasa:
-    // dentro do horário sairia agora; senão, na abertura prevista.
-    const periodoNormal = periodoNaData(dataDe(deslocamento));
-    const momentoNormal = periodoNormal
-      ? deslocamento * 1440 + (situacao === 'dentro_horario'
-        ? agoraSP.minutos : minutosDaHora(periodoNormal[0]))
-      : Infinity;
-    if (!candidato) {
-      deslocamento = 1600; // cai no "a combinar" abaixo, com a pausa nomeada
+    candidatoAbs = abs;
+    if (abs >= 1600 * 1440) {
+      deslocamento = 1600; // cai no "a combinar" abaixo
       situacao = 'pausa';
-    } else if (candidato.deslocamento * 1440 + candidato.inicio
-        > momentoNormal) {
-      deslocamento = candidato.deslocamento;
+      pausaQueAtrasou = atrasou || pausaAtiva;
+    } else if (abs > momentoNormal) {
+      deslocamento = Math.floor(abs / 1440);
       situacao = 'pausa';
-      inicioServicoMinutos = candidato.inicio;
-      inicioEhRetornoPausa = candidato.ehRetorno;
+      inicioServicoMinutos = abs % 1440;
+      inicioEhRetornoPausa = ehRetorno;
+      pausaQueAtrasou = atrasou;
     }
   }
   const data = dataDe(deslocamento);
@@ -789,7 +1047,7 @@ function previsaoRecebimento(tipo, horarios, agora = new Date(), datasFechadas,
       chave: `${rotulo}:sem-previsao`,
       texto: 'a combinar com a loja',
       aviso: (pausaAtiva
-        ? `A ${rotulo} está pausada agora e volta ${textoRetornoPausa(pausaAtiva)}. `
+        ? `A ${rotulo} está pausada agora e volta ${textoRetornoPausa(pausaAtiva)}${textoMotivoPausa(pausaAtiva)}. `
         : '')
         + `Não consegui calcular o próximo dia de ${rotulo} com os horários e datas fechadas atuais da loja. Você pode confirmar o pedido agora e a loja combina o dia com você pelo WhatsApp.`,
       especial_hoje: false,
@@ -908,18 +1166,23 @@ function previsaoRecebimento(tipo, horarios, agora = new Date(), datasFechadas,
     ? ` Nesse dia vale horário especial de ${rotulo}, das ${textoPeriodo(periodo)}.`
     : '';
   let aviso;
-  if (situacao === 'pausa' && pausaAtiva) {
+  const pausaAviso = pausaQueAtrasou || pausaAtiva;
+  if (situacao === 'pausa' && pausaAviso) {
+    const vigenteAgora = new Date(pausaAviso.startsAt) <= agora;
+    const aberturaAviso = vigenteAgora
+      ? `A ${rotulo} está pausada agora (pausa da loja) e volta ${textoRetornoPausa(pausaAviso)}${textoMotivoPausa(pausaAviso)}.`
+      : `Há uma pausa programada de ${rotulo} ${textoPeriodoPausa(pausaAviso)}${textoMotivoPausa(pausaAviso)}, então o atendimento sai depois dela.`;
     aviso = tipo === 'retirada'
-      ? `A retirada está pausada agora (pausa temporária da loja) e volta ${textoRetornoPausa(pausaAtiva)}.${textoFechamentos}${textoEspecialPrevisao} Você pode confirmar agora e retirar ${texto}.`
-      : `A entrega está pausada agora (pausa temporária da loja) e volta ${textoRetornoPausa(pausaAtiva)}.${textoFechamentos}${textoEspecialPrevisao} Você pode confirmar agora: seu pedido sai ${texto}.`;
+      ? `${aberturaAviso}${textoFechamentos}${textoEspecialPrevisao} Você pode confirmar agora e retirar ${texto}.`
+      : `${aberturaAviso}${textoFechamentos}${textoEspecialPrevisao} Você pode confirmar agora: seu pedido sai ${texto}.`;
   } else if (situacao === 'dentro_horario' && especialHoje) {
     aviso = tipo === 'retirada'
       ? `Hoje é horário especial de retirada: das ${textoPeriodo(periodoHoje)}. Pedindo agora, você retira hoje na loja.`
       : `Hoje é horário especial de entrega: das ${textoPeriodo(periodoHoje)}. Pedindo agora, a entrega é hoje.`;
   } else if (situacao === 'dentro_horario') {
     aviso = tipo === 'retirada'
-      ? `Horário de retirada: ${textoHorario(tipo, horarios, [...fechadas], [...especiais.values()], agora)}. Pedindo agora, você retira hoje na loja.`
-      : `Horário de entrega: ${textoHorario(tipo, horarios, [...fechadas], [...especiais.values()], agora)}. Pedindo agora, a entrega é hoje.`;
+      ? `Horário de retirada: ${textoHorario(tipo, horarios, [...fechadas], [...especiais.values()], agora, pausa)}. Pedindo agora, você retira hoje na loja.`
+      : `Horário de entrega: ${textoHorario(tipo, horarios, [...fechadas], [...especiais.values()], agora, pausa)}. Pedindo agora, a entrega é hoje.`;
   } else if (situacao === 'antes_abertura' && especialHoje) {
     aviso = tipo === 'retirada'
       ? `Hoje é horário especial de retirada (das ${textoPeriodo(periodo)}): a loja ainda não abriu. Você pode confirmar agora e retirar ${texto}.`
@@ -979,12 +1242,58 @@ function previsaoRecebimento(tipo, horarios, agora = new Date(), datasFechadas,
   if (prazoEntrega && situacao === 'dentro_horario') {
     aviso += ` Prazo de entrega: ${prazoEntrega.janela} (1 a 2 horas após o pedido).`;
   }
-  // Pausa ativa que volta antes da abertura: não atrasa a previsão,
-  // mas a pessoa fica sabendo da pausa e da volta igual.
-  if (pausaAtiva && situacao !== 'pausa') {
-    aviso = `A ${rotulo} está pausada agora (pausa temporária da loja) `
-      + `e volta ${textoRetornoPausa(pausaAtiva)}, antes do próximo `
+  // Pausas anunciadas neste aviso (entram na chave de conferência:
+  // mudou o anúncio entre o pop-up e o OK, reconfirma).
+  const pausasAnunciadas = [];
+  const anunciarPausa = (p) => {
+    if (p && !pausasAnunciadas.some((x) => x.id === p.id
+        && x.startsAt === p.startsAt && x.endsAt === p.endsAt)) {
+      pausasAnunciadas.push(p);
+    }
+  };
+  if (situacao === 'pausa') anunciarPausa(pausaAviso);
+  // Dentro do horário, o aviso traz o texto de horários, que anuncia
+  // a pausa vigente e a próxima futura em até 60 dias — e também os
+  // horários especiais próximos. Tudo isso entra na chave.
+  const avisoUsaTextoHorario = situacao === 'dentro_horario'
+    && !especialHoje;
+  let especiaisAnunciados = [];
+  if (avisoUsaTextoHorario) {
+    const { vigente, proxima } = pausasAnunciadasTextoHorario(
+      rotulo, pausa, agora);
+    anunciarPausa(vigente);
+    anunciarPausa(proxima);
+    const limiteEsp = somarDias(agoraSP.ano, agoraSP.mes, agoraSP.dia, 60);
+    const limiteEspISO = `${limiteEsp.ano}-${p2(limiteEsp.mes)}-${p2(limiteEsp.dia)}`;
+    especiaisAnunciados = [...especiais.values()]
+      .filter((e) => e.data >= hoje.iso && e.data <= limiteEspISO
+        && !fechadas.has(e.data))
+      .map((e) => `${e.data}:${e[rotulo] ? e[rotulo].join('-') : 'sem-tipo'}`);
+  }
+  // Pausa vigente que volta antes da abertura: não atrasa a
+  // previsão, mas a pessoa fica sabendo da pausa e da volta igual.
+  if (pausaAtiva && situacao !== 'pausa' && !avisoUsaTextoHorario) {
+    anunciarPausa(pausaAtiva);
+    aviso = `A ${rotulo} está pausada agora (pausa da loja) `
+      + `e volta ${textoRetornoPausa(pausaAtiva)}${textoMotivoPausa(pausaAtiva)}, antes do próximo `
       + `horário de ${rotulo}. ${aviso}`;
+  }
+  // Pausa futura ainda hoje/no dia da previsão, depois do momento
+  // previsto (retirada antes dela é possível; entrega sai antes):
+  // anuncia para a pessoa não chegar no meio da pausa. Dentro do
+  // horário o texto de horários já anunciou a próxima.
+  if (situacao !== 'pausa' && !avisoUsaTextoHorario) {
+    const fechamentoDia = deslocamento * 1440
+      + minutosDaHora(periodo[1]);
+    const futura = intervalosPausa
+      .filter((iv) => iv.inicio > candidatoAbs
+        && iv.inicio < fechamentoDia)
+      .sort((a, b) => a.inicio - b.inicio)[0];
+    if (futura) {
+      anunciarPausa(futura.pausa);
+      aviso += ` Atenção: pausa programada de ${rotulo} `
+        + `${textoPeriodoPausa(futura.pausa)}${textoMotivoPausa(futura.pausa)}.`;
+    }
   }
   return {
     tipo: rotulo,
@@ -995,20 +1304,25 @@ function previsaoRecebimento(tipo, horarios, agora = new Date(), datasFechadas,
     // Chave de conferência da previsão exibida: cobre tipo, data,
     // situação, período do dia da previsão, período de hoje, se
     // hoje/o dia da previsão são horário especial, os fechamentos
-    // no caminho E a janela de 1 a 2 horas da entrega. Sem a
-    // janela, checkout aberto das 9h07 (entre 10h07 e 11h07) até
-    // as 11h30 gravava a janela nova (entre 12h30 e 13h30) sem a
-    // pessoa reconfirmar. Quem compara (tela e servidor) tolera a
-    // janela andar poucos minutos, para não virar loop de
-    // reconfirmação a cada minuto — ver previsaoEsperadaConfere
-    // no servidor e a previsão reconhecida na tela.
+    // no caminho COM O MOTIVO de cada um, os horários especiais
+    // futuros anunciados no aviso, as pausas anunciadas (vigente,
+    // que atrasou e futura, com motivo) E a janela de 1 a 2 horas
+    // da entrega. Sem isso, o aviso mudava entre o pop-up e o OK
+    // (motivo do fechamento, especial novo, pausa nova) sem o
+    // servidor pedir reconfirmação. Quem compara (tela e servidor)
+    // tolera a janela andar poucos minutos — ver
+    // previsaoEsperadaConfere no servidor.
     chave: [rotulo, dataISO, situacao,
       periodo ? periodo.join('-') : 'fechado',
       periodoHoje ? periodoHoje.join('-') : 'fechado-hoje',
       especialHoje ? 'especial-hoje' : 'normal-hoje',
       especialPrevisao ? 'especial-previsao' : 'normal-previsao',
-      fechamentos.map((f) => f.iso).join(','),
-      pausaAtiva ? `pausa-${pausaAtiva.escopo}-${pausaAtiva.ate}` : 'sem-pausa',
+      fechamentos.map((f) => `${f.iso}:${f.motivo}`).join(','),
+      especiaisAnunciados.join(','),
+      pausasAnunciadas.length
+        ? pausasAnunciadas.map((p) =>
+          `pausa-${p.startsAt}-${p.endsAt}-${p.fulfillment}-${p.reason}`).join(',')
+        : 'sem-pausa',
       prazoEntrega
         ? `janela-${prazoEntrega.inicio_minutos}-${prazoEntrega.fim_minutos}`
         : 'sem-janela'].join(':'),
@@ -1016,8 +1330,11 @@ function previsaoRecebimento(tipo, horarios, agora = new Date(), datasFechadas,
     aviso,
     especial_hoje: especialHoje,
     fechamentos: fechamentos.map((f) => f.iso),
-    pausa: pausaAtiva
-      ? { ...pausaAtiva, retorno: textoRetornoPausa(pausaAtiva) } : null,
+    pausa: pausaAviso
+      ? { ...pausaAviso, retorno: textoRetornoPausa(pausaAviso) } : null,
+    pausas_anunciadas: pausasAnunciadas.map((p) => ({
+      ...p, retorno: textoRetornoPausa(p),
+    })),
   };
 }
 
@@ -1027,6 +1344,8 @@ module.exports = {
   HORARIOS_ESPECIAIS_PADRAO, validarHorariosEspeciais,
   normalizarHorariosEspeciais,
   validarPausa, normalizarPausa, pausaAfetaTipo, textoRetornoPausa,
+  validarPausas, normalizarPausas, pausasDoTipo, textoPeriodoPausa,
+  textoMotivoPausa, pausasAnunciadasTextoHorario, MAX_PAUSAS,
   feriadosConhecidos,
   textoHorario, previsaoRecebimento, partesSaoPaulo, temDataFechadaFutura,
 };
