@@ -437,7 +437,7 @@
             </form>
           </div>
           <div class="busca-admin">
-            <input type="search" id="busca-admin" placeholder="Buscar produto por nome..." aria-label="Buscar produto por nome" maxlength="120" oninput="filtrarAdminProdutos()">
+            <input type="search" id="busca-admin" placeholder="Buscar por nome, categoria ou opção..." aria-label="Buscar produto por nome, categoria ou opção" maxlength="120" oninput="filtrarAdminProdutos()">
             <button class="btn-filtro-sem-foto" id="btn-filtro-sem-foto" type="button" aria-pressed="false" title="Mostrar produtos sem foto ou com a foto quebrada" onclick="alternarFiltroSemFotoAdmin()">Sem foto</button>
             <button class="btn-filtro-sem-foto" id="btn-verificar-fotos" type="button" title="Conferir todos os links de foto externos e marcar os quebrados" onclick="verificarTodasFotosAdmin(this)">Verificar todas as fotos</button>
             <span id="contador-admin-produtos" class="muted small"></span>
@@ -574,7 +574,7 @@
                 <div id="painel-horario-pausas" role="tabpanel" aria-labelledby="tab-horario-pausas" tabindex="0" hidden>
                   <div id="pausa-atual-config"></div>
                   <fieldset class="pausa-opcoes">
-                    <legend>Pausar o quê?</legend>
+                    <legend>Agendar uma pausa: pausar o quê?</legend>
                     <div class="opcoes-horario">
                       <label class="opcao-horario"><input type="radio" name="pausa-escopo" value="entrega" checked> Entrega</label>
                       <label class="opcao-horario"><input type="radio" name="pausa-escopo" value="retirada"> Retirada</label>
@@ -582,19 +582,26 @@
                     </div>
                   </fieldset>
                   <fieldset class="pausa-opcoes">
-                    <legend>Por quanto tempo?</legend>
+                    <legend>Quando? (data e hora de Muriaé)</legend>
                     <div class="opcoes-horario">
-                      <label class="opcao-horario"><input type="radio" name="pausa-duracao" value="30" onchange="atualizarFormularioPausaConfig()"> 30 minutos</label>
-                      <label class="opcao-horario"><input type="radio" name="pausa-duracao" value="60" checked onchange="atualizarFormularioPausaConfig()"> 1 hora</label>
-                      <label class="opcao-horario"><input type="radio" name="pausa-duracao" value="120" onchange="atualizarFormularioPausaConfig()"> 2 horas</label>
-                      <label class="opcao-horario"><input type="radio" name="pausa-duracao" value="ate" onchange="atualizarFormularioPausaConfig()"> Até um horário</label>
+                      <button type="button" class="btn-small pausa-rapida-config" onclick="preencherPausaRapidaConfig(30)">Começar agora por 30 minutos</button>
+                      <button type="button" class="btn-small pausa-rapida-config" onclick="preencherPausaRapidaConfig(60)">Começar agora por 1 hora</button>
+                      <button type="button" class="btn-small pausa-rapida-config" onclick="preencherPausaRapidaConfig(120)">Começar agora por 2 horas</button>
                     </div>
-                    <label id="pausa-ate-hora-campo" hidden>Voltar às (hora de Muriaé; se já passou hoje, vale amanhã nesse horário)
-                      <input type="time" id="pausa-ate-hora" onkeydown="if (event.key === 'Enter') { event.preventDefault(); document.getElementById('btn-criar-pausa').focus(); }">
+                    <div class="pausa-quando-config">
+                      <label>Início
+                        <input type="datetime-local" id="pausa-inicio">
+                      </label>
+                      <label>Fim (volta nesse horário)
+                        <input type="datetime-local" id="pausa-fim">
+                      </label>
+                    </div>
+                    <label>Motivo (opcional, aparece para o cliente)
+                      <input type="text" id="pausa-motivo" maxlength="80" placeholder="Ex.: almoço da equipe">
                     </label>
                   </fieldset>
-                  <p class="muted small">Durante a pausa o cliente continua podendo pedir: o pop-up de confirmação avisa a pausa e a hora da volta, e a previsão do pedido sai para depois do retorno. A pausa termina sozinha na hora marcada — e dá para cancelar antes, aqui mesmo. Criar outra pausa substitui a que estiver ativa.</p>
-                  <button class="btn-primary btn-block" type="button" id="btn-criar-pausa" data-foco-admin="criar-pausa" onclick="criarPausaConfig(this)">Pausar agora</button>
+                  <p class="muted small">Dá para agendar até 50 pausas (hoje, amanhã, semana que vem) — cada uma termina sozinha na hora marcada e pode ser cancelada antes, aqui mesmo. Durante a pausa o cliente continua podendo pedir: o pop-up de confirmação avisa a pausa e a hora da volta, e a previsão do pedido sai para depois do retorno.</p>
+                  <button class="btn-primary btn-block" type="button" id="btn-criar-pausa" data-foco-admin="criar-pausa" onclick="criarPausaConfig(this)">Agendar pausa</button>
                 </div>
                 <div id="painel-horario-feriados" role="tabpanel" aria-labelledby="tab-horario-feriados" tabindex="0" hidden>
                   <p class="muted small">Feriados nacionais, pontos facultativos (Carnaval e Corpus Christi, que nascem abertos) e vésperas deste ano e do ano que vem, mais qualquer data já cadastrada — toque numa data para fechar o dia todo, abrir no horário normal ou abrir só algumas horas (entrega e retirada separadas). Não precisa digitar data nenhuma. Feriado que ficar "aberta (horário normal)" é dia de loja aberta na previsão.</p>

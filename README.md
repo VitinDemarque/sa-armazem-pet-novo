@@ -313,20 +313,34 @@ WhatsApp da loja.
   pop-up nomeando o feriado/horário especial. Feriado em "Aberta
   (normal)" é dia de loja aberta e o texto perde o "feriados
   fechado" se nenhuma data futura estiver fechada — a aba avisa.
+  Edição de feriado **não aplicada trava** clicar em outra data
+  (aplica ou cancela primeiro, nada some) e o resumo "horário
+  normal" **acompanha** mudar o horário do dia e entrar na aba.
   Banco antigo com a lista curta ganha os feriados de 2027 **uma
   única vez** na subida; apagar depois fica apagado. Na aba
-  **Pausas** o administrador total **pausa entrega, retirada ou os
-  dois por um tempo** (30 minutos, 1 hora, 2 horas ou até um
-  horário de Muriaé — ex.: 1 hora sem delivery com muitos
-  pedidos), com confirmação, valendo **na hora**; dá para cancelar
-  antes e a pausa **termina sozinha** na hora marcada. Durante a
+  **Pausas** o administrador total **agenda pausas de entrega,
+  retirada ou os dois** (até **50** na lista, cada uma com
+  **data/hora de início e fim** na hora de Muriaé, escopo e
+  **motivo opcional de até 80 caracteres** que aparece para o
+  cliente — ex.: 1 hora sem delivery com muitos pedidos, ou o
+  almoço de amanhã já agendado), com confirmação nomeando
+  período e motivo; os atalhos **"começar agora"** (30 minutos,
+  1 hora, 2 horas) só preenchem início/fim. Cada pausa vale no
+  seu período, dá para cancelar uma a uma antes e ela **termina
+  sozinha** na hora marcada; a aba mostra ativa/agendadas e
+  acompanha outro aparelho no ciclo de um minuto sem descartar o
+  formulário digitado. **Enter** dentro da aba Pausas não salva
+  as configurações (leva o foco ao botão de agendar) e, depois
+  de agendar/cancelar ou salvar, o formulário volta ao padrão —
+  pausa já criada não conta como edição não salva no Sair. Durante a
   pausa o cliente continua podendo pedir: o pop-up de confirmação
   avisa a pausa e a hora da volta, a previsão (tela e servidor)
   sai para **depois do retorno** respeitando fechamento, domingo,
   feriado e horário especial (janela de 1 a 2 horas contando do
   retorno) e o texto de horário da home/rodapé anuncia
   "entrega pausada até ...". Criar/cancelar pausa com a tela velha
-  (outro aparelho mexeu no meio) é recusado sem sobrescrever,
+  (outro aparelho mexeu na lista no meio) é recusado sem
+  sobrescrever — a lista inteira vai com o **esperado** lido,
   igual ao resto das configurações, e salvar as outras
   configurações não trava por causa de uma pausa criada em outro
   aparelho. Configuração extrema válida (ex.: entrega só no
@@ -623,7 +637,28 @@ aberta, formulários e a aba aberta: o próximo lojista começa do zero.
   salvo (abrir outro produto ou cancelar), e se o produto aberto no
   formulário for excluído, a tela oferece manter os dados como
   produto novo ou limpar — nunca trava salvando num id que não
-  existe mais.
+  existe mais. O rascunho do **formulário de produto** (com as
+  opções digitadas), da **nova categoria** e das **edições em
+  massa** sobrevive ao **F5** na mesma aba (preso à conta, 24h; a
+  foto escolhida não volta e a tela avisa) e o **Sair nomeia** o
+  que está não salvo (Produtos/Categorias/Configurações/Meu
+  perfil). Edição rápida, troca de categoria, edição/exclusão em
+  massa e exclusão um a um mandam o **esperado por campo**
+  (categoria/ativo/preço/estoque lidos; nome/versão na exclusão):
+  campo mudado em outro aparelho **não é sobrescrito** — na massa
+  a tela confere antes (`apenas_conferir`), nomeia os conflitos e
+  aplica o resto só se confirmar. **Renomear/excluir produto ou
+  opção que está em carrinho guardado de cliente** (ou produto
+  que ganhou opções) pede confirmação **nomeando quantos
+  carrinhos** mudam/perdem o item, um a um e em massa — sem
+  confirmar, nada grava. O aviso de preço/estoque em massa conta
+  **todos os selecionados com opções** (não só os da página) e o
+  relatório de avisos fecha com **"e mais N"**; a lista mostra
+  **todas as promoções agendadas** das opções (vigente/esgotada
+  não esconde agendada) e a busca do painel é **por nome,
+  categoria ou opção**. Produtos e Categorias **acompanham outro
+  aparelho** no ciclo de um minuto preservando busca, seleção,
+  foco, rolagem e formulário — sem mudança, nada redesenha.
 - **Promoções** — preço promocional com agendamento de início e fim: no
   produto sem opções vale a promoção do produto; com opções, cada opção
   tem a sua (preço e janela próprios no formulário da opção), sem
@@ -721,7 +756,15 @@ aberta, formulários e a aba aberta: o próximo lojista começa do zero.
   **conferem o status atual no servidor** antes de abrir — só fecham
   depois que a janela abriu de verdade (janela bloqueada avisa e
   mantém a oferta) — e cada card de pedido tem o **WhatsApp do
-  cliente**. **Pedido novo avisa com som**: pop-up clicável (leva à aba
+  cliente**. Fora do horário (domingo, pausa, previsão para outro
+  dia) a mensagem de andamento **não promete "já já"**: confirmado/
+  preparando/pronto incluem a **previsão** do pedido; dentro do
+  horário o texto é o de sempre. Mudar o andamento com a
+  **resposta perdida** (rede caiu depois de gravar) recarrega e
+  confere: já gravado vira sucesso com a oferta de WhatsApp, em
+  vez de erro seco. Voltar às abas **Pedidos/Clientes preserva
+  páginas abertas e detalhe**, e o "Mostrar mais" de Pedidos não
+  perde o clique para o ciclo de atualização. **Pedido novo avisa com som**: pop-up clicável (leva à aba
   Pedidos) e um toque sonoro gerado no navegador, repetindo até o
   lojista ver — estilo aplicativo de delivery, sem arquivo de som e
   sem custo. Vale com o painel aberto e também ao abrir a área do
@@ -777,7 +820,11 @@ aberta, formulários e a aba aberta: o próximo lojista começa do zero.
   (com os **dias reais** sem comprar) para lembrar a pessoa; o lembrete
   só é registrado depois que o lojista **confirma que enviou** — abrir a
   conversa e não enviar mantém o cliente na lista (nada é enviado
-  automaticamente); se o navegador **bloquear a janela** do WhatsApp,
+  automaticamente); antes de abrir o WhatsApp a tela **reconferir
+  nome/telefone/dias** na lista fresca (conferência do servidor):
+  dado mudado, cliente que saiu da lista ou falha de rede **não
+  abre mensagem velha** — avisa e a lista recarregada mostra o
+  atual; se o navegador **bloquear a janela** do WhatsApp,
   o site avisa e não pergunta se enviou — e se registrou mas só a
   recarga da lista falhou, o aviso diz que registrou, sem convidar a
   registrar de novo. Compra de verdade
@@ -833,7 +880,9 @@ aberta, formulários e a aba aberta: o próximo lojista começa do zero.
   **separado** do limite de composição, para enxurrada de foco não
   bloquear a sincronização de verdade. O botão abre o WhatsApp com
   a mensagem pronta (itens e total) e o lembrete **só registra
-  depois que o lojista confirma que enviou**; carrinho lembrado não
+  depois que o lojista confirma que enviou**; antes de abrir, a
+  tela **reconferir preço/estoque/telefone/itens** na lista
+  fresca — mudou, não abre mensagem velha e avisa; carrinho lembrado não
   reaparece até o cliente **mudar a composição** (preço mudando
   sozinho não conta), e some sozinho quando ele **compra** (logado
   ou como convidado com o **mesmo telefone do cadastro**) ou
@@ -864,7 +913,9 @@ aberta, formulários e a aba aberta: o próximo lojista começa do zero.
   em qualquer ordem ("Silva Maria" acha "Maria Silva"; sem depender
   de acento; telefone casa pelos dígitos). O contador da aba acompanha o
   painel aberto de minuto em minuto, igual a Lembretes/Carrinhos —
-  e com a aba **aberta**, lista e detalhe acompanham o outro
+  o detalhe aberto **não some no ciclo** (a busca de páginas
+  extras acha o cliente; se ele sumiu, o detalhe fecha avisando,
+  nunca invisível sem Fechar) e com a aba **aberta**, lista e detalhe acompanham o outro
   aparelho no mesmo ciclo, preservando busca, páginas, detalhe
   aberto e foco (sem mudança, nada redesenha); se o lojista trocar
   de cliente, fechar o detalhe, mudar a busca ou sair durante a
@@ -959,9 +1010,10 @@ aberta, formulários e a aba aberta: o próximo lojista começa do zero.
   **Horário de funcionamento** interativo em três abas —
   **Horários** (lista dos dias da semana Aberta/Fechada, cada dia
   clicável com liga/desliga e seletores de entrega/retirada
-  separados), **Pausas** (pausa temporária de entrega/retirada/
-  ambos por 30 min, 1h, 2h ou até um horário, com confirmação,
-  cancelável e vencendo sozinha) e **Feriados** (datas conhecidas
+  separados), **Pausas** (lista de até 50 pausas agendadas de
+  entrega/retirada/ambos, com início/fim, motivo, atalhos
+  "começar agora", confirmação, cancelável uma a uma e vencendo
+  sozinha) e **Feriados** (datas conhecidas
   listadas, sem digitar data: fechada, aberta normal ou algumas
   horas; botão discreto **"+ Outra data"** para data avulsa fora
   da lista, no mesmo editor) — aparecem para o cliente no checkout, no
@@ -1147,7 +1199,7 @@ com quebra de linha) é relatado e pulado também na semeadura
 inicial, e `atualizar-fotos.js` casa foto por mapa do seed e nome
 normalizado, relatando quem ficou sem casamento e por quê;
 promoção que vence com a edição aberta não faz o salvar voltar
-erro; foto acima do teto diz **2 MB** e **GIF vale nos dois sites**;
+erro; foto acima do teto diz **2 MB** e **GIF vale nos dois sites** (GIF de até 2 MB sobe **original e animado**, nunca vira foto parada; acima de 2 MB a tela recusa avisando que converter mataria a animação);
 reordenar categorias nunca deixa empate de ordem; opção de outro
 produto é recusada nomeando; "Mostrar mais" do lojista usa cursor
 (excluir da página anterior não pula o próximo — em Clientes,
@@ -1260,7 +1312,7 @@ de outra pasta.
 
 | Rota | O que faz |
 | --- | --- |
-| `GET /api/config` | Configurações públicas da loja (entrega, frete grátis, pagamentos, WhatsApp, endereço da loja, horários estruturados de entrega/retirada **por dia da semana** (`horarios: {entrega: {dias: [domingo..sábado]}, retirada: {...}}`, cada dia `[início, fim]` ou `null` fechado; o formato antigo agrupado `{semana, sabado, domingo}` continua aceito no salvamento e é expandido), datas fechadas (`datas_fechadas`, ISO), horários especiais por data (`horarios_especiais`: lista `{data, entrega, retirada}`, padrão 31/12/2026 até as 14h nos dois), **pausa temporária ativa** (`pausa: {escopo, ate, criada_em}` ou `null` — vencida some sozinha) e os textos derivados, já anunciando o especial próximo e a pausa) |
+| `GET /api/config` | Configurações públicas da loja (entrega, frete grátis, pagamentos, WhatsApp, endereço da loja, horários estruturados de entrega/retirada **por dia da semana** (`horarios: {entrega: {dias: [domingo..sábado]}, retirada: {...}}`, cada dia `[início, fim]` ou `null` fechado; o formato antigo agrupado `{semana, sabado, domingo}` continua aceito no salvamento e é expandido), datas fechadas (`datas_fechadas`, ISO), horários especiais por data (`horarios_especiais`: lista `{data, entrega, retirada}`, padrão 31/12/2026 até as 14h nos dois), **pausas agendadas** (`pausas`/`storePauses`: lista de até 50 `{id, startsAt, endsAt, fulfillment, reason}` + `pausa` = a vigente agora ou `null` — vencida some sozinha) e os textos derivados, já anunciando o especial próximo e a pausa) |
 | `GET /api/categorias` · `GET /api/produtos` | Categorias na ordem manual do banco, com ícone; vitrine paginada (`?pagina=&por_pagina=`, `?secoes=1` para a home — 8 promoções, 4 por categoria, esgotados por último; sem página, vem a primeira — nunca o catálogo inteiro), com `?busca=` (sem depender de acento, plural e apelidos valem), `?categoria=` e `?promocao=1`; produto e opção trazem preço vigente e desconto já calculados |
 | `POST /api/auth/registro` · `POST /api/auth/login` · `POST /api/auth/logout` | Conta do cliente; sair revoga a sessão no servidor |
 | `GET /api/auth/eu` · `PUT /api/auth/perfil` | Dados e perfil do cliente logado |
@@ -1278,7 +1330,7 @@ de outra pasta.
 | `GET /api/admin/carrinhos-esquecidos` · `POST .../lembrar` | Carrinhos esquecidos de clientes logados com celular válido **e 2 horas ou mais sem voltar/mexer** (itens, total dos itens sem entrega, montado/última atividade, mensagem sugerida), do mais tempo sem atividade para o mais recente; quantidade acima do estoque vem limitada (`quantidade_disponivel`, `estoque`, `limitado_ao_estoque`) na lista, no total e na mensagem, e carrinho só com item indisponível fica fora da lista/contador; registrar o lembrete exige a confirmação de envio (`confirmado: true`) e a assinatura do carrinho visto — lista velha recebe `409 carrinho_nao_elegivel` com o motivo (`carrinho_mudou`, `carrinho_sumiu`, `sem_telefone`, `sem_item_disponivel`, `carrinho_recente` quando o cliente voltou há menos de 2 horas), sem gravar — só lojista |
 | `GET /api/admin/clientes` · `GET /api/admin/clientes/:id` | Clientes cadastrados paginados (30 por página; `?busca=` por nome/telefone/e-mail sem depender de acento, telefone pelos dígitos) com total de pedidos, total gasto sem cancelados, último pedido e `total_geral`; "Mostrar mais" pelo cursor `?depois_de=` (nome+id, devolvido em `proximo_cursor`) sem repetir/esconder com cadastro novo entre páginas; detalhe com endereço completo e pedidos da conta (itens com variantes, 50 por vez pelo cursor `?pedidos_antes_de=<id>`, devolvido em `pedidos_proximo_cursor`; `?pagina_pedidos=` antigo continua aceito) — senha/hash nunca entram na resposta; cliente/convidado recebem 401 — só lojista |
 | `GET/POST /api/admin/lembretes` | Clientes para lembrar após 30 dias da entrega, sem pedido em aberto (dias reais e mensagem sugerida); registrar exige a confirmação de envio (`confirmado: true`) e elegibilidade atual — lista velha recebe `409 lembrete_nao_elegivel` com o motivo, sem gravar — só lojista |
-| `GET/PUT /api/admin/config` | Taxa de entrega, frete grátis, interruptores Pix/Dinheiro/Cartão (`pagamentos: {pix, dinheiro, cartao}` — os três explícitos; lista antiga migra para os três), WhatsApp, endereço, horários por dia da semana, datas fechadas (`datas_fechadas`: lista ISO, padrão Natal de 2026 + feriados nacionais de 2027; vazia abre em todo feriado e o texto de horário perde o "feriados fechado"), horários especiais por data (`horarios_especiais`: lista `{data, entrega, retirada}` com abertura/fechamento, padrão 31/12/2026 das 8h às 14h nos dois e 24/12 normal; vazia é sem especial; data também fechada é recusada nomeando a data) e **pausa temporária** (`pausa: null` cancela; `{escopo: entrega|retirada|ambos, duracao_minutos}` ou `{escopo, ate_hora: "15:00"}` hora de Muriaé, ou `{escopo, ate: ISO}`; criar pede `confirmar_pausa`, cancelar pede `confirmar_cancelar_pausa`, e `esperado.pausa` só é conferido quando este salvamento mexe na pausa) — ver: lojista; alterar: só o administrador total. PUT vazio é recusado; `esperado` com os valores lidos recusa (409 `config_alterada`) se outro aparelho salvou no meio; trocar o WhatsApp pede `confirmar_troca_whatsapp`, taxa maior que o limite do frete grátis pede `confirmar_taxa_maior_que_frete_gratis` e fechar só um tipo num dia (sábado/especial sem entrega) pede `confirmar_fechamento_parcial`; horário especial em data passada nova e endereço "null"/só símbolos são recusados |
+| `GET/PUT /api/admin/config` | Taxa de entrega, frete grátis, interruptores Pix/Dinheiro/Cartão (`pagamentos: {pix, dinheiro, cartao}` — os três explícitos; lista antiga migra para os três), WhatsApp, endereço, horários por dia da semana, datas fechadas (`datas_fechadas`: lista ISO, padrão Natal de 2026 + feriados nacionais de 2027; vazia abre em todo feriado e o texto de horário perde o "feriados fechado"), horários especiais por data (`horarios_especiais`: lista `{data, entrega, retirada}` com abertura/fechamento, padrão 31/12/2026 das 8h às 14h nos dois e 24/12 normal; vazia é sem especial; data também fechada é recusada nomeando a data) e **pausas agendadas** (`pausas: [{startsAt, endsAt, fulfillment: entrega|retirada|ambos, reason}]`, até 50, fim depois do início, no máximo 7 dias cada, motivo até 80; criar/editar pede `confirmar_pausa`, só remover pede `confirmar_cancelar_pausa`, e `esperado: {pausas}` só é conferido quando este salvamento mexe nas pausas; o campo antigo `pausa` continua aceito por compatibilidade) — ver: lojista; alterar: só o administrador total. PUT vazio é recusado; `esperado` com os valores lidos recusa (409 `config_alterada`) se outro aparelho salvou no meio; trocar o WhatsApp pede `confirmar_troca_whatsapp`, taxa maior que o limite do frete grátis pede `confirmar_taxa_maior_que_frete_gratis` e fechar só um tipo num dia (sábado/especial sem entrega) pede `confirmar_fechamento_parcial`; horário especial em data passada nova e endereço "null"/só símbolos são recusados; horário especial **de hoje já encerrado** pede confirmação (`confirmar_especial_hoje_encerrado`) nomeando o efeito — anuncia ao cliente, mas nada sai hoje nesse horário |
 | `PUT /api/admin/perfil` · `/email` · `/senha` | Perfil do lojista (e-mail/senha exigem a senha atual; nome/celular aceitam `esperado` e recusam 409 `perfil_alterado` se outro aparelho salvou no meio) |
 | `GET/POST/DELETE /api/admin/equipe` | Equipe da loja em ordem alfabética pt-BR (total primeiro, acento não joga "Álvaro" para o fim) — e-mail/telefone e adicionar/remover só o administrador total; ao adicionar, celular é opcional e pedido de acesso vencido (90+ dias) não bloqueia |
 | `GET /api/admin/solicitacoes` · `POST .../aprovar` · `POST .../recusar` · `POST .../recusar-pendentes` | Pedidos de acesso — só o administrador total; lista do mais antigo primeiro, paginada pelo cursor `?depois_de=` (criado_em+id, devolvido em `proximo_cursor`; `?limite=&deslocamento=` antigo continua aceito), com `{solicitacoes, total, limite, tem_mais, proximo_cursor}` e data de cada pedido; `?status=` aceita `pendente` (padrão), `aprovado`, `recusado` ou `todas` — outro valor é 400, nunca pendentes disfarçado. `recusar-pendentes` exige `{ids: [...]}` (só os pedidos mostrados na tela; sem ids é 400 e nada é recusado) e devolve `{recusados, expirados}`. Pendente com mais de 90 dias expira em todo caminho: aprovar vencido é 409 sem criar lojista, login com a senha certa recebe 403 `pedido_expirado` pedindo para solicitar de novo |

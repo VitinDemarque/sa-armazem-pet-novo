@@ -2419,7 +2419,12 @@ select:focus-visible, textarea:focus-visible, .produto:focus-visible {
   padding: 12px 14px; margin: 12px 0;
 }
 [data-tema="escuro"] .pausa-ativa-config { background: var(--areia); }
-.pausa-ativa-config p { margin: 0 0 10px; }
+".pausa-ativa-config p { margin: 0 0 10px; }
+.pausa-quando-config { display: flex; flex-wrap: wrap; gap: 10px; margin: 10px 0; }
+.pausa-quando-config label { flex: 1 1 200px; margin: 0; }
+.pausa-quando-config input[type="datetime-local"] { min-height: 44px; width: 100%; }
+.pausa-opcoes label input[type="text"] { min-height: 44px; width: 100%; }
+.pausa-rapida-config { min-height: 40px; }
 @media (max-width: 640px) {
   .horarios-config { padding: 12px; }
   .horario-aba { font-size: 14px; padding: 8px 2px; }
