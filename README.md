@@ -54,7 +54,10 @@ WhatsApp da loja.
   unidade ("50x65" acha o "50x65cm", "50cm" acha o lado do
   "3,5x50cm", "1cm" acha o "10mm"), metro é medida exata ("1m"/"1
   metro" não traz remédio de 1mg/1ml), "30 comp" é "30comp" e "p/" do
-  catálogo é "para" (não tamanho P) e erro de digitação de uma letra
+  catálogo é "para" (não tamanho P). Milhar com ponto vale ("1.500g"
+  é 1500g, sem quebrar o decimal "1.5kg"), fração e meio valem
+  ("meio quilo", "1/2kg" e "½kg" acham o 500g), "coleira peitoral"
+  acha os peitorais e tamanho "XG" acha o GG/EXG do catálogo. Erro de digitação de uma letra
   sugere "Você quis dizer?" clicável em vez de zerar sem saída —
   inclusive com pouquíssimo resultado ("coleiraa", "racao gto").
   Busca só com
@@ -191,7 +194,9 @@ WhatsApp da loja.
   último item com o **"−"** mostra aviso com **Desfazer** — toque sem
   querer devolve o item no mesmo lugar do carrinho. Avisos da
   tela são anunciados ao leitor de tela (erro na hora, confirmação na
-  vez).
+  vez). O teto de **100 itens diferentes** avisa já ao tentar pôr o
+  101º (nomeando quantos tirar), em vez de só barrar no fim do
+  checkout.
 - **Compra como convidado ou com conta** — sem login, é só preencher os dados;
   com conta, os dados vêm pré-preenchidos e dá para acompanhar os pedidos.
   Entrar ou criar conta no meio do checkout não apaga nada do que já foi
@@ -217,9 +222,14 @@ WhatsApp da loja.
   **não nasce escolhida** ("Escolha a forma de pagamento" — nada de
   Pix pré-selecionado nem campo de troco aberto sem a pessoa pedir),
   os campos com limite de tamanho mostram **contador usado/limite**
-  (observações 0/500 etc.) e o que o **convidado** digitou no
-  checkout **sobrevive ao F5** na mesma aba (rascunho da sessão, que
+  (observações 0/500 etc.) e o que a pessoa digitou no
+  checkout **sobrevive ao F5** na mesma aba — convidado ou logado
+  (rascunho da sessão preso à conta, que
   some ao fechar a aba, ao fechar o pedido ou ao trocar de conta).
+  O cadastro também guarda rascunho da sessão (sem as senhas) e a
+  edição de Meus dados sobrevive à sessão expirada, voltando ao
+  entrar de novo na mesma conta. Login avisa **Caps Lock** ligado e
+  espaço na ponta da senha.
   Depois do pedido, observação e troco são limpos, o tipo de
   recebimento volta para **Entrega** e os dados
   do convidado não ficam expostos no aparelho para a próxima pessoa.

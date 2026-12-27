@@ -3,7 +3,13 @@
   color-scheme: light;
   --laranja: #f9530b;
   --laranja-claro: #ff7a2f;
-  --laranja-escuro: #d63f04;
+  /* Laranja de texto pequeno no claro (link de troca de conta, "só
+     até" da promoção, selo da categoria no detalhe): um tom mais
+     fechado que o #d63f04 anterior, que ficava em 4,40:1 sobre o
+     fundo e 4,18:1 sobre o creme da foto. No tom do botão passa
+     de 4,5:1 nos dois (4,75:1 e 4,51:1; sobre branco, 4,96:1).
+     No escuro ele continua o #ffb37a próprio do tema. */
+  --laranja-escuro: #c74308;
   /* Laranja dos botões no claro: um tom mais fechado que o da marca
      para o texto branco passar de 4,5:1 (4,96:1; no hover, 6,60:1).
      O cabeçalho e o banner mantêm o laranja vivo da identidade. */
@@ -179,7 +185,10 @@ a { color: var(--azul); }
 }
 .sugestao-foto.sem-foto {
   display: flex; align-items: center; justify-content: center; text-align: center;
-  font-size: 11px; font-weight: 700; color: #7a6a5c; padding: 4px;
+  /* Um tom mais fechado que o --muted: o fundo creme da foto é o
+     mesmo nos dois temas, e o #7a6a5c caía para 4,16:1 no creme
+     do escuro; este fica em 5,92:1 no claro e 5,21:1 no escuro. */
+  font-size: 11px; font-weight: 700; color: #6b5b4d; padding: 4px;
 }
 .sugestao-info { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .sugestao-nome { font-weight: 700; line-height: 1.25; overflow-wrap: anywhere; }
@@ -332,9 +341,11 @@ a { color: var(--azul); }
   min-width: 0;
   color: #fff;
 }
+/* Os três banners são clicáveis (abrem o tema), então os três
+   mostram a mãozinha — antes só o laranja mostrava. */
 .banner-tema-laranja { background: linear-gradient(115deg, var(--laranja) 0%, #ff7a2f 60%, var(--laranja-claro) 100%); cursor: pointer; }
-.banner-tema-azul { background: linear-gradient(115deg, var(--azul-escuro) 0%, var(--azul) 55%, #1b3fae 100%); }
-.banner-tema-verde { background: linear-gradient(115deg, #174d24 0%, #256b31 55%, var(--verde) 100%); }
+.banner-tema-azul { background: linear-gradient(115deg, var(--azul-escuro) 0%, var(--azul) 55%, #1b3fae 100%); cursor: pointer; }
+.banner-tema-verde { background: linear-gradient(115deg, #174d24 0%, #256b31 55%, var(--verde) 100%); cursor: pointer; }
 .banner-inner {
   max-width: 1100px;
   margin: 0 auto;
@@ -466,11 +477,13 @@ a { color: var(--azul); }
 }
 .categoria.selecionada > span:not(.circulo) { color: var(--laranja-escuro); }
 .categoria span { font-weight: 700; color: var(--azul); font-size: 12px; line-height: 1.25; }
-/* Nome da categoria com altura de 2 linhas para todas: quem tem nome
-   curto ocupa o mesmo espaço de quem quebra em duas linhas, e a faixa
-   inteira fica uniforme (sem cortar texto: o excesso, se um dia
-   existir, transborda em vez de sumir). */
-.categoria > span:not(.circulo) { display: block; height: 30px; }
+/* Nome da categoria com altura mínima de 2 linhas para todas: quem
+   tem nome curto ocupa o mesmo espaço de quem quebra em duas linhas,
+   e a faixa inteira fica uniforme. É altura mínima, não fixa: nome
+   longo que precisa de uma terceira linha faz a faixa crescer junto
+   (sem cortar texto), em vez de transbordar por cima da seção de
+   baixo; palavra única muito longa quebra dentro do rótulo. */
+.categoria > span:not(.circulo) { display: block; min-height: 30px; overflow-wrap: anywhere; }
 
 /* Seções da página inicial (como no protótipo): uma por categoria, com
    até 4 produtos e um botão "Ver mais (N produtos)". */
@@ -981,6 +994,10 @@ legend { font-weight: 700; color: var(--azul); }
    no centro da linha. */
 .item-lista .item-info { flex: 1 1 0; min-width: 0; }
 .mini-foto.sem-foto { display: flex; align-items: center; justify-content: center; text-align: center; font-size: 11px; font-weight: 700; color: var(--muted); padding: 4px; }
+/* No escuro o fundo da miniatura continua creme, mas o --muted vira
+   bege claro e o "Sem foto" sumia sobre o creme (1,36:1): aqui ele
+   usa o mesmo tom fechado da sugestão de busca (5,21:1 no creme). */
+[data-tema="escuro"] .mini-foto.sem-foto { color: #6b5b4d; }
 #prod-imagem-atual .mini-foto { vertical-align: middle; margin-right: 6px; }
 .barra-exclusao {
   display: flex; align-items: center; gap: 12px; flex-wrap: nowrap;
@@ -1757,7 +1774,18 @@ body { overflow-x: clip; }
   .info-card { padding: 16px; }
   .card { padding: 16px; }
   .auth-icone { width: 56px; height: 56px; }
-  .detalhe { padding: 14px; margin-top: 16px; }
+  /* Uma coluna só no celular, repetida aqui de propósito: a regra
+     igual do bloco de celular mais antigo vinha ANTES do bloco de
+     tablet (max-width: 900px), e o tablet, por vir depois e também
+     valer no celular, anulava o 1fr e espremia foto e informações
+     em duas colunas. Neste bloco, depois do tablet, o 1fr vence no
+     celular e o tablet (641–900px) continua em duas colunas. Pelo
+     mesmo motivo o botão de compra volta ao tamanho do conteúdo:
+     a base posterior (flex: 1 1 200px, pensado para a fileira)
+     anulava o flex-basis: auto do celular e, na coluna, esses
+     200px virariam altura do botão. */
+  .detalhe { grid-template-columns: 1fr; padding: 14px; margin-top: 16px; }
+  .detalhe-compra .btn-block { flex-basis: auto; }
   .detalhe-foto { height: min(68vw, 280px); }
   .detalhe-info h2 { font-size: 23px; }
   .detalhe-preco { font-size: 26px; }
@@ -2268,6 +2296,10 @@ select:focus-visible, textarea:focus-visible, .produto:focus-visible {
   padding: 1px 6px; border-radius: 999px; vertical-align: 1px;
 }
 .variante-btn.selecionada .variante-selo { background: #fff; color: #b91c1c; }
+/* Preço riscado dentro da opção selecionada (fundo laranja nos dois
+   temas): o --muted sobre o laranja sumia (1,05:1); creme claro
+   mantém o riscado mais suave que o preço e passa de 4,5:1. */
+.variante-btn.selecionada .preco-antigo { color: #fff3e6; }
 .variante-estoque { font-size: 12px; font-weight: 700; opacity: .85; }
 .variante-btn.esgotada { opacity: .65; }
 
@@ -2359,7 +2391,11 @@ select:focus-visible, textarea:focus-visible, .produto:focus-visible {
 }
 .chip-horario.aberta { background: var(--verde); border-color: var(--verde); color: #fff; }
 [data-tema="escuro"] .chip-horario.aberta { color: #14240c; }
-.chip-horario.fechada { background: var(--areia); color: var(--muted); }
+/* Texto pequeno sobre a areia: o --muted ficava em 4,29:1 no
+   claro, então aqui vai um tom mais fechado (5,38:1); no escuro
+   o --muted claro sobre a areia escura já fica em 6,89:1. */
+.chip-horario.fechada { background: var(--areia); color: #6b5b4d; }
+[data-tema="escuro"] .chip-horario.fechada { color: var(--muted); }
 .chip-horario.parcial { background: var(--laranja-botao); border-color: var(--laranja-botao); color: #fff; }
 .linha-horario-seta { flex: 0 0 auto; color: var(--muted); font-weight: 800; }
 .editor-horario {

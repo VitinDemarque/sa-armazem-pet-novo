@@ -525,10 +525,12 @@ function aplicarEnderecoViaCep(prefixo, resultado, cep) {
   cepEnderecoAplicado[prefixo] = aplicadoNovo;
   if (prefixo === 'ck') {
     // Preenchimento automático também entra no contador e no
-    // rascunho do convidado (F5 não perde a rua que o CEP achou).
+    // rascunho do checkout (F5 não perde a rua que o CEP achou).
     atualizarContadoresCheckout();
     salvarRascunhoCheckoutConvidado();
   }
+  if (prefixo === 'reg') salvarRascunhoCadastroCliente();
+  if (prefixo === 'perfil') capturarRascunhoPerfilCliente();
   return preenchidos;
 }
 function buscarEnderecoPorCep(prefixo, cep) {
@@ -734,6 +736,11 @@ function formatarTelefone(valor) {
 
 let config = { taxa_entrega: 7, frete_gratis_acima: 100, formas_pagamento: ['Pix', 'Dinheiro', 'Cartão'], whatsapp: '5532988532033' };
 let categorias = [];
+// A faixa só sabe dizer "categoria não encontrada" depois de uma
+// carga de categorias que deu certo: falha de rede na abertura não
+// pode condenar um link válido nem deixar só "Todas" a sessão toda
+// (a recarga silenciosa tenta de novo — ver recarregarCategorias).
+let categoriasCarregadas = false;
 let produtos = [];
 let secoesHomeDados = null; // seções da home prontas do servidor (etapa 3)
 let totalGrade = 0; // total do filtro atual da grade (contador)
@@ -754,6 +761,41 @@ let voceQuisDizerBusca = '';
 // páginas do "Mostrar mais" e a posição, em vez de recarregar só a
 // primeira página e perder onde a pessoa estava.
 const gradeGuardadaPorRota = new Map();
+// Produto cujo cartão deve receber o foco ao voltar do detalhe
+// (botão voltar do navegador, Esc ou "Voltar à loja"): a grade é
+// redesenhada na volta e o cartão antigo some do DOM, então o foco
+// é devolvido ao cartão novo do mesmo produto, depois do desenho.
+let focoCartaoPendenteId = null;
+let produtoIdAntesDetalhe = null;
+function focarCartaoPendente() {
+  if (!focoCartaoPendenteId) return;
+  const viewLoja = document.getElementById('view-loja');
+  if (!viewLoja || viewLoja.hidden) return;
+  const cartoes = [...document.querySelectorAll(
+    `#produtos [data-produto-id="${focoCartaoPendenteId}"], `
+    + `#secoes-categorias [data-produto-id="${focoCartaoPendenteId}"]`)];
+  const cartao = cartoes.find((c) => c.offsetParent !== null) || cartoes[0];
+  if (cartao) {
+    focoCartaoPendenteId = null;
+    elementoAntesDetalhe = null;
+    produtoIdAntesDetalhe = null;
+    cartao.focus({ preventScroll: true });
+    return;
+  }
+  // Grade ainda carregando: espera o desenho de verdade. Carregou e
+  // o produto não está mais na lista (saiu do ar, filtro mudou): o
+  // foco vai para o título da lista, nunca para o corpo da página.
+  if (!carregandoProdutos) {
+    focoCartaoPendenteId = null;
+    elementoAntesDetalhe = null;
+    produtoIdAntesDetalhe = null;
+    const titulo = document.getElementById('titulo-produtos');
+    if (titulo) {
+      if (!titulo.hasAttribute('tabindex')) titulo.setAttribute('tabindex', '-1');
+      titulo.focus({ preventScroll: true });
+    }
+  }
+}
 // Opções guardadas num item antigo do carrinho (produto que ganhou
 // opções depois de entrar no carrinho): só valem se vierem no formato
 // que a conferência grava — id inteiro, rótulo texto, preço e estoque
@@ -862,6 +904,40 @@ let carrinho = interpretarCarrinhoSalvo(
 // — sem isso, salvar daqui apagava o que a outra aba tinha adicionado.
 let carrinhoConhecido = JSON.stringify(carrinho);
 
+// Teto do servidor para o pedido e para o espelho do carrinho:
+// 100 itens DIFERENTES (produto+opção). Sem trava na tela, o 101º
+// entrava, o pedido era recusado só no fim e o espelho do cliente
+// logado ficava com a composição velha em silêncio (o PUT voltava
+// 400 e a sincronização engolia). Adicionar item novo com o
+// carrinho cheio avisa na hora, nomeando quantos tirar.
+const LIMITE_ITENS_DIFERENTES_CARRINHO = 100;
+let ultimoAvisoCarrinhoAcimaLimite = '';
+function podeAdicionarItemDiferenteCarrinho() {
+  if (carrinho.length < LIMITE_ITENS_DIFERENTES_CARRINHO) return true;
+  const tirar = carrinho.length - LIMITE_ITENS_DIFERENTES_CARRINHO + 1;
+  toast(`Seu carrinho já tem ${carrinho.length} itens diferentes, `
+    + `o máximo é ${LIMITE_ITENS_DIFERENTES_CARRINHO}. Tire pelo menos `
+    + `${tirar} ${tirar === 1 ? 'item' : 'itens'} do carrinho para adicionar este.`,
+  false, 9000, { rotulo: 'Ver carrinho', aoClicar: abrirCarrinho });
+  return false;
+}
+// Carrinho que já passou do teto por outro caminho (mescla de outro
+// aparelho, outra aba, carrinho salvo antigo): avisa nomeando o
+// excesso, uma vez por composição — nunca em silêncio, nunca em
+// enxurrada a cada sincronização.
+function avisarCarrinhoAcimaLimite() {
+  const excesso = carrinho.length - LIMITE_ITENS_DIFERENTES_CARRINHO;
+  if (excesso <= 0) { ultimoAvisoCarrinhoAcimaLimite = ''; return false; }
+  const assinatura = `${carrinho.length}|${carrinhoConhecido}`;
+  if (assinatura === ultimoAvisoCarrinhoAcimaLimite) return true;
+  ultimoAvisoCarrinhoAcimaLimite = assinatura;
+  toast(`Seu carrinho tem ${carrinho.length} itens diferentes, `
+    + `o máximo é ${LIMITE_ITENS_DIFERENTES_CARRINHO}. Tire pelo menos `
+    + `${excesso} ${excesso === 1 ? 'item' : 'itens'} para conseguir fechar o pedido.`,
+  false, 10000, { rotulo: 'Ver carrinho', aoClicar: abrirCarrinho });
+  return true;
+}
+
 const tokenCliente = () => localStorage.getItem('token_cliente');
 const tokenAdmin = () => localStorage.getItem('token_admin');
 
@@ -942,12 +1018,25 @@ function limparConteudoPorId(ids) {
 // compartilhado, para quem abrisse a conta depois.
 function limparDadosClienteDOM(opcoes = {}) {
   const preservarCheckout = !!opcoes.preservarCheckout;
-  rascunhoPerfilCliente = null;
-  // Rascunho de Meus dados guardado na sessão também é da conta
-  // que saiu (chave literal: esta limpeza roda antes de a
-  // constante do rascunho ser definida no arquivo).
+  // Rascunho de Meus dados NÃO morre nesta limpeza: sessão que
+  // expirou no meio da edição (ou troca para o lojista) mantém o
+  // rascunho preso ao id da conta, na sessão, para voltar quando a
+  // MESMA conta entrar de novo — outra conta nunca o restaura (e o
+  // apaga ao tentar). Só o Sair confirmado pela pessoa, que já
+  // perguntou sobre as alterações não salvas, descarta de verdade
+  // (descartarRascunhoPerfil). Chave literal: esta limpeza roda
+  // antes de a constante do rascunho ser definida no arquivo.
+  if (opcoes.descartarRascunhoPerfil) {
+    rascunhoPerfilCliente = null;
+    try {
+      sessionStorage.removeItem('rascunho_perfil_cliente');
+    } catch (e) { /* segue */ }
+  }
+  // Rascunho de cadastro (sem senha) também sai com a conta: quem
+  // entrou/saiu neste aparelho não deixa nome/endereço digitados
+  // para a próxima pessoa abrir o Criar conta e ver.
   try {
-    sessionStorage.removeItem('rascunho_perfil_cliente');
+    sessionStorage.removeItem('rascunho_cadastro_cliente');
   } catch (e) { /* segue */ }
   tokenPerfilClienteTela = '';
   listaMeusPedidos = [];
@@ -1237,8 +1326,13 @@ function encerrarSessaoAdmin(revogar = false) {
   document.getElementById('admin-auth').hidden = false;
   return tinha;
 }
-function encerrarSessaoCliente(revogar = false) {
+function encerrarSessaoCliente(revogar = false, opcoes = {}) {
   const tinha = !!tokenCliente();
+  // Edição de Meus dados ainda na tela vira rascunho ANTES de o
+  // token sair (a gravação na sessão é presa ao id da conta):
+  // sessão expirada detectada pelo aviso de andamento/menu não
+  // apaga o digitado sem perguntar.
+  if (tinha) capturarRascunhoPerfilCliente();
   // Esvaziar/mexer no carrinho e sair em seguida não deixa
   // carrinho fantasma no espelho: o que estava esperando a
   // esperinha (ou o retry) vai agora, com keepalive, antes de a
@@ -1279,7 +1373,9 @@ function encerrarSessaoCliente(revogar = false) {
   nomePerfilAplicado = '';
   telefonePerfilAplicado = '';
   perfilClienteEsperado = null;
-  limparDadosClienteDOM();
+  limparDadosClienteDOM({
+    descartarRascunhoPerfil: !!opcoes.descartarRascunhoPerfil,
+  });
   atualizarBotaoConta();
   return tinha;
 }
@@ -1288,6 +1384,9 @@ function encerrarSessaoCliente(revogar = false) {
 // aos outros caminhos, mas preserva o checkout digitado e aberto —
 // a pessoa entra de novo ou fecha como convidada, sem redigitar.
 function encerrarSessaoClientePreservandoCheckout() {
+  // Idem: edição de Meus dados aberta atrás do checkout não some
+  // com a sessão expirada — fica o rascunho preso à conta.
+  if (tokenCliente()) capturarRascunhoPerfilCliente();
   clearTimeout(timerSyncCarrinhoServidor);
   timerSyncCarrinhoServidor = null;
   clearTimeout(timerAtividadeCarrinhoServidor);
@@ -1323,6 +1422,9 @@ function encerrarSessaoClientePreservandoCheckout() {
 // neste navegador, a sessão dele termina aqui. Devolve se ele saiu,
 // para a tela avisar.
 function entrarComoCliente(token, nome = '') {
+  // Entrou (conta nova ou existente): rascunho de cadastro não fica
+  // esperando a próxima pessoa neste aparelho.
+  limparRascunhoCadastroCliente();
   const saiuLojista = encerrarSessaoAdmin(true);
   perfilClienteEsperado = null; // foto do perfil é da conta anterior
   localStorage.setItem('token_cliente', token);
@@ -1797,7 +1899,9 @@ async function comCarregandoLista(ids, acao) {
 }
 
 function mostrar(idLoja, idConta, idAdmin) {
-  fecharMenu();
+  // Trocar de tela fecha o menu sem devolver o foco ao ☰: ele fica
+  // na tela que saiu (conta/lojista nem têm esse botão visível).
+  fecharMenu({ semFoco: true });
   document.getElementById('view-loja').hidden = !idLoja;
   document.getElementById('view-conta').hidden = !idConta;
   document.getElementById('view-admin').hidden = !idAdmin;
@@ -1835,8 +1939,20 @@ function renderMenuCategorias() {
   const el = document.getElementById('menu-categorias');
   if (!el) return;
   const todas = [{ id: '', nome: 'Todas' }, ...ordenarCategorias(categorias)];
+  // Recarga de categorias com o menu aberto e o foco numa categoria
+  // dele: redesenhar não larga o foco no corpo — volta para a mesma
+  // categoria, ou para "Todas" se ela foi excluída em outro aparelho.
+  const ativo = document.activeElement;
+  const focoNoMenu = !!(ativo && ativo !== document.body && el.contains(ativo));
+  const focoAcao = focoNoMenu ? (ativo.getAttribute('onclick') || '') : '';
   el.innerHTML = todas.map((c) => `
     <button type="button" class="menu-item" onclick="menuCategoria('${c.id}')">${esc(c.nome)}</button>`).join('');
+  if (focoNoMenu && focoAcao) {
+    const botoes = [...el.querySelectorAll('button')];
+    const mesmo = botoes.find((b) => b.getAttribute('onclick') === focoAcao)
+      || botoes[0];
+    if (mesmo) mesmo.focus({ preventScroll: true });
+  }
 }
 function abrirMenu() {
   atualizarBotaoConta();
@@ -1844,22 +1960,45 @@ function abrirMenu() {
   document.getElementById('menu').hidden = false;
   document.getElementById('btn-menu').setAttribute('aria-expanded', 'true');
 }
-function fecharMenu() {
-  document.getElementById('menu').hidden = true;
+function fecharMenu(opcoes = {}) {
+  const menu = document.getElementById('menu');
+  const estavaAberto = !menu.hidden;
+  const ativo = document.activeElement;
+  const focoDentro = !!(ativo && menu.contains(ativo));
+  menu.hidden = true;
   document.getElementById('btn-menu').setAttribute('aria-expanded', 'false');
+  // Fechar com o foco dentro do menu (✕, Esc, item do teclado) não
+  // larga o foco no corpo da página: ele volta para o botão ☰.
+  // Clique fora não rouba o foco de onde a pessoa clicou, e trocar
+  // de tela (semFoco) também não — lá o ☰ nem está visível.
+  if (estavaAberto && !opcoes.semFoco
+      && (focoDentro || opcoes.devolverFoco)) {
+    document.getElementById('btn-menu').focus({ preventScroll: true });
+  }
 }
 function alternarMenu() {
   if (document.getElementById('menu').hidden) abrirMenu();
   else fecharMenu();
 }
-function menuConta() { fecharMenu(); abrirConta(); }
-function menuAdmin() { fecharMenu(); mostrarAdmin(); }
+function menuConta() { fecharMenu({ semFoco: true }); abrirConta(); }
+function menuAdmin() { fecharMenu({ semFoco: true }); mostrarAdmin(); }
 function menuCategoria(id) {
   fecharMenu();
   mostrarLoja();
   filtrarCategoria(id);
   rolarParaProdutos();
 }
+// Menu fecha quando o foco sai dele de verdade (Tab até o próximo
+// elemento da página, clique num campo): foco no ☰ ou dentro do
+// menu mantém aberto. Sem devolver foco — ele já foi para onde a
+// pessoa mandou.
+document.addEventListener('focusin', (e) => {
+  const menu = document.getElementById('menu');
+  if (!menu || menu.hidden) return;
+  if (e.target.closest && (e.target.closest('#menu')
+      || e.target.closest('#btn-menu'))) return;
+  fecharMenu({ semFoco: true });
+});
 // Fecha o menu clicando fora dele (no botão ☰ ou dentro do menu, não).
 document.addEventListener('click', (e) => {
   const menu = document.getElementById('menu');
@@ -2040,6 +2179,15 @@ async function aplicarRotaAtual(opcoes = {}) {
   const partes = bruto.split('/').filter((p) => p !== '');
   const decodificar = (s) => { try { return decodeURIComponent(s); } catch (e) { return s; } };
   const rolagemSalva = Number(history.state && history.state.scrollY) || 0;
+  // Voltando do detalhe pelo navegador: o cartão do produto recebe
+  // o foco de novo depois que a lista redesenhar (focarCartaoPendente,
+  // chamado no fim do renderProdutos). Abrir a loja/conta por outro
+  // caminho não rouba foco nenhum.
+  const voltandoDoDetalhe = !document.getElementById('view-detalhe').hidden
+    && !!produtoIdAntesDetalhe
+    && !(partes[0] === 'produto' && /^\d+$/.test(partes[1] || ''))
+    && partes[0] !== 'conta';
+  if (voltandoDoDetalhe) focoCartaoPendenteId = produtoIdAntesDetalhe;
   aplicandoRota = true;
   try {
     if (partes[0] === 'produto' && /^\d+$/.test(partes[1] || '')) {
@@ -2092,7 +2240,38 @@ async function aplicarRotaAtual(opcoes = {}) {
     } else if ((partes[0] === 'categoria' || partes[0] === 'categorias') && partes[1]) {
       const ids = decodificar(partes[1]).split(',').map((s) => s.trim()).filter(Boolean);
       const validos = ids.filter((id) => categorias.some((c) => String(c.id) === String(id)));
-      if (validos.length) {
+      if (!categoriasCarregadas) {
+        // Categorias ainda não carregaram (falha de rede na abertura):
+        // o link não é condenado — o filtro vai como está e a recarga
+        // silenciosa confere quando as categorias chegarem.
+        categoriaFiltro = ids.join(',');
+        titulo = tituloCategoriasRota(ids);
+        mostrarVoltar = ids.length > 1;
+      } else if (validos.length < ids.length) {
+        // Link de categoria que não existe mais (excluída, endereço
+        // velho digitado): avisa igual ao produto não encontrado e
+        // limpa o endereço — sobra só o que existe, ou a loja toda.
+        toast('Categoria não encontrada. Ela pode ter sido excluída — '
+          + (validos.length
+            ? 'mostramos as categorias que ainda existem.'
+            : 'mostramos a loja toda.'), false, 7000);
+        const rotaLimpa = validos.length
+          ? (validos.length > 1
+            ? `#/categorias/${validos.join(',')}` : `#/categoria/${validos[0]}`)
+          : '#/';
+        // Grade guardada do endereço inválido não ressuscita a
+        // categoria excluída num voltar futuro.
+        gradeGuardadaPorRota.delete(location.hash || '#/');
+        try {
+          history.replaceState(
+            { ...(history.state || {}), loja: true }, '', rotaLimpa);
+        } catch (e) { /* sem histórico: a tela já está limpa */ }
+        if (validos.length) {
+          categoriaFiltro = validos.join(',');
+          titulo = tituloCategoriasRota(validos);
+          mostrarVoltar = validos.length > 1;
+        }
+      } else if (validos.length) {
         categoriaFiltro = validos.join(',');
         titulo = tituloCategoriasRota(validos);
         mostrarVoltar = validos.length > 1;
@@ -4393,6 +4572,23 @@ function aplicarConfig(cfg) {
       + habilitados.map((f) => `<option>${esc(f)}</option>`).join('')
     : '<option value="">Nenhuma forma de pagamento disponível</option>';
   sel.value = habilitados.includes(escolhido) ? escolhido : '';
+  if (!sel.value) {
+    // F5 com a config ainda sem as opções na hora de restaurar o
+    // rascunho do checkout: quando as formas chegam, a escolhida
+    // volta (só da mesma conta/convidado, dentro da validade).
+    try {
+      const dados = JSON.parse(
+        sessionStorage.getItem('rascunho_checkout_convidado') || 'null');
+      const contaAtual = idContaClienteAtual();
+      if (dados && typeof dados['ck-pagamento'] === 'string'
+          && habilitados.includes(dados['ck-pagamento'])
+          && (dados.conta_id == null || dados.conta_id === contaAtual)
+          && Number.isFinite(Number(dados.quando))
+          && Date.now() - Number(dados.quando) <= 24 * 60 * 60 * 1000) {
+        sel.value = dados['ck-pagamento'];
+      }
+    } catch (e) { /* sem rascunho: pagamento nasce sem escolha */ }
+  }
   atualizarCampoTroco();
   atualizarInfoHorarioCheckout();
   atualizarCarrinho();
@@ -4409,10 +4605,97 @@ async function recarregarConfig() {
   } catch (e) { console.error(e); return false; }
 }
 
+// Faixa de categorias acompanha a loja sem F5: categoria criada,
+// renomeada, reordenada ou excluída em outro aparelho entra na
+// recarga silenciosa da vitrine (e na conferência de minuto em
+// minuto), preservando o foco de quem está na faixa/menu — sem
+// mudança, nem redesenha. Falha de rede mantém as categorias
+// atuais (nunca volta para só "Todas") e a próxima recarga tenta
+// de novo: a sessão não fica condenada por uma falha na abertura.
+let recarregandoCategorias = false;
+async function recarregarCategorias() {
+  if (recarregandoCategorias) return false;
+  recarregandoCategorias = true;
+  try {
+    const novas = await api('/api/categorias');
+    if (!Array.isArray(novas)) return false;
+    const primeiraCarga = !categoriasCarregadas;
+    categoriasCarregadas = true;
+    // Assinatura só do que a faixa/banner usam: contagem de produtos
+    // mudando em outro aparelho não redesenha a faixa à toa.
+    const assinatura = (lista) => JSON.stringify((lista || []).map(
+      (c) => [c.id, c.nome, c.ordem ?? null, c.icone || '', c.slug || '']));
+    if (!primeiraCarga && assinatura(novas) === assinatura(categorias)) {
+      return true; // igual: faixa, foco e rolagem ficam como estão
+    }
+    categorias = novas;
+    // Filtro preso numa categoria que sumiu (excluída em outro
+    // aparelho, ou link inválido que entrou sem as categorias
+    // terem carregado): tira o id morto do filtro e limpa o
+    // endereço, em vez de a grade ficar vazia sem explicação.
+    let filtroMudou = false;
+    if (categoriaFiltro && categoriaFiltro !== 'sem') {
+      const ids = String(categoriaFiltro).split(',')
+        .map((x) => x.trim()).filter(Boolean);
+      const validos = ids.filter(
+        (id) => categorias.some((c) => String(c.id) === String(id)));
+      if (validos.length < ids.length) {
+        filtroMudou = true;
+        categoriaFiltro = validos.join(',');
+        if (filtroGradeAtual
+            && String(filtroGradeAtual.categoriaFiltro || '')
+              === ids.join(',')) {
+          filtroGradeAtual = { ...filtroGradeAtual, categoriaFiltro };
+        }
+        const bruto = String(location.hash || '')
+          .replace(/^#\/?/, '').split('/').filter(Boolean);
+        if ((bruto[0] === 'categoria' || bruto[0] === 'categorias')
+            && bruto[1] && bruto[1] !== 'sem') {
+          gradeGuardadaPorRota.delete(location.hash || '#/');
+          try {
+            history.replaceState({ ...(history.state || {}), loja: true }, '',
+              validos.length
+                ? (validos.length > 1
+                  ? `#/categorias/${validos.join(',')}`
+                  : `#/categoria/${validos[0]}`)
+                : '#/');
+          } catch (e) { /* sem histórico: a tela já está limpa */ }
+        }
+        toast('Categoria não encontrada. Ela pode ter sido excluída — '
+          + (validos.length
+            ? 'mostramos as categorias que ainda existem.'
+            : 'mostramos a loja toda.'), false, 7000);
+      }
+    }
+    // Título da grade acompanha nome novo da categoria filtrada
+    // (renomeada em outro aparelho), sem tocar em busca/ofertas.
+    if (categoriaFiltro && categoriaFiltro !== 'sem'
+        && filtroGradeAtual && !filtroGradeAtual.busca
+        && !filtroGradeAtual.somenteOfertas) {
+      document.getElementById('titulo-produtos').textContent =
+        tituloCategoriasRota(
+          String(categoriaFiltro).split(',').filter(Boolean));
+    } else if (filtroMudou && !categoriaFiltro
+        && filtroGradeAtual && !filtroGradeAtual.busca
+        && !filtroGradeAtual.somenteOfertas) {
+      document.getElementById('titulo-produtos').textContent =
+        'Nossos produtos';
+    }
+    renderCategorias(); // preserva o foco na faixa e no menu
+    return filtroMudou ? 'filtro-mudou' : true;
+  } catch (e) {
+    return false; // mantém as atuais; a próxima recarga tenta de novo
+  } finally {
+    recarregandoCategorias = false;
+  }
+}
+
 async function carregarTudo() {
   await recarregarConfig();
 
-  categorias = await api('/api/categorias').catch(() => []);
+  // Falha aqui não deixa só "Todas" pela sessão toda: a recarga
+  // silenciosa (voltar à aba, conferência periódica) busca de novo.
+  await recarregarCategorias();
   renderCategorias();
   // Endereço com # manda no que abre: atualizar no produto, numa
   // categoria ou numa busca volta para o mesmo lugar.
@@ -4478,10 +4761,35 @@ async function mostrarMaisGrade(botao) {
     if (filtro.somenteOfertas) params.set('promocao', '1');
     const r = await api('/api/produtos?' + params.toString());
     if (seqDoFiltro !== seqCarregar) return;
-    const novos = (r.produtos || []).filter((p) => !produtos.some((x) => x.id === p.id));
+    const recebidos = r.produtos || [];
+    const novos = recebidos.filter((p) => !produtos.some((x) => x.id === p.id));
+    const totalNovo = r.total ?? totalGrade;
+    if (!novos.length && produtos.length < totalNovo) {
+      // Página vazia ou só com duplicados, mas o total diz que há
+      // mais: um produto mudou de estoque/preço e trocou de lugar
+      // na ordenação entre uma página e outra — pelo cursor ele foi
+      // pulado e clicar de novo repetia a mesma página vazia em
+      // loop. Recarrega a grade do começo preservando quantas
+      // páginas já estavam abertas (mais esta), na ordem fresca do
+      // servidor: o pulado entra e o cursor volta a andar.
+      const paginaAntes = paginaGrade;
+      paginaGrade = paginaAntes + 1;
+      const seqAntesRecarga = seqCarregar;
+      const recarregou = await carregarProdutos(
+        { silencioso: true, preservarPaginas: true });
+      if (seqCarregar !== seqAntesRecarga + 1) return; // filtro trocou no meio
+      if (!recarregou) {
+        // Recarga falhou: a lista atual fica e a página não avança,
+        // para o próximo clique tentar a mesma página de novo.
+        paginaGrade = paginaAntes;
+        toast('Não consegui carregar mais produtos agora. Confira sua internet e tente de novo.');
+        renderProdutos();
+      }
+      return;
+    }
     produtos = produtos.concat(novos);
     if (r.cursor_proxima) cursorGrade = r.cursor_proxima;
-    totalGrade = r.total ?? totalGrade;
+    totalGrade = totalNovo;
     paginaGrade = r.pagina ?? (paginaGrade + 1);
     renderProdutos();
   } catch (e) {
@@ -4767,10 +5075,13 @@ async function recarregarVitrinePreservandoEstado(opcoes = {}) {
   const foco = capturarFocoVitrine();
   const seqAntes = seqCarregar;
   try {
-    // Configuração (banner de promoção, taxa, pagamentos) e vitrine
-    // juntas; o carrinho não é tocado além de redesenhar os preços.
-    await Promise.all([recarregarConfig(),
-      carregarProdutos({ silencioso: true, preservarPaginas: true })]);
+    // Configuração (banner de promoção, taxa, pagamentos), faixa de
+    // categorias e vitrine juntas; o carrinho não é tocado além de
+    // redesenhar os preços. Categorias antes dos produtos: filtro
+    // de categoria excluída em outro aparelho é limpo antes de a
+    // grade recarregar, não depois.
+    await Promise.all([recarregarConfig(), recarregarCategorias()]);
+    await carregarProdutos({ silencioso: true, preservarPaginas: true });
     // A pessoa trocou de filtro/busca no meio: a carga dela manda,
     // esta recarga não restaura rolagem/foco por cima.
     if (seqCarregar !== seqAntes + 1) return true;
@@ -4808,6 +5119,13 @@ async function conferirConfigPeriodica() {
   const viradaAntes = config && config.proxima_virada_promocao;
   const temAntes = !!(config && config.tem_promocao_ativa);
   try {
+    // Categoria criada/renomeada/excluída em outro aparelho aparece
+    // sem F5 e sem sair da aba (mesmo ritmo leve da config). Se o
+    // filtro caiu porque a categoria sumiu, a grade recarrega junto.
+    const categoriasRecarregadas = await recarregarCategorias();
+    if (categoriasRecarregadas === 'filtro-mudou') {
+      recarregarVitrinePreservandoEstado({ forcar: true });
+    }
     if (!await recarregarConfig()) return;
     const viradaAgora = config && config.proxima_virada_promocao;
     if (viradaAgora !== viradaAntes
@@ -5149,8 +5467,11 @@ function renderCategorias() {
       <span>${esc(nomeNaFaixa(c.nome))}</span>
     </button>`).join('');
   if (focoNaFaixa && focoAcao) {
-    const mesmo = [...el.querySelectorAll('button')]
-      .find((b) => b.getAttribute('onclick') === focoAcao);
+    const botoes = [...el.querySelectorAll('button')];
+    // Mesma categoria; se ela foi excluída em outro aparelho, o
+    // foco vai para "Todas" em vez de cair no corpo da página.
+    const mesmo = botoes.find((b) => b.getAttribute('onclick') === focoAcao)
+      || botoes[0];
     if (mesmo) mesmo.focus({ preventScroll: true });
   }
   renderMenuCategorias();
@@ -5544,6 +5865,7 @@ function renderProdutos() {
     vazio.innerHTML = 'Não consegui carregar os produtos agora. Confira sua internet e tente de novo.<br>'
       + '<button type="button" class="btn-ver-mais" onclick="carregarProdutos({ manterFiltro: true })">Tentar de novo</button>';
     observarFotos();
+    focarCartaoPendente();
     return;
   }
 
@@ -5588,6 +5910,7 @@ function renderProdutos() {
     }
   }
   observarFotos();
+  focarCartaoPendente();
 }
 
 // ---------------------------------------------------------------------------
@@ -5603,6 +5926,7 @@ let seqDetalhe = 0;
 let elementoAntesDetalhe = null;
 async function abrirDetalhe(id, elemento) {
   if (elemento) elementoAntesDetalhe = elemento;
+  produtoIdAntesDetalhe = id;
   registrarRota(`#/produto/${id}`);
   const seq = ++seqDetalhe;
   // Feedback imediato do clique: o cartão/sugestão marca que está
@@ -5646,11 +5970,12 @@ async function abrirDetalhe(id, elemento) {
 }
 
 function fecharDetalhe() {
-  const voltarFoco = elementoAntesDetalhe;
-  elementoAntesDetalhe = null;
-  setTimeout(() => {
-    if (voltarFoco && voltarFoco.isConnected) voltarFoco.focus({ preventScroll: true });
-  }, 50);
+  // O foco volta para o cartão do produto na lista redesenhada
+  // (focarCartaoPendente no renderProdutos): o cartão antigo pode
+  // ter saído do DOM na volta, e focar o elemento velho perdia o
+  // foco no corpo da página.
+  focoCartaoPendenteId = produtoIdAntesDetalhe
+    || (detalheProduto && detalheProduto.id) || null;
   // Veio de uma lista da própria loja: voltar do navegador e este
   // botão fazem a mesma coisa, devolvendo a lista de origem.
   if (/^#\/produto\/\d+$/.test(location.hash) && history.state && history.state.interno) {
@@ -5817,6 +6142,9 @@ function adicionarDetalheAoCarrinho() {
     toast(`Você já tem ${jaNoCarrinho} no carrinho e só temos ${estoque} em estoque.`);
     return;
   }
+  // Item diferente novo com 100 já no carrinho não entra (teto do
+  // pedido/espelho): avisa quantos tirar, em vez de recusar só no fim.
+  if (!existente && !podeAdicionarItemDiferenteCarrinho()) return;
   // Nunca passa do estoque: se pediu mais do que resta, entra só o resto.
   const quantidade = Math.min(detalheQtd, estoque - jaNoCarrinho, 999 - jaNoCarrinho);
   if (existente) existente.quantidade += quantidade;
@@ -6122,6 +6450,14 @@ async function sincronizarCarrinhoServidor(opcoes = {}) {
     return;
   }
   const itens = itensCarrinhoParaServidor();
+  if (!somenteAtividade && itens.length > LIMITE_ITENS_DIFERENTES_CARRINHO) {
+    // Acima do teto o servidor recusa o espelho inteiro: mandar
+    // assim deixava a composição velha no lojista em silêncio.
+    // Avisa nomeando o excesso e não marca nada como sincronizado;
+    // tirar o excesso sincroniza a composição atual de novo.
+    avisarCarrinhoAcimaLimite();
+    return;
+  }
   if (!somenteAtividade && !itens.length
       && !carrinhoMexidoNestaSessao && !forcarAtividade) return;
   const assinatura = assinaturaComposicaoCarrinhoLocal();
@@ -6454,8 +6790,10 @@ async function restaurarCarrinhoDoServidor(token, tentativa = 0,
 // do carrinho novo de outro aparelho.
 function enviarCarrinhoKeepalive(token) {
   if (!token) return;
+  const itensKeepalive = itensCarrinhoParaServidor();
   const corpo = mudancaCarrinhoNaoSincronizada(token)
-    ? { itens: itensCarrinhoParaServidor() }
+      && itensKeepalive.length <= LIMITE_ITENS_DIFERENTES_CARRINHO
+    ? { itens: itensKeepalive }
     : { itens: [], atividade: true };
   try {
     fetch('/api/carrinho', {
@@ -6503,6 +6841,7 @@ function adicionarAoCarrinho(id) {
     return;
   }
   if (item && item.quantidade >= 999) { toast('Quantidade máxima por item: 999.'); return; }
+  if (!item && !podeAdicionarItemDiferenteCarrinho()) return;
   if (item) item.quantidade += 1;
   else carrinho.push({
     produto_id: id, variante_id: null, variante_rotulo: '',
@@ -6557,6 +6896,7 @@ function alterarQtd(id, delta, varianteId = null) {
         const jaVoltou = carrinho.find((i) => i.produto_id === id
           && (i.variante_id || null) === (varianteId || null));
         if (jaVoltou) jaVoltou.quantidade = Math.min(999, jaVoltou.quantidade + 1);
+        else if (!podeAdicionarItemDiferenteCarrinho()) return;
         else carrinho.splice(Math.min(indiceAntes, carrinho.length), 0, removido);
         salvarCarrinho();
         if (!varianteId) atualizaAcaoCard(id);
@@ -7237,23 +7577,31 @@ function iniciarContadoresCheckout() {
   atualizarContadoresCheckout();
 }
 
-// Rascunho do checkout do CONVIDADO na sessão do navegador:
-// atualizar a página (F5) no meio da compra não apaga nome,
-// telefone, endereço, pagamento e observações já digitados — antes
-// só o carrinho sobrevivia. É sessionStorage (some ao fechar a aba)
-// e só para convidado: quem tem conta preenche pelo perfil, pedido
-// fechado limpa o rascunho e trocar de conta também.
+// Rascunho do checkout na sessão do navegador, para convidado E
+// para cliente logado: atualizar a página (F5) no meio da compra
+// não apaga nome, telefone, endereço, observações, pagamento,
+// troco e entrega/retirada já escolhidos — antes o logado perdia
+// observação/pagamento/troco/retirada no F5 (o perfil só repõe
+// nome/telefone/endereço). É sessionStorage (some ao fechar a
+// aba), válido por 24h e preso à conta que digitou (conta_id;
+// convidado é null): outra conta neste aparelho nunca restaura o
+// rascunho alheio. Pedido fechado limpa o rascunho e sair/trocar
+// de conta também (limparDadosClienteDOM); sessão expirada com o
+// checkout aberto preserva, para a mesma conta voltar e continuar.
 const CHAVE_RASCUNHO_CHECKOUT = 'rascunho_checkout_convidado';
 const CAMPOS_RASCUNHO_CHECKOUT = [
   'ck-nome', 'ck-telefone', 'ck-cep', 'ck-endereco', 'ck-numero',
   'ck-bairro', 'ck-complemento', 'ck-referencia', 'ck-observacoes',
   'ck-pagamento', 'ck-troco',
 ];
-let rascunhoCheckoutRestaurado = false;
+// Para qual conta o rascunho já foi restaurado nesta página
+// ('convidado' ou o id): entrar de novo na mesma conta depois da
+// sessão expirar restaura de novo; abrir o checkout repetido na
+// mesma conta não sobrescreve o que está na tela.
+let rascunhoCheckoutRestauradoPara = null;
 function salvarRascunhoCheckoutConvidado() {
-  if (tokenCliente()) return;
   try {
-    const dados = { quando: Date.now() };
+    const dados = { quando: Date.now(), conta_id: idContaClienteAtual() };
     for (const id of CAMPOS_RASCUNHO_CHECKOUT) {
       const campo = document.getElementById(id);
       if (campo) dados[id] = campo.value;
@@ -7267,33 +7615,57 @@ function salvarRascunhoCheckoutConvidado() {
   } catch (e) { /* sem sessionStorage: vale o que está na tela */ }
 }
 function limparRascunhoCheckoutConvidado() {
+  rascunhoCheckoutRestauradoPara = null;
   try { sessionStorage.removeItem(CHAVE_RASCUNHO_CHECKOUT); } catch (e) { /* segue */ }
 }
 function restaurarRascunhoCheckoutConvidado() {
-  if (rascunhoCheckoutRestaurado || tokenCliente()) return;
-  rascunhoCheckoutRestaurado = true;
+  const contaAtual = idContaClienteAtual();
+  const chaveConta = contaAtual == null ? 'convidado' : String(contaAtual);
+  if (rascunhoCheckoutRestauradoPara === chaveConta) return;
   let dados = null;
   try { dados = JSON.parse(sessionStorage.getItem(CHAVE_RASCUNHO_CHECKOUT) || 'null'); }
   catch (e) { dados = null; }
-  if (!dados || typeof dados !== 'object'
+  if (!dados || typeof dados !== 'object' || Array.isArray(dados)
       || !Number.isFinite(Number(dados.quando))
       || Date.now() - Number(dados.quando) > 24 * 60 * 60 * 1000) {
-    limparRascunhoCheckoutConvidado();
+    if (dados) limparRascunhoCheckoutConvidado();
+    rascunhoCheckoutRestauradoPara = chaveConta;
     return;
   }
+  // Rascunho de outra conta não volta: logado em outra conta, ele é
+  // apagado; como convidado (sessão expirou), ele espera a mesma
+  // conta entrar de novo, sem preencher nada agora.
+  const contaRascunho = dados.conta_id == null ? null : dados.conta_id;
+  // Rascunho de convidado é adotado pela conta que acabou de entrar
+  // pelo checkout (mesma pessoa, mesma compra) e passa a ser dela.
+  const adotarDeConvidado = contaRascunho == null && contaAtual != null;
+  if (contaRascunho !== contaAtual && !adotarDeConvidado) {
+    if (contaAtual != null) limparRascunhoCheckoutConvidado();
+    rascunhoCheckoutRestauradoPara = chaveConta;
+    return;
+  }
+  rascunhoCheckoutRestauradoPara = chaveConta;
   for (const id of CAMPOS_RASCUNHO_CHECKOUT) {
     const campo = document.getElementById(id);
-    if (campo && typeof dados[id] === 'string' && !campo.value) {
-      campo.value = dados[id];
+    if (!campo || typeof dados[id] !== 'string' || !dados[id]) continue;
+    if (id === 'ck-pagamento') {
+      // Pagamento só volta se ainda estiver habilitado na loja.
+      if (!campo.value
+          && [...campo.options].some((o) => o.value === dados[id])) {
+        campo.value = dados[id];
+      }
+    } else if (!campo.value) {
+      campo.value = dados[id].slice(0, 1000);
     }
   }
   const seletor = seletorPaisDoCampo('ck-telefone');
   if (seletor && typeof dados.pais_telefone === 'string'
-      && [...seletor.options].some((o) => o.value === dados.pais_telefone)) {
+      && [...seletor.options].some((o) => o.value === dados.pais_telefone)
+      && document.getElementById('ck-telefone').value) {
     seletor.value = dados.pais_telefone;
   }
   const semNumero = document.getElementById('ck-sem-numero');
-  if (semNumero && dados.sem_numero === true) {
+  if (semNumero && dados.sem_numero === true && !semNumero.checked) {
     semNumero.checked = true;
     alternarSemNumero('ck');
   }
@@ -7308,12 +7680,20 @@ function restaurarRascunhoCheckoutConvidado() {
   cepBuscaBemSucedida.ck = cepUltimaBusca.ck.length === 8;
   atualizarCampoTroco();
   atualizarContadoresCheckout();
+  if (adotarDeConvidado) salvarRascunhoCheckoutConvidado();
 }
 function iniciarRascunhoCheckoutConvidado() {
   const modal = document.querySelector('.modal-checkout');
   if (!modal) return;
   modal.addEventListener('input', salvarRascunhoCheckoutConvidado);
   modal.addEventListener('change', salvarRascunhoCheckoutConvidado);
+  // F5/fechar a aba com o checkout aberto captura também o que foi
+  // preenchido sem digitação (perfil, CEP). Checkout fechado não
+  // salva por cima do rascunho guardado.
+  window.addEventListener('pagehide', () => {
+    const backdrop = document.getElementById('checkout-backdrop');
+    if (backdrop && !backdrop.hidden) salvarRascunhoCheckoutConvidado();
+  });
 }
 
 // Validação do nome/endereço do pedido igual à do servidor (a tela
@@ -7528,8 +7908,14 @@ async function abrirCheckout() {
 async function abrirCheckoutConferido() {
   sincronizarCarrinhoOutraAba();
   if (carrinho.length === 0) { toast('Seu carrinho está vazio.'); return; }
-  // Convidado que atualizou a página: o que ele já tinha digitado
-  // volta antes de o checkout aparecer.
+  if (carrinho.length > LIMITE_ITENS_DIFERENTES_CARRINHO) {
+    ultimoAvisoCarrinhoAcimaLimite = ''; // aqui avisa sempre, é o portão
+    avisarCarrinhoAcimaLimite();
+    abrirCarrinho();
+    return;
+  }
+  // Quem atualizou a página (convidado ou logado): o que já tinha
+  // digitado/escolhido volta antes de o checkout aparecer.
   restaurarRascunhoCheckoutConvidado();
   // Preços conferidos e configuração fresca ao abrir: o total que o
   // cliente vê é o que o servidor vai cobrar.
@@ -8076,6 +8462,13 @@ async function finalizarPedido(event) {
     return;
   }
   sincronizarCarrinhoOutraAba();
+  if (carrinho.length > LIMITE_ITENS_DIFERENTES_CARRINHO) {
+    fecharCheckout(true);
+    ultimoAvisoCarrinhoAcimaLimite = '';
+    avisarCarrinhoAcimaLimite();
+    abrirCarrinho();
+    return;
+  }
   const indisponivelEnvio = itemCarrinhoIndisponivel();
   if (indisponivelEnvio) {
     fecharCheckout(true);
@@ -8644,7 +9037,10 @@ document.addEventListener('keydown', (e) => {
   if (!document.getElementById('confirmacao-backdrop').hidden) fecharConfirmacao();
   else if (!document.getElementById('checkout-backdrop').hidden) return;
   else if (!document.getElementById('carrinho').hidden) fecharCarrinho();
-  else if (!document.getElementById('menu').hidden) fecharMenu();
+  else if (!document.getElementById('menu').hidden) fecharMenu({ devolverFoco: true });
+  // Esc no detalhe do produto é o "Voltar à loja" (com o foco de
+  // volta no cartão), igual ao botão e ao voltar do navegador.
+  else if (!document.getElementById('view-detalhe').hidden) fecharDetalhe();
 });
 
 // ---------------------------------------------------------------------------
@@ -8853,6 +9249,7 @@ for (const [formId, prefixo, incluirConta] of [
     form.dataset.interagiu = '1';
     atualizarFaltandoCliente(prefixo, incluirConta);
     if (prefixo === 'perfil') capturarRascunhoPerfilCliente();
+    if (prefixo === 'reg') salvarRascunhoCadastroCliente();
   };
   form.addEventListener('input', aoMexer);
   form.addEventListener('change', aoMexer);
@@ -8872,9 +9269,99 @@ function focarCardConta(idCard) {
   if (!titulo.hasAttribute('tabindex')) titulo.setAttribute('tabindex', '-1');
   titulo.focus({ preventScroll: true });
 }
+// Rascunho do cadastro na sessão do navegador (mesmo padrão de
+// Meus dados/Config): F5 no meio do preenchimento não apaga nome,
+// e-mail, telefone e endereço já digitados. Senha NUNCA entra no
+// rascunho; vale 24h, some ao fechar a aba, é apagado ao criar a
+// conta e ao entrar/sair neste aparelho (limparDadosClienteDOM).
+const CHAVE_RASCUNHO_CADASTRO = 'rascunho_cadastro_cliente';
+const CAMPOS_RASCUNHO_CADASTRO = [
+  'reg-nome', 'reg-email', 'reg-telefone', 'reg-cep', 'reg-endereco',
+  'reg-numero', 'reg-bairro', 'reg-cidade', 'reg-complemento',
+  'reg-referencia',
+];
+let rascunhoCadastroRestaurado = false;
+function salvarRascunhoCadastroCliente() {
+  if (tokenCliente()) return; // logado não está se cadastrando
+  try {
+    const dados = { quando: Date.now() };
+    let temAlgo = false;
+    for (const id of CAMPOS_RASCUNHO_CADASTRO) {
+      const campo = document.getElementById(id);
+      dados[id] = campo ? campo.value : '';
+      if (dados[id].trim()) temAlgo = true;
+    }
+    const seletor = seletorPaisDoCampo('reg-telefone');
+    dados.pais_telefone = seletor ? seletor.value : '55';
+    dados.sem_numero = semNumeroMarcado('reg');
+    if (!temAlgo && !dados.sem_numero) {
+      sessionStorage.removeItem(CHAVE_RASCUNHO_CADASTRO);
+      return;
+    }
+    sessionStorage.setItem(CHAVE_RASCUNHO_CADASTRO, JSON.stringify(dados));
+  } catch (e) { /* sem sessionStorage: vale o que está na tela */ }
+}
+function limparRascunhoCadastroCliente() {
+  rascunhoCadastroRestaurado = false;
+  try { sessionStorage.removeItem(CHAVE_RASCUNHO_CADASTRO); }
+  catch (e) { /* segue */ }
+}
+function restaurarRascunhoCadastroCliente() {
+  if (rascunhoCadastroRestaurado || tokenCliente()) return;
+  rascunhoCadastroRestaurado = true;
+  let dados = null;
+  try {
+    dados = JSON.parse(sessionStorage.getItem(CHAVE_RASCUNHO_CADASTRO) || 'null');
+  } catch (e) { dados = null; }
+  if (!dados || typeof dados !== 'object' || Array.isArray(dados)
+      || !Number.isFinite(Number(dados.quando))
+      || Date.now() - Number(dados.quando) > 24 * 60 * 60 * 1000) {
+    limparRascunhoCadastroCliente();
+    rascunhoCadastroRestaurado = true;
+    return;
+  }
+  let restaurou = false;
+  for (const id of CAMPOS_RASCUNHO_CADASTRO) {
+    const campo = document.getElementById(id);
+    if (campo && typeof dados[id] === 'string' && dados[id]
+        && !campo.value) {
+      campo.value = dados[id].slice(0, 500);
+      restaurou = true;
+    }
+  }
+  const seletor = seletorPaisDoCampo('reg-telefone');
+  if (seletor && typeof dados.pais_telefone === 'string'
+      && [...seletor.options].some((o) => o.value === dados.pais_telefone)
+      && document.getElementById('reg-telefone').value) {
+    seletor.value = dados.pais_telefone;
+  }
+  const semNumero = document.getElementById('reg-sem-numero');
+  if (semNumero && dados.sem_numero === true && !semNumero.checked) {
+    semNumero.checked = true;
+    alternarSemNumero('reg');
+    restaurou = true;
+  }
+  if (!restaurou) return;
+  // CEP restaurado já conta como buscado: reabrir não dispara busca
+  // nova por cima do endereço que a pessoa já tinha conferido.
+  cepUltimaBusca.reg = cepDigitosCliente(
+    document.getElementById('reg-cep').value);
+  cepBuscaBemSucedida.reg = cepUltimaBusca.reg.length === 8;
+  const form = document.getElementById('form-criar-conta');
+  if (form) form.dataset.interagiu = '1';
+  atualizarFaltandoCliente('reg', true);
+}
+// F5/fechar a aba com o cadastro aberto (inclusive endereço que o
+// CEP preencheu): captura antes de sair.
+window.addEventListener('pagehide', () => {
+  const card = document.getElementById('card-criar-conta');
+  if (card && !card.hidden) salvarRascunhoCadastroCliente();
+});
+
 function mostrarCadastroCliente() {
   document.getElementById('card-entrar').hidden = true;
   document.getElementById('card-criar-conta').hidden = false;
+  restaurarRascunhoCadastroCliente();
   atualizarFaltandoCliente('reg', true);
   focarCardConta('card-criar-conta');
 }
@@ -8954,11 +9441,14 @@ let tokenPerfilClienteTela = '';
 // salvou no meio), em vez de a tela repovoar do servidor e a edição
 // sumir em silêncio. Senha nunca entra no rascunho.
 let rascunhoPerfilCliente = null;
+let avisoRascunhoPerfilClientePara = '';
 // O rascunho também mora na sessão do navegador (igual ao do
 // lojista): F5 no meio da edição não apaga o digitado em
 // silêncio. Preso ao id da conta que digitou, sem senha e sem
-// token guardado, válido por 24h e apagado ao sair — outro
-// cliente neste aparelho não herda o rascunho do anterior.
+// token guardado, válido por 24h. Sessão expirada NÃO apaga:
+// entrar de novo na mesma conta restaura; outra conta nunca
+// restaura (e apaga ao tentar). Só o Sair confirmado pela pessoa,
+// depois do aviso de alterações não salvas, descarta de verdade.
 const CHAVE_RASCUNHO_PERFIL_CLIENTE = 'rascunho_perfil_cliente';
 function idContaClienteAtual() {
   try {
@@ -8995,11 +9485,20 @@ function restaurarRascunhoPerfilClienteSessao() {
   if (!dados || typeof dados !== 'object') return;
   const contaId = idContaClienteAtual();
   const vale = (r) => r && typeof r === 'object' && !Array.isArray(r);
-  if (contaId == null || dados.conta_id !== contaId
-      || !Number.isFinite(Number(dados.quando))
+  if (!Number.isFinite(Number(dados.quando))
       || Date.now() - Number(dados.quando) > 24 * 60 * 60 * 1000
       || !vale(dados.valores) || !vale(dados.esperado)) {
-    // Rascunho de outra conta (ou velho demais) não volta: apaga.
+    // Rascunho velho demais ou torto não volta: apaga.
+    try {
+      sessionStorage.removeItem(CHAVE_RASCUNHO_PERFIL_CLIENTE);
+    } catch (e) { /* segue */ }
+    return;
+  }
+  // Sem login agora (sessão expirou): o rascunho espera a mesma
+  // conta entrar de novo — não apaga sem perguntar. Logado em
+  // OUTRA conta, ele não volta e é apagado.
+  if (contaId == null) return;
+  if (dados.conta_id !== contaId) {
     try {
       sessionStorage.removeItem(CHAVE_RASCUNHO_PERFIL_CLIENTE);
     } catch (e) { /* segue */ }
@@ -9070,6 +9569,14 @@ function restaurarRascunhoPerfilCliente() {
       || (rascunhoPerfilCliente.token !== tokenCliente()
         && !mesmoIdToken(rascunhoPerfilCliente.token, tokenCliente()))) {
     rascunhoPerfilCliente = null;
+    // Logado em outra conta: o rascunho guardado também sai, para
+    // não ficar esperando nesta sessão. Como convidado (sessão
+    // expirou), ele fica para a mesma conta voltar.
+    if (tokenCliente()) {
+      try {
+        sessionStorage.removeItem(CHAVE_RASCUNHO_PERFIL_CLIENTE);
+      } catch (e) { /* segue */ }
+    }
     return false;
   }
   const valores = rascunhoPerfilCliente.valores;
@@ -9158,9 +9665,15 @@ async function atualizarConta(abaDesejada = null) {
     // havia edição não salva desta conta, ela volta por cima (com
     // aviso), em vez de sumir em silêncio ao sair e voltar.
     preencherPerfilCliente(c);
-    if (restaurarRascunhoPerfilCliente()
-        && !document.getElementById('aba-conta-dados').hidden) {
-      toast('Você tinha alterações não salvas em Meus dados. Restauramos o que você digitou — confira e toque em Salvar dados.', false, 7000);
+    if (restaurarRascunhoPerfilCliente()) {
+      // Avisa uma vez por sessão da conta (entrar de novo depois da
+      // expiração avisa; reabrir a conta com o mesmo rascunho, não).
+      if (avisoRascunhoPerfilClientePara !== token) {
+        avisoRascunhoPerfilClientePara = token;
+        toast('Você tinha alterações não salvas em Meus dados. Restauramos o que você digitou — confira em Meus dados e toque em Salvar dados.', false, 7000);
+      }
+    } else {
+      avisoRascunhoPerfilClientePara = '';
     }
     await carregarMeusPedidos(true);
   } catch (e) {
@@ -9471,6 +9984,46 @@ document.addEventListener('visibilitychange', () => {
   if (!document.hidden) verificarAndamentoCliente();
 });
 
+// Aviso ao digitar a senha de LOGIN (cliente e lojista, irmãos):
+// Caps Lock ligado e espaço no começo/fim são os dois motivos
+// clássicos de "minha senha não entra" — a senha cadastrada não
+// tem espaço nas pontas, então espaço ali é quase sempre sem
+// querer. O aviso aparece embaixo do campo, sem travar nada.
+function ligarAvisosSenhaLogin() {
+  for (const [campoId, avisoId] of [
+    ['login-senha', 'login-senha-aviso'],
+    ['admin-senha', 'admin-senha-aviso'],
+  ]) {
+    const campo = document.getElementById(campoId);
+    const aviso = document.getElementById(avisoId);
+    if (!campo || !aviso || campo.dataset.avisoLogin) continue;
+    campo.dataset.avisoLogin = '1';
+    let capsLigado = false;
+    const atualizar = () => {
+      const partes = [];
+      if (capsLigado) partes.push('Caps Lock está ligado.');
+      const valor = campo.value;
+      if (valor && valor !== valor.trim()) {
+        partes.push('Sua senha começa ou termina com espaço — '
+          + 'confira se não foi sem querer.');
+      }
+      aviso.textContent = partes.join(' ');
+      aviso.hidden = !partes.length;
+    };
+    const lerCaps = (e) => {
+      if (e && typeof e.getModifierState === 'function') {
+        capsLigado = !!e.getModifierState('CapsLock');
+      }
+      atualizar();
+    };
+    campo.addEventListener('keydown', lerCaps);
+    campo.addEventListener('keyup', lerCaps);
+    campo.addEventListener('input', atualizar);
+    campo.addEventListener('change', atualizar);
+    campo.addEventListener('focus', atualizar);
+  }
+}
+
 async function loginCliente(event) {
   event.preventDefault();
   try {
@@ -9514,6 +10067,8 @@ async function registrarCliente(event) {
       cep: cepDigitosCliente(document.getElementById('reg-cep').value),
       senha: document.getElementById('reg-senha').value,
     }});
+    // Conta criada: o rascunho do cadastro morre aqui.
+    limparRascunhoCadastroCliente();
     const saiuLojista = entrarComoCliente(r.token, r.cliente && r.cliente.nome);
     limparCamposPorId(['reg-senha', 'reg-confirmar-senha']);
     toast(saiuLojista
@@ -9539,7 +10094,8 @@ function sairCliente() {
     + 'Sair mesmo assim? As alterações serão descartadas.')) {
     return;
   }
-  encerrarSessaoCliente(true);
+  // Confirmou sair sabendo das alterações: aí sim descarta.
+  encerrarSessaoCliente(true, { descartarRascunhoPerfil: true });
   atualizarConta();
   // O botão Sair some com a sessão: foco no card Entrar que abre.
   focarCardConta('card-entrar');
@@ -9588,7 +10144,14 @@ async function salvarDadosCliente(event) {
     toast('Dados salvos!', true);
   } catch (e) {
     if (tokenCliente() !== token) return;
-    if (e && e.status === 409 && e.dados && e.dados.perfil_atual) {
+    if (e && (e.status === 401 || e.status === 403)) {
+      // Sessão expirou no meio da edição/salvamento: encerra sem
+      // descartar o digitado — o rascunho fica preso à conta e
+      // volta quando ela entrar de novo.
+      encerrarSessaoCliente();
+      atualizarConta();
+      toast('Sua sessão expirou. Entre de novo: suas alterações não salvas em Meus dados ficaram guardadas e voltam para você conferir.', false, 9000);
+    } else if (e && e.status === 409 && e.dados && e.dados.perfil_atual) {
       // Outro aparelho alterou: formulário recarrega com os dados
       // atuais (nada foi gravado por cima) e a pessoa decide de novo.
       rascunhoPerfilCliente = null;
@@ -12580,6 +13143,7 @@ async function excluirProdutoDaCategoriaAdmin(id, botao) {
 async function recarregarCategoriasTela() {
   await carregarAdminCategorias();
   categorias = await api('/api/categorias');
+  categoriasCarregadas = true;
   renderCategorias();
   await carregarProdutos({ manterFiltro: true });
 }
@@ -16642,6 +17206,7 @@ for (const [nome, ids] of Object.entries(LISTAS_COM_CARREGAMENTO)) {
 
 // ---------------------------------------------------------------------------
 ligarOlhosSenha();
+ligarAvisosSenhaLogin();
 iniciarContadoresCheckout();
 iniciarRascunhoCheckoutConvidado();
 iniciarRascunhoAdminSessao();
