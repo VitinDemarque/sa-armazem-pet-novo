@@ -987,6 +987,26 @@ function fecharOlhosSenhaDoFormulario(form) {
   if (!form) return;
   form.querySelectorAll('input[data-senha="1"]').forEach(fecharOlhoSenha);
 }
+// Foto dos campos ao enviar um formulário que limpa no sucesso
+// (adicionar lojista, trocar e-mail/senha): o reset inteiro
+// apagava o que a pessoa digitou durante o salvamento lento —
+// ex.: já preenchendo o próximo lojista. Só limpa o campo que
+// continua igual ao enviado; o mexido durante a espera fica.
+function fotoFormulario(form) {
+  if (!form) return [];
+  return [...form.querySelectorAll('input, select, textarea')]
+    .map((campo) => ({ campo, valor: campo.value, marcado: campo.checked }));
+}
+function limparFormularioSeNaoMexeu(form, foto) {
+  for (const { campo, valor, marcado } of foto || []) {
+    if (campo.value !== valor || campo.checked !== marcado) continue;
+    if (campo.classList.contains('pais-telefone')) campo.value = '55';
+    else if (campo.type === 'checkbox' || campo.type === 'radio') {
+      campo.checked = campo.defaultChecked;
+    } else campo.value = '';
+    fecharOlhoSenha(campo);
+  }
+}
 function limparCamposPorId(ids) {
   for (const id of ids) {
     const campo = document.getElementById(id);
@@ -1162,6 +1182,8 @@ function limparDadosAdminDOM() {
   seqEquipeAdmin++;
   seqConfigAdmin++;
   seqPerfilAdmin++;
+  seqPausasConfig++;
+  pausasConfigLidas = null;
   configAdminLida = null;
   rascunhoConfigAdmin = null;
   perfilAdminLido = null;
@@ -1193,6 +1215,12 @@ function limparDadosAdminDOM() {
   assinaturaEquipeAdmin = '';
   fotosQuebradasAdmin.clear();
   fotosQuebradasQuando.clear();
+  // Verificação de fotos em andamento morre com a sessão: não
+  // repovoa as marcas acima nem trava o botão para o próximo login.
+  seqVerificandoFotosAdmin++;
+  verificandoFotosAdmin = false;
+  const btnVerificarFotos = document.getElementById('btn-verificar-fotos');
+  if (btnVerificarFotos) btnVerificarFotos.textContent = 'Verificar todas as fotos';
   clearTimeout(timerBuscaAdmin);
   clearTimeout(timerBuscaPedidosAdmin);
   window._produtosAdmin = [];
@@ -1481,8 +1509,25 @@ window.addEventListener('storage', (e) => {
   if (e.key === 'token_admin' && e.oldValue && e.newValue !== e.oldValue) {
     // Token novo da MESMA conta (troca de senha/e-mail em outra aba)
     // não fecha o painel daqui: esta aba segue com a sessão nova.
-    // Só sai/troca de lojista limpa a tela.
-    if (e.newValue && mesmoIdToken(e.oldValue, e.newValue)) return;
+    // Só sai/troca de lojista limpa a tela. Mas o e-mail exibido em
+    // Meu perfil acompanha a troca (igual ao perfil do cliente):
+    // sem isto, esta aba mostrava o e-mail velho como atual.
+    if (e.newValue && mesmoIdToken(e.oldValue, e.newValue)) {
+      if (!document.getElementById('admin-panel').hidden) {
+        const token = e.newValue;
+        api('/api/admin/eu', { token }).then((eu) => {
+          if (tokenAdmin() !== token) return;
+          guardarAdminEu(eu);
+          document.getElementById('perfil-admin-email-atual')
+            .textContent = eu.email;
+          document.getElementById('perfil-admin-papel').textContent =
+            eu.papel === 'total' ? 'Administrador total' : 'Lojista';
+          document.getElementById('admin-quem').textContent =
+            `Olá, ${eu.nome} · ${eu.papel === 'total' ? 'Administrador total' : 'Lojista'}`;
+        }).catch(() => { /* mantém o exibido; abrir a aba recarrega */ });
+      }
+      return;
+    }
     // Saiu ou trocou de lojista em outra aba: nada do anterior fica
     // na tela desta aba (listas, perfil, banner de WhatsApp).
     pararAvisoPedidos();
@@ -3312,6 +3357,12 @@ const MAX_MOTIVO_PAUSA_CLIENTE = 80;
 function truncarMinutoCliente(data) {
   return new Date(Math.floor(data.getTime() / 60000) * 60000);
 }
+function escopoCanonicoPausaCliente(escopo) {
+  return { entrega: 'entrega', delivery: 'entrega',
+    retirada: 'retirada', pickup: 'retirada',
+    ambos: 'ambos', both: 'ambos' }[
+    String(escopo || '').trim().toLowerCase()] || escopo;
+}
 function normalizarUmaPausaCliente(item, agora = new Date()) {
   if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
   const escopo = String(item.fulfillment ?? item.escopo ?? '').trim().toLowerCase();
@@ -3357,7 +3408,11 @@ function normalizarPausasCliente(valor, agora = new Date()) {
   for (const item of lista) {
     const pausa = normalizarUmaPausaCliente(item, agora);
     if (!pausa) continue;
-    const chave = `${pausa.startsAt}|${pausa.endsAt}|${pausa.fulfillment}|${pausa.reason}`;
+    // Mesmo período e escopo é a mesma pausa, mesmo com motivo
+    // diferente (o id nasce de período+escopo): na leitura fica a
+    // primeira; ao agendar, validarPausasCliente recusa a repetida
+    // nomeando a que já existe — igual ao servidor.
+    const chave = `${pausa.startsAt}|${pausa.endsAt}|${pausa.fulfillment}`;
     if (vistas.has(chave)) continue;
     vistas.add(chave);
     pausas.push(pausa);
@@ -3383,6 +3438,26 @@ function pausaAfetaTipoCliente(pausa, tipo, agora = new Date()) {
   if (!vigentes.length) return null;
   return vigentes.sort((a, b) => b.endsAt.localeCompare(a.endsAt))[0];
 }
+// Instante ISO cuja data/hora EXISTE, ou null: o Date rola 31/02
+// para 03/03 e 24:00 para o dia seguinte em silêncio — a pausa
+// cairia noutro dia. Espelha o instanteComFuso do servidor.
+function instanteRealCliente(valor) {
+  if (typeof valor !== 'string') return null;
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?$/i
+    .exec(valor.trim());
+  if (!m) return null;
+  const [ano, mes, dia, hora, minuto, segundo] = m.slice(1, 7)
+    .map((parte) => (parte == null ? 0 : Number(parte)));
+  if (mes < 1 || mes > 12 || hora > 23 || minuto > 59 || segundo > 59) {
+    return null;
+  }
+  const conferencia = new Date(Date.UTC(ano, mes - 1, dia));
+  if (conferencia.getUTCFullYear() !== ano
+      || conferencia.getUTCMonth() !== mes - 1
+      || conferencia.getUTCDate() !== dia) return null;
+  const data = new Date(valor);
+  return Number.isNaN(data.getTime()) ? null : data;
+}
 // Valida a lista de pausas da tela, espelhando o servidor: até 50,
 // fim depois do início, no máximo 7 dias cada, início no máximo 3
 // anos à frente, motivo de até 80 e nenhuma já vencida.
@@ -3395,6 +3470,7 @@ function validarPausasCliente(valor, agora = new Date()) {
   }
   const limiteInicio = new Date(agora.getTime()
     + MAX_ANOS_DATA_FUTURA_CLIENTE * 366 * 24 * 60 * 60000);
+  const aceitas = [];
   for (const item of valor) {
     if (!item || typeof item !== 'object' || Array.isArray(item)) {
       return { erro: 'Pausa em formato inválido. Recarregue a página e tente de novo.' };
@@ -3404,10 +3480,10 @@ function validarPausasCliente(valor, agora = new Date()) {
         && !['delivery', 'pickup', 'both'].includes(escopo)) {
       return { erro: 'Escolha o que pausar: entrega, retirada ou entrega e retirada.' };
     }
-    const inicioBruto = new Date(item.startsAt ?? item.inicio);
-    const fimBruto = new Date(item.endsAt ?? item.fim ?? item.ate);
-    if (Number.isNaN(inicioBruto.getTime()) || Number.isNaN(fimBruto.getTime())) {
-      return { erro: 'Informe o início e o fim da pausa (data e hora de Muriaé).' };
+    const inicioBruto = instanteRealCliente(item.startsAt ?? item.inicio);
+    const fimBruto = instanteRealCliente(item.endsAt ?? item.fim ?? item.ate);
+    if (!inicioBruto || !fimBruto) {
+      return { erro: 'Informe o início e o fim da pausa com data que existe (data e hora de Muriaé) — 31/02 e 24:00 não valem.' };
     }
     const inicio = truncarMinutoCliente(inicioBruto);
     const fim = truncarMinutoCliente(fimBruto);
@@ -3428,6 +3504,22 @@ function validarPausasCliente(valor, agora = new Date()) {
     if (fim <= agora) {
       return { erro: 'Esta pausa já terminou e não vale para nenhum pedido. Escolha um fim daqui para frente.' };
     }
+    // Repetida (mesmo período e escopo, motivo igual ou não) não
+    // entra: as duas teriam o mesmo id e o cliente veria um motivo
+    // só. Recusa nomeando a que já existe, igual ao servidor.
+    const repetida = aceitas.find((p) => p.inicio === inicio.getTime()
+      && p.fim === fim.getTime() && p.fulfillment === escopoCanonicoPausaCliente(escopo));
+    if (repetida) {
+      return { erro: `Já existe uma pausa de ${repetida.fulfillment} ${textoPeriodoPausaCliente(repetida.pausa)}${textoMotivoPausaCliente(repetida.pausa)}: o mesmo período não entra duas vezes. Para mudar o motivo, cancele essa pausa e agende de novo.` };
+    }
+    aceitas.push({
+      inicio: inicio.getTime(), fim: fim.getTime(),
+      fulfillment: escopoCanonicoPausaCliente(escopo),
+      pausa: normalizarUmaPausaCliente({
+        startsAt: inicio.toISOString(), endsAt: fim.toISOString(),
+        fulfillment: escopo, reason: motivo,
+      }, agora),
+    });
   }
   return { pausas: normalizarPausasCliente(valor, agora) };
 }
@@ -10181,6 +10273,7 @@ async function trocarEmailCliente(event) {
     return;
   }
   const token = tokenCliente();
+  const foto = fotoFormulario(event.target);
   try {
     const c = await api('/api/auth/email', { metodo: 'PUT', corpo: {
       novo_email: novoEmail,
@@ -10199,8 +10292,7 @@ async function trocarEmailCliente(event) {
       tokenPerfilClienteTela = c.token;
       if (rascunhoPerfilCliente) rascunhoPerfilCliente.token = c.token;
     }
-    event.target.reset();
-    fecharOlhosSenhaDoFormulario(event.target);
+    limparFormularioSeNaoMexeu(event.target, foto);
     toast(c.mensagem || 'E-mail trocado! Da próxima vez que entrar, use o e-mail novo.', true);
   } catch (e) { if (tokenCliente() === token) toast(e.message); }
 }
@@ -10217,6 +10309,7 @@ async function trocarSenhaCliente(event) {
     return;
   }
   const token = tokenCliente();
+  const foto = fotoFormulario(event.target);
   try {
     const r = await api('/api/auth/senha', { metodo: 'PUT', corpo: {
       senha_atual: document.getElementById('perfil-senha-atual').value,
@@ -10232,8 +10325,7 @@ async function trocarSenhaCliente(event) {
       tokenPerfilClienteTela = r.token;
       if (rascunhoPerfilCliente) rascunhoPerfilCliente.token = r.token;
     }
-    event.target.reset();
-    fecharOlhosSenhaDoFormulario(event.target);
+    limparFormularioSeNaoMexeu(event.target, foto);
     toast(r.mensagem || 'Senha trocada!', true);
   } catch (e) { if (tokenCliente() === token) toast(e.message); }
 }
@@ -10251,6 +10343,7 @@ async function solicitarAcesso(event) {
     document.getElementById('sol-confirmar-senha').focus();
     return;
   }
+  const foto = fotoFormulario(event.target);
   try {
     await api('/api/admin/solicitar-acesso', { metodo: 'POST', corpo: {
       nome: document.getElementById('sol-nome').value,
@@ -10260,8 +10353,7 @@ async function solicitarAcesso(event) {
       confirmar_senha: document.getElementById('sol-confirmar-senha').value,
     }});
     toast('Pedido enviado! O administrador total precisa aprovar seu acesso antes de você entrar.');
-    event.target.reset();
-    fecharOlhosSenhaDoFormulario(event.target);
+    limparFormularioSeNaoMexeu(event.target, foto);
   } catch (e) { toast(e.message); }
 }
 
@@ -11402,12 +11494,23 @@ function filtrarAdminProdutos() {
   timerBuscaAdmin = setTimeout(carregarAdminProdutosComAviso, 300);
 }
 let verificandoFotosAdmin = false;
+let seqVerificandoFotosAdmin = 0;
 async function verificarTodasFotosAdmin(botao) {
   if (verificandoFotosAdmin) return;
   verificandoFotosAdmin = true;
+  const seqVerificacao = ++seqVerificandoFotosAdmin;
   const textoOriginal = botao ? botao.textContent : '';
+  // Amarrada à conta/token de quem clicou: sair (ou entrar em outra
+  // conta) no meio para a verificação — ela não continua marcando
+  // foto quebrada nem repovoa as marcas que o Sair acabou de limpar.
+  const token = tokenAdmin();
+  const contaId = (adminEuGuardado() || {}).id ?? null;
+  const aindaVale = () => !!token && tokenAdmin() === token
+    && seqVerificandoFotosAdmin === seqVerificacao
+    && ((adminEuGuardado() || {}).id ?? null) === contaId;
   try {
-    const r = await api('/api/admin/produtos/fotos-externas', { token: tokenAdmin() });
+    const r = await api('/api/admin/produtos/fotos-externas', { token });
+    if (!aindaVale()) return;
     const fotos = r.fotos || [];
     let conferidas = 0;
     let quebradas = 0;
@@ -11420,9 +11523,14 @@ async function verificarTodasFotosAdmin(botao) {
       img.src = foto.imagem;
     });
     const trabalhador = async () => {
-      while (fila.length) {
+      while (fila.length && aindaVale()) {
         const foto = fila.shift();
-        const ok = await conferirUma(foto);
+        // Foto lenta (passou de 10s) ou falha passageira ganha UMA
+        // segunda tentativa antes de entrar como quebrada — igual
+        // à miniatura da lista, que já tentava de novo.
+        let ok = await conferirUma(foto);
+        if (!ok && aindaVale()) ok = await conferirUma(foto);
+        if (!aindaVale()) return;
         conferidas++;
         if (!ok) {
           quebradas++;
@@ -11436,19 +11544,45 @@ async function verificarTodasFotosAdmin(botao) {
       }
     };
     await Promise.all(Array.from({ length: 8 }, trabalhador));
-    toast(quebradas
+    if (!aindaVale()) return;
+    // O que ficou FORA desta verificação é dito, não some calado:
+    // link de Facebook/Instagram (já conta como "Sem foto") e foto
+    // nossa com o arquivo sumido do servidor (idem).
+    const fora = r.fora_da_verificacao || {};
+    const partesFora = [];
+    if (fora.redes_sociais) {
+      partesFora.push(`${fora.redes_sociais} link(s) de Facebook/Instagram`);
+    }
+    if (fora.uploads_sumidos) {
+      partesFora.push(`${fora.uploads_sumidos} foto(s) nossa(s) com o arquivo sumido`);
+    }
+    const textoFora = partesFora.length
+      ? ` Fora desta verificação: ${partesFora.join(' e ')} — essas já contam como "Sem foto".`
+      : '';
+    toast((quebradas
       ? `${quebradas} foto(s) quebrada(s) encontrada(s) em ${fotos.length} links. Elas entram no filtro "Sem foto".`
-      : `Todas as ${fotos.length} fotos externas estão abrindo.`, !quebradas, 7000);
+      : fotos.length
+        ? `Todas as ${fotos.length} fotos externas estão abrindo.`
+        : 'Nenhum link externo de foto para verificar.') + textoFora,
+    !quebradas, partesFora.length ? 10000 : 7000);
     try {
       await recarregarAdminProdutosAbertos();
     } catch (e) {
-      toast('As fotos foram verificadas, mas não consegui atualizar a lista agora. A lista mostrada pode estar desatualizada — tente de novo em instantes.', false, 8000);
+      if (aindaVale()) {
+        toast('As fotos foram verificadas, mas não consegui atualizar a lista agora. A lista mostrada pode estar desatualizada — tente de novo em instantes.', false, 8000);
+      }
     }
   } catch (e) {
-    toast('Não consegui verificar as fotos agora. Confira a internet e tente de novo.');
+    if (aindaVale()) {
+      toast('Não consegui verificar as fotos agora. Confira a internet e tente de novo.');
+    }
   } finally {
-    verificandoFotosAdmin = false;
-    if (botao) botao.textContent = textoOriginal || 'Verificar todas as fotos';
+    // Só a verificação mais recente desliga a trava e restaura o
+    // botão: a antiga, interrompida pelo Sair, não mexe na nova.
+    if (seqVerificandoFotosAdmin === seqVerificacao) {
+      verificandoFotosAdmin = false;
+      if (botao) botao.textContent = textoOriginal || 'Verificar todas as fotos';
+    }
   }
 }
 
@@ -11570,6 +11704,11 @@ async function conferirSelecionadosAdmin(ids, conjunto) {
     for (const resumo of r.resumos || []) {
       nomes.set(resumo.id, resumo.nome);
       nomes.resumos.set(resumo.id, resumo);
+      // O cache acompanha o conferido (nome/versão/categoria/ativo/
+      // preço/estoque): excluir um a um depois não trava no valor
+      // velho que outro aparelho já mudou.
+      const emCache = produtosAdminCache.get(resumo.id);
+      if (emCache) produtosAdminCache.set(resumo.id, { ...emCache, ...resumo });
     }
     const fantasmas = r.nao_encontrados || [];
     for (const id of fantasmas) {
@@ -11594,6 +11733,7 @@ async function enviarMassaEmLotes(ids, enviarLote, botao, textoProgresso) {
   const agregado = {
     resultados: [], falhas: [], nao_encontrados: [],
     alterados: 0, excluidos: 0, pulados_opcoes: 0, sem_mudanca: 0,
+    carrinhos_afetados_total: 0,
   };
   const TAMANHO_LOTE = 500;
   for (let i = 0; i < ids.length; i += TAMANHO_LOTE) {
@@ -11606,6 +11746,7 @@ async function enviarMassaEmLotes(ids, enviarLote, botao, textoProgresso) {
     agregado.excluidos += r.excluidos || 0;
     agregado.pulados_opcoes += r.pulados_opcoes || 0;
     agregado.sem_mudanca += r.sem_mudanca || 0;
+    agregado.carrinhos_afetados_total += r.carrinhos_afetados_total || 0;
     if (botao && ids.length > TAMANHO_LOTE) {
       botao.innerHTML = `<span class="spinner" aria-hidden="true"></span>`
         + `${esc(textoProgresso)} ${Math.min(i + TAMANHO_LOTE, ids.length)}/${ids.length}`;
@@ -11624,12 +11765,16 @@ function nomeFalhaMassa(falha, nomes) {
   return falha.nome || nomes?.get(falha.id) || produtosAdminCache.get(falha.id)?.nome || `#${falha.id}`;
 }
 
-// `esperado` por campo a partir do que esta tela leu (cache da
-// lista); quem está fora da página usa o resumo recém-conferido.
-// Outro aparelho mudando o campo no meio não é sobrescrito: o
-// servidor recusa aquele campo nomeando o produto.
+// `esperado` por campo a partir do resumo RECÉM-conferido no
+// servidor (conferirSelecionadosAdmin, antes de confirmar); o cache
+// da lista só entra sem resumo. Usar o cache velho travava a massa
+// para sempre em "alterado em outro aparelho": a tela confirmava de
+// novo e o esperado continuava sendo o valor de antes da mudança
+// do outro aparelho. Outro aparelho mudando o campo DEPOIS da
+// conferência continua sem ser sobrescrito: o servidor recusa
+// aquele campo nomeando o produto.
 function esperadoProdutoAdmin(id, campos, resumos = null) {
-  const lido = produtosAdminCache.get(id) || (resumos && resumos.get(id));
+  const lido = (resumos && resumos.get(id)) || produtosAdminCache.get(id);
   if (!lido) return null;
   const esperado = {};
   for (const campo of campos) {
@@ -11648,11 +11793,13 @@ function esperadosProdutosAdmin(ids, campos, resumos = null) {
   }
   return esperados;
 }
-// Esperado da exclusão (nome/versão que a tela leu): produto
+// Esperado da exclusão (nome/versão do resumo recém-conferido, ou
+// do cache sem resumo — mesma regra da massa acima): produto
 // renomeado/alterado em outro aparelho não some pela confirmação
-// genérica desta tela velha.
+// genérica desta tela velha, mas confirmar de novo depois de ver o
+// nome atual não trava para sempre no cache antigo.
 function esperadoExclusaoProdutoAdmin(id, resumos = null) {
-  const lido = produtosAdminCache.get(id) || (resumos && resumos.get(id));
+  const lido = (resumos && resumos.get(id)) || produtosAdminCache.get(id);
   if (!lido || !lido.nome) return null;
   return { nome: lido.nome, ...(lido.versao != null ? { versao: lido.versao } : {}) };
 }
@@ -11692,6 +11839,15 @@ async function excluirUmProdutoAdmin(id) {
   try {
     return await api(caminho, { metodo: 'DELETE', token: tokenAdmin() });
   } catch (e) {
+    // Alterado em outro aparelho: o cache aprende nome/versão
+    // atuais, senão tentar de novo trava no esperado velho para
+    // sempre (mesma trava da massa).
+    if (e && e.dados && e.dados.produto) {
+      const emCache = produtosAdminCache.get(id);
+      if (emCache) {
+        produtosAdminCache.set(id, { ...emCache, ...e.dados.produto });
+      }
+    }
     if (!(e && e.dados && e.dados.aviso_confirmar && confirm(e.message))) throw e;
     params.set('confirmar_aviso', '1');
     return api(`/api/admin/produtos/${id}?${params.toString()}`,
@@ -11724,8 +11880,29 @@ async function excluirSelecionados() {
     const comCarrinhos = (agregado.falhas || [])
       .filter((f) => f.codigo === 'carrinhos_afetados');
     if (comCarrinhos.length) {
-      const totalCarrinhos = comCarrinhos.reduce(
-        (soma, f) => soma + (Number(f.carrinhos_afetados) || 0), 0);
+      // Total ÚNICO de carrinhos: somar por produto contava o mesmo
+      // cliente duas vezes (1 cliente com 2 produtos selecionados
+      // virava "2 carrinhos"). O servidor confere o conjunto todo
+      // de uma vez (também entre lotes de 500); sem a conferência,
+      // vale o total único de cada lote que ele já devolveu.
+      let totalCarrinhos = agregado.carrinhos_afetados_total || 0;
+      try {
+        const conferencia = await api('/api/admin/produtos/excluir-massa', {
+          metodo: 'POST',
+          corpo: {
+            ids: comCarrinhos.map((f) => f.id),
+            apenas_conferir_carrinhos: true,
+          },
+          token: tokenAdmin(), prazoMs: 60000,
+        });
+        if (Number.isFinite(Number(conferencia.carrinhos_afetados_total))) {
+          totalCarrinhos = Number(conferencia.carrinhos_afetados_total);
+        }
+      } catch (e) { /* vale o total único por lote, acima */ }
+      if (!totalCarrinhos) {
+        totalCarrinhos = Math.max(...comCarrinhos.map(
+          (f) => Number(f.carrinhos_afetados) || 0));
+      }
       const texto = `${comCarrinhos.length} produto(s) selecionado(s) estão em `
         + `${totalCarrinhos} carrinho(s) guardado(s) de cliente(s) e o item sai `
         + `desses carrinhos ao excluir: `
@@ -11829,7 +12006,10 @@ function produtoTemOpcoes(p) {
 
 function abrirEdicaoMassa() {
   const ids = produtosSelecionados();
-  if (ids.length === 0) return;
+  if (ids.length === 0) {
+    toast('Selecione os produtos de novo para editar em massa — a seleção não volta sozinha depois de recarregar a página.');
+    return;
+  }
   document.getElementById('edicao-massa-titulo').textContent =
     `Editar ${ids.length} produto(s) selecionado(s)`;
   document.getElementById('edicao-massa').hidden = false;
@@ -11940,7 +12120,12 @@ function relatorioMassa(agregado, falhas, nomes) {
 
 async function aplicarEdicaoMassa() {
   let ids = produtosSelecionados();
-  if (ids.length === 0) return;
+  if (ids.length === 0) {
+    // Painel restaurado do rascunho (F5) sem seleção: Aplicar não
+    // pode ser clique morto — os campos voltam, a seleção não.
+    toast('Selecione os produtos de novo para aplicar — os campos da edição em massa voltaram do rascunho, mas a seleção não volta sozinha.', false, 9000);
+    return;
+  }
   const categoria = document.getElementById('massa-categoria').value;
   const ativo = document.getElementById('massa-ativo').value;
   const precoTexto = document.getElementById('massa-preco').value.trim();
@@ -11955,7 +12140,13 @@ async function aplicarEdicaoMassa() {
   const nomes = await conferirSelecionadosAdmin(ids, selecionadosAdmin);
   ids = produtosSelecionados();
   atualizarBarraExclusao();
-  if (ids.length === 0) { fecharEdicaoMassa(); await carregarAdminProdutosComAviso(); return; }
+  if (ids.length === 0) {
+    // Todos os selecionados sumiram em outro aparelho: os campos
+    // ficam (não limpa o digitado) e a tela manda selecionar de novo.
+    toast('Selecione os produtos de novo para aplicar — os campos da edição em massa foram mantidos.', false, 9000);
+    await carregarAdminProdutosComAviso();
+    return;
+  }
   const mudancas = [];
   if (categoria !== '') {
     const nomeCat = document.getElementById('massa-categoria').selectedOptions[0]?.textContent || '';
@@ -12104,8 +12295,24 @@ function linhaVariante(v = {}) {
     <label class="variante-campo">Estoque <input type="number" class="var-estoque" min="0" max="${Math.max(1000000, Number(v.estoque) || 0)}" step="1" placeholder="0" value="${v.estoque ?? ''}"></label>
     <label class="variante-campo">Início da promoção da opção <input type="datetime-local" class="var-promo-inicio" value="${valorData(v.promo_inicio)}"></label>
     <label class="variante-campo">Fim da promoção da opção <input type="datetime-local" class="var-promo-fim" value="${valorData(v.promo_fim)}"></label>
-    <button type="button" class="btn-small perigo" onclick="this.closest('.variante-linha').remove(); capturarRascunhosProdutosAdmin()">Remover opção</button>
+    <button type="button" class="btn-small perigo" onclick="removerLinhaVariante(this)">Remover opção</button>
   </div>`;
+}
+
+// Remover pelo teclado não larga o foco no corpo da página: ele vai
+// para a linha seguinte (ou a anterior, se era a última; ou o botão
+// de adicionar, se não sobrou linha nenhuma).
+function removerLinhaVariante(botao) {
+  const linha = botao.closest('.variante-linha');
+  if (!linha) return;
+  const linhas = [...document.querySelectorAll('#variantes-editor .variante-linha')];
+  const indice = linhas.indexOf(linha);
+  linha.remove();
+  capturarRascunhosProdutosAdmin();
+  const restantes = [...document.querySelectorAll('#variantes-editor .variante-linha')];
+  const alvo = restantes[Math.min(indice, restantes.length - 1)];
+  if (alvo) alvo.querySelector('.var-rotulo')?.focus();
+  else document.getElementById('btn-adicionar-variante')?.focus();
 }
 
 function adicionarLinhaVariante() {
@@ -12117,6 +12324,10 @@ function adicionarLinhaVariante() {
     .insertAdjacentHTML('beforeend', linhaVariante());
   atualizarPreviasDinheiro();
   capturarRascunhosProdutosAdmin();
+  // Teclado acompanha: o foco entra no rótulo da linha nova, sem
+  // precisar caçar o campo depois de clicar em adicionar.
+  const linhas = document.querySelectorAll('#variantes-editor .variante-linha');
+  linhas[linhas.length - 1]?.querySelector('.var-rotulo')?.focus();
 }
 
 function lerVariantesForm() {
@@ -12416,28 +12627,80 @@ async function abrirFotoParaReduzir(arquivo) {
     URL.revokeObjectURL(url);
   }
 }
+// Foto animada além do GIF: PNG animado (APNG, pedaço acTL antes do
+// IDAT) e WebP animado (pedaço ANIM no RIFF) também viravam foto
+// parada no canvas, sem aviso. A detecção lê os pedaços do arquivo
+// (não o nome/tipo, que podem mentir) e só olha os cabeçalhos.
+async function fotoAnimadaAdmin(arquivo) {
+  // Arquivo absurdo não é lido inteiro só para conferir o cabeçalho:
+  // segue o caminho normal (o canvas/servidor recusam com aviso).
+  if (!arquivo || arquivo.size > 64 * 1024 * 1024) return null;
+  let bytes;
+  try {
+    bytes = new Uint8Array(await arquivo.arrayBuffer());
+  } catch (e) {
+    return null; // sem ler: quem chama segue o caminho normal
+  }
+  const texto = (inicio, fim) => String.fromCharCode(...bytes.subarray(inicio, fim));
+  if (bytes.length >= 6 && ['GIF87a', 'GIF89a'].includes(texto(0, 6))) {
+    return 'GIF';
+  }
+  // PNG: assinatura + pedaços (tamanho BE + tipo). acTL antes do
+  // primeiro IDAT é o que faz o PNG ser animado (APNG).
+  if (bytes.length >= 8 && bytes[0] === 0x89 && texto(1, 4) === 'PNG') {
+    let pos = 8;
+    while (pos + 8 <= bytes.length) {
+      const tamanho = (bytes[pos] * 0x1000000)
+        + (bytes[pos + 1] << 16) + (bytes[pos + 2] << 8) + bytes[pos + 3];
+      const tipo = texto(pos + 4, pos + 8);
+      if (tipo === 'acTL') return 'PNG animado';
+      if (tipo === 'IDAT' || tipo === 'IEND') return null;
+      if (tamanho < 0 || pos + 12 + tamanho > bytes.length) return null;
+      pos += 12 + tamanho;
+    }
+    return null;
+  }
+  // WebP: RIFF/WEBP + pedaços (tipo + tamanho LE, alinhado par).
+  // Pedaço ANIM é a animação (VP8X com a marca também, mas o ANIM
+  // sempre acompanha — é ele que guarda os quadros).
+  if (bytes.length >= 12 && texto(0, 4) === 'RIFF' && texto(8, 12) === 'WEBP') {
+    let pos = 12;
+    while (pos + 8 <= bytes.length) {
+      const tipo = texto(pos, pos + 4);
+      const tamanho = bytes[pos + 4] + (bytes[pos + 5] << 8)
+        + (bytes[pos + 6] << 16) + (bytes[pos + 7] * 0x1000000);
+      if (tipo === 'ANIM') return 'WebP animado';
+      if (tamanho < 0 || pos + 8 + tamanho > bytes.length) return null;
+      pos += 8 + tamanho + (tamanho % 2);
+    }
+    return null;
+  }
+  return null;
+}
 async function reduzirFoto(arquivo) {
   if (!arquivo) return arquivo;
   const pareceImagem = (arquivo.type || '').startsWith('image/') || ehFotoHeic(arquivo)
     || /\.(jpe?g|png|webp|gif)$/i.test(arquivo.name || '');
   if (!pareceImagem) return arquivo; // o servidor recusa com mensagem clara
-  // GIF vai ORIGINAL (animado), igual ao protótipo: reduzir pelo
-  // canvas viraria JPEG parado sem aviso. Até 2 MB sobe como está;
-  // acima disso recusa avisando, em vez de matar a animação calado.
+  // Foto animada (GIF, PNG animado e WebP animado) vai ORIGINAL,
+  // igual ao protótipo: reduzir pelo canvas viraria JPEG parado sem
+  // aviso. Até 2 MB sobe como está; acima disso recusa avisando,
+  // em vez de matar a animação calado.
   const ehGif = /image\/gif/i.test(arquivo.type || '')
     || /\.gif$/i.test(arquivo.name || '');
-  if (ehGif) {
+  const animada = ehGif ? 'GIF' : await fotoAnimadaAdmin(arquivo);
+  if (animada) {
     if (arquivo.size > LIMITE_FOTO_BYTES) {
-      throw new Error('Este GIF passa de 2 MB e não foi enviado: converter '
-        + 'para foto parada mataria a animação. Envie um GIF de até 2 MB '
+      throw new Error(`Este ${animada} passa de 2 MB e não foi enviado: converter `
+        + `para foto parada mataria a animação. Envie um ${animada} de até 2 MB `
         + '(mais curto ou menor) para ele continuar animado na loja.');
     }
     try {
-      const bitmapGif = await abrirFotoParaReduzir(arquivo);
-      if (bitmapGif && bitmapGif.close) bitmapGif.close();
+      const bitmapAnimada = await abrirFotoParaReduzir(arquivo);
+      if (bitmapAnimada && bitmapAnimada.close) bitmapAnimada.close();
     } catch (e) {
-      throw new Error('Não consegui abrir este GIF — ele pode estar corrompido '
-        + 'ou cortado, e assim ele não apareceria na loja. Envie o GIF de novo.');
+      throw new Error(`Não consegui abrir este ${animada} — ele pode estar corrompido `
+        + `ou cortado, e assim ele não apareceria na loja. Envie o ${animada} de novo.`);
     }
     return arquivo;
   }
@@ -12591,20 +12854,20 @@ function painelEdicaoMassaCategoriaAdmin() {
       <h3 id="edicao-massa-categoria-titulo">Editar produtos selecionados</h3>
       <p class="muted small">Só os campos preenchidos mudam nos produtos selecionados. Os em branco ficam como estão. O nome e a descrição não mudam na edição em massa.</p>
       <div class="grid-2">
-        <label>Categoria <select id="cat-massa-categoria" onchange="guardarCampoMassaCategoriaAdmin('categoria', this.value)">${opcoesCategoria}</select></label>
-        <label>Produto ativo <select id="cat-massa-ativo" onchange="guardarCampoMassaCategoriaAdmin('ativo', this.value)">
+        <label>Categoria <select id="cat-massa-categoria" data-foco-admin="massa-categoria-categoria" onchange="guardarCampoMassaCategoriaAdmin('categoria', this.value)">${opcoesCategoria}</select></label>
+        <label>Produto ativo <select id="cat-massa-ativo" data-foco-admin="massa-categoria-ativo" onchange="guardarCampoMassaCategoriaAdmin('ativo', this.value)">
           <option value="" ${campos.ativo === '' ? 'selected' : ''}>Manter como está</option>
           <option value="1" ${campos.ativo === '1' ? 'selected' : ''}>Ativo</option>
           <option value="0" ${campos.ativo === '0' ? 'selected' : ''}>Inativo</option>
         </select></label>
       </div>
       <div class="grid-2">
-        <label>Preço (R$, com vírgula) <input type="text" inputmode="decimal" autocomplete="off" class="campo-dinheiro" id="cat-massa-preco" placeholder="Manter o preço" value="${esc(campos.preco)}" oninput="limparCampoDinheiro(this); guardarCampoMassaCategoriaAdmin('preco', this.value)"><small class="previa-dinheiro" data-previa-para="cat-massa-preco"></small></label>
-        <label>Estoque <input type="number" id="cat-massa-estoque" min="0" max="1000000" step="1" placeholder="Manter o estoque" value="${esc(campos.estoque)}" oninput="guardarCampoMassaCategoriaAdmin('estoque', this.value)"></label>
+        <label>Preço (R$, com vírgula) <input type="text" inputmode="decimal" autocomplete="off" class="campo-dinheiro" id="cat-massa-preco" data-foco-admin="massa-categoria-preco" placeholder="Manter o preço" value="${esc(campos.preco)}" oninput="limparCampoDinheiro(this); guardarCampoMassaCategoriaAdmin('preco', this.value)"><small class="previa-dinheiro" data-previa-para="cat-massa-preco"></small></label>
+        <label>Estoque <input type="number" id="cat-massa-estoque" data-foco-admin="massa-categoria-estoque" min="0" max="1000000" step="1" placeholder="Manter o estoque" value="${esc(campos.estoque)}" oninput="guardarCampoMassaCategoriaAdmin('estoque', this.value)"></label>
       </div>
       <div class="form-actions">
-        <button class="btn-primary" type="button" id="btn-aplicar-massa-categoria" onclick="aplicarEdicaoMassaCategoriaAdmin()">Aplicar aos produtos</button>
-        <button class="btn-ghost" type="button" onclick="fecharEdicaoMassaCategoriaAdmin()">Cancelar</button>
+        <button class="btn-primary" type="button" id="btn-aplicar-massa-categoria" data-foco-admin="massa-categoria-aplicar" onclick="aplicarEdicaoMassaCategoriaAdmin()">Aplicar aos produtos</button>
+        <button class="btn-ghost" type="button" data-foco-admin="massa-categoria-cancelar" onclick="fecharEdicaoMassaCategoriaAdmin()">Cancelar</button>
       </div>
     </div>`;
 }
@@ -12641,7 +12904,7 @@ function blocoCategoriaAdmin({ chave, categoria, nome, produtos, total }) {
   const acoes = categoria
     ? `<span class="categoria-admin-controles">
          <label>Ícone <select data-foco-admin="icone-categoria-${categoria.id}" aria-label="Ícone da categoria ${esc(nome)}" onchange="alterarIconeCategoria(${categoria.id}, this)">${opcoesIconeCategoria(chaveIconeCategoria(categoria))}</select></label>
-         <label>Posição <input type="number" min="1" max="${ordenadas.length}" step="1" value="${posicao + 1}" data-foco-admin="posicao-categoria-${categoria.id}" aria-label="Posição da categoria ${esc(nome)} na vitrine (1 é a primeira)" onchange="alterarPosicaoCategoria(${categoria.id}, this)"></label>
+         <label>Posição <input type="number" min="1" max="${ordenadas.length}" step="1" value="${posicao + 1}" data-posicao-atual="${posicao + 1}" data-foco-admin="posicao-categoria-${categoria.id}" aria-label="Posição da categoria ${esc(nome)} na vitrine (1 é a primeira)" onchange="alterarPosicaoCategoria(${categoria.id}, this)"></label>
          <button class="btn-small" type="button" data-foco-admin="subir-categoria-${categoria.id}" aria-label="Subir a categoria ${esc(nome)}" title="Subir na vitrine" ${posicao <= 0 ? 'disabled' : ''} onclick="moverCategoriaAdmin(${categoria.id}, -1, this)">↑ Subir</button>
          <button class="btn-small" type="button" data-foco-admin="descer-categoria-${categoria.id}" aria-label="Descer a categoria ${esc(nome)}" title="Descer na vitrine" ${posicao < 0 || posicao >= ordenadas.length - 1 ? 'disabled' : ''} onclick="moverCategoriaAdmin(${categoria.id}, 1, this)">↓ Descer</button>
          <button class="btn-small" type="button" data-foco-admin="renomear-categoria-${categoria.id}" onclick="renomearCategoria(${categoria.id})">Renomear</button>
@@ -12666,6 +12929,17 @@ function blocoCategoriaAdmin({ chave, categoria, nome, produtos, total }) {
 
 function renderAdminCategorias() {
   const focoAdmin = capturarFocoAdmin('lista-categorias-admin');
+  // Posição digitada e ainda não confirmada (sem sair do campo) não
+  // é apagada pelo redesenho do ciclo de ~1min: valor diferente da
+  // posição atual volta para o campo novo, com o foco (acima).
+  const posicoesDigitadas = new Map();
+  document.querySelectorAll(
+    '#lista-categorias-admin input[data-foco-admin^="posicao-categoria-"]')
+    .forEach((campo) => {
+      if (campo.value !== campo.dataset.posicaoAtual) {
+        posicoesDigitadas.set(campo.dataset.focoAdmin, campo.value);
+      }
+    });
   const semCategoriaTotal = semCategoriaTotalAdmin;
   if (categoriaAbertaAdmin === 'sem' && semCategoriaTotal === 0) categoriaAbertaAdmin = null;
   if (categoriaAbertaAdmin && categoriaAbertaAdmin !== 'sem' &&
@@ -12689,6 +12963,11 @@ function renderAdminCategorias() {
   document.getElementById('lista-categorias-admin').innerHTML = blocos.length
     ? blocos.join('')
     : '<p class="empty empty-compact">Nenhuma categoria cadastrada ainda.<br><span class="small">Crie a primeira categoria no formulário acima.</span></p>';
+  for (const [chave, valor] of posicoesDigitadas) {
+    const campo = document.querySelector(
+      `#lista-categorias-admin input[data-foco-admin="${chave}"]`);
+    if (campo) campo.value = valor;
+  }
   const contador = document.getElementById('contador-tab-categorias');
   if (contador) contador.textContent = categoriasAdmin.length ? `(${categoriasAdmin.length})` : '';
   atualizarBarraCategoriaAdmin();
@@ -12915,7 +13194,23 @@ async function carregarAdminCategorias() {
 async function alternarCategoriaAdmin(chave) {
   categoriaAbertaAdmin = categoriaAbertaAdmin === chave ? null : chave;
   selecionadosCategoriaAdmin.clear();
-  fecharEdicaoMassaCategoriaAdmin();
+  // Campos da massa preenchidos (digitados ou restaurados do
+  // rascunho F5) NÃO somem ao clicar numa categoria: fechar aqui
+  // limpava tudo e ainda apagava o rascunho guardado, sem aviso.
+  // O painel continua aberto na categoria aberta com os campos; só
+  // a seleção recomeça (é de outra categoria) — e a tela avisa.
+  const massaPreenchida = Object.values(camposMassaCategoriaAdmin)
+    .some((v) => String(v).trim() !== '');
+  if (massaPreenchida) {
+    edicaoMassaCategoriaAberta = true;
+    capturarRascunhosProdutosAdmin();
+    toast(categoriaAbertaAdmin
+      ? 'Os campos da edição em massa foram mantidos — selecione os produtos de novo nesta categoria para aplicar.'
+      : 'Os campos da edição em massa foram mantidos — abra uma categoria e selecione os produtos de novo para aplicar.',
+    false, 8000);
+  } else {
+    edicaoMassaCategoriaAberta = false;
+  }
   if (categoriaAbertaAdmin) {
     try { await carregarProdutosCategoriaAberta(true); }
     catch (e) { toast('Não consegui carregar os produtos da categoria. Tente de novo.'); }
@@ -12948,8 +13243,9 @@ function atualizarBarraCategoriaAdmin() {
   if (btnLimpar) btnLimpar.disabled = totalSelecionados === 0;
   const titulo = document.getElementById('edicao-massa-categoria-titulo');
   if (titulo) titulo.textContent = `Editar ${totalSelecionados} produto(s) selecionado(s)`;
-  const aplicar = document.getElementById('btn-aplicar-massa-categoria');
-  if (aplicar) aplicar.disabled = totalSelecionados === 0;
+  // Aplicar NÃO desabilita com 0 selecionados: painel restaurado do
+  // rascunho (F5) sem seleção precisa avisar "selecione de novo",
+  // não ser um botão morto sem explicação (igual a Produtos).
 }
 
 async function alternarSelecionarTodosCategoriaAdmin(marcar, checkbox = null) {
@@ -12981,7 +13277,10 @@ async function alternarSelecionarTodosCategoriaAdmin(marcar, checkbox = null) {
 }
 
 function abrirEdicaoMassaCategoriaAdmin() {
-  if (selecionadosCategoriaAdmin.size === 0) return;
+  if (selecionadosCategoriaAdmin.size === 0) {
+    toast('Selecione os produtos de novo para editar em massa — a seleção não volta sozinha depois de recarregar a página ou trocar de categoria.');
+    return;
+  }
   edicaoMassaCategoriaAberta = true;
   const painel = document.getElementById('edicao-massa-categoria');
   painel.hidden = false;
@@ -13005,7 +13304,10 @@ function fecharEdicaoMassaCategoriaAdmin() {
 
 async function aplicarEdicaoMassaCategoriaAdmin() {
   let ids = [...selecionadosCategoriaAdmin];
-  if (ids.length === 0) return;
+  if (ids.length === 0) {
+    toast('Selecione os produtos de novo para aplicar — os campos da edição em massa foram mantidos, mas a seleção não volta sozinha.', false, 9000);
+    return;
+  }
   const categoria = document.getElementById('cat-massa-categoria').value;
   const ativo = document.getElementById('cat-massa-ativo').value;
   const precoTexto = document.getElementById('cat-massa-preco').value.trim();
@@ -13020,7 +13322,11 @@ async function aplicarEdicaoMassaCategoriaAdmin() {
   const nomes = await conferirSelecionadosAdmin(ids, selecionadosCategoriaAdmin);
   ids = [...selecionadosCategoriaAdmin];
   atualizarBarraCategoriaAdmin();
-  if (ids.length === 0) { fecharEdicaoMassaCategoriaAdmin(); await carregarAdminCategorias().catch(() => {}); return; }
+  if (ids.length === 0) {
+    toast('Selecione os produtos de novo para aplicar — os campos da edição em massa foram mantidos.', false, 9000);
+    await carregarAdminCategorias().catch(() => {});
+    return;
+  }
   const mudancas = [];
   if (categoria !== '') {
     const nomeCat = categoria === '__sem__'
@@ -13186,19 +13492,24 @@ async function criarCategoriaInterno(event) {
     'Categoria criada! Só a lista não atualizou agora — ela pode estar desatualizada; toque na aba Categorias de novo para conferir. Não precisa criar de novo.');
 }
 
-// Manda SÓ o campo mudado, junto do `esperado` (nome/ícone/posição
-// que esta tela leu): mandar nome/ícone/ordem do cache desfazia o
-// que outro lojista acabou de salvar, e sem trava a tela velha
-// desfazia em silêncio. Se outro aparelho salvou no meio, o
-// servidor recusa com 409 e a tela recarrega a lista de verdade.
+// Manda SÓ o campo mudado, junto do `esperado` SÓ desse campo (o
+// valor que esta tela leu dele): conferir nome/ícone/posição todos
+// barraria trocar só o ícone porque outro aparelho mexeu na
+// posição — campo que esta gravação nem toca. Se outro aparelho
+// mudou o MESMO campo no meio, o servidor recusa com 409 e a tela
+// recarrega a lista de verdade.
 async function salvarCategoriaAdmin(id, mudancas) {
   const categoria = categoriasAdmin.find((c) => String(c.id) === String(id));
   const ordenadas = ordenarCategorias(categoriasAdmin);
   const posicao = ordenadas.findIndex((c) => String(c.id) === String(id));
   const esperado = categoria ? {
-    nome: categoria.nome,
-    icone: chaveIconeCategoria(categoria),
-    ...(posicao >= 0 ? { posicao: posicao + 1 } : {}),
+    ...(Object.prototype.hasOwnProperty.call(mudancas, 'nome')
+      ? { nome: categoria.nome } : {}),
+    ...(Object.prototype.hasOwnProperty.call(mudancas, 'icone')
+      ? { icone: chaveIconeCategoria(categoria) } : {}),
+    ...((Object.prototype.hasOwnProperty.call(mudancas, 'posicao')
+        || Object.prototype.hasOwnProperty.call(mudancas, 'ordem'))
+        && posicao >= 0 ? { posicao: posicao + 1 } : {}),
   } : undefined;
   return api(`/api/admin/categorias/${id}`,
     { metodo: 'PUT', corpo: { ...mudancas, ...(esperado ? { esperado } : {}) }, token: tokenAdmin() });
@@ -13335,6 +13646,10 @@ async function excluirCategoria(id, botao) {
     try {
       const params = new URLSearchParams();
       if (categoria && categoria.nome) params.set('esperado_nome', categoria.nome);
+      // Contagem que a confirmação mostrou: se outro aparelho moveu
+      // produtos para cá depois, o servidor recusa nomeando a
+      // contagem atual — ninguém fica sem categoria sem pergunta.
+      params.set('esperado_total', String(total));
       await api(`/api/admin/categorias/${id}`
         + (params.toString() ? `?${params.toString()}` : ''),
         { metodo: 'DELETE', token: tokenAdmin() });
@@ -13429,21 +13744,31 @@ function atualizarContadorPedidosAdmin(pendentesTotal) {
   }
 }
 async function carregarAdminPedidos(reiniciar = false, botao = null, paginaAlvo = null) {
-  if (reiniciar) {
-    paginaPedidosAdmin = 1; listaPedidosAdmin = [];
-    temMaisPedidosAdmin = false; seqPedidosAdmin++;
-  }
+  // Reiniciar NÃO apaga a lista/página atuais antes da resposta:
+  // se a rede falhar, a tela velha continua clicável e o estado
+  // interno precisa continuar combinando com ela (apagar antes
+  // deixava botão de andamento sem o pedido na memória — sem
+  // nome/telefone para a oferta de WhatsApp). Só troca tudo com
+  // resposta válida na mão; o seq novo já invalida voo antigo.
+  if (reiniciar) seqPedidosAdmin++;
   const seq = seqPedidosAdmin;
   const token = tokenAdmin();
   const restaurar = botao ? botaoCarregando(botao, 'Carregando…') : null;
   try {
-    const r = await buscarPaginaPedidosAdmin(paginaAlvo || paginaPedidosAdmin, listaPedidosAdmin);
+    const r = await buscarPaginaPedidosAdmin(
+      reiniciar ? 1 : (paginaAlvo || paginaPedidosAdmin),
+      reiniciar ? [] : listaPedidosAdmin);
     // Filtro trocou (ou saiu da conta) no meio: página velha fora.
     // Devolve false para quem chamou não tratar como lista vista.
     if (seq !== seqPedidosAdmin || tokenAdmin() !== token) return false;
-    if (paginaAlvo) paginaPedidosAdmin = paginaAlvo;
-    const novos = (r.pedidos || []).filter((p) => !listaPedidosAdmin.some((x) => x.id === p.id));
-    listaPedidosAdmin = listaPedidosAdmin.concat(novos);
+    if (!r || !Array.isArray(r.pedidos)) {
+      throw new Error('resposta inválida do servidor');
+    }
+    if (reiniciar) paginaPedidosAdmin = 1;
+    else if (paginaAlvo) paginaPedidosAdmin = paginaAlvo;
+    const base = reiniciar ? [] : listaPedidosAdmin;
+    const novos = r.pedidos.filter((p) => !base.some((x) => x.id === p.id));
+    listaPedidosAdmin = base.concat(novos);
     totalPedidosAdmin = r.total ?? listaPedidosAdmin.length;
     temMaisPedidosAdmin = typeof r.tem_mais === 'boolean'
       ? r.tem_mais && novos.length > 0
@@ -13657,6 +13982,9 @@ async function recarregarAdminPedidosAbertos() {
   const novaAssinatura = assinaturaListaPedidosAdmin(
     novaLista, novoTotal, novoTemMais);
   if (novaAssinatura === assinaturaPedidosAdmin) {
+    // Lista igual, mas a oferta de WhatsApp envelhece com o relógio
+    // (fechamento da loja): confere/regenera o link mesmo assim.
+    conferirOfertasWhatsStatus();
     return true; // nada mudou: foco, seleção e rolagem intactos
   }
   const estadoTela = capturarEstadoListaPedidos();
@@ -13744,6 +14072,39 @@ function botoesStatusPedido(pedido) {
 // precisa de API paga. "Pronto" é pronto para retirada ou pronto para
 // sair; quem avisa que saiu com o motoboy é o "A caminho". Reabrir
 // para pendente não oferece.
+// Previsão gravada já vencida? Data passada, janela "entre X e Y"
+// já encerrada, "a partir das X" de hoje já passado ou período de
+// hoje já fechado. Mensagem de andamento não cita previsão vencida
+// (prometia entrega/retirada num dia/hora que já passou): vencida,
+// vale a previsão calculada na hora do envio.
+function previsaoGravadaVencidaCliente(texto, agora = new Date()) {
+  const m = /(\d{2})\/(\d{2})\/(\d{4})/.exec(String(texto || ''));
+  if (!m) return false;
+  const sp = partesSaoPauloCliente(agora);
+  const diasDiff = Math.round(
+    (Date.UTC(Number(m[3]), Number(m[2]) - 1, Number(m[1]))
+      - Date.UTC(sp.ano, sp.mes - 1, sp.dia)) / 86400000);
+  const janela = /entre (\d{1,2})h(\d{2})? e (\d{1,2})h(\d{2})?( do dia seguinte)?/
+    .exec(texto);
+  if (janela) {
+    const inicio = Number(janela[1]) * 60 + Number(janela[2] || 0);
+    let fim = Number(janela[3]) * 60 + Number(janela[4] || 0);
+    if (janela[5] || fim <= inicio) fim += 1440;
+    return sp.minutos > diasDiff * 1440 + fim;
+  }
+  if (diasDiff < 0) return true;
+  if (diasDiff > 0) return false;
+  const aPartir = /a partir das (\d{1,2})h(\d{2})?/.exec(texto);
+  if (aPartir) {
+    return sp.minutos > Number(aPartir[1]) * 60 + Number(aPartir[2] || 0);
+  }
+  const periodo = /(?:das |\()(\d{1,2})h(\d{2})? às (\d{1,2})h(\d{2})?/
+    .exec(texto);
+  if (periodo) {
+    return sp.minutos > Number(periodo[3]) * 60 + Number(periodo[4] || 0);
+  }
+  return false;
+}
 function mensagemWhatsAppStatus(pedido, status, agora = new Date()) {
   const nome = String((pedido && pedido.cliente_nome) || '').trim().split(/\s+/)[0] || '';
   const ola = nome ? `Olá, ${nome}!` : 'Olá!';
@@ -13763,7 +14124,17 @@ function mensagemWhatsAppStatus(pedido, status, agora = new Date()) {
     dentroHorario = !!previsao.dentro_horario;
     let gravada = '';
     try { gravada = previsaoExibivelPedido(pedido); } catch (e) { /* usa a calculada */ }
-    previsaoTexto = gravada || previsao.texto || '';
+    // Gravada vencida (ou anterior ao próximo dia calculável, ex.:
+    // pausa/feriado entrou depois do pedido) não é citada: vale a
+    // calculada agora. Gravada futura alcançável continua valendo.
+    const dataGravada = /(\d{2})\/(\d{2})\/(\d{4})/.exec(gravada);
+    const isoGravada = dataGravada
+      ? `${dataGravada[3]}-${dataGravada[2]}-${dataGravada[1]}` : '';
+    const gravadaInalcancavel = !!isoGravada && !!previsao.data
+      && isoGravada < previsao.data;
+    previsaoTexto = (gravada && !gravadaInalcancavel
+      && !previsaoGravadaVencidaCliente(gravada, agora))
+      ? gravada : (previsao.texto || '');
   } catch (e) { /* sem previsão calculável: texto neutro abaixo */ }
   const frasePrevisao = !dentroHorario && previsaoTexto
     ? ` Previsão de ${tipo}: ${previsaoTexto}.` : '';
@@ -13819,12 +14190,27 @@ function agendarExpiracaoOfertasWhats() {
 function conferirOfertasWhatsStatus() {
   const agora = Date.now();
   const antes = ofertasWhatsStatus.length;
+  let linkMudou = false;
   ofertasWhatsStatus = ofertasWhatsStatus.filter((oferta) => {
     if (oferta.expiraEm && oferta.expiraEm <= agora) return false;
     const atual = listaPedidosAdmin.find((p) => p.id === oferta.pedidoId);
-    return !atual || atual.status === oferta.status;
+    if (atual && atual.status !== oferta.status) return false;
+    // Link da oferta acompanha a hora: abrir em nova aba pelo
+    // navegador (Ctrl+clique) usa o href, sem passar pela
+    // regeneração do clique normal — href velho mandaria "já já"
+    // depois do fechamento igual.
+    if (atual && !oferta.abrindo) {
+      const linkNovo = linkWhatsAppStatus(atual, oferta.status);
+      if (linkNovo && linkNovo !== oferta.link) {
+        oferta.link = linkNovo;
+        linkMudou = true;
+      }
+    }
+    return true;
   });
-  if (ofertasWhatsStatus.length !== antes) renderOfertasWhatsStatus();
+  if (ofertasWhatsStatus.length !== antes || linkMudou) {
+    renderOfertasWhatsStatus();
+  }
   // Reagenda SEMPRE: quando a 1ª oferta expira e sai, a 2ª ainda
   // precisa do timer dela — sem reagendar, ela ficava na tela
   // vencida até alguma outra coisa conferir.
@@ -13835,6 +14221,16 @@ function invalidarOfertaWhatsStatus(pedidoId) {
   const antes = ofertasWhatsStatus.length;
   ofertasWhatsStatus = ofertasWhatsStatus.filter((o) => o.pedidoId !== pedidoId);
   if (ofertasWhatsStatus.length !== antes) renderOfertasWhatsStatus();
+}
+// Pedido direto pelo número, sem depender da lista aberta: com o
+// filtro Pendente (ou busca) na tela, o pedido que acabou de mudar
+// de andamento SAI da lista — conferir só na lista dizia "continua
+// como estava" e não oferecia o WhatsApp de mudança já gravada.
+async function buscarPedidoAdminDireto(pedidoId) {
+  const r = await api(
+    `/api/admin/pedidos?busca=${encodeURIComponent(`pedido ${pedidoId}`)}&pagina=1&por_pagina=1`,
+    { token: tokenAdmin() });
+  return (r.pedidos || []).find((p) => p.id === pedidoId) || null;
 }
 // Toque na oferta: abre a janela já no clique (para o navegador não
 // bloquear), confere o status atual no servidor e só então manda a
@@ -13874,10 +14270,7 @@ async function abrirOfertaWhatsStatus(pedidoId, evento) {
   try { janela.opener = null; } catch { /* segue sem */ }
   let atual = null;
   try {
-    const r = await api(
-      `/api/admin/pedidos?busca=${encodeURIComponent(`pedido ${pedidoId}`)}&pagina=1&por_pagina=1`,
-      { token: tokenAdmin() });
-    atual = (r.pedidos || []).find((p) => p.id === pedidoId) || null;
+    atual = await buscarPedidoAdminDireto(pedidoId);
   } catch (e) {
     try { janela.close(); } catch { /* já fechou */ }
     oferta.abrindo = false;
@@ -13893,7 +14286,19 @@ async function abrirOfertaWhatsStatus(pedidoId, evento) {
     false, 9000);
     return false;
   }
-  janela.location.href = oferta.link;
+  // Mensagem REGENERADA no clique, com o pedido atual e a hora de
+  // agora: oferta aberta dentro do horário ("já já sai") e clicada
+  // depois do fechamento (vale até 30 min) não pode mandar o texto
+  // velho — fora do horário ela cita a previsão, sem "já já".
+  const linkNovo = linkWhatsAppStatus(atual, oferta.status);
+  if (!linkNovo) {
+    try { janela.close(); } catch { /* já fechou */ }
+    oferta.abrindo = false;
+    toast(`Não consegui montar o aviso do pedido #${pedidoId} agora (telefone do cliente inválido?). Nada foi aberto e o aviso continua aqui.`, false, 9000);
+    return false;
+  }
+  oferta.link = linkNovo;
+  janela.location.href = linkNovo;
   fecharAvisoWhatsStatus(pedidoId);
   return false;
 }
@@ -14011,19 +14416,23 @@ async function mudarStatusPedido(id, status, botao) {
       // aparelho já mudou, o servidor recusa com conflito em vez de
       // ressuscitar pedido cancelado, e a lista recarrega abaixo.
       try {
-        await api(`/api/admin/pedidos/${id}`, {
+        const resposta = await api(`/api/admin/pedidos/${id}`, {
           metodo: 'PATCH', corpo: { status, status_esperado: anterior }, token: tokenAdmin(),
         });
+        // Pedido como gravou (previsão recalculada ao reabrir, por
+        // exemplo): a oferta de WhatsApp usa ele, não a tela velha.
+        if (resposta && resposta.id === id) pedidoAtual = resposta;
       } catch (e) {
         // Aviso que pede confirmação (reabrir cancelado de produto
         // inativo): nada foi gravado nem baixado; pergunta nomeando
         // o produto e só reenvia, com confirmar_aviso, se confirmar.
         if (!(e && e.dados && e.dados.aviso_confirmar && confirm(e.message))) throw e;
-        await api(`/api/admin/pedidos/${id}`, {
+        const resposta = await api(`/api/admin/pedidos/${id}`, {
           metodo: 'PATCH',
           corpo: { status, status_esperado: anterior, confirmar_aviso: true },
           token: tokenAdmin(),
         });
+        if (resposta && resposta.id === id) pedidoAtual = resposta;
       }
       salvou = true;
     } catch (e) {
@@ -14040,13 +14449,25 @@ async function mudarStatusPedido(id, status, botao) {
         try {
           conferiu = await recarregarAdminPedidosAbertos();
         } catch (e2) { conferiu = false; }
-        const atual = listaPedidosAdmin.find((p) => p.id === id);
+        let atual = listaPedidosAdmin.find((p) => p.id === id);
+        // Com filtro/busca na tela (ex.: Pendente), o pedido que
+        // mudou SAI da lista recarregada: sumir da lista não é
+        // "continua como estava". Consulta o pedido direto pelo
+        // número — é ele que diz se gravou e alimenta a oferta.
+        if (!atual || atual.status !== status) {
+          try {
+            const direto = await buscarPedidoAdminDireto(id);
+            if (direto) { atual = direto; conferiu = true; }
+          } catch (e2) { /* mantém o que a lista disse */ }
+        }
         if (conferiu && atual && atual.status === status) {
           salvou = true;
           respostaPerdida = true;
           pedidoAtual = atual;
+        } else if (conferiu && atual) {
+          toast(`Não consegui mudar o andamento agora: o pedido continua ${rotuloStatusPedido(atual.status).toLowerCase()}. Confira a internet e tente de novo.`, false, 9000);
         } else if (conferiu) {
-          toast(`Não consegui mudar o andamento agora: o pedido continua ${atual ? rotuloStatusPedido(atual.status).toLowerCase() : 'como estava'}. Confira a internet e tente de novo.`, false, 9000);
+          toast(`Não consegui mudar o andamento agora: o pedido #${id} não foi encontrado para conferir. Confira a internet e tente de novo.`, false, 9000);
         } else {
           toast('A conexão caiu e não consegui conferir se o andamento gravou. A lista se atualiza sozinha em instantes — confira o andamento antes de clicar de novo.', false, 9000);
         }
@@ -14167,7 +14588,9 @@ function mensagemLembreteCliente(c) {
   const tempo = Number.isFinite(dias) && dias > 0
     ? `Faz ${dias} dias da sua última compra com a gente.`
     : 'Faz um tempo da sua última compra com a gente.';
-  return `Olá, ${primeiroNome}! Aqui é da S/A Armazém Pet 🐾 ${tempo} Está precisando de ração ou de alguma coisa para o seu pet? É só chamar por aqui que a gente entrega aí!`;
+  // Texto neutro: quem comprou retirando ou mora fora de Muriaé
+  // não ouve promessa de entrega na casa dele.
+  return `Olá, ${primeiroNome}! Aqui é da S/A Armazém Pet 🐾 ${tempo} Está precisando de ração ou de alguma coisa para o seu pet? É só chamar por aqui!`;
 }
 
 // Desabilitar o botão Lembrar focado larga o foco no corpo:
@@ -14268,8 +14691,9 @@ async function lembrarClienteInterno(chave, botao) {
     // só a recarga falhou, o aviso diz que REGISTROU (sem convidar
     // a registrar de novo).
     let registrou = false;
+    let registrouAposMudanca = false;
     try {
-      await api('/api/admin/lembretes', {
+      const resposta = await api('/api/admin/lembretes', {
         metodo: 'POST',
         corpo: {
           cliente_id: fresco.cliente_id || null,
@@ -14280,23 +14704,27 @@ async function lembrarClienteInterno(chave, botao) {
         token: tokenAdmin(),
       });
       registrou = true;
+      // Mudança DEPOIS do envio (dia virou, telefone/nome trocou,
+      // comprou/abriu pedido) não impede registrar o já enviado da
+      // mesma pessoa: registrar é o que evita lembrar de novo.
+      registrouAposMudanca = !!(resposta && resposta.registrado_apos_mudanca);
     } catch (e) {
-      // Lista velha: o servidor recusou porque o cliente já não
-      // está elegível (comprou de novo, tem pedido aberto ou já
-      // foi lembrado) — nada foi gravado e a lista recarrega.
       if (e && e.dados && e.dados.lembrete_nao_elegivel) {
         toast(e.message, false, 9000);
       } else {
-        toast(`Você confirmou o envio, mas não consegui registrar o lembrete: ${e.message}`);
+        toast(`Você confirmou o envio, mas não consegui registrar o lembrete: ${e.message} Não envie de novo sem conferir a lista recarregada.`, false, 9000);
       }
       await carregarAdminLembretes().catch(() => {});
     }
     if (registrou) {
+      const avisoMudanca = registrouAposMudanca
+        ? ' Os dados mudaram depois do envio, mas registrei o lembrete já enviado para não duplicar.'
+        : '';
       try {
         await carregarAdminLembretes();
-        toast(`Lembrete registrado para ${primeiroNome}!`, true);
+        toast(`Lembrete registrado para ${primeiroNome}!${avisoMudanca}`, true, avisoMudanca ? 9000 : undefined);
       } catch (e) {
-        toast(`Lembrete registrado para ${primeiroNome}! Só a lista não atualizou agora — não precisa registrar de novo.`, true, 9000);
+        toast(`Lembrete registrado para ${primeiroNome}!${avisoMudanca} Só a lista não atualizou agora — não precisa registrar de novo.`, true, 9000);
       }
     }
   } finally {
@@ -14372,7 +14800,7 @@ async function carregarAdminCarrinhos() {
         <div class="item-info">
           <strong>${esc(c.nome)}</strong> · ${esc(formatarTelefone(c.telefone))}<br>
           <small class="muted">${esc(tempos)} (${fmtData(c.ultima_atividade_em || c.atualizado_em)}) · Total dos itens: ${c.total_a_partir_de ? 'a partir de ' : ''}${fmt(c.total)} <span class="small">(sem a entrega)</span></small>
-          ${c.itens && c.itens.length ? `<br><small>${c.itens.map((item) => `${item.disponivel ? (item.quantidade_disponivel ?? item.quantidade) : item.quantidade}x ${esc(item.nome)}${item.variante_rotulo ? ` — ${esc(item.variante_rotulo)}` : ''}${item.precisa_opcao ? ' (opção a escolher; preço a partir de)' : ''}${item.limitado_ao_estoque ? ` (só ${item.estoque} em estoque — no carrinho estavam ${item.quantidade})` : ''}${item.disponivel ? '' : ' (indisponível agora)'}`).join(' · ')}</small>` : ''}
+          ${c.itens && c.itens.length ? `<br><small>${c.itens.map((item) => `${item.disponivel ? (item.quantidade_disponivel ?? item.quantidade) : item.quantidade}x ${esc(item.nome)}${item.variante_rotulo ? ` — ${esc(item.variante_rotulo)}` : ''}${item.precisa_opcao ? ' (opção a escolher; preço a partir de)' : ''}${item.limitado_ao_estoque ? ` (só ${item.estoque} em estoque — no carrinho estavam ${item.quantidade})` : ''}${item.disponivel ? '' : item.opcao_removida ? ' (opção removida — indisponível agora, fora da mensagem e do total)' : ' (indisponível agora, fora da mensagem e do total)'}`).join(' · ')}</small>` : ''}
         </div>
         <div class="acoes">
           <button class="btn-lembrete-whats" type="button" data-foco-admin="lembrar-carrinho-${Number(c.cliente_id)}" ${temDisponivel ? '' : 'disabled title="Nenhum item deste carrinho está disponível agora"'} onclick="lembrarCarrinho(${Number(c.cliente_id)}, this)">Lembrar no WhatsApp</button>
@@ -14459,8 +14887,9 @@ async function lembrarCarrinhoInterno(clienteId, botao) {
   const restaurarBotao = botaoCarregando(botao, 'Registrando…');
   try {
     let registrou = false;
+    let registrouAposMudanca = false;
     try {
-      await api('/api/admin/carrinhos-esquecidos/lembrar', {
+      const resposta = await api('/api/admin/carrinhos-esquecidos/lembrar', {
         metodo: 'POST',
         corpo: {
           cliente_id: fresco.cliente_id,
@@ -14472,22 +14901,27 @@ async function lembrarCarrinhoInterno(clienteId, botao) {
         token: tokenAdmin(),
       });
       registrou = true;
+      // Preço/estoque/telefone mudou DEPOIS do envio, mas é o mesmo
+      // carrinho (mesma assinatura): registra o já enviado para
+      // não lembrar de novo. Carrinho com outra assinatura, não.
+      registrouAposMudanca = !!(resposta && resposta.registrado_apos_mudanca);
     } catch (e) {
-      // Lista velha: o cliente mudou o carrinho, comprou ou
-      // esvaziou — nada foi gravado e a lista recarrega.
       if (e && e.dados && e.dados.carrinho_nao_elegivel) {
         toast(e.message, false, 9000);
       } else {
-        toast(`Você confirmou o envio, mas não consegui registrar o lembrete: ${e.message}`);
+        toast(`Você confirmou o envio, mas não consegui registrar o lembrete: ${e.message} Não envie de novo sem conferir a lista recarregada.`, false, 9000);
       }
       await carregarAdminCarrinhos().catch(() => {});
     }
     if (registrou) {
+      const avisoMudanca = registrouAposMudanca
+        ? ' Preço, estoque ou telefone mudou depois do envio, mas registrei o lembrete já enviado deste carrinho para não duplicar.'
+        : '';
       try {
         await carregarAdminCarrinhos();
-        toast(`Lembrete do carrinho registrado para ${primeiroNome}!`, true);
+        toast(`Lembrete do carrinho registrado para ${primeiroNome}!${avisoMudanca}`, true, avisoMudanca ? 9000 : undefined);
       } catch (e) {
-        toast(`Lembrete do carrinho registrado para ${primeiroNome}! Só a lista não atualizou agora — não precisa registrar de novo.`, true, 9000);
+        toast(`Lembrete do carrinho registrado para ${primeiroNome}!${avisoMudanca} Só a lista não atualizou agora — não precisa registrar de novo.`, true, 9000);
       }
     }
   } finally {
@@ -14543,35 +14977,41 @@ async function atualizarContadorClientesAdmin() {
 }
 
 async function carregarAdminClientes(reiniciar = false, botao = null) {
-  if (reiniciar) {
-    paginaClientesAdmin = 1;
-    cursorClientesAdmin = null;
-    listaClientesAdmin = [];
-    totalClientesAdmin = 0;
-    temMaisClientesAdmin = false;
-    clienteAbertoAdmin = null;
-    detalheClienteAdmin = null;
-    seqDetalheClienteAdmin++;
-    seqClientesAdmin++;
-  }
+  // Idem Pedidos: reiniciar não apaga lista/cursor/detalhe antes
+  // da resposta — rede falhando mantém a tela velha clicável E o
+  // estado interno combinando com ela. Só troca com resposta
+  // válida; o seq novo já invalida página em voo.
+  if (reiniciar) seqClientesAdmin++;
   const seq = seqClientesAdmin;
   const token = tokenAdmin();
   const restaurar = botao ? botaoCarregando(botao, 'Carregando…') : null;
   try {
     // "Mostrar mais" vai pelo cursor (nome+id do último mostrado):
     // cadastro novo entre páginas não repete nem esconde ninguém.
+    // Reiniciar busca a primeira página sem usar o cursor velho.
     const params = new URLSearchParams({
       por_pagina: String(LOTE_CLIENTES_ADMIN),
     });
-    if (cursorClientesAdmin) params.set('depois_de', cursorClientesAdmin);
-    else params.set('pagina', '1');
+    if (!reiniciar && cursorClientesAdmin) {
+      params.set('depois_de', cursorClientesAdmin);
+    } else params.set('pagina', '1');
     const busca = document.getElementById('busca-clientes-admin')?.value.trim();
     if (busca) params.set('busca', busca);
     const r = await api('/api/admin/clientes?' + params.toString(), { token });
     if (seq !== seqClientesAdmin || tokenAdmin() !== token) return; // busca trocou/Sair
-    const novos = (r.clientes || [])
-      .filter((c) => !listaClientesAdmin.some((x) => x.id === c.id));
-    listaClientesAdmin = listaClientesAdmin.concat(novos);
+    if (!r || !Array.isArray(r.clientes)) {
+      throw new Error('resposta inválida do servidor');
+    }
+    const base = reiniciar ? [] : listaClientesAdmin;
+    const novos = r.clientes
+      .filter((c) => !base.some((x) => x.id === c.id));
+    if (reiniciar) {
+      paginaClientesAdmin = 1;
+      clienteAbertoAdmin = null;
+      detalheClienteAdmin = null;
+      seqDetalheClienteAdmin++;
+    }
+    listaClientesAdmin = base.concat(novos);
     totalClientesAdmin = r.total ?? listaClientesAdmin.length;
     cursorClientesAdmin = r.proximo_cursor || null;
     temMaisClientesAdmin = typeof r.tem_mais === 'boolean'
@@ -14921,6 +15361,22 @@ let abaAdminAtual = null;
 let seqEquipeAdmin = 0;
 let seqConfigAdmin = 0;
 let seqPerfilAdmin = 0;
+// Sequência própria das pausas: o ciclo de ~1min que busca as
+// pausas não pode reaplicar lista velha por cima de criar/cancelar
+// que terminou enquanto ele estava em voo (desfazia na tela).
+// Criar/cancelar/salvar/carregar avançam a sequência; só a busca
+// mais nova aplica o que trouxe.
+let seqPausasConfig = 0;
+// Pausas lidas mesmo sem a leitura inicial de Configurações ter
+// dado certo: sem isto, criar pausa mandava esperado vazio,
+// levava 409, a recuperação buscava a lista mas não guardava em
+// lugar nenhum e o próximo criar repetia o 409 para sempre.
+let pausasConfigLidas = null;
+// Como a tela de Configurações/Meu perfil nasce (antes de qualquer
+// leitura): é contra isto que se sabe o que foi digitado quando a
+// abertura da aba falhou e ainda não há esperado nenhum.
+let valoresIniciaisConfigAdmin = null;
+let valoresIniciaisPerfilAdmin = null;
 // Rascunho de Configurações/Meu perfil na sessão do navegador,
 // igual ao do checkout: F5 ou fechar e reabrir a aba na mesma
 // sessão não apaga a edição não salva em silêncio. Sem senha
@@ -14968,9 +15424,12 @@ function restaurarRascunhosAdminSessao() {
   } catch (e) { dados = null; }
   if (!dados || typeof dados !== 'object') return;
   const contaId = (adminEuGuardado() || {}).id ?? null;
+  // Rascunho digitado sem leitura inicial (aba falhou ao abrir)
+  // também vale: esperado null + sem_leitura + campos alterados.
   const vale = (r) => r && typeof r === 'object'
     && r.valores && typeof r.valores === 'object'
-    && r.esperado && typeof r.esperado === 'object';
+    && ((r.esperado && typeof r.esperado === 'object')
+      || (r.sem_leitura && Array.isArray(r.alterados)));
   if (contaId == null || dados.conta_id !== contaId
       || !Number.isFinite(Number(dados.quando))
       || Date.now() - Number(dados.quando) > 24 * 60 * 60 * 1000) {
@@ -15164,6 +15623,7 @@ function restaurarRascunhosProdutosAdmin() {
         document.getElementById('edicao-massa').hidden = false;
       }
       atualizarPreviasDinheiro();
+      avisos.push('os campos da edição em massa de Produtos voltaram, mas a seleção de produtos não — selecione de novo para aplicar');
     }
   }
   if (dados.nova_categoria) {
@@ -15191,6 +15651,7 @@ function restaurarRascunhosProdutosAdmin() {
         preco: campos.preco || '', estoque: campos.estoque || '',
       };
       edicaoMassaCategoriaAberta = !!dados.massa_categoria.aberto;
+      avisos.push('os campos da edição em massa de Categorias voltaram, mas a seleção de produtos não — abra uma categoria e selecione de novo para aplicar');
     }
   }
   if (avisos.length) {
@@ -15198,12 +15659,25 @@ function restaurarRascunhosProdutosAdmin() {
   }
 }
 function iniciarRascunhoAdminSessao() {
+  valoresIniciaisConfigAdmin = valoresConfigAdminDaTela();
+  valoresIniciaisPerfilAdmin = valoresPerfilAdminDaTela();
   renderHorarioFuncionamentoConfig();
   const abaConfig = document.getElementById('aba-config');
   if (abaConfig) {
     const guardar = () => capturarRascunhoConfigAdmin();
     abaConfig.addEventListener('input', guardar);
     abaConfig.addEventListener('change', guardar);
+    // Enter num liga/desliga ou opção (pagamento, dia, feriado)
+    // não salva as configurações inteiras: quem liga/desliga pelo
+    // teclado usa Espaço; Enter aqui era salvamento sem querer.
+    abaConfig.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' || e.isComposing) return;
+      const alvo = e.target;
+      if (alvo && (alvo.type === 'checkbox' || alvo.type === 'radio')
+          && !alvo.closest('#painel-horario-pausas')) {
+        e.preventDefault();
+      }
+    });
   }
   const abaPerfil = document.getElementById('aba-perfil');
   if (abaPerfil) {
@@ -15356,8 +15830,8 @@ function editorTipoDiaConfig(tipo, dia) {
   const desligado = !ehTotalConfig();
   return `<div class="editor-tipo-horario">
       <label class="check interruptor"><input type="checkbox" id="hor-${tipo}-${dia}-ligado" ${periodo ? 'checked' : ''} ${desligado ? 'disabled' : ''} onchange="alternarTipoDiaConfig('${tipo}', ${dia}, this.checked)"> ${rotulo} ${periodo ? 'aberta' : 'fechada'}</label>
-      <label class="campo-hora">Das <input type="time" id="hor-${tipo}-${dia}-inicio" value="${esc(inicio || '')}" ${!periodo || desligado ? 'disabled' : ''} oninput="atualizarPeriodoDiaConfig('${tipo}', ${dia})" aria-label="${rotulo} de ${esc(nomeDiaConfig(dia))}, início"></label>
-      <label class="campo-hora">Até <input type="time" id="hor-${tipo}-${dia}-fim" value="${esc(fim || '')}" ${!periodo || desligado ? 'disabled' : ''} oninput="atualizarPeriodoDiaConfig('${tipo}', ${dia})" aria-label="${rotulo} de ${esc(nomeDiaConfig(dia))}, fim"></label>
+      <label class="campo-hora">Das <input type="time" id="hor-${tipo}-${dia}-inicio" value="${esc(inicio || '')}" ${!periodo || desligado ? 'disabled' : ''} oninput="atualizarPeriodoDiaConfig('${tipo}', ${dia})" onkeydown="confirmarHorarioDiaConfig(event, '${tipo}', ${dia})" aria-label="${rotulo} de ${esc(nomeDiaConfig(dia))}, início"></label>
+      <label class="campo-hora">Até <input type="time" id="hor-${tipo}-${dia}-fim" value="${esc(fim || '')}" ${!periodo || desligado ? 'disabled' : ''} oninput="atualizarPeriodoDiaConfig('${tipo}', ${dia})" onkeydown="confirmarHorarioDiaConfig(event, '${tipo}', ${dia})" aria-label="${rotulo} de ${esc(nomeDiaConfig(dia))}, fim"></label>
     </div>`;
 }
 function renderDiasHorarioConfig(focoId = null) {
@@ -15383,7 +15857,7 @@ function renderDiasHorarioConfig(focoId = null) {
         <div class="editor-horario-acoes">
           ${dia >= 1 && dia <= 5 && ehTotalConfig()
             ? `<button type="button" class="btn-small" id="aplicar-semana-${dia}" onclick="aplicarDiaParaSemanaConfig(${dia})">Aplicar este horário de segunda a sexta</button>` : ''}
-          <button type="button" class="btn-small" onclick="alternarEditorDiaConfig(${dia})">Fechar</button>
+          <button type="button" class="btn-small" id="fechar-dia-${dia}" onclick="alternarEditorDiaConfig(${dia})">Fechar</button>
         </div>
       </div>` : ''}
     </div>`;
@@ -15432,6 +15906,16 @@ function atualizarPeriodoDiaConfig(tipo, dia) {
   // acompanha na hora, sem esperar trocar de aba.
   renderFeriadosConfig();
   capturarRascunhoConfigAdmin();
+}
+// Enter no seletor de horário do dia só confirma o horário
+// digitado (o estado já acompanhou no oninput) e leva o foco ao
+// Fechar do editor — nunca salva as configurações inteiras, igual
+// ao Enter do feriado (foco no Aplicar) e ao da pausa.
+function confirmarHorarioDiaConfig(event, tipo, dia) {
+  if (event.key !== 'Enter' || event.isComposing) return;
+  event.preventDefault();
+  atualizarPeriodoDiaConfig(tipo, dia);
+  document.getElementById(`fechar-dia-${dia}`)?.focus();
 }
 function aplicarDiaParaSemanaConfig(dia) {
   if (!ehTotalConfig()) return;
@@ -15560,7 +16044,7 @@ function editorFeriadoConfig(item) {
       <p class="muted small">Esta data já passou e não afeta mais a previsão. Remover tira ela da lista ao salvar.</p>
       <div class="editor-horario-acoes">
         ${ehTotalConfig() ? `<button type="button" class="btn-small perigo" onclick="aplicarFeriadoConfig('${item.data}', 'normal')">Remover esta data da lista</button>` : ''}
-        <button type="button" class="btn-small" onclick="alternarEditorFeriadoConfig('${item.data}')">Fechar</button>
+        <button type="button" class="btn-small" onclick="alternarEditorFeriadoConfig('${item.data}', true)">Fechar</button>
       </div>
     </div>`;
   }
@@ -15585,7 +16069,7 @@ function editorFeriadoConfig(item) {
     ${edicao.modo === 'especial' ? campoTipo('entrega') + campoTipo('retirada') : ''}
     <div class="editor-horario-acoes">
       ${ehTotalConfig() ? `<button type="button" class="btn-small" id="aplicar-feriado-${item.data}" onclick="aplicarFeriadoConfig('${item.data}')">Aplicar</button>` : ''}
-      <button type="button" class="btn-small" onclick="alternarEditorFeriadoConfig('${item.data}')">Cancelar</button>
+      <button type="button" class="btn-small" onclick="alternarEditorFeriadoConfig('${item.data}', true)">Cancelar</button>
     </div>
   </div>`;
 }
@@ -15684,13 +16168,15 @@ function abrirOutraDataConfig() {
   const modo = feriadoEdicaoConfig ? feriadoEdicaoConfig.modo : 'normal';
   document.getElementById(`feriado-modo-${data}-${modo}`)?.focus();
 }
-function alternarEditorFeriadoConfig(data) {
-  // Edição não aplicada não some clicando em outra data: aplica
-  // ou cancela primeiro, igual ao "Outra data" e ao salvar.
-  if (feriadoAbertoConfig && feriadoAbertoConfig !== data
+function alternarEditorFeriadoConfig(data, fecharDeProposito = false) {
+  // Edição não aplicada não some clicando em outra data NEM na
+  // própria data aberta: aplica ou cancela primeiro, igual ao
+  // "Outra data" e ao salvar. Só o botão Cancelar/Fechar do
+  // editor fecha descartando de propósito.
+  if (!fecharDeProposito && feriadoAbertoConfig
       && feriadoEdicaoSujaConfig()) {
     const aberta = feriadoEdicaoConfig.data;
-    toast(`Você mudou a data ${fmtDataBRCliente(aberta)} e ainda não tocou em Aplicar. Aplique (ou cancele) antes de abrir outra data — nada foi perdido.`, false, 9000);
+    toast(`Você mudou a data ${fmtDataBRCliente(aberta)} e ainda não tocou em Aplicar. Aplique (ou cancele) antes de ${aberta === data ? 'fechar esta data' : 'abrir outra data'} — nada foi perdido.`, false, 9000);
     document.getElementById(`aplicar-feriado-${aberta}`)?.focus();
     return;
   }
@@ -15863,8 +16349,9 @@ function rotuloEscopoPausaConfig(escopo) {
     ambos: 'a entrega e a retirada' }[escopo] || escopo;
 }
 function pausasAtualConfig() {
-  return normalizarPausasCliente(
-    configAdminLida && (configAdminLida.pausas || configAdminLida.pausa));
+  return normalizarPausasCliente(configAdminLida
+    ? (configAdminLida.pausas || configAdminLida.pausa)
+    : pausasConfigLidas);
 }
 function pausaAtualConfig() {
   return normalizarPausaCliente(pausasAtualConfig());
@@ -15878,9 +16365,11 @@ function textoFaltaPausaConfig(pausa) {
     if (minutos >= 2880) return `cerca de ${Math.round(minutos / 1440)} dias`;
     if (minutos >= 120) return `cerca de ${Math.round(minutos / 60)} horas`;
     if (minutos >= 60) {
-      return `cerca de 1 hora${minutos > 60 ? ` e ${minutos - 60} minutos` : ''}`;
+      const resto = minutos - 60;
+      return `cerca de 1 hora${resto ? ` e ${resto} minuto${resto === 1 ? '' : 's'}` : ''}`;
     }
-    return `cerca de ${minutos} minutos`;
+    return `cerca de ${minutos} minuto${minutos === 1 ? '' : 's'}`;
+
   };
   return inicio > agora
     ? `começa em ${falta(inicio - agora)}`
@@ -16013,12 +16502,19 @@ function pausasParaServidorConfig(pausas) {
 // formulário de pausa digitado) e mostra a lista atual. Sem
 // mudança, não redesenha nem engole clique.
 async function atualizarPausasDoServidorConfig(token) {
+  const seq = ++seqPausasConfig;
   try {
     const cfg = await api('/api/admin/config', { token });
-    if (tokenAdmin() !== token) return;
+    // Criar/cancelar/salvar/carregar mais novo já aconteceu com
+    // esta busca em voo: a lista velha não volta por cima.
+    if (tokenAdmin() !== token || seq !== seqPausasConfig) return;
     const novas = normalizarPausasCliente(cfg.pausas || cfg.storePauses || cfg.pausa);
     const atuais = pausasAtualConfig();
     aplicarConfig(cfg);
+    // Sem leitura inicial de Configurações, as pausas lidas ficam
+    // guardadas aqui: a lista aparece e o próximo criar/cancelar
+    // manda o esperado certo, sem loop de 409.
+    pausasConfigLidas = novas;
     if (configAdminLida) {
       configAdminLida.pausas = novas;
       configAdminLida.pausa = normalizarPausaCliente(novas);
@@ -16037,6 +16533,11 @@ async function atualizarPausaDoServidorConfig(token) {
 }
 async function enviarPausasConfig(novaLista, confirmacao) {
   const token = tokenAdmin();
+  // O formulário como estava ao enviar: o que for digitado durante
+  // o salvamento lento (outra pausa, motivo corrigido) não some
+  // no reset do sucesso.
+  const formularioEnviado = JSON.stringify(formularioPausaConfig());
+  seqPausasConfig++; // busca do ciclo em voo não desfaz este envio
   const cfg = await api('/api/admin/config', { metodo: 'PUT', corpo: {
     pausas: pausasParaServidorConfig(novaLista),
     ...confirmacao,
@@ -16044,15 +16545,21 @@ async function enviarPausasConfig(novaLista, confirmacao) {
   }, token });
   if (tokenAdmin() !== token) return null;
   seqConfigAdmin++;
+  seqPausasConfig++; // idem busca que começou durante o envio
   aplicarConfig(cfg);
   const novas = normalizarPausasCliente(cfg.pausas || cfg.storePauses || cfg.pausa);
+  pausasConfigLidas = novas;
   if (configAdminLida) {
     configAdminLida.pausas = novas;
     configAdminLida.pausa = normalizarPausaCliente(novas);
   }
-  // Formulário volta ao padrão depois de agendar/cancelar: pausa
-  // já criada não fica contando como edição não salva no Sair.
-  aplicarFormularioPausaConfig(null);
+  // Formulário volta ao padrão depois de agendar/cancelar — só se
+  // ninguém mexeu nele durante o envio: pausa já criada não fica
+  // contando como edição não salva no Sair, mas o digitado durante
+  // a espera fica, como rascunho.
+  if (JSON.stringify(formularioPausaConfig()) === formularioEnviado) {
+    aplicarFormularioPausaConfig(null);
+  }
   renderPausaConfig();
   capturarRascunhoConfigAdmin();
   return novas;
@@ -16071,16 +16578,28 @@ async function criarPausaConfig(botao) {
     return;
   }
   const atuais = pausasAtualConfig();
-  if (atuais.length >= MAX_PAUSAS_CLIENTE) {
-    toast(`São no máximo ${MAX_PAUSAS_CLIENTE} pausas agendadas. Cancele alguma para agendar outra.`, false, 9000);
-    return;
-  }
   const nova = {
     startsAt: truncarMinutoCliente(inicio).toISOString(),
     endsAt: truncarMinutoCliente(fim).toISOString(),
     fulfillment: formulario.escopo,
     reason: formulario.motivo.replace(/\s+/g, ' ').trim(),
   };
+  // Resposta perdida do agendamento anterior (ou o ciclo já
+  // trouxe a lista nova): esta pausa exata já está agendada —
+  // sucesso, não recusa de repetida nem 409.
+  if (atuais.some((p) => p.startsAt === nova.startsAt
+      && p.endsAt === nova.endsAt && p.fulfillment === nova.fulfillment
+      && p.reason === nova.reason)) {
+    aplicarFormularioPausaConfig(null);
+    renderPausaConfig();
+    capturarRascunhoConfigAdmin();
+    toast('Esta pausa já estava agendada — nada foi duplicado.', true, 7000);
+    return;
+  }
+  if (atuais.length >= MAX_PAUSAS_CLIENTE) {
+    toast(`São no máximo ${MAX_PAUSAS_CLIENTE} pausas agendadas. Cancele alguma para agendar outra.`, false, 9000);
+    return;
+  }
   const validacao = validarPausasCliente([...atuais, nova]);
   if (validacao.erro) {
     toast(validacao.erro, false, 9000);
@@ -16324,9 +16843,43 @@ function aplicarValoresConfigAdmin(valores) {
   }
   abaHorarioConfig(valores.aba_horario || 'horarios');
 }
+// Campos que mudaram em relação a como a tela nasceu: é o que foi
+// digitado sem leitura inicial (abertura da aba falhou). Na
+// primeira leitura que der certo, só esses campos entram por cima
+// dos valores frescos — campo não tocado não volta em branco.
+function camposAlteradosSemLeitura(valores, iniciais) {
+  if (!iniciais) return Object.keys(valores);
+  return Object.keys(valores).filter(
+    (campo) => JSON.stringify(valores[campo])
+      !== JSON.stringify(iniciais[campo]));
+}
 function capturarRascunhoConfigAdmin() {
-  if (!configAdminLida) return;
   const valores = valoresConfigAdminDaTela();
+  if (!configAdminLida) {
+    // Só com a aba aberta de verdade: na abertura da página a tela
+    // em branco não apaga o rascunho guardado na sessão.
+    if (!tokenAdmin() || abaAdminAtual !== 'config') return;
+    // Aba falhou ao abrir e ainda não há esperado: o digitado
+    // vira rascunho mesmo assim (memória + sessão), em vez de
+    // sumir no F5/troca de aba. Rascunho sem leitura anterior
+    // (F5 com a aba ainda falhando) entra junto, campo a campo.
+    const alteradosTela = camposAlteradosSemLeitura(
+      valores, valoresIniciaisConfigAdmin);
+    const anterior = rascunhoConfigAdmin
+      && rascunhoConfigAdmin.sem_leitura ? rascunhoConfigAdmin : null;
+    const valoresJuntos = anterior
+      ? { ...anterior.valores } : { ...valores };
+    for (const campo of alteradosTela) valoresJuntos[campo] = valores[campo];
+    const alterados = [...new Set([
+      ...(anterior ? anterior.alterados : []), ...alteradosTela,
+    ])];
+    rascunhoConfigAdmin = alterados.length
+      ? { valores: valoresJuntos, esperado: null,
+          sem_leitura: true, alterados }
+      : null;
+    gravarRascunhosAdminSessao('config');
+    return;
+  }
   const centavos = (v) => (v == null ? null : Math.round(v * 100));
   const formularioPadrao = JSON.stringify(FORMULARIO_PAUSA_PADRAO);
   const sujo = centavos(parseDinheiroCliente(valores.taxa_texto))
@@ -16369,8 +16922,26 @@ function valoresPerfilAdminDaTela() {
   };
 }
 function capturarRascunhoPerfilAdmin() {
-  if (!perfilAdminLido) return;
   const valores = valoresPerfilAdminDaTela();
+  if (!perfilAdminLido) {
+    if (!tokenAdmin() || abaAdminAtual !== 'perfil') return;
+    const alteradosTela = camposAlteradosSemLeitura(
+      valores, valoresIniciaisPerfilAdmin);
+    const anterior = rascunhoPerfilAdmin
+      && rascunhoPerfilAdmin.sem_leitura ? rascunhoPerfilAdmin : null;
+    const valoresJuntos = anterior
+      ? { ...anterior.valores } : { ...valores };
+    for (const campo of alteradosTela) valoresJuntos[campo] = valores[campo];
+    const alterados = [...new Set([
+      ...(anterior ? anterior.alterados : []), ...alteradosTela,
+    ])];
+    rascunhoPerfilAdmin = alterados.length
+      ? { valores: valoresJuntos, esperado: null,
+          sem_leitura: true, alterados }
+      : null;
+    gravarRascunhosAdminSessao('perfil');
+    return;
+  }
   const sujo = valores.nome.trim() !== perfilAdminLido.nome.trim()
     || valores.telefone.replace(/\D/g, '')
       !== perfilAdminLido.telefone.replace(/\D/g, '')
@@ -16380,6 +16951,39 @@ function capturarRascunhoPerfilAdmin() {
   gravarRascunhosAdminSessao('perfil');
 }
 
+// Configuração recém-lida na tela inteira (sem rascunho por cima).
+function aplicarConfigAdminFresca(cfg) {
+  configAdminLida = snapshotConfigAdmin(cfg);
+  pausasConfigLidas = configAdminLida.pausas;
+  definirCampoDinheiro('cfg-taxa', cfg.taxa_entrega);
+  definirCampoDinheiro('cfg-gratis', cfg.frete_gratis_acima);
+  const habilitadas = new Set((cfg.formas_pagamento || []).map(chavePagamento));
+  for (const forma of PAGAMENTOS_FIXOS) {
+    document.getElementById(forma.campo).checked = cfg.pagamentos
+      ? !!cfg.pagamentos[forma.chave]
+      : habilitadas.has(forma.chave);
+  }
+  preencherTelefone('cfg-whatsapp', cfg.whatsapp);
+  document.getElementById('cfg-endereco-loja').value = cfg.endereco_loja || '';
+  aplicarFormularioPausaConfig(null);
+  preencherHorariosConfig(cfg.horarios, cfg.datas_fechadas,
+    cfg.horarios_especiais);
+}
+// Primeira leitura que deu certo depois de digitar sem leitura:
+// valores frescos por baixo e só os campos digitados por cima —
+// campo não tocado não volta em branco nem apaga o atual. O
+// esperado passa a ser o recém-lido e o digitado vira rascunho
+// comum (some se já era igual ao gravado).
+function aplicarDigitadoSemLeituraConfig(cfg, digitado) {
+  aplicarConfigAdminFresca(cfg);
+  const valores = valoresConfigAdminDaTela();
+  for (const campo of digitado.alterados) {
+    if (campo in digitado.valores) valores[campo] = digitado.valores[campo];
+  }
+  aplicarValoresConfigAdmin(valores);
+  renderPausaConfig();
+  capturarRascunhoConfigAdmin();
+}
 async function carregarAdminConfig(forcar = false) {
   const token = tokenAdmin();
   const seq = ++seqConfigAdmin;
@@ -16390,6 +16994,7 @@ async function carregarAdminConfig(forcar = false) {
   // Saiu/trocou de conta, ou uma carga/salvamento mais novo já
   // começou: resposta velha fora, sem repovoar campo nem rascunho.
   if (tokenAdmin() !== token || seq !== seqConfigAdmin) return;
+  seqPausasConfig++; // busca de pausas em voo não reaplica lista velha
   if (!forcar) restaurarRascunhosAdminSessao();
   const ehTotal = (adminEuGuardado() || {}).papel === 'total';
   document.getElementById('cfg-somente-total').hidden = ehTotal;
@@ -16404,6 +17009,27 @@ async function carregarAdminConfig(forcar = false) {
     .forEach((sel) => { sel.disabled = !ehTotal; });
   const valoresAgora = valoresConfigAdminDaTela();
   if (JSON.stringify(valoresAgora) !== valoresAoComecar) {
+    if (!forcar && !configAdminLida
+        && !(rascunhoConfigAdmin && rascunhoConfigAdmin.esperado)) {
+      // Digitou durante a PRIMEIRA leitura (ou com a aba falhando
+      // antes): só o digitado entra por cima do recém-lido.
+      const anterior = rascunhoConfigAdmin
+        && rascunhoConfigAdmin.sem_leitura ? rascunhoConfigAdmin : null;
+      const alteradosTela = camposAlteradosSemLeitura(
+        valoresAgora, valoresIniciaisConfigAdmin);
+      const valoresJuntos = anterior
+        ? { ...anterior.valores } : { ...valoresAgora };
+      for (const campo of alteradosTela) {
+        valoresJuntos[campo] = valoresAgora[campo];
+      }
+      aplicarDigitadoSemLeituraConfig(cfg, {
+        valores: valoresJuntos,
+        alterados: [...new Set([
+          ...(anterior ? anterior.alterados : []), ...alteradosTela,
+        ])],
+      });
+      return;
+    }
     // Digitou enquanto carregava: fica o digitado, como rascunho
     // sobre o esperado de antes (ou o recém-lido, na recarga
     // forçada) — salvar confere o esperado no servidor igual.
@@ -16418,12 +17044,17 @@ async function carregarAdminConfig(forcar = false) {
       cfg.pausas || cfg.storePauses || cfg.pausa);
     esperado.pausa = normalizarPausaCliente(esperado.pausas);
     configAdminLida = esperado;
+    pausasConfigLidas = esperado.pausas;
     rascunhoConfigAdmin = { valores: valoresAgora, esperado };
     gravarRascunhosAdminSessao('config');
     renderHorarioFuncionamentoConfig();
     return;
   }
   if (rascunhoConfigAdmin && !forcar) {
+    if (rascunhoConfigAdmin.sem_leitura) {
+      aplicarDigitadoSemLeituraConfig(cfg, rascunhoConfigAdmin);
+      return;
+    }
     // Volta para a aba com edição não salva: restaura o digitado e
     // mantém o esperado de quando a tela abriu (se outro aparelho
     // salvou no meio, o servidor recusa e a tela recarrega).
@@ -16434,26 +17065,14 @@ async function carregarAdminConfig(forcar = false) {
     configAdminLida.pausa = normalizarPausaCliente(configAdminLida.pausas);
     rascunhoConfigAdmin.esperado.pausas = configAdminLida.pausas;
     rascunhoConfigAdmin.esperado.pausa = configAdminLida.pausa;
+    pausasConfigLidas = configAdminLida.pausas;
     aplicarValoresConfigAdmin(rascunhoConfigAdmin.valores);
     renderPausaConfig();
     return;
   }
   rascunhoConfigAdmin = null;
   gravarRascunhosAdminSessao('config');
-  configAdminLida = snapshotConfigAdmin(cfg);
-  definirCampoDinheiro('cfg-taxa', cfg.taxa_entrega);
-  definirCampoDinheiro('cfg-gratis', cfg.frete_gratis_acima);
-  const habilitadas = new Set((cfg.formas_pagamento || []).map(chavePagamento));
-  for (const forma of PAGAMENTOS_FIXOS) {
-    document.getElementById(forma.campo).checked = cfg.pagamentos
-      ? !!cfg.pagamentos[forma.chave]
-      : habilitadas.has(forma.chave);
-  }
-  preencherTelefone('cfg-whatsapp', cfg.whatsapp);
-  document.getElementById('cfg-endereco-loja').value = cfg.endereco_loja || '';
-  aplicarFormularioPausaConfig(null);
-  preencherHorariosConfig(cfg.horarios, cfg.datas_fechadas,
-    cfg.horarios_especiais);
+  aplicarConfigAdminFresca(cfg);
 }
 
 async function salvarConfig(event) {
@@ -16617,6 +17236,11 @@ async function salvarConfig(event) {
     return;
   }
   seqConfigAdmin++; // carga em voo de antes não desfaz o salvamento
+  seqPausasConfig++; // idem busca de pausas do ciclo
+  // A tela como foi enviada: o que mudar durante o salvamento
+  // lento (taxa, horário, feriado, formulário de pausa) não some
+  // quando a resposta chegar — fica como rascunho não salvo.
+  const valoresEnviadosConfig = JSON.stringify(valoresConfigAdminDaTela());
   const corpoSalvarConfig = {
       taxa_entrega: document.getElementById('cfg-taxa').value,
       frete_gratis_acima: document.getElementById('cfg-gratis').value,
@@ -16662,8 +17286,20 @@ async function salvarConfig(event) {
     }
     if (tokenAdmin() !== token) return;
     seqConfigAdmin++; // idem carga que começou durante o salvamento
+    seqPausasConfig++;
     aplicarConfig(cfg);
     configAdminLida = snapshotConfigAdmin(cfg);
+    pausasConfigLidas = configAdminLida.pausas;
+    if (JSON.stringify(valoresConfigAdminDaTela())
+        !== valoresEnviadosConfig) {
+      // Mexeu na tela durante o envio: o salvo vale, e o mexido
+      // continua na tela como rascunho sobre o novo esperado —
+      // sem resetar horário/feriado/formulário de pausa.
+      renderPausaConfig();
+      capturarRascunhoConfigAdmin();
+      toast('Configurações salvas! O que você mudou durante o salvamento continua na tela, ainda não salvo.', true, 9000);
+      return;
+    }
     rascunhoConfigAdmin = null;
     gravarRascunhosAdminSessao('config');
     // Formulário de pausa volta ao padrão: o que estava digitado
@@ -16964,6 +17600,7 @@ async function adicionarLojista(event) {
     document.getElementById('eq-confirmar-senha').focus();
     return;
   }
+  const foto = fotoFormulario(event.target);
   await acaoEquipeComRecarga(
     () => api('/api/admin/equipe', { metodo: 'POST', corpo: {
       nome: document.getElementById('eq-nome').value,
@@ -16973,10 +17610,7 @@ async function adicionarLojista(event) {
       confirmar_senha: document.getElementById('eq-confirmar-senha').value,
     }, token: tokenAdmin() }),
     'Lojista adicionado!',
-    () => {
-      event.target.reset();
-      fecharOlhosSenhaDoFormulario(event.target);
-    });
+    () => limparFormularioSeNaoMexeu(event.target, foto));
 }
 
 // Perfil do lojista (aba Meu perfil): nome, e-mail e senha da própria
@@ -16984,6 +17618,28 @@ async function adicionarLojista(event) {
 // e-mail/senha exige a senha atual (o servidor confere); trocar a senha
 // encerra as sessões dos outros aparelhos e esta continua com o token
 // novo reemitido pelo servidor.
+// Primeira leitura que deu certo depois de digitar sem leitura:
+// dados frescos por baixo e só os campos digitados por cima.
+function aplicarDigitadoSemLeituraPerfil(eu, digitado) {
+  perfilAdminLido = snapshotPerfilAdmin(eu);
+  document.getElementById('perfil-admin-nome').value = eu.nome || '';
+  preencherTelefone('perfil-admin-telefone', eu.telefone || '');
+  const valores = digitado.valores;
+  for (const campo of digitado.alterados) {
+    if (campo === 'nome') {
+      document.getElementById('perfil-admin-nome').value = valores.nome || '';
+    } else if (campo === 'telefone') {
+      preencherTelefone('perfil-admin-telefone', valores.telefone || '');
+    } else if (campo === 'novo_email') {
+      document.getElementById('perfil-admin-novo-email').value =
+        valores.novo_email || '';
+    } else if (campo === 'confirmar_email') {
+      document.getElementById('perfil-admin-confirmar-novo-email').value =
+        valores.confirmar_email || '';
+    }
+  }
+  capturarRascunhoPerfilAdmin();
+}
 async function carregarPerfilAdmin(forcar = false) {
   const token = tokenAdmin();
   const seq = ++seqPerfilAdmin;
@@ -16999,6 +17655,25 @@ async function carregarPerfilAdmin(forcar = false) {
     eu.papel === 'total' ? 'Administrador total' : 'Lojista';
   const valoresAgora = valoresPerfilAdminDaTela();
   if (JSON.stringify(valoresAgora) !== valoresAoComecar) {
+    if (!forcar && !perfilAdminLido
+        && !(rascunhoPerfilAdmin && rascunhoPerfilAdmin.esperado)) {
+      const anterior = rascunhoPerfilAdmin
+        && rascunhoPerfilAdmin.sem_leitura ? rascunhoPerfilAdmin : null;
+      const alteradosTela = camposAlteradosSemLeitura(
+        valoresAgora, valoresIniciaisPerfilAdmin);
+      const valoresJuntos = anterior
+        ? { ...anterior.valores } : { ...valoresAgora };
+      for (const campo of alteradosTela) {
+        valoresJuntos[campo] = valoresAgora[campo];
+      }
+      aplicarDigitadoSemLeituraPerfil(eu, {
+        valores: valoresJuntos,
+        alterados: [...new Set([
+          ...(anterior ? anterior.alterados : []), ...alteradosTela,
+        ])],
+      });
+      return;
+    }
     // Digitou enquanto carregava: fica o digitado, como rascunho
     // (senha nunca entra) — a resposta não cobre o campo.
     const esperado = forcar
@@ -17011,6 +17686,10 @@ async function carregarPerfilAdmin(forcar = false) {
     return;
   }
   if (rascunhoPerfilAdmin && !forcar) {
+    if (rascunhoPerfilAdmin.sem_leitura) {
+      aplicarDigitadoSemLeituraPerfil(eu, rascunhoPerfilAdmin);
+      return;
+    }
     // Volta para a aba com edição não salva: restaura o digitado
     // (nome, celular e novo e-mail; senha nunca fica guardada) e
     // mantém o esperado de quando a tela abriu.
@@ -17073,6 +17752,7 @@ async function trocarEmailAdmin(event) {
     return;
   }
   const token = tokenAdmin();
+  const foto = fotoFormulario(event.target);
   seqPerfilAdmin++; // carga em voo não cobre a troca de e-mail
   try {
     const eu = await api('/api/admin/email', { metodo: 'PUT', corpo: {
@@ -17085,8 +17765,7 @@ async function trocarEmailAdmin(event) {
     document.getElementById('perfil-admin-email-atual').textContent = eu.email;
     // Idem ao cliente: outros aparelhos caem, este continua logado.
     if (eu.token) localStorage.setItem('token_admin', eu.token);
-    event.target.reset();
-    fecharOlhosSenhaDoFormulario(event.target);
+    limparFormularioSeNaoMexeu(event.target, foto);
     capturarRascunhoPerfilAdmin();
     toast(eu.mensagem || 'E-mail trocado! Da próxima vez que entrar, use o e-mail novo.', true);
   } catch (e) { if (tokenAdmin() === token) toast(e.message); }
@@ -17104,6 +17783,7 @@ async function trocarSenhaAdmin(event) {
     return;
   }
   const token = tokenAdmin();
+  const foto = fotoFormulario(event.target);
   seqPerfilAdmin++; // idem troca de senha
   try {
     const r = await api('/api/admin/senha', { metodo: 'PUT', corpo: {
@@ -17112,8 +17792,7 @@ async function trocarSenhaAdmin(event) {
     }, token });
     if (tokenAdmin() !== token) return; // conta trocou em outra aba
     if (r.token) localStorage.setItem('token_admin', r.token);
-    event.target.reset();
-    fecharOlhosSenhaDoFormulario(event.target);
+    limparFormularioSeNaoMexeu(event.target, foto);
     toast(r.mensagem || 'Senha trocada!', true);
   } catch (e) { if (tokenAdmin() === token) toast(e.message); }
 }

@@ -2455,7 +2455,7 @@ select:focus-visible, textarea:focus-visible, .produto:focus-visible {
   padding: 12px 14px; margin: 12px 0;
 }
 [data-tema="escuro"] .pausa-ativa-config { background: var(--areia); }
-".pausa-ativa-config p { margin: 0 0 10px; }
+.pausa-ativa-config p { margin: 0 0 10px; }
 .pausa-quando-config { display: flex; flex-wrap: wrap; gap: 10px; margin: 10px 0; }
 .pausa-quando-config label { flex: 1 1 200px; margin: 0; }
 .pausa-quando-config input[type="datetime-local"] { min-height: 44px; width: 100%; }
