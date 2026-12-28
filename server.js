@@ -1935,12 +1935,21 @@ const SINONIMOS_BUSCA = {
   media: 'medio', pequena: 'pequeno', filhota: 'filhote',
   obesa: 'obeso', alergica: 'alergico', diabetica: 'diabetico',
   urinaria: 'urinario', digestiva: 'digestivo', cardiaca: 'cardiaco',
+  higienica: 'higienico',
   hepatica: 'hepatico', hipoalergenica: 'hipoalergenico',
   // Cor no gênero trocado é a mesma cor: "bota branco" acha a
   // "BOTA BRANCA", "coleira roxa" acha a "ROXO".
   branca: 'branco', preta: 'preto', vermelha: 'vermelho', roxa: 'roxo',
   amarela: 'amarelo', dourada: 'dourado', prateada: 'prateado',
   xampu: 'shampoo', champu: 'shampoo',
+  // "Sabão" do cliente é o sabonete do catálogo (12 SABONETE, nenhum
+  // SABÃO): sem o sinônimo, "sabao"/"sabões" achava zero.
+  sabao: 'sabonete',
+  // Areia "sanitária" é a areia higiênica do catálogo (a descrição
+  // diz "areia higiênica"; "higiênica" já vira "higienico" acima):
+  // "areia sanitaria" achava zero. Vale dos dois lados, então quem
+  // cadastra "granulado sanitário" também é achado por "higiênico".
+  sanitaria: 'higienico', sanitario: 'higienico',
   remedio: 'remedio', medicamento: 'remedio',
   comida: 'racao',
   cortador: 'corte',
@@ -1948,10 +1957,15 @@ const SINONIMOS_BUSCA = {
 // Palavra de ligação não filtra nada: "ração pra gato" é "ração gato",
 // "cor preta" é "preta" e "tamanho m" é o tamanho "m" exato ("cores"
 // singulariza para "core", por isso os dois estão na lista).
+// "Pelo" NÃO é ligação aqui: além de "por + o", é o pelo do pet —
+// com ele na lista, "pelo"/"pelos" achava zero, "bola de pelo" era
+// só "bola" (65 bolas quaisquer) e "pelo gato" era só "gato" (mais
+// de mil produtos). "Pela" continua ligação (não é substantivo; o
+// pelo é "pele", palavra própria).
 const PALAVRAS_LIGACAO_BUSCA = new Set([
   'pra', 'para', 'de', 'do', 'da', 'dos', 'das', 'o', 'a', 'os', 'as',
   'um', 'uma', 'uns', 'umas', 'e', 'em', 'no', 'na', 'nos', 'nas',
-  'por', 'pelo', 'pela', 'ao', 'aos',
+  'por', 'pela', 'ao', 'aos',
   'cor', 'core', 'tamanho',
 ]);
 // Unidade por extenso e a grafia "GR" do catálogo viram a abreviação
