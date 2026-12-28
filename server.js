@@ -166,40 +166,338 @@ function dimensoesFotoValidas(largura, altura) {
     && largura <= 20000 && altura <= 20000
     && largura * altura <= 100 * 1000 * 1000;
 }
-// JPEG de verdade: marcadores íntegros até o início da varredura
-// (SOS), quadro (SOF) com dimensões antes dela e fim de imagem
-// (FFD9) no fim do arquivo. Cabeçalho válido com lixo depois —
-// foto corrompida que nenhum navegador abre — é recusado, em vez
-// de virar "sem foto" disfarçado na vitrine.
+// JPEG de verdade: segmentos íntegros, tabelas de Huffman e de
+// quantização declaradas, quadro (SOF) com dimensões e a varredura
+// (SOS) DECODIFICADA símbolo a símbolo — cabeçalho válido com lixo
+// depois do SOS (foto que nenhum navegador abre) não passa mais,
+// em vez de virar "sem foto" disfarçado na vitrine. Só os tipos que
+// o navegador mostra: sequencial (SOF0/SOF1, decodificação completa
+// dos blocos) e progressivo (SOF2, estrutura das varreduras e
+// cobertura dos coeficientes conferidas). Aritmético/sem perdas
+// (SOF3, SOF9...) o navegador não abre: recusado.
+function tabelaHuffmanJpeg(contagens, simbolos) {
+  const mapa = new Map();
+  let codigo = 0;
+  let indice = 0;
+  for (let comprimento = 1; comprimento <= 16; comprimento++) {
+    for (let i = 0; i < contagens[comprimento - 1]; i++) {
+      if (codigo >= (1 << comprimento)) return null; // tabela estourada
+      mapa.set((comprimento << 16) | codigo, simbolos[indice]);
+      indice++;
+      codigo++;
+    }
+    codigo <<= 1;
+  }
+  return mapa;
+}
 function validarJpeg(buffer) {
   if (buffer.length < 4 || buffer[0] !== 0xff || buffer[1] !== 0xd8) return null;
-  if (buffer[buffer.length - 2] !== 0xff || buffer[buffer.length - 1] !== 0xd9) return null;
   let pos = 2;
-  let dimensoes = null;
-  while (pos + 4 <= buffer.length) {
+  let quadro = null; // { largura, altura, progressivo, componentes: Map }
+  const tabelasHuffman = new Map(); // "classe:id" -> mapa de códigos
+  const tabelasQuantizacao = new Set();
+  let intervaloReinicio = 0;
+  let componentesVarridos = new Set(); // sequencial: quem já teve varredura
+  let progressivoTemDc = false;
+  let progressivoMaiorSe = -1;
+  let totalBlocos = 0;
+  // Teto de trabalho da decodificação: foto reduzida pelo site tem
+  // ~1200px (dezenas de milhares de blocos); 3 milhões de blocos já
+  // é foto de dezenas de megapixels enviada direto pela API.
+  const MAX_BLOCOS_JPEG = 3000000;
+
+  // Decodifica uma varredura sequencial a partir de `inicio` (logo
+  // depois do cabeçalho do SOS): consome exatamente os blocos que
+  // as dimensões/amostragem mandam, com os marcadores de reinício
+  // nos lugares certos, e devolve onde o próximo marcador começa.
+  // Qualquer símbolo impossível, bloco faltando/sobrando ou lixo no
+  // meio devolve -1.
+  function decodificarVarreduraSequencial(inicio, componentesScan) {
+    let bytePos = inicio;
+    let bits = 0;
+    let nBits = 0;
+    const lerByte = () => {
+      if (bytePos >= buffer.length) return -1;
+      const b = buffer[bytePos];
+      if (b === 0xff) {
+        // 0xFF dentro do dado vem recheado como FF00; FF seguido de
+        // outra coisa é marcador: o dado acabou aqui.
+        if (buffer[bytePos + 1] !== 0x00) return -1;
+        bytePos += 2;
+        return 0xff;
+      }
+      bytePos++;
+      return b;
+    };
+    const lerBit = () => {
+      if (nBits === 0) {
+        bits = lerByte();
+        if (bits < 0) return -1;
+        nBits = 8;
+      }
+      nBits--;
+      return (bits >> nBits) & 1;
+    };
+    const lerBits = (n) => {
+      let valor = 0;
+      for (let i = 0; i < n; i++) {
+        const bit = lerBit();
+        if (bit < 0) return -1;
+        valor = (valor << 1) | bit;
+      }
+      return valor;
+    };
+    const decodificarSimbolo = (tabela) => {
+      let codigo = 0;
+      for (let comprimento = 1; comprimento <= 16; comprimento++) {
+        const bit = lerBit();
+        if (bit < 0) return -1;
+        codigo = (codigo << 1) | bit;
+        const simbolo = tabela.get((comprimento << 16) | codigo);
+        if (simbolo !== undefined) return simbolo;
+      }
+      return -1;
+    };
+    const decodificarBloco = (comp) => {
+      const categoriaDc = decodificarSimbolo(comp.tabelaDc);
+      if (categoriaDc < 0 || categoriaDc > 11) return false;
+      if (categoriaDc > 0 && lerBits(categoriaDc) < 0) return false;
+      let k = 1;
+      while (k < 64) {
+        const rs = decodificarSimbolo(comp.tabelaAc);
+        if (rs < 0) return false;
+        const corrida = rs >> 4;
+        const tamanho = rs & 0x0f;
+        if (tamanho === 0) {
+          if (corrida !== 15) return true; // EOB: bloco acabou
+          k += 16; // ZRL: 16 zeros
+          continue;
+        }
+        if (tamanho > 10) return false;
+        k += corrida;
+        if (k >= 64) return false;
+        if (lerBits(tamanho) < 0) return false;
+        k++;
+      }
+      return k === 64;
+    };
+    // Geometria: varredura entrelaçada (vários componentes) anda em
+    // MCUs com HxV blocos de cada componente; componente sozinho
+    // anda bloco a bloco nas dimensões dele.
+    const hMax = Math.max(...[...quadro.componentes.values()].map((c) => c.h));
+    const vMax = Math.max(...[...quadro.componentes.values()].map((c) => c.v));
+    let mcusX;
+    let mcusY;
+    let blocosPorMcu;
+    if (componentesScan.length === 1) {
+      const comp = componentesScan[0];
+      const larguraComp = Math.ceil(quadro.largura * comp.h / hMax);
+      const alturaComp = Math.ceil(quadro.altura * comp.v / vMax);
+      mcusX = Math.ceil(larguraComp / 8);
+      mcusY = Math.ceil(alturaComp / 8);
+      blocosPorMcu = [{ comp, blocos: 1 }];
+    } else {
+      mcusX = Math.ceil(quadro.largura / (8 * hMax));
+      mcusY = Math.ceil(quadro.altura / (8 * vMax));
+      blocosPorMcu = componentesScan.map(
+        (comp) => ({ comp, blocos: comp.h * comp.v }));
+    }
+    const totalMcus = mcusX * mcusY;
+    totalBlocos += totalMcus
+      * blocosPorMcu.reduce((soma, b) => soma + b.blocos, 0);
+    if (totalBlocos > MAX_BLOCOS_JPEG) return -1;
+    let reinicioEsperado = 0xd0;
+    for (let mcu = 0; mcu < totalMcus; mcu++) {
+      if (mcu > 0 && intervaloReinicio > 0 && mcu % intervaloReinicio === 0) {
+        // Alinha no byte e exige o marcador de reinício da vez.
+        nBits = 0;
+        while (buffer[bytePos] === 0xff && buffer[bytePos + 1] === 0xff) bytePos++;
+        if (buffer[bytePos] !== 0xff || buffer[bytePos + 1] !== reinicioEsperado) {
+          return -1;
+        }
+        bytePos += 2;
+        reinicioEsperado = reinicioEsperado === 0xd7 ? 0xd0 : reinicioEsperado + 1;
+      }
+      for (const { comp, blocos } of blocosPorMcu) {
+        for (let b = 0; b < blocos; b++) {
+          if (!decodificarBloco(comp)) return -1;
+        }
+      }
+    }
+    // Sobrou bit de enchimento no último byte; o próximo byte já é
+    // marcador (FF de verdade, não dado recheado).
+    nBits = 0;
+    if (buffer[bytePos] !== 0xff || buffer[bytePos + 1] === 0x00
+        || buffer[bytePos + 1] === undefined) return -1;
+    return bytePos;
+  }
+  // Varredura progressiva: pula o dado entrópico até o próximo
+  // marcador de verdade (FF00 é dado, FFD0-D7 é reinício).
+  function pularVarreduraProgressiva(inicio) {
+    let p = inicio;
+    while (p + 1 < buffer.length) {
+      if (buffer[p] !== 0xff) { p++; continue; }
+      const marcador = buffer[p + 1];
+      if (marcador === 0x00 || (marcador >= 0xd0 && marcador <= 0xd7)) {
+        p += 2;
+        continue;
+      }
+      if (marcador === 0xff) { p++; continue; } // enchimento
+      return p;
+    }
+    return -1;
+  }
+
+  while (pos + 1 < buffer.length) {
     if (buffer[pos] !== 0xff) return null;
     let marcador = buffer[pos + 1];
-    while (marcador === 0xff && pos + 2 < buffer.length) { pos++; marcador = buffer[pos + 1]; }
-    if (marcador === 0xd9) return null; // fim antes da varredura: sem imagem
-    if (marcador === 0x01 || (marcador >= 0xd0 && marcador <= 0xd8)) { pos += 2; continue; }
+    while (marcador === 0xff && pos + 2 < buffer.length) {
+      pos++;
+      marcador = buffer[pos + 1];
+    }
+    if (marcador === 0xd9) { // EOI: só vale no fim, com imagem varrida
+      if (!quadro || pos + 2 !== buffer.length) return null;
+      if (quadro.progressivo) {
+        return progressivoTemDc && progressivoMaiorSe === 63
+          ? { ext: '.jpg', largura: quadro.largura, altura: quadro.altura }
+          : null;
+      }
+      return componentesVarridos.size === quadro.componentes.size
+        ? { ext: '.jpg', largura: quadro.largura, altura: quadro.altura }
+        : null;
+    }
+    if (marcador === 0x01) { pos += 2; continue; } // TEM, sem segmento
+    if (marcador === 0xd8 || (marcador >= 0xd0 && marcador <= 0xd7)) return null;
+    if (pos + 4 > buffer.length) return null;
     const tamanho = buffer.readUInt16BE(pos + 2);
     if (tamanho < 2 || pos + 2 + tamanho > buffer.length) return null;
-    const ehSof = [0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7,
-      0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf].includes(marcador);
-    if (ehSof) {
-      if (tamanho < 8) return null;
-      dimensoes = {
-        altura: buffer.readUInt16BE(pos + 5),
-        largura: buffer.readUInt16BE(pos + 7),
-      };
+    const dados = pos + 4;
+    const fimSegmento = pos + 2 + tamanho;
+    if (marcador === 0xc0 || marcador === 0xc1 || marcador === 0xc2) {
+      if (quadro) return null; // dois quadros: não é foto simples
+      if (tamanho < 6) return null;
+      const precisao = buffer[dados];
+      const altura = buffer.readUInt16BE(dados + 1);
+      const largura = buffer.readUInt16BE(dados + 3);
+      const nComponentes = buffer[dados + 5];
+      if (precisao !== 8 || nComponentes < 1 || nComponentes > 4
+          || tamanho !== 8 + 3 * nComponentes
+          || !dimensoesFotoValidas(largura, altura)) return null;
+      const componentes = new Map();
+      let somaAmostragem = 0;
+      for (let i = 0; i < nComponentes; i++) {
+        const id = buffer[dados + 6 + 3 * i];
+        const amostragem = buffer[dados + 7 + 3 * i];
+        const h = amostragem >> 4;
+        const v = amostragem & 0x0f;
+        const quantizacao = buffer[dados + 8 + 3 * i];
+        if (componentes.has(id) || h < 1 || h > 4 || v < 1 || v > 4
+            || quantizacao > 3) return null;
+        somaAmostragem += h * v;
+        componentes.set(id, { id, h, v, quantizacao });
+      }
+      if (somaAmostragem > 10) return null;
+      quadro = { largura, altura, progressivo: marcador === 0xc2, componentes };
+      pos = fimSegmento;
+      continue;
     }
-    if (marcador === 0xda) { // SOS: daqui em diante é o dado da imagem
-      if (!dimensoes || !dimensoesFotoValidas(dimensoes.largura, dimensoes.altura)) return null;
-      // Precisa sobrar dado de varredura entre o SOS e o FFD9 final.
-      if (pos + 2 + tamanho >= buffer.length - 2) return null;
-      return { ext: '.jpg', ...dimensoes };
+    if ([0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf]
+      .includes(marcador)) return null; // tipo que o navegador não abre
+    if (marcador === 0xc4) { // DHT: tabelas de Huffman
+      let p = dados;
+      while (p < fimSegmento) {
+        if (p + 17 > fimSegmento) return null;
+        const classe = buffer[p] >> 4;
+        const id = buffer[p] & 0x0f;
+        if (classe > 1 || id > 3) return null;
+        const contagens = [...buffer.subarray(p + 1, p + 17)];
+        const nSimbolos = contagens.reduce((soma, n) => soma + n, 0);
+        if (nSimbolos === 0 || nSimbolos > 256
+            || p + 17 + nSimbolos > fimSegmento) return null;
+        const tabela = tabelaHuffmanJpeg(
+          contagens, buffer.subarray(p + 17, p + 17 + nSimbolos));
+        if (!tabela) return null;
+        tabelasHuffman.set(`${classe}:${id}`, tabela);
+        p += 17 + nSimbolos;
+      }
+      if (p !== fimSegmento) return null;
+      pos = fimSegmento;
+      continue;
     }
-    pos += 2 + tamanho;
+    if (marcador === 0xdb) { // DQT: tabelas de quantização
+      let p = dados;
+      while (p < fimSegmento) {
+        const precisao = buffer[p] >> 4;
+        const id = buffer[p] & 0x0f;
+        if (precisao > 1 || id > 3) return null;
+        const bytes = precisao === 0 ? 64 : 128;
+        if (p + 1 + bytes > fimSegmento) return null;
+        tabelasQuantizacao.add(id);
+        p += 1 + bytes;
+      }
+      if (p !== fimSegmento) return null;
+      pos = fimSegmento;
+      continue;
+    }
+    if (marcador === 0xdd) { // DRI: intervalo de reinício
+      if (tamanho !== 4) return null;
+      intervaloReinicio = buffer.readUInt16BE(dados);
+      pos = fimSegmento;
+      continue;
+    }
+    if (marcador === 0xda) { // SOS: varredura (o dado da imagem)
+      if (!quadro || tamanho < 6) return null;
+      const nScan = buffer[dados];
+      if (nScan < 1 || nScan > 4 || tamanho !== 6 + 2 * nScan) return null;
+      const ss = buffer[dados + 1 + 2 * nScan];
+      const se = buffer[dados + 2 + 2 * nScan];
+      const ah = buffer[dados + 3 + 2 * nScan] >> 4;
+      const al = buffer[dados + 3 + 2 * nScan] & 0x0f;
+      const componentesScan = [];
+      for (let i = 0; i < nScan; i++) {
+        const id = buffer[dados + 1 + 2 * i];
+        const tabelas = buffer[dados + 2 + 2 * i];
+        const comp = quadro.componentes.get(id);
+        if (!comp || componentesScan.some((c) => c.id === id)
+            || !tabelasQuantizacao.has(comp.quantizacao)) return null;
+        const tabelaDc = tabelasHuffman.get(`0:${tabelas >> 4}`);
+        const tabelaAc = tabelasHuffman.get(`1:${tabelas & 0x0f}`);
+        // Progressivo: varredura DC só usa a tabela DC e varredura
+        // AC só a AC (o outro nibble vem zerado e a tabela pode nem
+        // existir ainda). Sequencial usa as duas.
+        const precisaDc = !quadro.progressivo || ss === 0;
+        const precisaAc = !quadro.progressivo || ss > 0;
+        if ((precisaDc && !tabelaDc) || (precisaAc && !tabelaAc)) return null;
+        componentesScan.push({ ...comp, tabelaDc, tabelaAc });
+      }
+      if (quadro.progressivo) {
+        // DC: Ss=Se=0 (vários componentes); AC: um componente só,
+        // faixa de coeficientes dentro de 1..63.
+        if (ss === 0) {
+          if (se !== 0 || ah > 13 || al > 13) return null;
+          progressivoTemDc = true;
+        } else {
+          if (nScan !== 1 || se < ss || se > 63 || ah > 13 || al > 13) {
+            return null;
+          }
+          progressivoMaiorSe = Math.max(progressivoMaiorSe, se);
+        }
+        const proximo = pularVarreduraProgressiva(fimSegmento);
+        if (proximo < 0 || proximo === fimSegmento) return null;
+        pos = proximo;
+        continue;
+      }
+      if (ss !== 0 || se !== 63 || ah !== 0 || al !== 0) return null;
+      if (componentesScan.some((c) => componentesVarridos.has(c.id))) {
+        return null; // componente varrido duas vezes
+      }
+      const proximo = decodificarVarreduraSequencial(fimSegmento, componentesScan);
+      if (proximo < 0) return null;
+      for (const c of componentesScan) componentesVarridos.add(c.id);
+      pos = proximo;
+      continue;
+    }
+    pos = fimSegmento; // APPn/COM/etc.: segmento pulado inteiro
   }
   return null;
 }
@@ -220,58 +518,168 @@ function crc32(buffer) {
   return (c ^ 0xffffffff) >>> 0;
 }
 // PNG de verdade: pedaços (chunks) íntegros com CRC conferido,
-// IHDR com dimensões, pelo menos um IDAT (o dado da imagem) e IEND
-// no fim. Arquivo cortado/corrompido não passa.
+// IHDR válido (dimensões, profundidade/tipo de cor que combinam) e
+// o dado da imagem DESCOMPRIMIDO e conferido linha a linha: IDAT
+// (e fdAT, no APNG) precisa ser zlib de verdade, do tamanho exato
+// que as dimensões mandam, com byte de filtro válido em cada linha
+// — IDAT de lixo com CRC certo não passa mais. IEND no fim exato.
 function validarPng(buffer) {
   const assinatura = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
   if (buffer.length < 8 || !buffer.subarray(0, 8).equals(assinatura)) return null;
+  const CANAIS_PNG = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 };
+  const PROFUNDIDADES_PNG = {
+    0: [1, 2, 4, 8, 16], 2: [8, 16], 3: [1, 2, 4, 8], 4: [8, 16], 6: [8, 16],
+  };
   let pos = 8;
-  let dimensoes = null;
-  let temIdat = false;
+  let cabecalho = null; // { largura, altura, bitsPorPixel, entrelacado }
+  let temPlte = false;
+  let viuIdat = false;
+  let idatEncerrado = false;
+  const partesIdat = [];
   let quadrosApng = 0;
+  let viuAcTl = false;
   let fcTlsApng = 0;
   let pixelsApng = 0;
+  const quadros = []; // { largura, altura, partes } por fcTL
+  let quadroAtual = null;
+  let sequenciaApng = 0; // fcTL/fdAT numerados em sequência desde 0
+  // Descomprime e confere: tamanho exato esperado (com as passadas
+  // do entrelaçado Adam7), filtro 0-4 em cada linha e nenhum byte
+  // sobrando depois do fim do fluxo zlib.
+  const dadoImagemValido = (partes, largura, altura) => {
+    if (!partes.length) return false;
+    const passadas = cabecalho.entrelacado
+      ? [[0, 0, 8, 8], [4, 0, 8, 8], [0, 4, 4, 8], [2, 0, 4, 4],
+        [0, 2, 2, 4], [1, 0, 2, 2], [0, 1, 1, 2]]
+      : [[0, 0, 1, 1]];
+    const linhas = []; // bytes de cada linha, sem o byte de filtro
+    let totalEsperado = 0;
+    for (const [x0, y0, dx, dy] of passadas) {
+      if (largura <= x0 || altura <= y0) continue;
+      const larguraPassada = Math.ceil((largura - x0) / dx);
+      const alturaPassada = Math.ceil((altura - y0) / dy);
+      const bytesLinha = Math.ceil(larguraPassada * cabecalho.bitsPorPixel / 8);
+      for (let i = 0; i < alturaPassada; i++) linhas.push(bytesLinha);
+      totalEsperado += alturaPassada * (1 + bytesLinha);
+    }
+    // Teto de descompressão: foto reduzida pelo site tem ~1200px;
+    // 128 MB de dado cru já é imagem de dezenas de megapixels
+    // enviada direto pela API — acima disso é bomba, não foto.
+    if (totalEsperado > 128 * 1024 * 1024) return false;
+    const comprimido = Buffer.concat(partes);
+    let resultado;
+    try {
+      resultado = require('node:zlib').inflateSync(comprimido, {
+        info: true, maxOutputLength: totalEsperado + 1,
+      });
+    } catch {
+      return false; // não é zlib íntegro (ou estourou o esperado)
+    }
+    if (resultado.buffer.length !== totalEsperado
+        || resultado.engine.bytesWritten !== comprimido.length) return false;
+    let deslocamento = 0;
+    for (const bytesLinha of linhas) {
+      if (resultado.buffer[deslocamento] > 4) return false;
+      deslocamento += 1 + bytesLinha;
+    }
+    return true;
+  };
   while (pos + 12 <= buffer.length) {
     const tamanho = buffer.readUInt32BE(pos);
     const tipo = buffer.subarray(pos + 4, pos + 8).toString('ascii');
+    if (!/^[A-Za-z]{4}$/.test(tipo)) return null;
     if (tamanho > buffer.length || pos + 12 + tamanho > buffer.length) return null;
     const crcLido = buffer.readUInt32BE(pos + 8 + tamanho);
     if (crc32(buffer.subarray(pos + 4, pos + 8 + tamanho)) !== crcLido) return null;
-    if (!dimensoes && tipo !== 'IHDR') return null;
+    const dados = pos + 8;
+    if (!cabecalho && tipo !== 'IHDR') return null;
     if (tipo === 'IHDR') {
-      if (tamanho !== 13) return null;
-      dimensoes = {
-        largura: buffer.readUInt32BE(pos + 8),
-        altura: buffer.readUInt32BE(pos + 12),
+      if (cabecalho || tamanho !== 13) return null;
+      const largura = buffer.readUInt32BE(dados);
+      const altura = buffer.readUInt32BE(dados + 4);
+      const profundidade = buffer[dados + 8];
+      const tipoCor = buffer[dados + 9];
+      if (!dimensoesFotoValidas(largura, altura)
+          || !(PROFUNDIDADES_PNG[tipoCor] || []).includes(profundidade)
+          || buffer[dados + 10] !== 0 || buffer[dados + 11] !== 0
+          || buffer[dados + 12] > 1) return null;
+      cabecalho = {
+        largura, altura,
+        bitsPorPixel: CANAIS_PNG[tipoCor] * profundidade,
+        tipoCor,
+        entrelacado: buffer[dados + 12] === 1,
       };
-      if (!dimensoesFotoValidas(dimensoes.largura, dimensoes.altura)) return null;
-    }
-    if (tipo === 'IDAT' && tamanho > 0) temIdat = true;
-    if (tipo === 'acTL') {
-      if (tamanho < 8) return null;
-      quadrosApng = buffer.readUInt32BE(pos + 8);
-      if (!animacaoDentroDoTeto(quadrosApng,
-        quadrosApng * dimensoes.largura * dimensoes.altura)) {
+    } else if (tipo === 'PLTE') {
+      if (viuIdat || tamanho === 0 || tamanho % 3 !== 0 || tamanho > 768) {
+        return null;
+      }
+      temPlte = true;
+    } else if (tipo === 'IDAT') {
+      if (idatEncerrado) return null; // IDATs vêm todos juntos
+      if (cabecalho.tipoCor === 3 && !temPlte) return null;
+      viuIdat = true;
+      if (tamanho > 0) partesIdat.push(buffer.subarray(dados, dados + tamanho));
+    } else if (tipo === 'acTL') {
+      if (viuAcTl || viuIdat || tamanho !== 8) return null;
+      viuAcTl = true;
+      quadrosApng = buffer.readUInt32BE(dados);
+      if (quadrosApng === 0
+          || !animacaoDentroDoTeto(quadrosApng,
+            quadrosApng * cabecalho.largura * cabecalho.altura)) {
         return ANIMACAO_GRANDE;
       }
-    }
-    if (tipo === 'fcTL') {
-      // fcTL declara o quadro (largura/altura próprias): conta e
-      // soma os pixels dele, sem confiar só no acTL.
-      if (tamanho < 26) return null;
-      const larguraQuadro = buffer.readUInt32BE(pos + 8 + 4);
-      const alturaQuadro = buffer.readUInt32BE(pos + 8 + 8);
-      if (!dimensoesFotoValidas(larguraQuadro, alturaQuadro)) return null;
+    } else if (tipo === 'fcTL') {
+      if (!viuAcTl || tamanho !== 26) return null;
+      if (buffer.readUInt32BE(dados) !== sequenciaApng) return null;
+      sequenciaApng++;
+      const larguraQuadro = buffer.readUInt32BE(dados + 4);
+      const alturaQuadro = buffer.readUInt32BE(dados + 8);
+      const xQuadro = buffer.readUInt32BE(dados + 12);
+      const yQuadro = buffer.readUInt32BE(dados + 16);
+      if (!dimensoesFotoValidas(larguraQuadro, alturaQuadro)
+          || xQuadro + larguraQuadro > cabecalho.largura
+          || yQuadro + alturaQuadro > cabecalho.altura
+          || buffer[dados + 24] > 2 || buffer[dados + 25] > 1) return null;
       fcTlsApng += 1;
       pixelsApng += larguraQuadro * alturaQuadro;
       if (!animacaoDentroDoTeto(fcTlsApng, pixelsApng)) {
         return ANIMACAO_GRANDE;
       }
+      // fcTL antes do IDAT: o quadro é a imagem padrão (IDAT).
+      // Depois: o dado dele vem nos fdAT seguintes.
+      quadroAtual = { largura: larguraQuadro, altura: alturaQuadro,
+        partes: viuIdat ? [] : partesIdat, viaFdat: viuIdat };
+      quadros.push(quadroAtual);
+    } else if (tipo === 'fdAT') {
+      if (!quadroAtual || !quadroAtual.viaFdat || tamanho < 4) return null;
+      if (buffer.readUInt32BE(dados) !== sequenciaApng) return null;
+      sequenciaApng++;
+      if (tamanho > 4) {
+        quadroAtual.partes.push(buffer.subarray(dados + 4, dados + tamanho));
+      }
     }
+    if (tipo !== 'IDAT' && viuIdat) idatEncerrado = true;
     pos += 12 + tamanho;
     if (tipo === 'IEND') {
-      return dimensoes && temIdat && pos === buffer.length
-        ? { ext: '.png', ...dimensoes } : null;
+      if (tamanho !== 0 || pos !== buffer.length || !viuIdat) return null;
+      if (!dadoImagemValido(partesIdat, cabecalho.largura, cabecalho.altura)) {
+        return null;
+      }
+      if (viuAcTl) {
+        if (fcTlsApng !== quadrosApng) return null;
+        for (const quadro of quadros) {
+          // Quadro via IDAT já foi conferido acima (mesmas partes,
+          // mas nas dimensões do quadro, que podem ser menores).
+          if (quadro.viaFdat
+              && !dadoImagemValido(quadro.partes, quadro.largura, quadro.altura)) {
+            return null;
+          }
+          if (!quadro.viaFdat
+              && (quadro.largura !== cabecalho.largura
+                || quadro.altura !== cabecalho.altura)) return null;
+        }
+      } else if (fcTlsApng > 0) return null;
+      return { ext: '.png', largura: cabecalho.largura, altura: cabecalho.altura };
     }
   }
   return null;
@@ -331,57 +739,132 @@ function validarGif(buffer) {
   }
   return null;
 }
-// WebP de verdade: RIFF com tamanho batendo com o arquivo e pedaço
-// VP8/VP8L/VP8X com dimensões legíveis.
+// WebP de verdade: RIFF com tamanho batendo EXATO com o arquivo
+// (lixo depois do RIFF não passa), pedaços caminhados um a um até
+// o fim e imagem de verdade dentro: VP8X sozinho, sem pedaço de
+// imagem (VP8/VP8L) nem quadros (ANIM/ANMF com imagem dentro), é
+// só cabeçalho — recusado. Cabeçalho do VP8/VP8L conferido nos
+// campos que o formato manda (quadro-chave, marca de sincronia,
+// tamanho da partição, versão do VP8L).
 function validarWebp(buffer) {
   if (buffer.length < 21
       || buffer.subarray(0, 4).toString('ascii') !== 'RIFF'
       || buffer.subarray(8, 12).toString('ascii') !== 'WEBP') return null;
-  if (buffer.readUInt32LE(4) + 8 > buffer.length) return null;
-  const tipo = buffer.subarray(12, 16).toString('ascii');
-  const tamanhoPedaço = buffer.readUInt32LE(16);
-  if (20 + tamanhoPedaço > buffer.length) return null;
-  let largura = 0;
-  let altura = 0;
-  if (tipo === 'VP8X') {
-    if (tamanhoPedaço < 10 || buffer.length < 30) return null;
-    largura = buffer.readUIntLE(24, 3) + 1;
-    altura = buffer.readUIntLE(27, 3) + 1;
-  } else if (tipo === 'VP8L') {
-    if (tamanhoPedaço < 5 || buffer[20] !== 0x2f) return null;
-    const bits = buffer.readUInt32LE(21);
-    largura = (bits & 0x3fff) + 1;
-    altura = ((bits >> 14) & 0x3fff) + 1;
-  } else if (tipo === 'VP8 ') {
-    // Quadro-chave: marca de sincronia 9D 01 2A e dimensões em 14 bits.
-    if (tamanhoPedaço < 10 || buffer[23] !== 0x9d
-        || buffer[24] !== 0x01 || buffer[25] !== 0x2a) return null;
-    largura = buffer.readUInt16LE(26) & 0x3fff;
-    altura = buffer.readUInt16LE(28) & 0x3fff;
-  } else return null;
-  if (!dimensoesFotoValidas(largura, altura)) return null;
-  // WebP animado (VP8X com bit de animação): conta os quadros ANMF
-  // e os pixels de cada um, igual GIF/APNG.
-  if (tipo === 'VP8X' && (buffer[20] & 0x02)) {
-    let pos = 12;
-    let quadros = 0;
-    let pixels = 0;
-    while (pos + 8 <= buffer.length) {
+  if (buffer.readUInt32LE(4) + 8 !== buffer.length) return null;
+  // Caminha os pedaços de um trecho [inicio, fim): devolve a lista
+  // { nome, dados, tamanho } ou null se algum estourar o trecho ou
+  // sobrar byte no fim.
+  const caminharPedacos = (inicio, fim) => {
+    const pedacos = [];
+    let pos = inicio;
+    while (pos < fim) {
+      if (pos + 8 > fim) return null;
       const nome = buffer.subarray(pos, pos + 4).toString('ascii');
-      const tam = buffer.readUInt32LE(pos + 4);
-      if (pos + 8 + tam > buffer.length) return null;
-      if (nome === 'ANMF') {
-        if (tam < 16) return null;
-        const larguraQuadro = buffer.readUIntLE(pos + 8 + 6, 3) + 1;
-        const alturaQuadro = buffer.readUIntLE(pos + 8 + 9, 3) + 1;
-        if (!dimensoesFotoValidas(larguraQuadro, alturaQuadro)) return null;
-        quadros += 1;
-        pixels += larguraQuadro * alturaQuadro;
-        if (!animacaoDentroDoTeto(quadros, pixels)) return ANIMACAO_GRANDE;
-      }
-      pos += 8 + tam + (tam % 2);
+      const tamanho = buffer.readUInt32LE(pos + 4);
+      const proximo = pos + 8 + tamanho + (tamanho % 2);
+      if (proximo > fim) return null;
+      pedacos.push({ nome, dados: pos + 8, tamanho });
+      pos = proximo;
     }
-    if (!quadros) return null;
+    return pos === fim ? pedacos : null;
+  };
+  // Cabeçalho VP8 (com perdas): quadro-chave com marca de sincronia
+  // e a primeira partição cabendo no pedaço. Devolve as dimensões.
+  const dimensoesVp8 = (dados, tamanho) => {
+    if (tamanho < 10) return null;
+    const marcaQuadro = buffer.readUIntLE(dados, 3);
+    if ((marcaQuadro & 1) !== 0) return null; // não é quadro-chave
+    const tamanhoParticao = marcaQuadro >> 5;
+    if (10 + tamanhoParticao > tamanho) return null;
+    if (buffer[dados + 3] !== 0x9d || buffer[dados + 4] !== 0x01
+        || buffer[dados + 5] !== 0x2a) return null;
+    const largura = buffer.readUInt16LE(dados + 6) & 0x3fff;
+    const altura = buffer.readUInt16LE(dados + 8) & 0x3fff;
+    return dimensoesFotoValidas(largura, altura) ? { largura, altura } : null;
+  };
+  // Cabeçalho VP8L (sem perdas): assinatura 0x2F, dimensões, bit de
+  // alfa e versão 0 (única definida).
+  const dimensoesVp8l = (dados, tamanho) => {
+    if (tamanho < 5 || buffer[dados] !== 0x2f) return null;
+    const bits = buffer.readUInt32LE(dados + 1);
+    if ((bits >>> 29) !== 0) return null;
+    const largura = (bits & 0x3fff) + 1;
+    const altura = ((bits >> 14) & 0x3fff) + 1;
+    return dimensoesFotoValidas(largura, altura) ? { largura, altura } : null;
+  };
+  const dimensoesImagem = (pedaco) => (pedaco.nome === 'VP8 '
+    ? dimensoesVp8(pedaco.dados, pedaco.tamanho)
+    : pedaco.nome === 'VP8L'
+      ? dimensoesVp8l(pedaco.dados, pedaco.tamanho) : null);
+
+  const pedacos = caminharPedacos(12, buffer.length);
+  if (!pedacos || !pedacos.length) return null;
+  const primeiro = pedacos[0];
+  if (primeiro.nome === 'VP8 ' || primeiro.nome === 'VP8L') {
+    // Arquivo simples: um pedaço só, a imagem inteira.
+    if (pedacos.length !== 1) return null;
+    const dimensoes = dimensoesImagem(primeiro);
+    return dimensoes ? { ext: '.webp', ...dimensoes } : null;
+  }
+  if (primeiro.nome !== 'VP8X' || primeiro.tamanho !== 10) return null;
+  const flags = buffer[primeiro.dados];
+  // Bits reservados do VP8X precisam ser zero (os 2 de cima e o de
+  // baixo), e os 3 bytes reservados seguintes também.
+  if ((flags & 0xc1) !== 0
+      || buffer[primeiro.dados + 1] !== 0
+      || buffer[primeiro.dados + 2] !== 0
+      || buffer[primeiro.dados + 3] !== 0) return null;
+  const largura = buffer.readUIntLE(primeiro.dados + 4, 3) + 1;
+  const altura = buffer.readUIntLE(primeiro.dados + 7, 3) + 1;
+  if (!dimensoesFotoValidas(largura, altura)) return null;
+  const animado = (flags & 0x02) !== 0;
+  const resto = pedacos.slice(1);
+  if (!animado) {
+    // Foto parada estendida: exatamente uma imagem (VP8/VP8L, com
+    // ALPH opcional antes do VP8) do tamanho da tela declarada;
+    // ANIM/ANMF aqui seria animação sem a marca — inválido.
+    const imagens = resto.filter(
+      (p) => p.nome === 'VP8 ' || p.nome === 'VP8L');
+    if (imagens.length !== 1
+        || resto.some((p) => p.nome === 'ANIM' || p.nome === 'ANMF'
+          || p.nome === 'VP8X')) return null;
+    const dimensoes = dimensoesImagem(imagens[0]);
+    if (!dimensoes || dimensoes.largura !== largura
+        || dimensoes.altura !== altura) return null;
+    return { ext: '.webp', largura, altura };
+  }
+  // Animado: um ANIM e pelo menos um ANMF, cada quadro com imagem
+  // de verdade dentro (subpedaços ALPH? + VP8/VP8L) do tamanho do
+  // quadro e dentro da tela. Conta quadros/pixels igual GIF/APNG.
+  const anims = resto.filter((p) => p.nome === 'ANIM');
+  const quadros = resto.filter((p) => p.nome === 'ANMF');
+  if (anims.length !== 1 || anims[0].tamanho !== 6 || !quadros.length
+      || resto.some((p) => p.nome === 'VP8 ' || p.nome === 'VP8L'
+        || p.nome === 'VP8X')) return null;
+  let pixels = 0;
+  for (const quadro of quadros) {
+    if (quadro.tamanho < 16) return null;
+    const x = buffer.readUIntLE(quadro.dados, 3) * 2;
+    const y = buffer.readUIntLE(quadro.dados + 3, 3) * 2;
+    const larguraQuadro = buffer.readUIntLE(quadro.dados + 6, 3) + 1;
+    const alturaQuadro = buffer.readUIntLE(quadro.dados + 9, 3) + 1;
+    if (!dimensoesFotoValidas(larguraQuadro, alturaQuadro)
+        || x + larguraQuadro > largura || y + alturaQuadro > altura) {
+      return null;
+    }
+    pixels += larguraQuadro * alturaQuadro;
+    if (!animacaoDentroDoTeto(quadros.length, pixels)) {
+      return ANIMACAO_GRANDE;
+    }
+    const subpedacos = caminharPedacos(
+      quadro.dados + 16, quadro.dados + quadro.tamanho);
+    if (!subpedacos) return null;
+    const imagens = subpedacos.filter(
+      (p) => p.nome === 'VP8 ' || p.nome === 'VP8L');
+    if (imagens.length !== 1) return null;
+    const dimensoes = dimensoesImagem(imagens[0]);
+    if (!dimensoes || dimensoes.largura !== larguraQuadro
+        || dimensoes.altura !== alturaQuadro) return null;
   }
   return { ext: '.webp', largura, altura };
 }
@@ -4533,6 +5016,20 @@ function pedidoCasaBusca(p, busca) {
   const cepDigitos = String(p.cep || '').replace(/\D/g, '');
   if (cepDigitos && digitosBusca.length >= 5
       && cepDigitos.startsWith(digitosBusca)) return true;
+  // Sequência numérica longa com hífen ("99999-999" CEP que não
+  // existe, "9999-9999", "99999-99") que não casou como telefone
+  // nem CEP acima NÃO some da busca: ela não é palavra de texto
+  // (parte longa demais para fórmula) nem número solto, e o
+  // numeros.every abaixo, vazio, devolvia TODOS os pedidos. Só
+  // passa se o texto do pedido tiver a sequência exata (código de
+  // item com hífen); senão reprova este pedido.
+  const sequenciasHifen = palavras.filter((palavra) =>
+    /^\d+(?:-\d+)+$/.test(palavra)
+    && !/^\d{1,3}(?:-\d{1,3})+$/.test(palavra));
+  if (!sequenciasHifen.every((sequencia) =>
+    correspondePalavraBusca(texto, sequencia, palavras.length))) {
+    return false;
+  }
   const numeros = palavras.filter((palavra) => /^\d+$/.test(palavra));
   // Ano de 4 dígitos sozinho ("2026") é busca por ano; dia/ano
   // junto do nome do mês ("05 novembro", "novembro 26") conferem
@@ -5141,12 +5638,76 @@ function lerIconeOrdemCategoria(corpo) {
   }
   return { icone, ordem, posicao, erro: null };
 }
+// Chave de idempotência do salvamento do lojista (produto/categoria,
+// criar e editar): a tela gera uma chave por tentativa e, se a
+// resposta se perder na rede, reenvia com a MESMA chave — o servidor
+// reconhece que aquele salvamento já entrou e devolve o registro
+// salvo, em vez de duplicar o cadastro ou recusar a edição como
+// "tela velha". O resumo amarra a chave ao conteúdo: mesma chave
+// com outro conteúdo é conflito, nunca devolve o salvamento errado.
+// O registro vive na memória por 30 minutos (igual à chave do
+// pedido): reiniciar o servidor esquece, e aí quem protege é a tela
+// conferindo a lista antes de dizer que deu erro, mais as travas de
+// nome duplicado/versão que já existiam.
+const salvamentosAdminRecentes = new Map();
+function chaveIdempotenciaAdmin(req) {
+  const valor = req.body
+    && (req.body.chave_idempotencia ?? req.body.chave_criacao);
+  return typeof valor === 'string' && /^[A-Za-z0-9_-]{16,128}$/.test(valor)
+    ? valor : null;
+}
+function resumoSalvamentoAdmin(partes) {
+  return crypto.createHash('sha256')
+    .update(JSON.stringify(partes)).digest('hex');
+}
+function salvamentoAdminJaFeito(chave, tipo, resumo) {
+  if (!chave) return null;
+  const agora = Date.now();
+  for (const [k, v] of salvamentosAdminRecentes) {
+    if (v.expiraEm <= agora) salvamentosAdminRecentes.delete(k);
+  }
+  const feito = salvamentosAdminRecentes.get(chave);
+  if (!feito) return null;
+  if (feito.tipo !== tipo || feito.resumo !== resumo) return { conflito: true };
+  return feito;
+}
+function registrarSalvamentoAdmin(chave, tipo, resumo, id) {
+  if (!chave) return;
+  salvamentosAdminRecentes.set(chave, {
+    tipo, resumo, id, expiraEm: Date.now() + 30 * 60 * 1000,
+  });
+  while (salvamentosAdminRecentes.size > 500) {
+    salvamentosAdminRecentes.delete(
+      salvamentosAdminRecentes.keys().next().value);
+  }
+}
+const ERRO_CHAVE_IDEMPOTENCIA_ADMIN = 'Esta tentativa de salvamento já foi usada para outro cadastro. Recarregue a lista e confira o que já foi salvo antes de tentar de novo.';
 app.post('/api/admin/categorias', exigirAdmin, (req, res) => {
   const { nome } = req.body;
   const problema = problemaNomeCategoria(nome);
   if (problema) return erro(res, 400, problema);
   const { icone, posicao, erro: erroIconeOrdem } = lerIconeOrdemCategoria(req.body);
   if (erroIconeOrdem) return erro(res, 400, erroIconeOrdem);
+  // Reenvio da mesma tentativa (resposta perdida): devolve a
+  // categoria já criada, sem duplicar nem cair no "já existe".
+  const chaveIdem = chaveIdempotenciaAdmin(req);
+  const resumoIdem = resumoSalvamentoAdmin(
+    ['categoria-criar', textoUmaLinha(nome), icone || '', posicao ?? '']);
+  const jaFeito = salvamentoAdminJaFeito(chaveIdem, 'categoria-criar', resumoIdem);
+  if (jaFeito && jaFeito.conflito) {
+    return erro(res, 409, ERRO_CHAVE_IDEMPOTENCIA_ADMIN);
+  }
+  if (jaFeito) {
+    const criada = db.prepare(
+      'SELECT id, nome, slug, icone, ordem FROM categorias WHERE id = ?')
+      .get(jaFeito.id);
+    if (criada) {
+      return res.status(201).json({
+        ...criada, posicao: posicaoAtualCategoria(criada.id), ja_salvo: true,
+      });
+    }
+    // Criada e excluída depois: a tentativa vale de novo, do zero.
+  }
   const totalCategorias = db.prepare('SELECT COUNT(*) AS n FROM categorias').get().n;
   if (posicao != null && posicao > totalCategorias + 1) {
     return erro(res, 400,
@@ -5176,6 +5737,7 @@ app.post('/api/admin/categorias', exigirAdmin, (req, res) => {
       db.exec('COMMIT');
       const criada = db.prepare(
         'SELECT id, nome, slug, icone, ordem FROM categorias WHERE id = ?').get(r.lastInsertRowid);
+      registrarSalvamentoAdmin(chaveIdem, 'categoria-criar', resumoIdem, criada.id);
       const comPosicao = { ...criada, posicao: posicaoAtualCategoria(criada.id) };
       res.status(201).json(aviso ? { ...comPosicao, aviso } : comPosicao);
     } catch (err) {
@@ -5292,6 +5854,25 @@ app.put('/api/admin/categorias/:id', exigirAdmin, (req, res) => {
   if (nome == null && icone == null && posicao == null) {
     return erro(res, 400, 'Nenhum campo para alterar.');
   }
+  // Reenvio da mesma tentativa (resposta perdida): a edição já
+  // entrou — devolve a categoria como está, sem cair na trava de
+  // tela velha do `esperado` (que diverge justamente porque salvou).
+  const chaveIdem = chaveIdempotenciaAdmin(req);
+  const resumoIdem = resumoSalvamentoAdmin(['categoria-editar', atual.id,
+    nome != null ? textoUmaLinha(nome) : '', icone || '', posicao ?? '']);
+  const jaFeito = salvamentoAdminJaFeito(
+    chaveIdem, `categoria-editar:${atual.id}`, resumoIdem);
+  if (jaFeito && jaFeito.conflito) {
+    return erro(res, 409, ERRO_CHAVE_IDEMPOTENCIA_ADMIN);
+  }
+  if (jaFeito) {
+    return res.json({
+      id: atual.id, nome: atual.nome, slug: atual.slug,
+      icone: atual.icone || iconePadraoCategoria(atual.slug, atual.nome),
+      ordem: atual.ordem, posicao: posicaoAtualCategoria(atual.id),
+      ja_salvo: true,
+    });
+  }
   const totalCategorias = db.prepare('SELECT COUNT(*) AS n FROM categorias').get().n;
   if (posicao != null && posicao > totalCategorias) {
     return erro(res, 400,
@@ -5371,6 +5952,8 @@ app.put('/api/admin/categorias/:id', exigirAdmin, (req, res) => {
     }
     const salva = db.prepare(
       'SELECT id, nome, slug, icone, ordem FROM categorias WHERE id = ?').get(req.params.id);
+    registrarSalvamentoAdmin(
+      chaveIdem, `categoria-editar:${atual.id}`, resumoIdem, salva.id);
     const renomeouTema = ehTemaBanner && nome != null
       && textoUmaLinha(nome) !== atual.nome;
     res.json({
@@ -5821,8 +6404,39 @@ function validarProduto(dados, atual = null) {
   return null;
 }
 
+// Resumo do conteúdo do salvamento de produto para amarrar a chave
+// de idempotência: campos do formulário + opções + foto/remover
+// foto. O conteúdo da foto não entra (a tela reduz de novo no
+// reenvio e os bytes podem mudar); quem identifica a tentativa é a
+// chave, o resumo só impede reusar a chave para outro produto.
+function resumoProdutoAdmin(dados, req, tipo) {
+  return resumoSalvamentoAdmin([tipo, dados.nome, dados.descricao,
+    dados.preco, dados.preco_promocional, dados.promo_inicio,
+    dados.promo_fim, dados.categoria_id, dados.estoque, dados.ativo,
+    dados.variantes,
+    ['1', 'true', true].includes(req.body.remover_imagem),
+    !!req.file]);
+}
 app.post('/api/admin/produtos', exigirAdmin, uploadFotoProduto, (req, res) => {
   const dados = lerProdutoDoForm(req);
+  // Reenvio da mesma tentativa (resposta perdida): devolve o
+  // produto já criado, sem duplicar nem cair no nome repetido.
+  const chaveIdem = chaveIdempotenciaAdmin(req);
+  const resumoIdem = resumoProdutoAdmin(dados, req, 'produto-criar');
+  const jaFeito = salvamentoAdminJaFeito(chaveIdem, 'produto-criar', resumoIdem);
+  if (jaFeito && jaFeito.conflito) {
+    apagarUploadNovo(req);
+    return erro(res, 409, ERRO_CHAVE_IDEMPOTENCIA_ADMIN);
+  }
+  if (jaFeito) {
+    const criado = db.prepare('SELECT * FROM produtos WHERE id = ?')
+      .get(jaFeito.id);
+    if (criado) {
+      apagarUploadNovo(req);
+      return res.status(201).json({ ...comVariantes(criado), ja_salvo: true });
+    }
+    // Criado e excluído depois: a tentativa vale de novo, do zero.
+  }
   const problema = validarProduto(dados);
   if (problema) {
     apagarUploadNovo(req);
@@ -5837,6 +6451,8 @@ app.post('/api/admin/produtos', exigirAdmin, uploadFotoProduto, (req, res) => {
     ).run(dados.nome, dados.descricao, dados.preco, dados.preco_promocional, dados.promo_inicio, dados.promo_fim, dados.categoria_id, imagem, dados.estoque, dados.ativo);
     salvarVariantes(r.lastInsertRowid, dados.variantes);
     db.exec('COMMIT');
+    registrarSalvamentoAdmin(
+      chaveIdem, 'produto-criar', resumoIdem, r.lastInsertRowid);
     res.status(201).json(comVariantes(db.prepare('SELECT * FROM produtos WHERE id = ?').get(r.lastInsertRowid)));
   } catch (err) {
     try { db.exec('ROLLBACK'); } catch { /* já sem transação */ }
@@ -5985,6 +6601,22 @@ app.put('/api/admin/produtos/:id', exigirAdmin, uploadFotoProduto, (req, res) =>
     apagarUploadNovo(req);
     return erro(res, 404, 'Produto não encontrado.');
   }
+  const dados = lerProdutoDoForm(req, atual);
+  // Reenvio da mesma tentativa (resposta perdida): a edição já
+  // entrou — devolve o produto como está, sem cair na trava de
+  // versão abaixo (que diverge justamente porque salvou).
+  const chaveIdem = chaveIdempotenciaAdmin(req);
+  const resumoIdem = resumoProdutoAdmin(dados, req, 'produto-editar');
+  const jaFeito = salvamentoAdminJaFeito(
+    chaveIdem, `produto-editar:${atual.id}`, resumoIdem);
+  if (jaFeito && jaFeito.conflito) {
+    apagarUploadNovo(req);
+    return erro(res, 409, ERRO_CHAVE_IDEMPOTENCIA_ADMIN);
+  }
+  if (jaFeito) {
+    apagarUploadNovo(req);
+    return res.json({ ...comVariantes(atual), ja_salvo: true });
+  }
   // Tela aberta há muito tempo não salva por cima: se o produto mudou
   // depois que o formulário abriu (pedido baixou estoque, outro
   // lojista editou), a versão não bate e nada é gravado.
@@ -5995,7 +6627,6 @@ app.put('/api/admin/produtos/:id', exigirAdmin, uploadFotoProduto, (req, res) =>
       return erro(res, 409, 'Este produto foi alterado depois que você abriu a edição (estoque ou preço podem ter mudado). Recarregue a lista e abra o produto de novo para não desfazer a alteração.');
     }
   }
-  const dados = lerProdutoDoForm(req, atual);
   const problema = validarProduto(dados, atual);
   if (problema) {
     // Nada foi gravado e a foto antiga continua no lugar.
@@ -6109,6 +6740,8 @@ app.put('/api/admin/produtos/:id', exigirAdmin, uploadFotoProduto, (req, res) =>
   }
   // Só depois de salvar com sucesso a foto antiga sai do disco.
   if ((req.file || removerImagem) && atual.imagem && atual.imagem !== imagem) apagarArquivo(atual.imagem);
+  registrarSalvamentoAdmin(
+    chaveIdem, `produto-editar:${atual.id}`, resumoIdem, atual.id);
   res.json(comVariantes(db.prepare('SELECT * FROM produtos WHERE id = ?').get(req.params.id)));
 });
 
@@ -7248,19 +7881,144 @@ function grupoLembreteDoRegistro(grupos, corpo) {
     || null;
 }
 
-app.get('/api/admin/lembretes', exigirAdmin, (_req, res) => {
+// Busca das listas do painel por nome/telefone (Lembretes e
+// Carrinhos), palavra a palavra e sem acento, igual a Clientes:
+// "Silva Maria", "(32) 99138", "99138-2020" e "maria 99138" acham
+// a pessoa; termo numérico com hífen que não casa ("99999-999")
+// reprova, nunca some devolvendo a lista inteira.
+function casaBuscaNomeTelefone(nome, telefone, busca) {
+  const buscaSemPais = String(busca || '')
+    .replace(/(^|\s)\+\s*55(?=[\s(]|$)/g, '$1')
+    .replace(/\s+/g, ' ').trim();
+  const palavras = semUfDaBusca(palavrasDaBusca(buscaSemPais));
+  if (!palavras.length) return false;
+  const palavrasTexto = palavras.filter((palavra) => /[a-z]/.test(palavra));
+  const numerosBusca = palavras.flatMap((palavra) => {
+    if (/^\d+$/.test(palavra)) return [palavra];
+    if (/^\d+(?:-\d+)+$/.test(palavra)) return palavra.split('-');
+    return [];
+  });
+  const digitosNumericos = numerosBusca.join('');
+  const tokens = tokensBuscaIndexados(String(nome || ''));
+  if (!palavrasTexto.every((palavra) =>
+    correspondePalavraBusca(tokens, palavra, palavras.length))) {
+    return false;
+  }
+  if (!digitosNumericos) return palavrasTexto.length > 0;
+  const digitosTelefone = String(telefone || '').replace(/\D/g, '');
+  const semPaisTelefone = digitosTelefone.startsWith('55')
+    ? digitosTelefone.slice(2) : digitosTelefone;
+  const dddEPedaco = digitosNumericos.length >= 6
+    && digitosNumericos.length <= 8
+    && semPaisTelefone.startsWith(digitosNumericos.slice(0, 2))
+    && semPaisTelefone.includes(digitosNumericos.slice(2));
+  return (digitosNumericos.length >= 3
+      && (digitosTelefone.includes(digitosNumericos) || dddEPedaco))
+    || numerosBusca.every((numero) =>
+      correspondePalavraBusca(tokens, numero, palavras.length));
+}
+// Parâmetros comuns das listas paginadas do painel (Lembretes e
+// Carrinhos): busca curta, página válida, "somente_total=1" para o
+// contador leve do ciclo com a aba fechada (sem baixar a lista
+// inteira a cada ~1min) e cursor opaco do "Mostrar mais".
+function problemaListaAdmin(req, rotulo) {
+  const busca = req.query.busca;
+  if (busca != null && (!ehTexto(busca) || busca.length > 200)) {
+    return `Busca de ${rotulo} inválida. Encurte o termo e tente de novo.`;
+  }
+  if (req.query.somente_total != null
+      && req.query.somente_total !== '1') {
+    return 'Pedido inválido. Recarregue a lista e tente de novo.';
+  }
+  if (req.query.depois_de != null
+      && (!ehTexto(req.query.depois_de)
+        || req.query.depois_de.length > 500)) {
+    return 'Página inválida. Recarregue a lista e tente de novo.';
+  }
+  return problemaPaginacao(req);
+}
+function cursorListaAdmin(req) {
+  if (req.query.depois_de == null) return { cursor: null, invalido: false };
+  try {
+    const bruto = JSON.parse(Buffer.from(
+      String(req.query.depois_de), 'base64url').toString('utf8'));
+    if (!bruto || typeof bruto !== 'object') throw new Error('cursor');
+    return { cursor: bruto, invalido: false };
+  } catch {
+    return { cursor: null, invalido: true };
+  }
+}
+function codificarCursorAdmin(cursor) {
+  return Buffer.from(JSON.stringify(cursor)).toString('base64url');
+}
+
+// Lista paginada/buscável (30 por vez, "Mostrar mais" por cursor
+// na ordem da lista): sem página pedida vem a primeira, nunca a
+// lista inteira — com milhares de elegíveis ela passava de 1 MB e
+// o ciclo de ~1min baixava tudo mesmo com a aba fechada. O
+// contador da aba usa somente_total=1 (só o número) e o envelope
+// traz total_geral (sem busca) para o contador não mudar ao buscar.
+// "chave" busca um elegível só: é a reconferência antes de abrir o
+// WhatsApp, sem depender de ele caber na página mostrada.
+app.get('/api/admin/lembretes', exigirAdmin, (req, res) => {
+  const problema = problemaListaAdmin(req, 'lembretes');
+  if (problema) return erro(res, 400, problema);
+  if (req.query.chave != null
+      && (!ehTexto(req.query.chave) || req.query.chave.length > 200)) {
+    return erro(res, 400, 'Cliente inválido. Recarregue a lista e tente de novo.');
+  }
+  const { cursor, invalido } = cursorListaAdmin(req);
+  if (invalido || (cursor && (!Number.isInteger(cursor.dias)
+      || cursor.dias < 0 || !ehTexto(cursor.ultima_compra)
+      || !ehTexto(cursor.chave)))) {
+    return erro(res, 400, 'Página inválida. Recarregue a lista e tente de novo.');
+  }
+  const pag = lerPaginacao(req, 30) || { pagina: 1, porPagina: 30 };
   const grupos = mapaLembretes();
-  const lista = [];
+  const elegiveis = [];
   for (const grupo of grupos.values()) {
     const situacao = situacaoLembrete(grupo);
-    if (!situacao.elegivel) continue;
+    if (situacao.elegivel) elegiveis.push({ grupo, situacao });
+  }
+  // Quem está há mais tempo sem comprar aparece primeiro; empate
+  // desempata pela compra mais antiga e pela chave, para o cursor
+  // do "Mostrar mais" não pular nem repetir ninguém entre páginas.
+  elegiveis.sort((a, b) => b.situacao.dias - a.situacao.dias
+    || String(dataCompraPedido(a.grupo.ultimaCompra))
+      .localeCompare(String(dataCompraPedido(b.grupo.ultimaCompra)))
+    || String(a.grupo.chave).localeCompare(String(b.grupo.chave)));
+  const totalGeral = elegiveis.length;
+  if (req.query.somente_total === '1') {
+    return res.json({ total: totalGeral });
+  }
+  const busca = String(req.query.busca || '').trim();
+  let filtrados = busca
+    ? elegiveis.filter(({ grupo }) =>
+      casaBuscaNomeTelefone(grupo.nome, grupo.telefone, busca))
+    : elegiveis;
+  if (req.query.chave != null) {
+    filtrados = filtrados.filter(
+      ({ grupo }) => grupo.chave === req.query.chave);
+  }
+  const total = filtrados.length;
+  const depoisDoCursor = ({ grupo, situacao }) => !cursor
+    || situacao.dias < cursor.dias
+    || (situacao.dias === cursor.dias
+      && (String(dataCompraPedido(grupo.ultimaCompra)) > cursor.ultima_compra
+        || (String(dataCompraPedido(grupo.ultimaCompra)) === cursor.ultima_compra
+          && String(grupo.chave) > cursor.chave)));
+  const restantes = cursor
+    ? filtrados.filter(depoisDoCursor)
+    : filtrados.slice((pag.pagina - 1) * pag.porPagina);
+  const paginaItens = restantes.slice(0, pag.porPagina);
+  const lista = paginaItens.map(({ grupo, situacao }) => {
     const p = grupo.ultimaCompra;
     const dias = situacao.dias;
     const compra = new Date(String(dataCompraPedido(p)).replace(' ', 'T'));
     let itens = [];
     try { itens = JSON.parse(p.itens); } catch { itens = []; }
     const primeiroNome = String(grupo.nome || '').trim().split(/\s+/)[0] || '';
-    lista.push({
+    return {
       conferencia: conferenciaLembrete(grupo, situacao),
       chave: grupo.chave,
       cliente_id: grupo.cliente_id,
@@ -7283,11 +8041,19 @@ app.get('/api/admin/lembretes', exigirAdmin, (_req, res) => {
         preco: i.preco,
       })),
       total: p.total,
-    });
-  }
-  // Quem está há mais tempo sem comprar aparece primeiro.
-  lista.sort((a, b) => b.dias_sem_comprar - a.dias_sem_comprar);
-  res.json(lista);
+    };
+  });
+  const ultimo = paginaItens[paginaItens.length - 1];
+  const temMais = restantes.length > pag.porPagina;
+  return res.json(envelopePagina('lembretes', lista, total, pag, {
+    total_geral: totalGeral,
+    tem_mais: temMais,
+    proximo_cursor: ultimo && temMais ? codificarCursorAdmin({
+      dias: ultimo.situacao.dias,
+      ultima_compra: String(dataCompraPedido(ultimo.grupo.ultimaCompra)),
+      chave: ultimo.grupo.chave,
+    }) : null,
+  }));
 });
 
 // Registra que o lojista lembrou o cliente — SÓ depois da confirmação
@@ -7561,7 +8327,24 @@ function prepararCarrinhoEsquecido(linha) {
   };
 }
 
-app.get('/api/admin/carrinhos-esquecidos', exigirAdmin, (_req, res) => {
+// Idem Lembretes: paginado/buscável (30 por vez, cursor na ordem
+// de última atividade), contador leve com somente_total=1 para o
+// ciclo com a aba fechada e "cliente_id" para reconferir um
+// carrinho só antes de abrir o WhatsApp.
+app.get('/api/admin/carrinhos-esquecidos', exigirAdmin, (req, res) => {
+  const problema = problemaListaAdmin(req, 'carrinhos');
+  if (problema) return erro(res, 400, problema);
+  const clienteIdBusca = req.query.cliente_id == null ? null
+    : lerInteiroEstrito(req.query.cliente_id, 1);
+  if (req.query.cliente_id != null && !clienteIdBusca) {
+    return erro(res, 400, 'Carrinho inválido. Recarregue a lista e tente de novo.');
+  }
+  const { cursor, invalido } = cursorListaAdmin(req);
+  if (invalido || (cursor && (!ehTexto(cursor.atividade)
+      || !Number.isInteger(cursor.cliente_id) || cursor.cliente_id < 1))) {
+    return erro(res, 400, 'Página inválida. Recarregue a lista e tente de novo.');
+  }
+  const pag = lerPaginacao(req, 30) || { pagina: 1, porPagina: 30 };
   limparPromocoesVencidas();
   const linhas = db.prepare(
     `SELECT cc.*, c.nome, c.telefone
@@ -7578,11 +8361,41 @@ app.get('/api/admin/carrinhos-esquecidos', exigirAdmin, (_req, res) => {
   // contador): total R$ 0, mensagem vazia e Lembrar desabilitado
   // prendiam o carrinho na aba para sempre, sem o que lembrar. Se
   // o item voltar ao estoque, o carrinho reaparece sozinho.
-  const lista = linhas
+  const elegiveis = linhas
     .filter((linha) => telefoneCanonico(linha.telefone))
     .map(prepararCarrinhoEsquecido)
     .filter((carrinho) => carrinho.itens.some((i) => i.disponivel));
-  res.json(lista);
+  const totalGeral = elegiveis.length;
+  if (req.query.somente_total === '1') {
+    return res.json({ total: totalGeral });
+  }
+  const busca = String(req.query.busca || '').trim();
+  let filtrados = busca
+    ? elegiveis.filter((carrinho) =>
+      casaBuscaNomeTelefone(carrinho.nome, carrinho.telefone, busca))
+    : elegiveis;
+  if (clienteIdBusca) {
+    filtrados = filtrados.filter(
+      (carrinho) => Number(carrinho.cliente_id) === clienteIdBusca);
+  }
+  const total = filtrados.length;
+  const restantes = cursor
+    ? filtrados.filter((carrinho) =>
+      String(carrinho.ultima_atividade_em) > cursor.atividade
+      || (String(carrinho.ultima_atividade_em) === cursor.atividade
+        && Number(carrinho.cliente_id) > cursor.cliente_id))
+    : filtrados.slice((pag.pagina - 1) * pag.porPagina);
+  const lista = restantes.slice(0, pag.porPagina);
+  const ultimo = lista[lista.length - 1];
+  const temMais = restantes.length > pag.porPagina;
+  return res.json(envelopePagina('carrinhos', lista, total, pag, {
+    total_geral: totalGeral,
+    tem_mais: temMais,
+    proximo_cursor: ultimo && temMais ? codificarCursorAdmin({
+      atividade: String(ultimo.ultima_atividade_em),
+      cliente_id: Number(ultimo.cliente_id),
+    }) : null,
+  }));
 });
 
 // Registra que o lojista lembrou o carrinho — SÓ depois da
@@ -8550,9 +9363,26 @@ app.post('/api/admin/solicitacoes/recusar-pendentes', exigirAdminTotal, async (r
 });
 
 // Aprovar: cria a conta de lojista ativa a partir do pedido.
+// Resposta perdida (aprovou, mas a tela não soube) e repetir a
+// aprovação é sucesso "já estava aprovado", igual a salvar
+// Configurações/Perfil com o que já está gravado — não erro 409.
+// A senha atual continua exigida também na repetição: reconhecer
+// o já-feito não afrouxa a ação sensível. Pedido recusado (decisão
+// contrária) continua 409.
 app.post('/api/admin/solicitacoes/:id/aprovar', exigirAdminTotal, async (req, res) => {
   const pedido = db.prepare('SELECT * FROM solicitacoes_acesso WHERE id = ?').get(req.params.id);
   if (!pedido) return erro(res, 404, 'Pedido não encontrado.');
+  if (pedido.status === 'aprovado') {
+    const jaLojista = db.prepare(
+      'SELECT id, nome, email, telefone, papel, criado_em FROM admins WHERE email = ?')
+      .get(pedido.email);
+    if (jaLojista) {
+      const recusaSenha = await conferirSenhaAtualAdminTotal(
+        req, req.body && req.body.senha_atual);
+      if (recusaSenha) return erro(res, recusaSenha.status, recusaSenha.mensagem);
+      return res.json({ ...jaLojista, ja_estava: true });
+    }
+  }
   if (pedido.status !== 'pendente') return erro(res, 409, 'Este pedido já foi decidido.');
   if (solicitacaoAcessoExpirada(pedido)) {
     db.prepare(`UPDATE solicitacoes_acesso SET status = 'recusado' WHERE id = ?`).run(pedido.id);
@@ -8587,6 +9417,15 @@ app.post('/api/admin/solicitacoes/:id/aprovar', exigirAdminTotal, async (req, re
 app.post('/api/admin/solicitacoes/:id/recusar', exigirAdminTotal, async (req, res) => {
   const pedido = db.prepare('SELECT * FROM solicitacoes_acesso WHERE id = ?').get(req.params.id);
   if (!pedido) return erro(res, 404, 'Pedido não encontrado.');
+  // Idem aprovar: recusar de novo o que já está recusado (resposta
+  // perdida) é sucesso com a senha atual conferida; aprovado
+  // (decisão contrária) continua 409.
+  if (pedido.status === 'recusado') {
+    const recusaSenha = await conferirSenhaAtualAdminTotal(
+      req, req.body && req.body.senha_atual);
+    if (recusaSenha) return erro(res, recusaSenha.status, recusaSenha.mensagem);
+    return res.json({ ok: true, expirado: false, ja_estava: true });
+  }
   if (pedido.status !== 'pendente') return erro(res, 409, 'Este pedido já foi decidido.');
   const recusaSenha = await conferirSenhaAtualAdminTotal(
     req, req.body && req.body.senha_atual);
@@ -8644,7 +9483,47 @@ app.post('/api/admin/equipe', exigirAdminTotal, async (req, res) => {
     req, req.body.senha_atual);
   if (recusaSenha) return erro(res, recusaSenha.status, recusaSenha.mensagem);
   const emailNormalizado = String(email).trim().toLowerCase();
-  if (db.prepare('SELECT 1 FROM admins WHERE email = ?').get(emailNormalizado)) {
+  // Resposta perdida do adicionar (gravou, a tela não soube) e
+  // repetir o MESMO cadastro é sucesso "já estava na equipe",
+  // igual a salvar Configurações/Perfil com o gravado. Só reconhece
+  // se nome, telefone, papel e a senha do novo lojista forem os
+  // mesmos já gravados: e-mail igual com dado diferente continua
+  // 409, sem dizer qual campo difere (a senha gravada não vaza).
+  // Devolve o lojista, false se o e-mail já é de outro cadastro,
+  // null se não existe e 'fila' se a conferência de senha lotou.
+  const lojistaJaAdicionado = async () => {
+    const existente = db.prepare(
+      'SELECT * FROM admins WHERE email = ?').get(emailNormalizado);
+    if (!existente) return null;
+    const telefoneEsperado = telefoneLimpo
+      ? telefoneCanonico(telefoneLimpo) : '';
+    const telefoneExistente = existente.telefone
+      ? (telefoneCanonico(existente.telefone) || String(existente.telefone))
+      : '';
+    const mesmoCadastro = existente.papel === 'lojista'
+      && textoUmaLinha(existente.nome) === textoUmaLinha(nome)
+      && telefoneExistente === telefoneEsperado;
+    if (!mesmoCadastro) return false;
+    try {
+      const mesmaSenha = await confereSenha(
+        senha, existente.senha_hash, ipDaRequisicao(req));
+      return mesmaSenha ? existente : false;
+    } catch (e) {
+      if (e && e.filaCheia) return 'fila';
+      throw e;
+    }
+  };
+  const responderJaAdicionado = (existente) => res.json({
+    id: existente.id, nome: existente.nome, email: existente.email,
+    telefone: existente.telefone, papel: existente.papel,
+    criado_em: existente.criado_em, ja_estava: true,
+  });
+  const jaAdicionado = await lojistaJaAdicionado();
+  if (jaAdicionado === 'fila') {
+    return erro(res, 429, 'Muitas tentativas ao mesmo tempo. Tente de novo em instantes.');
+  }
+  if (jaAdicionado) return responderJaAdicionado(jaAdicionado);
+  if (jaAdicionado === false) {
     return erro(res, 409, 'Já existe um lojista com este e-mail.');
   }
   // Adicionar direto quem tem pedido pendente deixaria o pedido órfão:
@@ -8656,10 +9535,18 @@ app.post('/api/admin/equipe', exigirAdminTotal, async (req, res) => {
     return erro(res, 409, 'Este e-mail tem um pedido de acesso pendente. Aprove ou recuse o pedido na lista acima em vez de adicionar direto, para o pedido não ficar órfão.');
   }
   const senhaHashEquipe = await hashSenha(senha, ipDaRequisicao(req));
-  // Reconferência síncrona depois do hash: solicitação simultânea
-  // com o mesmo e-mail não vira pedido órfão ao lado da conta nova.
+  // Reconferência depois do hash: solicitação simultânea com o
+  // mesmo e-mail não vira pedido órfão ao lado da conta nova, e
+  // adicionar simultâneo idêntico reconhece o que já entrou.
   expirarSolicitacoesAcesso();
-  if (db.prepare('SELECT 1 FROM admins WHERE email = ?').get(emailNormalizado)) {
+  const jaAdicionadoNaCorrida = await lojistaJaAdicionado();
+  if (jaAdicionadoNaCorrida === 'fila') {
+    return erro(res, 429, 'Muitas tentativas ao mesmo tempo. Tente de novo em instantes.');
+  }
+  if (jaAdicionadoNaCorrida) {
+    return responderJaAdicionado(jaAdicionadoNaCorrida);
+  }
+  if (jaAdicionadoNaCorrida === false) {
     return erro(res, 409, 'Já existe um lojista com este e-mail.');
   }
   if (db.prepare("SELECT 1 FROM solicitacoes_acesso WHERE email = ? AND status = 'pendente'")
@@ -8672,6 +9559,13 @@ app.post('/api/admin/equipe', exigirAdminTotal, async (req, res) => {
       .run(textoUmaLinha(nome), emailNormalizado, senhaHashEquipe, telefoneLimpo ? telefoneCanonico(telefoneLimpo) : '');
   } catch (e) {
     if (/UNIQUE constraint failed/i.test(e.message || '')) {
+      const jaAdicionadoNoConflito = await lojistaJaAdicionado();
+      if (jaAdicionadoNoConflito === 'fila') {
+        return erro(res, 429, 'Muitas tentativas ao mesmo tempo. Tente de novo em instantes.');
+      }
+      if (jaAdicionadoNoConflito) {
+        return responderJaAdicionado(jaAdicionadoNoConflito);
+      }
       return erro(res, 409, 'Já existe um lojista com este e-mail.');
     }
     throw e;
@@ -8687,7 +9581,16 @@ app.delete('/api/admin/equipe/:id', exigirAdminTotal, async (req, res) => {
   const id = Number(req.params.id);
   if (id === req.admin.id) return erro(res, 403, 'Você não pode remover a sua própria conta.');
   const alvo = db.prepare('SELECT * FROM admins WHERE id = ?').get(id);
-  if (!alvo) return erro(res, 404, 'Lojista não encontrado.');
+  if (!alvo) {
+    // Resposta perdida da remoção (removeu, a tela não soube) e
+    // repetir: a pessoa já está fora da equipe, então é sucesso
+    // "já tinha sido removido", não 404 — com a senha atual
+    // conferida igual à remoção de verdade.
+    const recusaSenha = await conferirSenhaAtualAdminTotal(
+      req, req.body && req.body.senha_atual);
+    if (recusaSenha) return erro(res, recusaSenha.status, recusaSenha.mensagem);
+    return res.json({ ok: true, ja_estava: true });
+  }
   const recusaSenha = await conferirSenhaAtualAdminTotal(
     req, req.body && req.body.senha_atual);
   if (recusaSenha) return erro(res, recusaSenha.status, recusaSenha.mensagem);
