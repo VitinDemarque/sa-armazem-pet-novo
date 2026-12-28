@@ -149,6 +149,17 @@ const upload = multer({
 // 60000x60000 é bomba de descompressão no aparelho do cliente, não
 // foto da loja. O site reduz para 1200px antes de enviar; o teto
 // aqui é folgado para envio direto pela API.
+// Animação (GIF/APNG/WebP) tem teto de quadros e de pixels somados:
+// GIF de 300 KB com 20.000 quadros passava e quem abre a vitrine no
+// celular pagava a decodificação de todos eles. Produto animado de
+// verdade tem dezenas de quadros; 240 e 120 milhões de pixels
+// somados é folga de sobra sem virar bomba de decodificação.
+const MAX_QUADROS_ANIMACAO = 240;
+const MAX_PIXELS_ANIMACAO = 120 * 1000 * 1000;
+const ANIMACAO_GRANDE = { animacaoGrande: true };
+function animacaoDentroDoTeto(quadros, pixels) {
+  return quadros <= MAX_QUADROS_ANIMACAO && pixels <= MAX_PIXELS_ANIMACAO;
+}
 function dimensoesFotoValidas(largura, altura) {
   return Number.isInteger(largura) && Number.isInteger(altura)
     && largura > 0 && altura > 0
@@ -217,6 +228,9 @@ function validarPng(buffer) {
   let pos = 8;
   let dimensoes = null;
   let temIdat = false;
+  let quadrosApng = 0;
+  let fcTlsApng = 0;
+  let pixelsApng = 0;
   while (pos + 12 <= buffer.length) {
     const tamanho = buffer.readUInt32BE(pos);
     const tipo = buffer.subarray(pos + 4, pos + 8).toString('ascii');
@@ -233,6 +247,27 @@ function validarPng(buffer) {
       if (!dimensoesFotoValidas(dimensoes.largura, dimensoes.altura)) return null;
     }
     if (tipo === 'IDAT' && tamanho > 0) temIdat = true;
+    if (tipo === 'acTL') {
+      if (tamanho < 8) return null;
+      quadrosApng = buffer.readUInt32BE(pos + 8);
+      if (!animacaoDentroDoTeto(quadrosApng,
+        quadrosApng * dimensoes.largura * dimensoes.altura)) {
+        return ANIMACAO_GRANDE;
+      }
+    }
+    if (tipo === 'fcTL') {
+      // fcTL declara o quadro (largura/altura próprias): conta e
+      // soma os pixels dele, sem confiar só no acTL.
+      if (tamanho < 26) return null;
+      const larguraQuadro = buffer.readUInt32BE(pos + 8 + 4);
+      const alturaQuadro = buffer.readUInt32BE(pos + 8 + 8);
+      if (!dimensoesFotoValidas(larguraQuadro, alturaQuadro)) return null;
+      fcTlsApng += 1;
+      pixelsApng += larguraQuadro * alturaQuadro;
+      if (!animacaoDentroDoTeto(fcTlsApng, pixelsApng)) {
+        return ANIMACAO_GRANDE;
+      }
+    }
     pos += 12 + tamanho;
     if (tipo === 'IEND') {
       return dimensoes && temIdat && pos === buffer.length
@@ -253,6 +288,8 @@ function validarGif(buffer) {
   let pos = 13;
   if (buffer[10] & 0x80) pos += 3 * 2 ** ((buffer[10] & 0x07) + 1);
   let temImagem = false;
+  let quadrosGif = 0;
+  let pixelsGif = 0;
   const pularSubBlocos = () => {
     while (pos < buffer.length) {
       const tamanho = buffer[pos];
@@ -277,6 +314,11 @@ function validarGif(buffer) {
       const larguraImagem = buffer.readUInt16LE(pos + 5);
       const alturaImagem = buffer.readUInt16LE(pos + 7);
       if (!dimensoesFotoValidas(larguraImagem, alturaImagem)) return null;
+      quadrosGif += 1;
+      pixelsGif += larguraImagem * alturaImagem;
+      if (!animacaoDentroDoTeto(quadrosGif, pixelsGif)) {
+        return ANIMACAO_GRANDE;
+      }
       const campos = buffer[pos + 9];
       pos += 10;
       if (campos & 0x80) pos += 3 * 2 ** ((campos & 0x07) + 1);
@@ -317,8 +359,31 @@ function validarWebp(buffer) {
     largura = buffer.readUInt16LE(26) & 0x3fff;
     altura = buffer.readUInt16LE(28) & 0x3fff;
   } else return null;
-  return dimensoesFotoValidas(largura, altura)
-    ? { ext: '.webp', largura, altura } : null;
+  if (!dimensoesFotoValidas(largura, altura)) return null;
+  // WebP animado (VP8X com bit de animação): conta os quadros ANMF
+  // e os pixels de cada um, igual GIF/APNG.
+  if (tipo === 'VP8X' && (buffer[20] & 0x02)) {
+    let pos = 12;
+    let quadros = 0;
+    let pixels = 0;
+    while (pos + 8 <= buffer.length) {
+      const nome = buffer.subarray(pos, pos + 4).toString('ascii');
+      const tam = buffer.readUInt32LE(pos + 4);
+      if (pos + 8 + tam > buffer.length) return null;
+      if (nome === 'ANMF') {
+        if (tam < 16) return null;
+        const larguraQuadro = buffer.readUIntLE(pos + 8 + 6, 3) + 1;
+        const alturaQuadro = buffer.readUIntLE(pos + 8 + 9, 3) + 1;
+        if (!dimensoesFotoValidas(larguraQuadro, alturaQuadro)) return null;
+        quadros += 1;
+        pixels += larguraQuadro * alturaQuadro;
+        if (!animacaoDentroDoTeto(quadros, pixels)) return ANIMACAO_GRANDE;
+      }
+      pos += 8 + tam + (tam % 2);
+    }
+    if (!quadros) return null;
+  }
+  return { ext: '.webp', largura, altura };
 }
 function detectarTipoImagem(buffer) {
   if (!buffer || buffer.length < 12) return null;
@@ -326,6 +391,7 @@ function detectarTipoImagem(buffer) {
     || validarGif(buffer) || validarWebp(buffer);
 }
 
+const MENSAGEM_FOTO_ANIMACAO_GRANDE = 'Esta imagem animada tem quadros demais e pesaria no celular do cliente. Envie uma animação mais curta (até 240 quadros) ou uma foto parada.';
 const MENSAGEM_FOTO_INVALIDA = 'A foto do produto precisa ser uma imagem de verdade e íntegra (JPG, PNG, WebP ou GIF) — arquivo corrompido ou cortado, que o navegador não abre, é recusado. Envie a foto de novo.';
 // Foto do iPhone em HEIC/HEIF: o navegador do lojista converte para
 // JPEG antes de enviar; se ela chegar assim mesmo (navegador que não
@@ -355,6 +421,9 @@ function uploadFotoProduto(req, res, next) {
     }
     if (!req.file) return next();
     const tipo = detectarTipoImagem(req.file.buffer);
+    if (tipo && tipo.animacaoGrande) {
+      return erro(res, 400, MENSAGEM_FOTO_ANIMACAO_GRANDE);
+    }
     if (!tipo) {
       return erro(res, 400, ehFotoHeic(req.file.buffer) ? MENSAGEM_FOTO_HEIC : MENSAGEM_FOTO_INVALIDA);
     }
@@ -2333,7 +2402,12 @@ let cacheCatalogo = null;
 function catalogoIndexado() {
   const resumo = db.prepare(
     `SELECT COUNT(*) AS total, COALESCE(SUM(versao), 0) AS soma_versao,
-            COALESCE(MAX(id), 0) AS maior_id FROM produtos`).get();
+            COALESCE(MAX(id), 0) AS maior_id,
+            COALESCE(SUM(CASE WHEN preco_promocional IS NOT NULL
+              THEN 1 ELSE 0 END), 0) AS promos,
+            COALESCE(SUM(CAST(COALESCE(preco_promocional, 0) * 100
+              AS INTEGER)), 0) AS promos_centavos
+     FROM produtos`).get();
   const cats = db.prepare('SELECT id, nome, slug, icone, ordem FROM categorias ORDER BY id').all();
   // As opções entram na impressão digital: promoção/estoque de opção
   // muda filtro de ofertas, desconto e "esgotado" das seções mesmo
@@ -2343,7 +2417,11 @@ function catalogoIndexado() {
             COALESCE(SUM(CAST(preco * 100 AS INTEGER)), 0) AS precos,
             COALESCE(SUM(CAST(COALESCE(preco_promocional, 0) * 100 AS INTEGER)), 0) AS promos,
             COALESCE(MAX(id), 0) AS maior_id FROM variantes`).get();
+  // Promoção do PRODUTO entra na impressão: limparPromocoesVencidas
+  // apaga a vencida sem subir versão (de propósito), e sem isto a
+  // lista do lojista mostrava "promoção encerrada" para sempre.
   const chave = `${resumo.total}|${resumo.soma_versao}|${resumo.maior_id}|`
+    + `${resumo.promos}|${resumo.promos_centavos}|`
     + `${resumoVariantes.total}|${resumoVariantes.estoque}|${resumoVariantes.precos}|`
     + `${resumoVariantes.promos}|${resumoVariantes.maior_id}|`
     + cats.map((c) => `${c.id}:${c.nome}:${c.slug || ''}:${c.icone || ''}:${c.ordem ?? ''}`).join(';');
@@ -2512,8 +2590,16 @@ function distanciaEdicaoMax2(a, b) {
   }
   return anterior[b.length] <= 2 && anterior[b.length] > 0;
 }
-function sugerirCorrecaoBusca(palavras) {
-  const ativas = catalogoIndexado().filter((e) => e.p.ativo === 1);
+// Vocabulário da sugestão ("você quis dizer") guardado junto do
+// índice: remontar a cada busca com erro de digitação custava
+// ~26 ms de processo único por pedido. Só remonta quando a
+// impressão digital do catálogo muda.
+let cacheVocabularioBusca = null;
+function vocabularioBusca(ativas) {
+  const chave = cacheCatalogo ? cacheCatalogo.chave : '';
+  if (cacheVocabularioBusca && cacheVocabularioBusca.chave === chave) {
+    return cacheVocabularioBusca.vocabulario;
+  }
   const vocabulario = new Map(); // palavra -> quantos produtos
   for (const e of ativas) {
     for (const t of new Set([...e.tokensNome, ...e.tokensDescricao])) {
@@ -2531,6 +2617,12 @@ function sugerirCorrecaoBusca(palavras) {
       vocabulario.set(apelido, vocabulario.get(canonico) || 1);
     }
   }
+  cacheVocabularioBusca = { chave, vocabulario };
+  return vocabulario;
+}
+function sugerirCorrecaoBusca(palavras) {
+  const ativas = catalogoIndexado().filter((e) => e.p.ativo === 1);
+  const vocabulario = vocabularioBusca(ativas);
   const corrigidas = [];
   let mudou = false;
   for (const palavra of palavras) {
@@ -2567,7 +2659,39 @@ function sugerirCorrecaoBusca(palavras) {
   return acha ? corrigidas.join(' ') : null;
 }
 
+// Teto generoso por rede na leitura pesada pública (busca, seções
+// da home, lote do carrinho): dezenas de pedidos por segundo de um
+// endereço só deixavam a loja lenta para todo mundo, sem login.
+// 300 por minuto é muito acima do uso de verdade (digitar na busca
+// com sugestões, família inteira no mesmo Wi-Fi) e corta o flood.
+const MAX_LEITURA_PESADA_IP_MINUTO = 300;
+const leiturasPesadasPorIp = new Map(); // ip -> [instantes]
+function leituraPesadaBloqueada(req, res) {
+  const agora = Date.now();
+  const ip = ipDaRequisicao(req);
+  const recentes = (leiturasPesadasPorIp.get(ip) || [])
+    .filter((t) => agora - t < 60 * 1000);
+  if (recentes.length >= MAX_LEITURA_PESADA_IP_MINUTO) {
+    leiturasPesadasPorIp.set(ip, recentes);
+    res.set('Retry-After', '60');
+    erro(res, 429, 'Muitas consultas seguidas desta rede. Espere um instante e tente de novo.');
+    return true;
+  }
+  recentes.push(agora);
+  leiturasPesadasPorIp.set(ip, recentes);
+  if (leiturasPesadasPorIp.size > 5000) {
+    for (const [k, v] of leiturasPesadasPorIp) {
+      if (!v.length || agora - v[v.length - 1] >= 60 * 1000) {
+        leiturasPesadasPorIp.delete(k);
+      }
+    }
+  }
+  return false;
+}
+
 app.get('/api/produtos', (req, res) => {
+  if ((req.query.busca || req.query.secoes === '1')
+      && leituraPesadaBloqueada(req, res)) return;
   limparPromocoesVencidas();
   const { busca = '', categoria = '', promocao = '', limite = '', secoes = '', depois_de = '' } = req.query;
   if (![busca, categoria, promocao, limite, secoes, depois_de].every(ehTexto)
@@ -2781,6 +2905,7 @@ app.get('/api/produtos/:id', (req, res) => {
 // o carrinho. Teto de 200 ids por chamada (a tela manda de 100 em
 // 100); id inválido é erro claro, nunca lote vazio disfarçado.
 app.post('/api/produtos/lote', (req, res) => {
+  if (leituraPesadaBloqueada(req, res)) return;
   limparPromocoesVencidas();
   const idsBrutos = req.body && req.body.ids;
   if (!Array.isArray(idsBrutos) || !idsBrutos.length || idsBrutos.length > 200
@@ -3190,6 +3315,52 @@ async function trocarSenha(req, tabela, id, corpo) {
   return { tokenVersao: atualizada.token_versao };
 }
 
+// Ação sensível do administrador total (adicionar/remover lojista,
+// aprovar/recusar acesso, trocar WhatsApp/taxa da loja) pede a
+// senha atual: sessão de 7 dias copiada não cria lojista próprio
+// que sobrevive à troca de senha do total. Conta no MESMO contador
+// único da conta (login/trocar senha/e-mail), com a mesma regra de
+// rede reconhecida. Devolve null se passou; senão {status,mensagem}.
+async function conferirSenhaAtualAdminTotal(req, senhaAtual) {
+  if (!ehTexto(senhaAtual) || !senhaAtual || senhaAtual.length > 1000) {
+    return { status: 400, mensagem: 'Confirme com a sua senha atual para fazer esta alteração.' };
+  }
+  const conta = db.prepare('SELECT * FROM admins WHERE id = ?')
+    .get(req.admin.id);
+  if (!conta) return { status: 401, mensagem: 'Conta não encontrada.' };
+  const chave = chaveSenhaAtualConta('admins', conta.email);
+  const registro = tentativas.get(chave);
+  if (senhaAtualBloqueadaAntes(req, 'admins', conta.email, registro)) {
+    return { status: 429, mensagem: 'Muitas tentativas com a senha atual errada. Tente de novo em alguns minutos.' };
+  }
+  if (!reservarTentativaChave(chave, MAX_FALHAS_SENHA_ATUAL)) {
+    return { status: 429, mensagem: 'Muitas tentativas com a senha atual errada. Tente de novo em alguns minutos.' };
+  }
+  let ok;
+  try {
+    ok = await confereSenha(senhaAtual, conta.senha_hash,
+      ipDaRequisicao(req));
+  } catch (e) {
+    finalizarTentativaChave(chave, MAX_FALHAS_SENHA_ATUAL,
+      15 * 60 * 1000, false);
+    if (e && e.filaCheia) {
+      return { status: 429, mensagem: 'Muitas tentativas ao mesmo tempo. Tente de novo em instantes.' };
+    }
+    throw e;
+  }
+  if (!ok) {
+    const bloqueado = registro && registro.bloqueadoAte > Date.now();
+    finalizarTentativaChave(chave, MAX_FALHAS_SENHA_ATUAL,
+      15 * 60 * 1000, true);
+    return bloqueado
+      ? { status: 429, mensagem: 'Muitas tentativas com a senha atual errada. Tente de novo em alguns minutos.' }
+      : { status: 400, mensagem: 'Senha atual incorreta. Nada foi alterado.' };
+  }
+  finalizarTentativaChave(chave, MAX_FALHAS_SENHA_ATUAL,
+    15 * 60 * 1000, false, true);
+  return null;
+}
+
 // Foto dos dados do perfil para a trava de tela velha: a tela manda
 // em `esperado` os dados que ela estava vendo ao abrir Meus dados.
 // Se outro aparelho salvou no meio (endereço novo, complemento),
@@ -3410,12 +3581,19 @@ function itemEspelhoResolvido(item) {
     // de R$ 50 sem rótulo em silêncio.
     if (!variante) return null;
   }
+  // Preço igual ao cartão: sem opção escolhida de produto COM
+  // opções, o "a partir de" (não o base escondido); opção esgotada
+  // em promoção volta pelo preço normal, sem selo — igual à
+  // vitrine. A mescla não mostra subtotal/frete transitório errado.
+  const precoEspelho = variante
+    ? variantePublica(variante).preco_vigente
+    : montarProduto(produto, variantesDe(produto.id)).preco_vigente;
   return {
     produto_id: produto.id,
     variante_id: variante ? variante.id : null,
     variante_rotulo: variante ? variante.rotulo : '',
     nome: produto.nome,
-    preco: precoVarianteVigente(produto, variante),
+    preco: precoEspelho,
     quantidade: Math.min(item.quantidade, LIMITES.quantidadePorItem),
   };
 }
@@ -4038,14 +4216,6 @@ app.post('/api/pedidos', (req, res) => {
     : (subtotalCentavos >= Math.round(config.frete_gratis_acima * 100)
       ? 0 : config.taxa_entrega);
   const total = (subtotalCentavos + Math.round(taxaEntrega * 100)) / 100;
-  if (trocoPara != null && Math.round(trocoPara * 100) < Math.round(total * 100)) {
-    return erro(res, 400, `O valor para o troco precisa ser pelo menos o total do pedido (${formatarReais(total)}). Confira e tente de novo.`);
-  }
-  if (trocoPara != null
-      && Math.round(trocoPara * 100) > Math.round((total + TROCO_ACIMA_DO_TOTAL_MAX) * 100)) {
-    return erro(res, 400, `O valor para o troco está alto demais para este pedido (no máximo ${formatarReais(total + TROCO_ACIMA_DO_TOTAL_MAX)}). Confira o valor ou deixe o campo vazio.`);
-  }
-
   // Se veio com token de cliente, vincula o pedido à conta dele.
   // Token presente mas expirado/inválido NÃO vira pedido de convidado
   // em silêncio: a pessoa acha que comprou logada e o pedido some da
@@ -4072,6 +4242,17 @@ app.post('/api/pedidos', (req, res) => {
       preco_mudou: true, subtotal, taxa_entrega: taxaEntrega, total,
     });
   }
+  // Faixa do troco só DEPOIS da conferência do total esperado:
+  // preço que mudou com o checkout aberto devolve o 409 que
+  // atualiza a tela, não um erro de troco com o total velho.
+  if (trocoPara != null && Math.round(trocoPara * 100) < Math.round(total * 100)) {
+    return erro(res, 400, `O valor para o troco precisa ser pelo menos o total do pedido (${formatarReais(total)}). Confira e tente de novo.`);
+  }
+  if (trocoPara != null
+      && Math.round(trocoPara * 100) > Math.round((total + TROCO_ACIMA_DO_TOTAL_MAX) * 100)) {
+    return erro(res, 400, `O valor para o troco está alto demais para este pedido (no máximo ${formatarReais(total + TROCO_ACIMA_DO_TOTAL_MAX)}). Confira o valor ou deixe o campo vazio.`);
+  }
+
 
   // Previsão de recebimento pela regra de horários da loja, na hora
   // de Muriaé: dentro do horário sai hoje; depois do fechamento da
@@ -7686,7 +7867,7 @@ app.get('/api/admin/config', exigirAdmin, (_req, res) => {
   res.json(configPublica());
 });
 
-app.put('/api/admin/config', exigirAdminTotal, (req, res) => {
+app.put('/api/admin/config', exigirAdminTotal, async (req, res) => {
   const { taxa_entrega, frete_gratis_acima, formas_pagamento, whatsapp,
     endereco_loja, horario_loja, horarios, datas_fechadas,
     horarios_especiais } = req.body;
@@ -8221,6 +8402,19 @@ app.put('/api/admin/config', exigirAdminTotal, (req, res) => {
       && req.body.confirmar_taxa_maior_que_frete_gratis !== true) {
     return erro(res, 400, `A taxa de entrega (${formatarReais(taxaFinal)}) ficou maior que o limite do frete grátis (${formatarReais(limiteFinal)}): compra abaixo do limite paga essa taxa inteira e, a partir do limite, a entrega sai grátis de uma vez. Confirme na tela se é isso mesmo.`);
   }
+  // Trocar WhatsApp ou taxa/limite do frete pede a senha atual
+  // (sessão copiada não desvia os pedidos nem muda o preço da
+  // entrega). Salvar igual ao gravado (resposta perdida) e mexer
+  // só em horário/pausa/feriado não pede.
+  const trocouSensivel = (novos.whatsapp != null
+      && novos.whatsapp.replace(/\D/g, '')
+        !== String(atual.whatsapp || '').replace(/\D/g, ''))
+    || mexeuTaxaOuLimite;
+  if (trocouSensivel) {
+    const recusa = await conferirSenhaAtualAdminTotal(
+      req, req.body.senha_atual);
+    if (recusa) return erro(res, recusa.status, recusa.mensagem);
+  }
   db.exec('BEGIN');
   try {
     for (const [chave, valor] of Object.entries(novos)) setConfig(chave, valor);
@@ -8316,13 +8510,16 @@ app.get('/api/admin/solicitacoes', exigirAdminTotal, (req, res) => {
 // chegou depois da lista aberta — ou que está além do "Mostrar
 // mais" — não é recusado sem ele ter visto. Sem ids é erro claro,
 // nunca recusa a fila inteira em silêncio.
-app.post('/api/admin/solicitacoes/recusar-pendentes', exigirAdminTotal, (req, res) => {
+app.post('/api/admin/solicitacoes/recusar-pendentes', exigirAdminTotal, async (req, res) => {
   const idsBrutos = req.body && req.body.ids;
   if (!Array.isArray(idsBrutos) || !idsBrutos.length
       || idsBrutos.length > 10000
       || idsBrutos.some((id) => !Number.isInteger(id) || id < 1)) {
     return erro(res, 400, 'Informe os pedidos que estão na tela para recusar. Recarregue a lista e tente de novo — nada foi recusado.');
   }
+  const recusaSenha = await conferirSenhaAtualAdminTotal(
+    req, req.body.senha_atual);
+  if (recusaSenha) return erro(res, recusaSenha.status, recusaSenha.mensagem);
   const ids = [...new Set(idsBrutos)];
   const marcadores = ids.map(() => '?').join(',');
   // Dos mostrados, o vencido (90+ dias) conta como expirado, não
@@ -8339,7 +8536,7 @@ app.post('/api/admin/solicitacoes/recusar-pendentes', exigirAdminTotal, (req, re
 });
 
 // Aprovar: cria a conta de lojista ativa a partir do pedido.
-app.post('/api/admin/solicitacoes/:id/aprovar', exigirAdminTotal, (req, res) => {
+app.post('/api/admin/solicitacoes/:id/aprovar', exigirAdminTotal, async (req, res) => {
   const pedido = db.prepare('SELECT * FROM solicitacoes_acesso WHERE id = ?').get(req.params.id);
   if (!pedido) return erro(res, 404, 'Pedido não encontrado.');
   if (pedido.status !== 'pendente') return erro(res, 409, 'Este pedido já foi decidido.');
@@ -8347,6 +8544,9 @@ app.post('/api/admin/solicitacoes/:id/aprovar', exigirAdminTotal, (req, res) => 
     db.prepare(`UPDATE solicitacoes_acesso SET status = 'recusado' WHERE id = ?`).run(pedido.id);
     return erro(res, 409, 'Este pedido expirou (ficou mais de 90 dias aguardando) e foi encerrado — ninguém virou lojista. A pessoa precisa pedir acesso de novo.');
   }
+  const recusaSenha = await conferirSenhaAtualAdminTotal(
+    req, req.body && req.body.senha_atual);
+  if (recusaSenha) return erro(res, recusaSenha.status, recusaSenha.mensagem);
   if (db.prepare('SELECT 1 FROM admins WHERE email = ?').get(pedido.email)) {
     // Pedido órfão (conta criada por outro caminho): fecha o pedido
     // em vez de deixar pendente impossível de aprovar para sempre.
@@ -8370,10 +8570,13 @@ app.post('/api/admin/solicitacoes/:id/aprovar', exigirAdminTotal, (req, res) => 
   }
 });
 
-app.post('/api/admin/solicitacoes/:id/recusar', exigirAdminTotal, (req, res) => {
+app.post('/api/admin/solicitacoes/:id/recusar', exigirAdminTotal, async (req, res) => {
   const pedido = db.prepare('SELECT * FROM solicitacoes_acesso WHERE id = ?').get(req.params.id);
   if (!pedido) return erro(res, 404, 'Pedido não encontrado.');
   if (pedido.status !== 'pendente') return erro(res, 409, 'Este pedido já foi decidido.');
+  const recusaSenha = await conferirSenhaAtualAdminTotal(
+    req, req.body && req.body.senha_atual);
+  if (recusaSenha) return erro(res, recusaSenha.status, recusaSenha.mensagem);
   const expirado = solicitacaoAcessoExpirada(pedido);
   db.prepare(`UPDATE solicitacoes_acesso SET status = 'recusado' WHERE id = ?`).run(pedido.id);
   res.json({ ok: true, expirado });
@@ -8423,6 +8626,9 @@ app.post('/api/admin/equipe', exigirAdminTotal, async (req, res) => {
   if (confirmar_senha != null && confirmar_senha !== senha) {
     return erro(res, 400, 'A senha e a confirmação não são iguais.');
   }
+  const recusaSenha = await conferirSenhaAtualAdminTotal(
+    req, req.body.senha_atual);
+  if (recusaSenha) return erro(res, recusaSenha.status, recusaSenha.mensagem);
   const emailNormalizado = String(email).trim().toLowerCase();
   if (db.prepare('SELECT 1 FROM admins WHERE email = ?').get(emailNormalizado)) {
     return erro(res, 409, 'Já existe um lojista com este e-mail.');
@@ -8463,11 +8669,14 @@ app.post('/api/admin/equipe', exigirAdminTotal, async (req, res) => {
   res.status(201).json(db.prepare('SELECT id, nome, email, telefone, papel, criado_em FROM admins WHERE id = ?').get(r.lastInsertRowid));
 });
 
-app.delete('/api/admin/equipe/:id', exigirAdminTotal, (req, res) => {
+app.delete('/api/admin/equipe/:id', exigirAdminTotal, async (req, res) => {
   const id = Number(req.params.id);
   if (id === req.admin.id) return erro(res, 403, 'Você não pode remover a sua própria conta.');
   const alvo = db.prepare('SELECT * FROM admins WHERE id = ?').get(id);
   if (!alvo) return erro(res, 404, 'Lojista não encontrado.');
+  const recusaSenha = await conferirSenhaAtualAdminTotal(
+    req, req.body && req.body.senha_atual);
+  if (recusaSenha) return erro(res, recusaSenha.status, recusaSenha.mensagem);
   if (alvo.papel === 'total') {
     const totalTotais = db.prepare(`SELECT COUNT(*) AS n FROM admins WHERE papel = 'total'`).get().n;
     if (totalTotais <= 1) return erro(res, 403, 'Não é possível remover o último administrador total.');
