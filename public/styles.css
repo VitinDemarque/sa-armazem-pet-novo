@@ -1036,6 +1036,10 @@ legend { font-weight: 700; color: var(--azul); }
 .status.a_caminho { color: #be185d; }
 .status.entregue { color: #177245; }
 .status.cancelado { color: #c00; }
+/* Previsão gravada já vencida no cartão do pedido (lojista):
+   destaque de atraso, não só a frase de sempre. */
+.previsao-vencida { color: #b00020; font-weight: 800; }
+[data-tema="escuro"] .previsao-vencida { color: #ff9a9a; }
 
 /* Carrinho (drawer) */
 .drawer-backdrop, .modal-backdrop {

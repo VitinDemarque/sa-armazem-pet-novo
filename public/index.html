@@ -519,6 +519,10 @@
             <h3>Clientes para lembrar</h3>
             <p class="muted">Quem comprou e ficou 30 dias ou mais sem voltar aparece aqui, do que está há mais tempo sem comprar para o mais recente. Clique em "Lembrar no WhatsApp": abre a conversa com a mensagem pronta (com os dias reais sem comprar). Envie por lá e confirme aqui que enviou — só depois da confirmação o cliente sai da lista, e só volta se comprar de novo e sumir por mais 30 dias. Se não enviar, cancele a confirmação e ele continua na lista.</p>
           </div>
+          <div class="busca-admin busca-lembretes">
+            <input type="search" id="busca-lembretes-admin" maxlength="200" placeholder="Buscar por nome ou telefone..." aria-label="Buscar lembretes por nome ou telefone" oninput="filtrarAdminLembretes()">
+            <span id="contador-lembretes-admin" class="muted small"></span>
+          </div>
           <div id="lista-lembretes-admin"></div>
         </div>
 
@@ -526,6 +530,10 @@
           <div class="aba-cabecalho">
             <h3>Carrinhos esquecidos</h3>
             <p class="muted">Cliente <strong>logado</strong> que montou carrinho, não fechou e ficou <strong>2 horas sem voltar ao site nem mexer no carrinho</strong> aparece aqui, do que está há mais tempo sem atividade para o mais recente — com os itens, o total dos itens (sem a entrega) e há quanto tempo montou/ficou sem voltar. Carrinho recém-montado não aparece; se o cliente voltar ou mexer, sai da lista e a contagem recomeça. Clique em "Lembrar no WhatsApp": abre a conversa com a mensagem pronta. Envie por lá e confirme aqui que enviou — só depois da confirmação o carrinho sai da lista, e só volta se o cliente mudar o carrinho e ficar outras 2 horas sem voltar. Se ele comprar ou esvaziar o carrinho, some daqui sozinho. Carrinho de visitante sem login não aparece: sem cadastro, não há telefone garantido para lembrar. Nada é enviado automaticamente.</p>
+          </div>
+          <div class="busca-admin busca-carrinhos">
+            <input type="search" id="busca-carrinhos-admin" maxlength="200" placeholder="Buscar por nome ou telefone..." aria-label="Buscar carrinhos por nome ou telefone" oninput="filtrarAdminCarrinhos()">
+            <span id="contador-carrinhos-admin" class="muted small"></span>
           </div>
           <div id="lista-carrinhos-admin"></div>
         </div>

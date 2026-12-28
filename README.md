@@ -906,7 +906,11 @@ aberta, formulários e a aba aberta: o próximo lojista começa do zero.
   o painel aberto **de minuto em minuto** (só redesenha se mudou),
   para dois aparelhos não mandarem a mesma mensagem; resposta
   atrasada do ciclo não **ressuscita** quem já foi lembrado (idem
-  Carrinhos) nem repovoa o painel depois do **Sair**.
+  Carrinhos) nem repovoa o painel depois do **Sair**. Lembretes e
+  Carrinhos são **paginados e buscáveis** (nome/telefone, 30 por
+  página, “Mostrar mais”): o ciclo de minuto em minuto com a aba
+  fechada pede só o **contador**, sem baixar a lista inteira, e o
+  “há quanto tempo” do carrinho atualiza no ciclo sem redesenhar.
 - **Carrinhos esquecidos** — aba **Carrinhos** do lojista, no mesmo
   espírito dos Lembretes (nada automático, sem API): o carrinho de
   cliente **logado** é espelhado no servidor a cada mudança
