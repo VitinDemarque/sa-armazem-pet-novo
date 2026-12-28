@@ -752,6 +752,19 @@ let somenteOfertas = false; // vitrine filtrada: só os produtos em promoção a
 // digitado depois, nem o filtro já trocado para a próxima tela —
 // que diz a qual endereço a grade guardada pertence.
 let filtroGradeAtual = null;
+// Filtro da última tentativa de carga da grade (a que o título e o
+// endereço já anunciam). Se a rede falhar, é ELE que o "Tentar de
+// novo" repete — antes o botão recarregava a grade anterior
+// (manterFiltro) sob o título/endereço da busca nova. Também é ele
+// que a faixa de categorias marca: termo digitado e não enviado no
+// campo não apaga a marca da categoria aberta ao redesenhar.
+let filtroTentativaGrade = null;
+function filtrosGradeIguais(a, b) {
+  if (!a || !b) return false;
+  return String(a.busca || '') === String(b.busca || '')
+    && String(a.categoriaFiltro || '') === String(b.categoriaFiltro || '')
+    && !!a.somenteOfertas === !!b.somenteOfertas;
+}
 // Busca sem palavra válida ("para", "!!!"): o servidor devolve
 // nenhum resultado com este aviso, para a tela explicar em vez de
 // só dizer que não achou nada.
@@ -1005,7 +1018,13 @@ function limparFormularioSeNaoMexeu(form, foto) {
       campo.checked = campo.defaultChecked;
     } else campo.value = '';
     fecharOlhoSenha(campo);
+    esconderAvisoSenha(campo);
   }
+}
+function esconderAvisoSenha(campo) {
+  if (!campo || !campo.id) return;
+  const aviso = document.getElementById(`${campo.id}-aviso`);
+  if (aviso) { aviso.textContent = ''; aviso.hidden = true; }
 }
 function limparCamposPorId(ids) {
   for (const id of ids) {
@@ -1014,8 +1033,10 @@ function limparCamposPorId(ids) {
     if (campo.type === 'checkbox') campo.checked = false;
     else campo.value = '';
     // Senha limpa não fica visível: o olho fecha junto (sair da conta
-    // com o olho aberto não deixa o próximo ver o campo em texto).
+    // com o olho aberto não deixa o próximo ver o campo em texto) e
+    // o aviso de Caps Lock/espaço da senha antiga some junto.
     fecharOlhoSenha(campo);
+    esconderAvisoSenha(campo);
     campo.classList.remove('campo-faltando');
     campo.removeAttribute('aria-invalid');
   }
@@ -1059,6 +1080,11 @@ function limparDadosClienteDOM(opcoes = {}) {
     sessionStorage.removeItem('rascunho_cadastro_cliente');
   } catch (e) { /* segue */ }
   tokenPerfilClienteTela = '';
+  // Busca de Meus pedidos ainda na esperinha (debounce) morre com a
+  // sessão: disparar depois do Sair batia sem token, recebia 401 e
+  // mostrava "sessão expirou" para quem acabou de sair de propósito.
+  clearTimeout(timerBuscaMeusPedidos);
+  timerBuscaMeusPedidos = null;
   listaMeusPedidos = [];
   totalMeusPedidos = 0;
   temMaisMeusPedidos = false;
@@ -1570,8 +1596,19 @@ window.addEventListener('storage', (e) => {
         && mesmoIdToken(e.oldValue, e.newValue)) {
       // Token novo da MESMA conta (troca de senha/e-mail em outra
       // aba): checkout, confirmação e perfil desta aba ficam como
-      // estão — esta aba segue com a sessão nova. Só o e-mail atual
-      // da aba de senha acompanha, sem repovoar campo nenhum.
+      // estão — esta aba segue com a sessão nova. A foto do perfil
+      // (tokenPerfilClienteTela) acompanha o token novo: sem isso,
+      // capturar o rascunho de Meus dados recusava pelo token
+      // diferente e a edição não salva desta aba sumia em silêncio
+      // ao sair da aba/voltar. O esperado continua o mesmo — salvar
+      // por cima de alteração de outro aparelho segue recusado.
+      tokenPerfilClienteTela = e.newValue;
+      if (rascunhoPerfilCliente
+          && mesmoIdToken(rascunhoPerfilCliente.token, e.newValue)) {
+        rascunhoPerfilCliente.token = e.newValue;
+      }
+      // Só o e-mail atual da aba de senha acompanha, sem repovoar
+      // campo nenhum.
       if (!document.getElementById('view-conta').hidden) {
         const token = e.newValue;
         api('/api/auth/eu', { token }).then((c) => {
@@ -1892,8 +1929,25 @@ function botaoDoFormulario(event) {
       : null);
 }
 
-async function comFormularioCarregando(event, texto, acao) {
-  return comBotaoCarregando(botaoDoFormulario(event), texto, acao);
+// Trava de envio duplo por GRUPO de formulários, além do botão
+// desabilitado com spinner: Enter repetido, submit disparado fora
+// do botão e os dois formulários irmãos ao mesmo tempo (trocar
+// e-mail + trocar senha, entrar + criar conta) não mandam duas
+// vezes — antes o segundo envio de troca recebia 409 "alterado em
+// outro aparelho" e o de login criava uma segunda sessão.
+const enviosFormularioEmAndamento = new Set();
+async function comFormularioCarregando(event, texto, acao, grupo = null) {
+  const chave = grupo || texto;
+  if (enviosFormularioEmAndamento.has(chave)) {
+    if (event && event.preventDefault) event.preventDefault();
+    return undefined;
+  }
+  enviosFormularioEmAndamento.add(chave);
+  try {
+    return await comBotaoCarregando(botaoDoFormulario(event), texto, acao);
+  } finally {
+    enviosFormularioEmAndamento.delete(chave);
+  }
 }
 
 function mostrarCarregandoLista(id, texto = 'Carregando…') {
@@ -1999,11 +2053,20 @@ function renderMenuCategorias() {
     if (mesmo) mesmo.focus({ preventScroll: true });
   }
 }
-function abrirMenu() {
+function abrirMenu(focoNoMenu = false) {
   atualizarBotaoConta();
   renderMenuCategorias();
   document.getElementById('menu').hidden = false;
   document.getElementById('btn-menu').setAttribute('aria-expanded', 'true');
+  // Aberto pelo teclado (Enter/Espaço no ☰), o foco entra no menu:
+  // sem isso ele ficava no ☰ e o Tab passeava por marca, busca e
+  // carrinho antes de chegar nos itens do menu aberto. Clique de
+  // mouse/toque não move o foco.
+  if (focoNoMenu) {
+    const primeiro = document.getElementById('menu-conta')
+      || document.querySelector('#menu button');
+    if (primeiro) primeiro.focus({ preventScroll: true });
+  }
 }
 function fecharMenu(opcoes = {}) {
   const menu = document.getElementById('menu');
@@ -2021,9 +2084,11 @@ function fecharMenu(opcoes = {}) {
     document.getElementById('btn-menu').focus({ preventScroll: true });
   }
 }
-function alternarMenu() {
-  if (document.getElementById('menu').hidden) abrirMenu();
-  else fecharMenu();
+function alternarMenu(event) {
+  // Clique de teclado tem detail 0; mouse/toque têm detail >= 1.
+  if (document.getElementById('menu').hidden) {
+    abrirMenu(!event || event.detail === 0);
+  } else fecharMenu();
 }
 function menuConta() { fecharMenu({ semFoco: true }); abrirConta(); }
 function menuAdmin() { fecharMenu({ semFoco: true }); mostrarAdmin(); }
@@ -2346,6 +2411,7 @@ async function aplicarRotaAtual(opcoes = {}) {
         categoriaFiltro: guardada.categoriaFiltro || '',
         somenteOfertas: !!guardada.somenteOfertas,
       };
+      filtroTentativaGrade = filtroGradeAtual;
       document.getElementById('busca').value = guardada.busca;
       if (guardada.titulo) {
         document.getElementById('titulo-produtos').textContent = guardada.titulo;
@@ -3340,45 +3406,98 @@ function temDataFechadaFuturaCliente(datasFechadas, agora = new Date()) {
   const hojeISO = `${sp.ano}-${p2HorarioCliente(sp.mes)}-${p2HorarioCliente(sp.dia)}`;
   return normalizarDatasFechadasCliente(datasFechadas).some((d) => d >= hojeISO);
 }
-// ---- Pausas de atendimento agendadas (modelo do protótipo) ----
-// Lista de até 50 pausas { startsAt, endsAt, fulfillment, reason }
-// (início/fim ISO com fuso, motivo de até 80 caracteres), igual ao
-// protótipo: dá para agendar várias (ex.: sábado de manhã sem
-// delivery e terça à tarde em reforma), cada uma de no máximo 7
-// dias, e cada uma termina sozinha. O formato antigo de uma pausa
-// imediata { escopo, ate, criada_em } continua lido (migração) e a
-// pausa VIGENTE continua saindo no formato antigo para a previsão
-// e os textos de horário. Vencida ou torta some da leitura, sem
-// ninguém precisar desligar nem limpar o banco.
+// ---- Pausas de atendimento (modelo do protótipo, decisão do dono
+// 26/12/2026): LISTA de pausas agendadas, até 50, cada uma
+// { id, startsAt, endsAt, fulfillment, reason } — fulfillment é
+// 'entrega' | 'retirada' | 'ambos' (aceita também delivery/pickup/
+// both na entrada), reason é o motivo opcional de até 80 caracteres
+// mostrado ao cliente. startsAt/endsAt são instantes ISO COM fuso
+// explícito (Z ou ±HH:MM): número solto ou ISO sem fuso é recusado,
+// nunca lido no fuso do servidor. Pausa vigente empurra a previsão
+// para depois do retorno; pausa futura que cobre a abertura/janela
+// prevista também empurra, e a próxima pausa futura é anunciada
+// quando cabe (texto de horários e aviso do checkout). Vencida, a
+// pausa some sozinha da leitura. O modelo antigo (uma pausa
+// imediata { escopo, ate, criada_em }) é migrado na leitura para
+// uma pausa da lista, sem perder o retorno já prometido.
+// Segundos são truncados na gravação/leitura: pausa de 60 minutos
+// criada às 15h34:27 volta às 16h34, nunca promete 16h35.
 const ESCOPOS_PAUSA_CLIENTE = ['entrega', 'retirada', 'ambos'];
-const MAX_PAUSA_MINUTOS_CLIENTE = 7 * 24 * 60; // teto de 7 dias
+const FULFILLMENT_PAUSA_CLIENTE = {
+  entrega: 'entrega', delivery: 'entrega',
+  retirada: 'retirada', pickup: 'retirada',
+  ambos: 'ambos', both: 'ambos',
+};
 const MAX_PAUSAS_CLIENTE = 50;
 const MAX_MOTIVO_PAUSA_CLIENTE = 80;
+const MAX_PAUSA_MINUTOS_CLIENTE = 7 * 24 * 60; // teto de 7 dias por pausa
 function truncarMinutoCliente(data) {
   return new Date(Math.floor(data.getTime() / 60000) * 60000);
 }
-function escopoCanonicoPausaCliente(escopo) {
-  return { entrega: 'entrega', delivery: 'entrega',
-    retirada: 'retirada', pickup: 'retirada',
-    ambos: 'ambos', both: 'ambos' }[
-    String(escopo || '').trim().toLowerCase()] || escopo;
+// Instante ISO com fuso explícito, ou null. Sem fuso não vale:
+// "2026-12-27T15:00" lido no fuso do servidor (UTC na hospedagem)
+// pausaria 3 horas fora do que o lojista pediu.
+function instanteComFusoCliente(valor) {
+  if (typeof valor !== 'string') return null;
+  const texto = valor.trim();
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$/i
+    .exec(texto);
+  if (!m) return null;
+  // Data/hora precisa EXISTIR: o Date rola 31/02 para 03/03 e
+  // 24:00 para o dia seguinte em silêncio — pausa agendada pela API
+  // cairia noutro dia sem ninguém perceber. Confere cada parte
+  // (ano bissexto inclusive) antes de aceitar o instante.
+  const [ano, mes, dia, hora, minuto, segundo] = m.slice(1, 7)
+    .map((parte) => (parte == null ? 0 : Number(parte)));
+  if (mes < 1 || mes > 12 || hora > 23 || minuto > 59 || segundo > 59) {
+    return null;
+  }
+  const conferencia = new Date(Date.UTC(ano, mes - 1, dia));
+  if (conferencia.getUTCFullYear() !== ano
+      || conferencia.getUTCMonth() !== mes - 1
+      || conferencia.getUTCDate() !== dia) return null;
+  if (m[7].toUpperCase() !== 'Z') {
+    const fuso = m[7].replace(':', '');
+    const horaFuso = Number(fuso.slice(1, 3));
+    const minutoFuso = Number(fuso.slice(3, 5));
+    if (horaFuso > 14 || minutoFuso > 59
+        || (horaFuso === 14 && minutoFuso > 0)) return null;
+  }
+  const data = new Date(texto);
+  return Number.isNaN(data.getTime()) ? null : data;
 }
+function motivoPausaValidoCliente(valor) {
+  if (valor == null || valor === '') return '';
+  if (typeof valor !== 'string') return null;
+  // Bidi invisível (U+202A–202E, U+2066–2069, U+200E/U+200F,
+  // U+061C) sai do motivo: ele é anunciado ao cliente no checkout
+  // e não pode inverter a leitura sem aparecer. Letras de
+  // qualquer alfabeto ficam.
+  const limpo = valor
+    .replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '')
+    .replace(/\s+/g, ' ').trim();
+  if (limpo.length > MAX_MOTIVO_PAUSA_CLIENTE
+      || /[\u0000-\u001f\u007f]/.test(valor)) return null;
+  return limpo;
+}
+// Uma pausa em forma canônica, ou null se torta/vencida. Aceita o
+// formato novo e o antigo { escopo, ate, criada_em } (migração).
 function normalizarUmaPausaCliente(item, agora = new Date()) {
   if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
-  const escopo = String(item.fulfillment ?? item.escopo ?? '').trim().toLowerCase();
-  const fulfillment = { entrega: 'entrega', delivery: 'entrega',
-    retirada: 'retirada', pickup: 'retirada',
-    ambos: 'ambos', both: 'ambos' }[escopo];
+  const fulfillment = FULFILLMENT_PAUSA_CLIENTE[
+    String(item.fulfillment ?? item.escopo ?? '').trim().toLowerCase()];
   if (!fulfillment) return null;
-  const motivoBruto = item.reason ?? item.motivo ?? '';
-  if (typeof motivoBruto !== 'string') return null;
-  const reason = motivoBruto.replace(/\s+/g, ' ').trim();
-  if (reason.length > MAX_MOTIVO_PAUSA_CLIENTE) return null;
-  let fim = new Date(item.endsAt ?? item.fim ?? item.ate);
-  if (Number.isNaN(fim.getTime())) return null;
+  const reason = motivoPausaValidoCliente(item.reason ?? item.motivo);
+  if (reason == null) return null;
+  let inicio = instanteComFusoCliente(item.startsAt ?? item.inicio);
+  let fim = instanteComFusoCliente(item.endsAt ?? item.fim ?? item.ate);
+  if (!fim) return null;
   fim = truncarMinutoCliente(fim);
-  let inicio = new Date(item.startsAt ?? item.inicio ?? item.criada_em);
-  if (Number.isNaN(inicio.getTime())) inicio = agora;
+  if (!inicio) {
+    // Legado sem startsAt: vale a criada_em; sem ela, começa agora
+    // (a pausa antiga já estava valendo quando foi gravada).
+    inicio = instanteComFusoCliente(item.criada_em) || agora;
+  }
   inicio = truncarMinutoCliente(inicio);
   if (fim <= inicio) inicio = new Date(fim.getTime() - 60000);
   if (fim <= agora) return null; // vencida some sozinha
@@ -3408,10 +3527,11 @@ function normalizarPausasCliente(valor, agora = new Date()) {
   for (const item of lista) {
     const pausa = normalizarUmaPausaCliente(item, agora);
     if (!pausa) continue;
-    // Mesmo período e escopo é a mesma pausa, mesmo com motivo
-    // diferente (o id nasce de período+escopo): na leitura fica a
-    // primeira; ao agendar, validarPausasCliente recusa a repetida
-    // nomeando a que já existe — igual ao servidor.
+    // Mesmo período e mesmo escopo é a MESMA pausa, mesmo com
+    // motivo diferente: o id nasce de período+escopo, então duas
+    // assim teriam o mesmo id e o cliente veria um motivo só.
+    // Na leitura (banco antigo/manual) fica a primeira; ao salvar,
+    // validarPausasCliente recusa a repetida nomeando a que já existe.
     const chave = `${pausa.startsAt}|${pausa.endsAt}|${pausa.fulfillment}`;
     if (vistas.has(chave)) continue;
     vistas.add(chave);
@@ -3422,106 +3542,26 @@ function normalizarPausasCliente(valor, agora = new Date()) {
       || a.endsAt.localeCompare(b.endsAt))
     .slice(0, MAX_PAUSAS_CLIENTE);
 }
-// Pausa VIGENTE agora (a que volta por último, se houver
-// sobrepostas), no formato antigo + campos novos, ou null. Aceita
-// a lista nova e o objeto antigo.
+// Pausas (vigentes e futuras) que afetam um tipo, em ordem.
+function pausasDoTipoCliente(pausas, tipo, agora = new Date()) {
+  return normalizarPausasCliente(pausas, agora)
+    .filter((p) => p.fulfillment === 'ambos' || p.fulfillment === tipo);
+}
+// Pausa VIGENTE deste tipo agora (a que volta por último, se houver
+// sobrepostas), ou null.
+function pausaAfetaTipoCliente(pausas, tipo, agora = new Date()) {
+  const vigentes = pausasDoTipoCliente(pausas, tipo, agora)
+    .filter((p) => new Date(p.startsAt) <= agora);
+  if (!vigentes.length) return null;
+  return vigentes.sort((a, b) => b.endsAt.localeCompare(a.endsAt))[0];
+}
+// Compatibilidade: a pausa vigente (qualquer tipo) no formato
+// antigo { escopo, ate, criada_em } + campos novos, ou null.
 function normalizarPausaCliente(valor, agora = new Date()) {
   const vigentes = normalizarPausasCliente(valor, agora)
     .filter((p) => new Date(p.startsAt) <= agora);
   if (!vigentes.length) return null;
   return vigentes.sort((a, b) => b.endsAt.localeCompare(a.endsAt))[0];
-}
-function pausaAfetaTipoCliente(pausa, tipo, agora = new Date()) {
-  const vigentes = normalizarPausasCliente(pausa, agora)
-    .filter((p) => new Date(p.startsAt) <= agora
-      && (p.escopo === 'ambos' || p.escopo === tipo));
-  if (!vigentes.length) return null;
-  return vigentes.sort((a, b) => b.endsAt.localeCompare(a.endsAt))[0];
-}
-// Instante ISO cuja data/hora EXISTE, ou null: o Date rola 31/02
-// para 03/03 e 24:00 para o dia seguinte em silêncio — a pausa
-// cairia noutro dia. Espelha o instanteComFuso do servidor.
-function instanteRealCliente(valor) {
-  if (typeof valor !== 'string') return null;
-  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?$/i
-    .exec(valor.trim());
-  if (!m) return null;
-  const [ano, mes, dia, hora, minuto, segundo] = m.slice(1, 7)
-    .map((parte) => (parte == null ? 0 : Number(parte)));
-  if (mes < 1 || mes > 12 || hora > 23 || minuto > 59 || segundo > 59) {
-    return null;
-  }
-  const conferencia = new Date(Date.UTC(ano, mes - 1, dia));
-  if (conferencia.getUTCFullYear() !== ano
-      || conferencia.getUTCMonth() !== mes - 1
-      || conferencia.getUTCDate() !== dia) return null;
-  const data = new Date(valor);
-  return Number.isNaN(data.getTime()) ? null : data;
-}
-// Valida a lista de pausas da tela, espelhando o servidor: até 50,
-// fim depois do início, no máximo 7 dias cada, início no máximo 3
-// anos à frente, motivo de até 80 e nenhuma já vencida.
-function validarPausasCliente(valor, agora = new Date()) {
-  if (!Array.isArray(valor)) {
-    return { erro: 'Pausas em formato inválido. Recarregue a página e tente de novo.' };
-  }
-  if (valor.length > MAX_PAUSAS_CLIENTE) {
-    return { erro: `São no máximo ${MAX_PAUSAS_CLIENTE} pausas agendadas. Apague as que já passaram e tente de novo.` };
-  }
-  const limiteInicio = new Date(agora.getTime()
-    + MAX_ANOS_DATA_FUTURA_CLIENTE * 366 * 24 * 60 * 60000);
-  const aceitas = [];
-  for (const item of valor) {
-    if (!item || typeof item !== 'object' || Array.isArray(item)) {
-      return { erro: 'Pausa em formato inválido. Recarregue a página e tente de novo.' };
-    }
-    const escopo = String(item.fulfillment ?? item.escopo ?? '').trim().toLowerCase();
-    if (!ESCOPOS_PAUSA_CLIENTE.includes(escopo)
-        && !['delivery', 'pickup', 'both'].includes(escopo)) {
-      return { erro: 'Escolha o que pausar: entrega, retirada ou entrega e retirada.' };
-    }
-    const inicioBruto = instanteRealCliente(item.startsAt ?? item.inicio);
-    const fimBruto = instanteRealCliente(item.endsAt ?? item.fim ?? item.ate);
-    if (!inicioBruto || !fimBruto) {
-      return { erro: 'Informe o início e o fim da pausa com data que existe (data e hora de Muriaé) — 31/02 e 24:00 não valem.' };
-    }
-    const inicio = truncarMinutoCliente(inicioBruto);
-    const fim = truncarMinutoCliente(fimBruto);
-    if (fim <= inicio) {
-      return { erro: 'O fim da pausa precisa ser depois do início. Confira os horários e tente de novo.' };
-    }
-    if (fim.getTime() - inicio.getTime() > MAX_PAUSA_MINUTOS_CLIENTE * 60000) {
-      return { erro: 'Cada pausa pode durar no máximo 7 dias. Para fechar por mais tempo, use as datas fechadas em Feriados.' };
-    }
-    if (inicio > limiteInicio) {
-      return { erro: `A pausa está longe demais: só dá para agendar pausa até ${MAX_ANOS_DATA_FUTURA_CLIENTE} anos à frente. Confira se a data não foi digitada errada.` };
-    }
-    const motivo = item.reason ?? item.motivo ?? '';
-    if (typeof motivo !== 'string'
-        || motivo.replace(/\s+/g, ' ').trim().length > MAX_MOTIVO_PAUSA_CLIENTE) {
-      return { erro: `O motivo da pausa precisa ser um texto de até ${MAX_MOTIVO_PAUSA_CLIENTE} caracteres.` };
-    }
-    if (fim <= agora) {
-      return { erro: 'Esta pausa já terminou e não vale para nenhum pedido. Escolha um fim daqui para frente.' };
-    }
-    // Repetida (mesmo período e escopo, motivo igual ou não) não
-    // entra: as duas teriam o mesmo id e o cliente veria um motivo
-    // só. Recusa nomeando a que já existe, igual ao servidor.
-    const repetida = aceitas.find((p) => p.inicio === inicio.getTime()
-      && p.fim === fim.getTime() && p.fulfillment === escopoCanonicoPausaCliente(escopo));
-    if (repetida) {
-      return { erro: `Já existe uma pausa de ${repetida.fulfillment} ${textoPeriodoPausaCliente(repetida.pausa)}${textoMotivoPausaCliente(repetida.pausa)}: o mesmo período não entra duas vezes. Para mudar o motivo, cancele essa pausa e agende de novo.` };
-    }
-    aceitas.push({
-      inicio: inicio.getTime(), fim: fim.getTime(),
-      fulfillment: escopoCanonicoPausaCliente(escopo),
-      pausa: normalizarUmaPausaCliente({
-        startsAt: inicio.toISOString(), endsAt: fim.toISOString(),
-        fulfillment: escopo, reason: motivo,
-      }, agora),
-    });
-  }
-  return { pausas: normalizarPausasCliente(valor, agora) };
 }
 // Instante (Date) de um horário de parede em Muriaé numa data:
 // converte pelo fuso de verdade, mesmo com servidor/aparelho em
@@ -3539,29 +3579,104 @@ function instanteSaoPauloCliente(ano, mes, dia, hora, minuto) {
   }
   return new Date(chute);
 }
-// Valida a pausa vinda da tela/API: null cancela; objeto cria/
-// substitui, com UM jeito de dizer o retorno — duracao_minutos
-// (ex.: 60), ate_hora "15:00" (hora de Muriaé; se já passou hoje,
-// vale amanhã nesse horário) ou ate ISO. Retorno no passado ou
-// além de 7 dias é recusado nomeando o problema.
+// Valida a lista de pausas vinda da tela/API (modelo do protótipo).
+// Cada pausa: startsAt/endsAt ISO com fuso, fim depois do início,
+// no máximo 7 dias, início no máximo 3 anos à frente, fulfillment
+// válido e reason de até 80 caracteres. Pausa já vencida é recusada
+// nomeando o período (quem salva de novo a lista com uma pausa que
+// venceu no meio deve tirá-la — a rota de config já descarta as que
+// estavam gravadas e venceram, antes de chamar aqui).
+function validarPausasCliente(valor, agora = new Date()) {
+  if (!Array.isArray(valor)) {
+    return { erro: 'Pausas em formato inválido. Recarregue a página e tente de novo.' };
+  }
+  if (valor.length > MAX_PAUSAS_CLIENTE) {
+    return { erro: `São no máximo ${MAX_PAUSAS_CLIENTE} pausas agendadas. Apague as que já passaram e tente de novo.` };
+  }
+  const limiteInicio = new Date(agora.getTime()
+    + MAX_ANOS_DATA_FUTURA_CLIENTE * 366 * 24 * 60 * 60000);
+  const pausas = [];
+  for (const item of valor) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      return { erro: 'Pausa em formato inválido. Recarregue a página e tente de novo.' };
+    }
+    const fulfillment = FULFILLMENT_PAUSA_CLIENTE[
+      String(item.fulfillment ?? item.escopo ?? '').trim().toLowerCase()];
+    if (!fulfillment) {
+      return { erro: 'Escolha o que pausar: entrega, retirada ou entrega e retirada.' };
+    }
+    const inicioBruto = instanteComFusoCliente(item.startsAt ?? item.inicio);
+    const fimBruto = instanteComFusoCliente(item.endsAt ?? item.fim ?? item.ate);
+    if (!inicioBruto || !fimBruto) {
+      return { erro: 'Informe o início e o fim da pausa com data que existe, hora e fuso (ex.: 2026-12-27T15:00:00-03:00). Data inexistente (31/02), 24:00 e horário sem fuso não entram, para a pausa não cair no dia ou na hora errada.' };
+    }
+    const inicio = truncarMinutoCliente(inicioBruto);
+    const fim = truncarMinutoCliente(fimBruto);
+    if (fim <= inicio) {
+      return { erro: 'O fim da pausa precisa ser depois do início. Confira os horários e tente de novo.' };
+    }
+    if (fim.getTime() - inicio.getTime() > MAX_PAUSA_MINUTOS_CLIENTE * 60000) {
+      return { erro: 'Cada pausa pode durar no máximo 7 dias. Para fechar por mais tempo, use as datas fechadas em Feriados.' };
+    }
+    if (inicio > limiteInicio) {
+      return { erro: `A pausa está longe demais: só dá para agendar pausa até ${MAX_ANOS_DATA_FUTURA_CLIENTE} anos à frente. Confira se a data não foi digitada errada.` };
+    }
+    const reason = motivoPausaValidoCliente(item.reason ?? item.motivo);
+    if (reason == null) {
+      return { erro: `O motivo da pausa precisa ser um texto de até ${MAX_MOTIVO_PAUSA_CLIENTE} caracteres.` };
+    }
+    if (fim <= agora) {
+      return { erro: `A pausa de ${fulfillment} que terminava ${textoRetornoPausaCliente({ endsAt: fim.toISOString() })} já passou e não vale para nenhum pedido. Tire essa pausa da lista e salve de novo.` };
+    }
+    const pausa = normalizarUmaPausaCliente(
+      { ...item, fulfillment, reason,
+        startsAt: inicio.toISOString(), endsAt: fim.toISOString() },
+      agora);
+    if (!pausa) {
+      return { erro: 'Pausa em formato inválido. Recarregue a página e tente de novo.' };
+    }
+    // Repetida (mesmo período e escopo, motivo igual ou não) não
+    // entra: as duas teriam o mesmo id e o cliente veria um motivo
+    // só, sem saber qual vale. Recusa nomeando a que já existe —
+    // para trocar o motivo, cancela a atual e agenda de novo.
+    const repetida = pausas.find((p) => p.startsAt === pausa.startsAt
+      && p.endsAt === pausa.endsAt && p.fulfillment === pausa.fulfillment);
+    if (repetida) {
+      return { erro: `Já existe uma pausa de ${repetida.fulfillment} ${textoPeriodoPausaCliente(repetida)}${textoMotivoPausaCliente(repetida)}: o mesmo período não entra duas vezes. Para mudar o motivo, cancele essa pausa e agende de novo.` };
+    }
+    pausas.push(pausa);
+  }
+  return { pausas: normalizarPausasCliente(pausas, agora) };
+}
+// Valida a pausa ÚNICA antiga (compatibilidade da API): null
+// cancela; objeto cria uma pausa começando agora, por
+// duracao_minutos, ate_hora "15:00" (hora de Muriaé) ou ate ISO
+// COM fuso. Devolve também a lista de uma pausa só, para a rota
+// gravar no modelo novo.
 function validarPausaCliente(valor, agora = new Date()) {
-  if (valor === null) return { pausa: null };
+  if (valor === null) return { pausa: null, pausas: [] };
   if (!valor || typeof valor !== 'object' || Array.isArray(valor)) {
     return { erro: 'Pausa em formato inválido. Recarregue a página e tente de novo.' };
-  }
-  if (!ESCOPOS_PAUSA_CLIENTE.includes(valor.escopo)) {
-    return { erro: 'Escolha o que pausar: entrega, retirada ou entrega e retirada.' };
-  }
-  const jeitos = ['duracao_minutos', 'ate_hora', 'ate']
-    .filter((campo) => valor[campo] != null);
-  if (jeitos.length !== 1) {
-    return { erro: 'Informe o retorno da pausa de um jeito só: por quanto tempo pausar ou até que horário.' };
   }
   // Já veio no modelo novo (startsAt/endsAt): valida como lista de 1.
   if (valor.startsAt != null || valor.endsAt != null) {
     const r = validarPausasCliente([valor], agora);
     if (r.erro) return r;
     return { pausa: r.pausas[0] || null, pausas: r.pausas };
+  }
+  const fulfillment = FULFILLMENT_PAUSA_CLIENTE[
+    String(valor.fulfillment ?? valor.escopo ?? '').trim().toLowerCase()];
+  if (!fulfillment) {
+    return { erro: 'Escolha o que pausar: entrega, retirada ou entrega e retirada.' };
+  }
+  const reason = motivoPausaValidoCliente(valor.reason ?? valor.motivo);
+  if (reason == null) {
+    return { erro: `O motivo da pausa precisa ser um texto de até ${MAX_MOTIVO_PAUSA_CLIENTE} caracteres.` };
+  }
+  const jeitos = ['duracao_minutos', 'ate_hora', 'ate']
+    .filter((campo) => valor[campo] != null);
+  if (jeitos.length !== 1) {
+    return { erro: 'Informe o retorno da pausa de um jeito só: por quanto tempo pausar ou até que horário.' };
   }
   let ate;
   if (valor.duracao_minutos != null) {
@@ -3584,10 +3699,11 @@ function validarPausaCliente(valor, agora = new Date()) {
       ate = instanteSaoPauloCliente(amanha.ano, amanha.mes, amanha.dia, hora, minuto);
     }
   } else {
-    ate = new Date(valor.ate);
-    if (Number.isNaN(ate.getTime())) {
-      return { erro: 'Horário de retorno da pausa inválido. Escolha uma duração (ex.: 1 hora) ou um horário de retorno.' };
+    ate = instanteComFusoCliente(valor.ate);
+    if (!ate) {
+      return { erro: 'Horário de retorno da pausa inválido: informe data que existe, hora e fuso (ex.: 2026-12-27T15:00:00-03:00) — 31/02 e 24:00 não valem —, ou escolha uma duração (ex.: 1 hora).' };
     }
+    ate = truncarMinutoCliente(ate);
   }
   if (ate <= agora) {
     return { erro: 'O retorno da pausa já passou: escolha um horário daqui para frente.' };
@@ -3595,17 +3711,15 @@ function validarPausaCliente(valor, agora = new Date()) {
   if (ate.getTime() - agora.getTime() > MAX_PAUSA_MINUTOS_CLIENTE * 60000) {
     return { erro: 'A pausa pode durar no máximo 7 dias. Para fechar por mais tempo, use as datas fechadas em Feriados.' };
   }
-  ate = truncarMinutoCliente(ate);
   const pausa = normalizarUmaPausaCliente({
     startsAt: truncarMinutoCliente(agora).toISOString(),
-    endsAt: ate.toISOString(),
-    fulfillment: valor.escopo,
-    reason: valor.reason ?? valor.motivo ?? '',
+    endsAt: ate.toISOString(), fulfillment, reason,
   }, agora);
   return { pausa, pausas: pausa ? [pausa] : [] };
 }
-// "sábado, 26/12/2026, às 15h" — o retorno na hora de Muriaé, com
-// data absoluta (o texto fica gravado no pedido).
+// "sábado, 26/12/2026, às 15h" — instante na hora de Muriaé, com
+// data absoluta (o texto fica gravado no pedido). Minuto truncado,
+// nunca arredondado para cima.
 function textoInstantePausaCliente(iso) {
   const sp = partesSaoPauloCliente(new Date(iso));
   return `${DIAS_SEMANA_CLIENTE[sp.diaSemana]}, ${p2HorarioCliente(sp.dia)}/${p2HorarioCliente(sp.mes)}/${sp.ano}, `
@@ -3617,8 +3731,8 @@ function textoRetornoPausaCliente(pausa) {
 function textoInicioPausaCliente(pausa) {
   return textoInstantePausaCliente(pausa.startsAt || pausa.criada_em);
 }
-// Período da pausa: "sábado, 26/12/2026, das 15h às 16h" no mesmo
-// dia; atravessando o dia, nomeia os dois.
+// Período da pausa para o cliente: "sábado, 26/12/2026, das 15h às
+// 16h" no mesmo dia; atravessando o dia, nomeia os dois.
 function textoPeriodoPausaCliente(pausa) {
   const ini = partesSaoPauloCliente(new Date(pausa.startsAt));
   const fim = partesSaoPauloCliente(new Date(pausa.endsAt || pausa.ate));
@@ -3633,6 +3747,20 @@ function textoPeriodoPausaCliente(pausa) {
 function textoMotivoPausaCliente(pausa) {
   const reason = pausa && (pausa.reason || pausa.motivo);
   return reason ? ` (motivo: ${reason})` : '';
+}
+// Pausas que o texto de horários anuncia para um tipo: a vigente e
+// a próxima futura em até 60 dias. É a mesma lista que entra na
+// chave de conferência da previsão quando o aviso usa esse texto.
+function pausasAnunciadasTextoHorarioCliente(tipo, pausas, agora = new Date()) {
+  const doTipo = pausasDoTipoCliente(pausas, tipo, agora);
+  const vigente = doTipo.filter((p) => new Date(p.startsAt) <= agora)
+    .sort((a, b) => b.endsAt.localeCompare(a.endsAt))[0] || null;
+  const limite = agora.getTime() + 60 * 24 * 60 * 60000;
+  const proxima = doTipo
+    .filter((p) => new Date(p.startsAt) > agora
+      && new Date(p.startsAt).getTime() <= limite)
+    .sort((a, b) => a.startsAt.localeCompare(b.startsAt))[0] || null;
+  return { vigente, proxima };
 }
 
 // ---- Feriados e datas conhecidas (aba Feriados) ----
@@ -3768,11 +3896,18 @@ function textoHorarioCliente(tipo, horarios, datasFechadas, horariosEspeciais,
       + (especial[tipo]
         ? `das ${textoPeriodoCliente(especial[tipo])}` : `sem ${tipo}`);
   }
-  // Pausa ativa deste tipo entra no texto que o cliente lê (home,
-  // rodapé): ninguém conta com entrega agora sem saber da volta.
-  const pausaAtiva = pausaAfetaTipoCliente(pausa, tipo, agora);
-  if (pausaAtiva) {
-    texto += `; ${tipo} pausada até ${textoRetornoPausaCliente(pausaAtiva)}`;
+  // Pausa vigente deste tipo entra no texto que o cliente lê
+  // (home, rodapé), com o motivo; a próxima pausa futura em até
+  // 60 dias também é anunciada, para ninguém ser pego de surpresa.
+  const { vigente, proxima } = pausasAnunciadasTextoHorarioCliente(
+    tipo, pausa, agora);
+  if (vigente) {
+    texto += `; ${tipo} pausada até ${textoRetornoPausaCliente(vigente)}`
+      + textoMotivoPausaCliente(vigente);
+  }
+  if (proxima) {
+    texto += `; pausa programada de ${tipo} ${textoPeriodoPausaCliente(proxima)}`
+      + textoMotivoPausaCliente(proxima);
   }
   return texto;
 }
@@ -3858,50 +3993,86 @@ function previsaoRecebimentoCliente(tipo, horarios, agora = new Date(), datasFec
       deslocamento += 1;
     } while (!periodoNaData(dataDe(deslocamento)) && deslocamento < 1600);
   }
-  // Pausa temporária ativa deste tipo: o recebimento nunca é antes
-  // do retorno. Se o retorno cai dentro de um período de
-  // atendimento, sai dele (janela de 1 a 2 horas conta do retorno);
-  // se cai depois do fechamento/domingo/feriado, sai na abertura do
+  // Pausas deste tipo (vigente e futuras agendadas): o recebimento
+  // nunca cai dentro de uma pausa. Pausa vigente empurra para
+  // depois do retorno; pausa futura que cobre a abertura prevista
+  // ou a janela de entrega (1 a 2 horas) também empurra — prometer
+  // janela atravessando a pausa seria promessa falsa. Se o retorno
+  // cai depois do fechamento/domingo/feriado, sai na abertura do
   // próximo dia de atendimento. Pausa que volta antes da abertura
-  // de hoje não atrasa nada — mas o aviso nomeia a pausa igual.
+  // não atrasa nada — mas o aviso nomeia a pausa igual.
+  const pausasTipo = pausasDoTipoCliente(pausa, rotulo, agora);
   const pausaAtiva = pausaAfetaTipoCliente(pausa, rotulo, agora);
   let inicioServicoMinutos = null; // começo do atendimento (pausa)
   let inicioEhRetornoPausa = false;
-  if (pausaAtiva) {
-    const spPausa = partesSaoPauloCliente(new Date(pausaAtiva.ate));
-    const deslocamentoPausa = Math.round(
-      (Date.UTC(spPausa.ano, spPausa.mes - 1, spPausa.dia)
+  let pausaQueAtrasou = null;
+  const absolutoPausa = (iso) => {
+    const sp = partesSaoPauloCliente(new Date(iso));
+    const dias = Math.round(
+      (Date.UTC(sp.ano, sp.mes - 1, sp.dia)
         - Date.UTC(agoraSP.ano, agoraSP.mes - 1, agoraSP.dia)) / 86400000);
-    let candidato = null;
-    for (let d = Math.max(0, deslocamentoPausa); d < 1600; d += 1) {
-      const periodoDia = periodoNaData(dataDe(d));
-      if (!periodoDia) continue;
-      const inicio = d === deslocamentoPausa
-        ? Math.max(minutosDaHoraCliente(periodoDia[0]), Math.ceil(spPausa.minutos))
-        : minutosDaHoraCliente(periodoDia[0]);
-      if (inicio < minutosDaHoraCliente(periodoDia[1])) {
-        candidato = { deslocamento: d, inicio,
-          ehRetorno: d === deslocamentoPausa
-            && inicio === Math.ceil(spPausa.minutos) };
-        break;
+    return dias * 1440 + Math.floor(sp.minutos);
+  };
+  const intervalosPausa = pausasTipo.map((p) => ({
+    pausa: p,
+    inicio: absolutoPausa(p.startsAt),
+    fim: absolutoPausa(p.endsAt),
+  }));
+  const periodoNormal = periodoNaData(dataDe(deslocamento));
+  const momentoNormal = periodoNormal
+    ? deslocamento * 1440 + (situacao === 'dentro_horario'
+      ? Math.floor(agoraSP.minutos) : minutosDaHoraCliente(periodoNormal[0]))
+    : Infinity;
+  let candidatoAbs = momentoNormal;
+  if (intervalosPausa.length && Number.isFinite(momentoNormal)) {
+    let abs = momentoNormal;
+    let ehRetorno = false;
+    let atrasou = null;
+    for (let volta = 0; volta < 500; volta += 1) {
+      const dia = Math.floor(abs / 1440);
+      if (dia >= 1600) { abs = 1600 * 1440; break; }
+      const periodoDia = periodoNaData(dataDe(dia));
+      if (!periodoDia) {
+        // Próximo dia com atendimento, na abertura dele.
+        let d = dia + 1;
+        while (d < 1600 && !periodoNaData(dataDe(d))) d += 1;
+        if (d >= 1600) { abs = 1600 * 1440; break; }
+        abs = d * 1440 + minutosDaHoraCliente(periodoNaData(dataDe(d))[0]);
+        ehRetorno = false;
+        continue;
       }
+      const abertura = dia * 1440 + minutosDaHoraCliente(periodoDia[0]);
+      const fechamento = dia * 1440 + minutosDaHoraCliente(periodoDia[1]);
+      if (abs < abertura) { abs = abertura; ehRetorno = false; continue; }
+      if (abs >= fechamento) {
+        abs = (dia + 1) * 1440;
+        ehRetorno = false;
+        continue;
+      }
+      // Conflito: o começo do atendimento dentro da pausa, ou (na
+      // entrega) a janela de 1 a 2 horas atravessando a pausa.
+      const janelaInicio = rotulo === 'entrega' ? abs + 60 : abs;
+      const janelaFim = rotulo === 'entrega' ? abs + 120 : abs;
+      const conflito = intervalosPausa.find((iv) =>
+        (abs >= iv.inicio && abs < iv.fim)
+        || (rotulo === 'entrega'
+          && iv.inicio < janelaFim && iv.fim > janelaInicio));
+      if (!conflito) break;
+      abs = conflito.fim;
+      ehRetorno = true;
+      atrasou = conflito.pausa;
     }
-    // Momento em que sairia sem pausa, para saber se ela atrasa:
-    // dentro do horário sairia agora; senão, na abertura prevista.
-    const periodoNormal = periodoNaData(dataDe(deslocamento));
-    const momentoNormal = periodoNormal
-      ? deslocamento * 1440 + (situacao === 'dentro_horario'
-        ? agoraSP.minutos : minutosDaHoraCliente(periodoNormal[0]))
-      : Infinity;
-    if (!candidato) {
-      deslocamento = 1600; // cai no "a combinar" abaixo, com a pausa nomeada
+    candidatoAbs = abs;
+    if (abs >= 1600 * 1440) {
+      deslocamento = 1600; // cai no "a combinar" abaixo
       situacao = 'pausa';
-    } else if (candidato.deslocamento * 1440 + candidato.inicio
-        > momentoNormal) {
-      deslocamento = candidato.deslocamento;
+      pausaQueAtrasou = atrasou || pausaAtiva;
+    } else if (abs > momentoNormal) {
+      deslocamento = Math.floor(abs / 1440);
       situacao = 'pausa';
-      inicioServicoMinutos = candidato.inicio;
-      inicioEhRetornoPausa = candidato.ehRetorno;
+      inicioServicoMinutos = abs % 1440;
+      inicioEhRetornoPausa = ehRetorno;
+      pausaQueAtrasou = atrasou;
     }
   }
   const data = dataDe(deslocamento);
@@ -3918,7 +4089,7 @@ function previsaoRecebimentoCliente(tipo, horarios, agora = new Date(), datasFec
       chave: `${rotulo}:sem-previsao`,
       texto: 'a combinar com a loja',
       aviso: (pausaAtiva
-        ? `A ${rotulo} está pausada agora e volta ${textoRetornoPausaCliente(pausaAtiva)}. `
+        ? `A ${rotulo} está pausada agora e volta ${textoRetornoPausaCliente(pausaAtiva)}${textoMotivoPausaCliente(pausaAtiva)}. `
         : '')
         + `Não consegui calcular o próximo dia de ${rotulo} com os horários e datas fechadas atuais da loja. Você pode confirmar o pedido agora e a loja combina o dia com você pelo WhatsApp.`,
       especial_hoje: false,
@@ -4037,18 +4208,23 @@ function previsaoRecebimentoCliente(tipo, horarios, agora = new Date(), datasFec
     ? ` Nesse dia vale horário especial de ${rotulo}, das ${textoPeriodoCliente(periodo)}.`
     : '';
   let aviso;
-  if (situacao === 'pausa' && pausaAtiva) {
+  const pausaAviso = pausaQueAtrasou || pausaAtiva;
+  if (situacao === 'pausa' && pausaAviso) {
+    const vigenteAgora = new Date(pausaAviso.startsAt) <= agora;
+    const aberturaAviso = vigenteAgora
+      ? `A ${rotulo} está pausada agora (pausa da loja) e volta ${textoRetornoPausaCliente(pausaAviso)}${textoMotivoPausaCliente(pausaAviso)}.`
+      : `Há uma pausa programada de ${rotulo} ${textoPeriodoPausaCliente(pausaAviso)}${textoMotivoPausaCliente(pausaAviso)}, então o atendimento sai depois dela.`;
     aviso = tipo === 'retirada'
-      ? `A retirada está pausada agora (pausa temporária da loja) e volta ${textoRetornoPausaCliente(pausaAtiva)}.${textoFechamentos}${textoEspecialPrevisao} Você pode confirmar agora e retirar ${texto}.`
-      : `A entrega está pausada agora (pausa temporária da loja) e volta ${textoRetornoPausaCliente(pausaAtiva)}.${textoFechamentos}${textoEspecialPrevisao} Você pode confirmar agora: seu pedido sai ${texto}.`;
+      ? `${aberturaAviso}${textoFechamentos}${textoEspecialPrevisao} Você pode confirmar agora e retirar ${texto}.`
+      : `${aberturaAviso}${textoFechamentos}${textoEspecialPrevisao} Você pode confirmar agora: seu pedido sai ${texto}.`;
   } else if (situacao === 'dentro_horario' && especialHoje) {
     aviso = tipo === 'retirada'
       ? `Hoje é horário especial de retirada: das ${textoPeriodoCliente(periodoHoje)}. Pedindo agora, você retira hoje na loja.`
       : `Hoje é horário especial de entrega: das ${textoPeriodoCliente(periodoHoje)}. Pedindo agora, a entrega é hoje.`;
   } else if (situacao === 'dentro_horario') {
     aviso = tipo === 'retirada'
-      ? `Horário de retirada: ${textoHorarioCliente(tipo, horarios, [...fechadas], [...especiais.values()], agora)}. Pedindo agora, você retira hoje na loja.`
-      : `Horário de entrega: ${textoHorarioCliente(tipo, horarios, [...fechadas], [...especiais.values()], agora)}. Pedindo agora, a entrega é hoje.`;
+      ? `Horário de retirada: ${textoHorarioCliente(tipo, horarios, [...fechadas], [...especiais.values()], agora, pausa)}. Pedindo agora, você retira hoje na loja.`
+      : `Horário de entrega: ${textoHorarioCliente(tipo, horarios, [...fechadas], [...especiais.values()], agora, pausa)}. Pedindo agora, a entrega é hoje.`;
   } else if (situacao === 'antes_abertura' && especialHoje) {
     aviso = tipo === 'retirada'
       ? `Hoje é horário especial de retirada (das ${textoPeriodoCliente(periodo)}): a loja ainda não abriu. Você pode confirmar agora e retirar ${texto}.`
@@ -4108,12 +4284,58 @@ function previsaoRecebimentoCliente(tipo, horarios, agora = new Date(), datasFec
   if (prazoEntrega && situacao === 'dentro_horario') {
     aviso += ` Prazo de entrega: ${prazoEntrega.janela} (1 a 2 horas após o pedido).`;
   }
-  // Pausa ativa que volta antes da abertura: não atrasa a previsão,
-  // mas a pessoa fica sabendo da pausa e da volta igual.
-  if (pausaAtiva && situacao !== 'pausa') {
-    aviso = `A ${rotulo} está pausada agora (pausa temporária da loja) `
-      + `e volta ${textoRetornoPausaCliente(pausaAtiva)}, antes do próximo `
+  // Pausas anunciadas neste aviso (entram na chave de conferência:
+  // mudou o anúncio entre o pop-up e o OK, reconfirma).
+  const pausasAnunciadas = [];
+  const anunciarPausa = (p) => {
+    if (p && !pausasAnunciadas.some((x) => x.id === p.id
+        && x.startsAt === p.startsAt && x.endsAt === p.endsAt)) {
+      pausasAnunciadas.push(p);
+    }
+  };
+  if (situacao === 'pausa') anunciarPausa(pausaAviso);
+  // Dentro do horário, o aviso traz o texto de horários, que anuncia
+  // a pausa vigente e a próxima futura em até 60 dias — e também os
+  // horários especiais próximos. Tudo isso entra na chave.
+  const avisoUsaTextoHorario = situacao === 'dentro_horario'
+    && !especialHoje;
+  let especiaisAnunciados = [];
+  if (avisoUsaTextoHorario) {
+    const { vigente, proxima } = pausasAnunciadasTextoHorarioCliente(
+      rotulo, pausa, agora);
+    anunciarPausa(vigente);
+    anunciarPausa(proxima);
+    const limiteEsp = somarDiasCliente(agoraSP.ano, agoraSP.mes, agoraSP.dia, 60);
+    const limiteEspISO = `${limiteEsp.ano}-${p2HorarioCliente(limiteEsp.mes)}-${p2HorarioCliente(limiteEsp.dia)}`;
+    especiaisAnunciados = [...especiais.values()]
+      .filter((e) => e.data >= hoje.iso && e.data <= limiteEspISO
+        && !fechadas.has(e.data))
+      .map((e) => `${e.data}:${e[rotulo] ? e[rotulo].join('-') : 'sem-tipo'}`);
+  }
+  // Pausa vigente que volta antes da abertura: não atrasa a
+  // previsão, mas a pessoa fica sabendo da pausa e da volta igual.
+  if (pausaAtiva && situacao !== 'pausa' && !avisoUsaTextoHorario) {
+    anunciarPausa(pausaAtiva);
+    aviso = `A ${rotulo} está pausada agora (pausa da loja) `
+      + `e volta ${textoRetornoPausaCliente(pausaAtiva)}${textoMotivoPausaCliente(pausaAtiva)}, antes do próximo `
       + `horário de ${rotulo}. ${aviso}`;
+  }
+  // Pausa futura ainda hoje/no dia da previsão, depois do momento
+  // previsto (retirada antes dela é possível; entrega sai antes):
+  // anuncia para a pessoa não chegar no meio da pausa. Dentro do
+  // horário o texto de horários já anunciou a próxima.
+  if (situacao !== 'pausa' && !avisoUsaTextoHorario) {
+    const fechamentoDia = deslocamento * 1440
+      + minutosDaHoraCliente(periodo[1]);
+    const futura = intervalosPausa
+      .filter((iv) => iv.inicio > candidatoAbs
+        && iv.inicio < fechamentoDia)
+      .sort((a, b) => a.inicio - b.inicio)[0];
+    if (futura) {
+      anunciarPausa(futura.pausa);
+      aviso += ` Atenção: pausa programada de ${rotulo} `
+        + `${textoPeriodoPausaCliente(futura.pausa)}${textoMotivoPausaCliente(futura.pausa)}.`;
+    }
   }
   return {
     tipo: rotulo,
@@ -4124,20 +4346,25 @@ function previsaoRecebimentoCliente(tipo, horarios, agora = new Date(), datasFec
     // Chave de conferência da previsão exibida: cobre tipo, data,
     // situação, período do dia da previsão, período de hoje, se
     // hoje/o dia da previsão são horário especial, os fechamentos
-    // no caminho E a janela de 1 a 2 horas da entrega. Sem a
-    // janela, checkout aberto das 9h07 (entre 10h07 e 11h07) até
-    // as 11h30 gravava a janela nova (entre 12h30 e 13h30) sem a
-    // pessoa reconfirmar. Quem compara (tela e servidor) tolera a
-    // janela andar poucos minutos, para não virar loop de
-    // reconfirmação a cada minuto — ver previsaoEsperadaConfere
-    // no servidor e a previsão reconhecida na tela.
+    // no caminho COM O MOTIVO de cada um, os horários especiais
+    // futuros anunciados no aviso, as pausas anunciadas (vigente,
+    // que atrasou e futura, com motivo) E a janela de 1 a 2 horas
+    // da entrega. Sem isso, o aviso mudava entre o pop-up e o OK
+    // (motivo do fechamento, especial novo, pausa nova) sem o
+    // servidor pedir reconfirmação. Quem compara (tela e servidor)
+    // tolera a janela andar poucos minutos — ver
+    // previsaoEsperadaConfere no servidor.
     chave: [rotulo, dataISO, situacao,
       periodo ? periodo.join('-') : 'fechado',
       periodoHoje ? periodoHoje.join('-') : 'fechado-hoje',
       especialHoje ? 'especial-hoje' : 'normal-hoje',
       especialPrevisao ? 'especial-previsao' : 'normal-previsao',
-      fechamentos.map((f) => f.iso).join(','),
-      pausaAtiva ? `pausa-${pausaAtiva.escopo}-${pausaAtiva.ate}` : 'sem-pausa',
+      fechamentos.map((f) => `${f.iso}:${f.motivo}`).join(','),
+      especiaisAnunciados.join(','),
+      pausasAnunciadas.length
+        ? pausasAnunciadas.map((p) =>
+          `pausa-${p.startsAt}-${p.endsAt}-${p.fulfillment}-${p.reason}`).join(',')
+        : 'sem-pausa',
       prazoEntrega
         ? `janela-${prazoEntrega.inicio_minutos}-${prazoEntrega.fim_minutos}`
         : 'sem-janela'].join(':'),
@@ -4145,8 +4372,11 @@ function previsaoRecebimentoCliente(tipo, horarios, agora = new Date(), datasFec
     aviso,
     especial_hoje: especialHoje,
     fechamentos: fechamentos.map((f) => f.iso),
-    pausa: pausaAtiva
-      ? { ...pausaAtiva, retorno: textoRetornoPausaCliente(pausaAtiva) } : null,
+    pausa: pausaAviso
+      ? { ...pausaAviso, retorno: textoRetornoPausaCliente(pausaAviso) } : null,
+    pausas_anunciadas: pausasAnunciadas.map((p) => ({
+      ...p, retorno: textoRetornoPausaCliente(p),
+    })),
   };
 }
 // [horarios-loja:fim-logica]
@@ -4739,6 +4969,11 @@ async function recarregarCategorias() {
               === ids.join(',')) {
           filtroGradeAtual = { ...filtroGradeAtual, categoriaFiltro };
         }
+        if (filtroTentativaGrade
+            && String(filtroTentativaGrade.categoriaFiltro || '')
+              === ids.join(',')) {
+          filtroTentativaGrade = { ...filtroTentativaGrade, categoriaFiltro };
+        }
         const bruto = String(location.hash || '')
           .replace(/^#\/?/, '').split('/').filter(Boolean);
         if ((bruto[0] === 'categoria' || bruto[0] === 'categorias')
@@ -4908,24 +5143,39 @@ async function carregarProdutos(opcoes = {}) {
   // busca sob o título/endereço antigos. Navegação de verdade
   // (Enter, "Ver todos", categoria, banner, rota) lê o campo e os
   // filtros que ela acabou de pôr.
-  const manterFiltro = (silencioso || opcoes.manterFiltro)
-    && !!filtroGradeAtual;
-  const busca = manterFiltro
-    ? (filtroGradeAtual.busca || '')
-    : document.getElementById('busca').value.trim();
-  const categoriaDaCarga = manterFiltro
-    ? (filtroGradeAtual.categoriaFiltro || '') : categoriaFiltro;
-  const ofertasDaCarga = manterFiltro
-    ? !!filtroGradeAtual.somenteOfertas : somenteOfertas;
-  if (manterFiltro) {
+  // "Manter filtro" mantém o da TENTATIVA (título/endereço atuais),
+  // não o da última grade que deu certo: depois de uma busca que
+  // falhou na rede, a recarga silenciosa e o "Tentar de novo"
+  // recarregavam a grade anterior sob o título da busca.
+  const filtroMantido = filtroTentativaGrade || filtroGradeAtual;
+  const filtroExplicito = opcoes.filtro || null;
+  const manterFiltro = !filtroExplicito
+    && (silencioso || opcoes.manterFiltro) && !!filtroMantido;
+  const busca = filtroExplicito
+    ? (filtroExplicito.busca || '')
+    : manterFiltro
+      ? (filtroMantido.busca || '')
+      : document.getElementById('busca').value.trim();
+  const categoriaDaCarga = filtroExplicito
+    ? (filtroExplicito.categoriaFiltro || '')
+    : manterFiltro
+      ? (filtroMantido.categoriaFiltro || '') : categoriaFiltro;
+  const ofertasDaCarga = filtroExplicito
+    ? !!filtroExplicito.somenteOfertas
+    : manterFiltro
+      ? !!filtroMantido.somenteOfertas : somenteOfertas;
+  if (manterFiltro || filtroExplicito) {
     categoriaFiltro = categoriaDaCarga;
     somenteOfertas = ofertasDaCarga;
   }
   // Filtro desta carga, guardado junto com a grade quando ela vale:
-  // é ele que diz a qual endereço a grade pertence ao voltar.
+  // é ele que diz a qual endereço a grade pertence ao voltar. Como
+  // tentativa, ele já vale para a marca da faixa e para o retry,
+  // mesmo se a rede falhar.
   const filtroDestaCarga = {
     busca, categoriaFiltro: categoriaDaCarga, somenteOfertas: ofertasDaCarga,
   };
+  filtroTentativaGrade = filtroDestaCarga;
   const modoSecoes = !categoriaDaCarga && !ofertasDaCarga && !busca;
   const paginasPreservar = silencioso && opcoes.preservarPaginas && !modoSecoes
     ? Math.max(1, paginaGrade || 1) : 1;
@@ -4949,6 +5199,7 @@ async function carregarProdutos(opcoes = {}) {
   if (!silencioso) {
     carregandoProdutos = true;
     erroCarregarProdutos = false;
+    renderCategorias(); // marca da faixa segue a tentativa, não o campo
     renderProdutos();
   }
   let resposta;
@@ -4989,8 +5240,11 @@ async function carregarProdutos(opcoes = {}) {
       return false;
     }
     // Falha de rede/servidor não é "nenhum produto": mostra o erro
-    // com botão de tentar de novo e mantém o que já estava na tela.
+    // com botão de tentar de novo. A grade anterior só continua na
+    // tela se ela for da mesma tentativa (renderProdutos confere);
+    // grade de outro filtro sob este título/endereço, nunca.
     erroCarregarProdutos = true;
+    renderCategorias();
     renderProdutos();
     return false;
   }
@@ -5017,9 +5271,17 @@ async function carregarProdutos(opcoes = {}) {
   voceQuisDizerBusca = resposta.voce_quis_dizer || '';
   carregandoProdutos = false;
   erroCarregarProdutos = false;
+  if (!silencioso) renderCategorias();
   renderProdutos();
   assinaturaPromoConhecida = assinaturaPromoLocal();
   return true;
+}
+// "Tentar de novo" da grade repete a tentativa que falhou (a do
+// título/endereço), nunca a grade anterior nem o termo digitado e
+// não enviado no campo depois do erro.
+function tentarDeNovoGrade() {
+  const filtro = filtroTentativaGrade || filtroGradeAtual;
+  return filtro ? carregarProdutos({ filtro }) : carregarProdutos();
 }
 
 // ---------------------------------------------------------------------------
@@ -5066,6 +5328,10 @@ function capturarFocoVitrine() {
   if (!ativo || ativo === document.body || !ativo.getAttribute) return null;
   const cartao = ativo.closest ? ativo.closest('[data-produto-id]') : null;
   return {
+    // Título do detalhe focado: a recarga de fundo redesenha o
+    // detalhe e o foco voltava para o corpo da página.
+    detalheTitulo: ativo.tagName === 'H2'
+      && !!ativo.closest('#detalhe-conteudo'),
     produtoId: cartao ? cartao.dataset.produtoId : '',
     rotulo: ativo.getAttribute('aria-label') || '',
     // O onclick identifica o botão mesmo se o texto/preço mudou com
@@ -5078,6 +5344,14 @@ function restaurarFocoVitrine(foco) {
   if (!foco) return;
   const atual = document.activeElement;
   if (atual && atual !== document.body && atual.isConnected) return; // foco não se perdeu
+  if (foco.detalheTitulo) {
+    const titulo = document.querySelector('#detalhe-conteudo h2');
+    if (titulo) {
+      titulo.tabIndex = -1;
+      titulo.focus({ preventScroll: true });
+      return;
+    }
+  }
   const candidatos = [...document.querySelectorAll(
     '#produtos article, #produtos button, #secoes-categorias article, '
     + '#secoes-categorias button, #produtos-mais button, '
@@ -5389,7 +5663,19 @@ async function atualizarSugestoes() {
   clearTimeout(timerBuscando);
   // Uma digitação mais nova já começou, ou o texto mudou: descarta.
   if (seq !== seqSugestoes || campoBusca.value.trim() !== termo) return;
-  if (lista === null) { fecharSugestoes(); return; }
+  if (lista === null) {
+    // Erro de rede não é "não achou": a caixa diz o que houve e dá
+    // para tentar de novo sem redigitar (antes fechava em silêncio,
+    // igual a busca sem resultado).
+    sugestoesAtuais = [];
+    sugestaoSelecionada = -1;
+    caixaSugestoes.innerHTML = '<p class="sugestao-vazia">Não consegui buscar agora. Confira sua internet e '
+      + '<button type="button" class="btn-ver-mais" onclick="atualizarSugestoes()">tente de novo</button>.</p>';
+    caixaSugestoes.hidden = false;
+    campoBusca.setAttribute('aria-expanded', 'true');
+    campoBusca.removeAttribute('aria-activedescendant');
+    return;
+  }
   if (!lista.length) {
     // Sem sugestão: pode ser erro de digitação — pergunta ao
     // servidor a correção ("você quis dizer?") uma vez.
@@ -5397,7 +5683,19 @@ async function atualizarSugestoes() {
       const r = await api('/api/produtos?pagina=1&por_pagina=1&busca=' + encodeURIComponent(termo));
       if (seq !== seqSugestoes || campoBusca.value.trim() !== termo) return;
       voceQuisDizerBusca = (r && r.voce_quis_dizer) || '';
-    } catch (e) { voceQuisDizerBusca = ''; }
+    } catch (e) {
+      // A correção falhou na rede: não fingir "nenhum produto" —
+      // mesmo aviso com retry da busca de sugestões.
+      if (seq !== seqSugestoes || campoBusca.value.trim() !== termo) return;
+      sugestoesAtuais = [];
+      sugestaoSelecionada = -1;
+      caixaSugestoes.innerHTML = '<p class="sugestao-vazia">Não consegui buscar agora. Confira sua internet e '
+        + '<button type="button" class="btn-ver-mais" onclick="atualizarSugestoes()">tente de novo</button>.</p>';
+      caixaSugestoes.hidden = false;
+      campoBusca.setAttribute('aria-expanded', 'true');
+      campoBusca.removeAttribute('aria-activedescendant');
+      return;
+    }
   }
   sugestoesAtuais = lista;
   sugestaoSelecionada = -1;
@@ -5504,7 +5802,12 @@ campoBusca.addEventListener('keydown', (e) => {
     fecharSugestoes();
   } else if (e.key === 'Tab') {
     // Tab sai do campo: a lista fecha (sem segurar o foco — ele
-    // segue para o próximo elemento, como a pessoa espera).
+    // segue para o próximo elemento, como a pessoa espera). Caixa
+    // sem sugestões mas com botão ("tente de novo" do erro de rede,
+    // "você quis dizer"): o Tab vai para o botão, e o focusout
+    // fecha quando o foco sair da área de busca de verdade.
+    if (!sugestoesAtuais.length && !caixaSugestoes.hidden
+        && caixaSugestoes.querySelector('button')) return;
     fecharSugestoes();
   }
 });
@@ -5532,11 +5835,21 @@ function renderCategorias() {
   // categorias do tema (rações marca cães, gatos e outros animais
   // juntos) e "Outros produtos" (sem categoria) não marca nenhuma.
   // "Todas" só na vitrine limpa, sem busca, filtro nem ofertas.
-  const buscaAtual = document.getElementById('busca')?.value.trim() || '';
-  const idsFiltro = String(categoriaFiltro || '')
+  // A marca é do filtro da grade (tentativa atual), não do campo:
+  // termo digitado e não enviado apagava a marca da categoria
+  // aberta em qualquer redesenho da faixa (recarga de categorias,
+  // voltar à aba). Sem grade/tentativa ainda (abertura), vale o
+  // que a rota pôs no campo/filtro.
+  const filtroMarca = filtroTentativaGrade || filtroGradeAtual;
+  const buscaAtual = filtroMarca
+    ? (filtroMarca.busca || '')
+    : (document.getElementById('busca')?.value.trim() || '');
+  const idsFiltro = String(filtroMarca
+    ? (filtroMarca.categoriaFiltro || '') : (categoriaFiltro || ''))
     .split(',').map((s) => s.trim()).filter(Boolean);
+  const ofertasMarca = filtroMarca ? !!filtroMarca.somenteOfertas : somenteOfertas;
   const estaSelecionada = (c) => {
-    if (buscaAtual || somenteOfertas) return false;
+    if (buscaAtual || ofertasMarca) return false;
     if (c.id === '') return idsFiltro.length === 0;
     return idsFiltro.includes(String(c.id));
   };
@@ -5756,6 +6069,12 @@ function filtrarCategoria(id) {
 function acaoCard(p) {
   const temVariantes = (p.variantes || []).length > 0;
   if (temVariantes) {
+    // Todas as opções esgotadas: o botão diz "Esgotado" desligado,
+    // igual ao produto sem opções — "Ver opções" chamava para
+    // comprar o que não dá. O cartão continua abrindo o detalhe.
+    if (!opcoesComEstoque(p).length) {
+      return '<button class="btn-primary" type="button" disabled>Esgotado</button>';
+    }
     return `<button class="btn-primary" type="button" onclick="event.stopPropagation(); abrirDetalhe(${p.id}, this)">Ver opções</button>`;
   }
   const item = carrinho.find((i) => i.produto_id === p.id && !i.variante_id);
@@ -5859,7 +6178,7 @@ function cartaoProduto(p) {
       ${p.descricao ? `<p class="desc">${esc(p.descricao)}</p>` : ''}
       ${precoHtml}
       ${linhaPromo}
-      ${temVariantes ? `<small class="muted">${p.variantes.length} opções: ${esc(p.variantes.map((v) => v.rotulo).join(', '))}</small>` : ''}
+      ${temVariantes ? `<small class="muted produto-opcoes">${p.variantes.length} opções: ${esc(p.variantes.map((v) => (v.estoque > 0 ? v.rotulo : `${v.rotulo} (esgotada)`)).join(', '))}</small>` : ''}
       <div class="produto-acao">${acaoCard(p)}</div>
     </div>
   </article>`;
@@ -5948,14 +6267,29 @@ function renderProdutos() {
   }
 
   if (erroCarregarProdutos) {
-    tituloLinha.hidden = !filtro.categoriaFiltro && !filtro.somenteOfertas && !busca;
-    el.hidden = produtos.length === 0 || modoSecoes;
-    secoes.hidden = produtos.length === 0 || !modoSecoes;
-    if (produtos.length && modoSecoes) secoes.innerHTML = secoesHome();
+    // O erro é da tentativa (título/endereço atuais). A grade que
+    // estava na tela só continua se for da MESMA tentativa; grade
+    // anterior de outro filtro sob este título era o erro — some,
+    // e o "Carregando a loja…" da tentativa não fica preso atrás.
+    const tentativa = filtroTentativaGrade || filtro;
+    const mesmaGrade = filtrosGradeIguais(tentativa, filtroGradeAtual);
+    const tentativaSecoes = !tentativa.categoriaFiltro
+      && !tentativa.somenteOfertas && !tentativa.busca;
+    tituloLinha.hidden = tentativaSecoes;
+    if (mesmaGrade && produtos.length) {
+      el.hidden = modoSecoes;
+      secoes.hidden = !modoSecoes;
+      if (modoSecoes) secoes.innerHTML = secoesHome();
+    } else {
+      el.hidden = true;
+      el.innerHTML = '';
+      secoes.hidden = true;
+      secoes.innerHTML = '';
+    }
     if (mais) mais.innerHTML = '';
     vazio.hidden = false;
     vazio.innerHTML = 'Não consegui carregar os produtos agora. Confira sua internet e tente de novo.<br>'
-      + '<button type="button" class="btn-ver-mais" onclick="carregarProdutos({ manterFiltro: true })">Tentar de novo</button>';
+      + '<button type="button" class="btn-ver-mais" onclick="tentarDeNovoGrade()">Tentar de novo</button>';
     observarFotos();
     focarCartaoPendente();
     return;
@@ -5973,6 +6307,22 @@ function renderProdutos() {
       + `<button type="button" class="btn-ver-mais" onclick="buscarSugerido()">${esc(voceQuisDizerBusca)}</button>?`;
   } else if (busca) {
     vazio.textContent = 'Nenhum produto encontrado para a sua busca. Tente outra palavra.';
+  } else if (filtro.categoriaFiltro) {
+    // Categoria (ou "Outros produtos") ainda sem produto: diz isso
+    // e dá saída para a loja toda — antes caía na mensagem genérica
+    // de catálogo sendo cadastrado, sem botão nenhum para o cliente.
+    const nomeCategoria = filtro.categoriaFiltro === 'sem'
+      ? 'Outros produtos'
+      : (categorias.find(
+        (c) => String(c.id) === String(filtro.categoriaFiltro))?.nome
+        || 'esta categoria');
+    vazio.innerHTML = esc(filtro.categoriaFiltro === 'sem'
+      ? 'Nenhum produto sem categoria por aqui agora.'
+      : `Nenhum produto em ${nomeCategoria} por aqui ainda.`)
+      + '<br><button type="button" class="btn-ver-mais" onclick="filtrarCategoria(\'\')">Ver todos os produtos</button>'
+      + (tokenAdmin()
+        ? ' <button type="button" class="btn-ver-mais" onclick="mostrarAdmin()">Cadastrar produtos</button>'
+        : '');
   } else if (tokenAdmin()) {
     // Catálogo vazio: o convite para cadastrar é só do lojista logado;
     // visitante nunca vê botão de área administrativa na vitrine.
@@ -6050,8 +6400,18 @@ async function abrirDetalhe(id, elemento) {
     if (tituloDetalhe) { tituloDetalhe.tabIndex = -1; tituloDetalhe.focus({ preventScroll: true }); }
   } catch (e) {
     if (seq !== seqDetalhe) return;
+    // Erro de rede/servidor tem "Tentar de novo" aqui mesmo, sem
+    // voltar à loja e caçar o cartão; produto que não existe
+    // (404) só oferece voltar — repetir não o faz nascer.
+    const podeRepetir = !e.status || e.status >= 500;
     document.getElementById('detalhe-conteudo').innerHTML =
-      `<p class="empty">${esc(e.message)}<br><span class="small">Volte à loja e tente abrir o produto de novo.</span></p>`;
+      `<p class="empty">${esc(e.message)}<br>`
+      + (podeRepetir
+        ? `<button type="button" class="btn-ver-mais" onclick="abrirDetalhe(${id})">Tentar de novo</button> `
+        : '')
+      + '<button type="button" class="btn-ver-mais" onclick="fecharDetalhe()">Voltar à loja</button></p>';
+    const botaoErro = document.querySelector('#detalhe-conteudo .empty button');
+    if (botaoErro) botaoErro.focus({ preventScroll: true });
     toast(e.message);
   } finally {
     if (elemento) {
@@ -6166,6 +6526,10 @@ function renderDetalhe() {
     && conteudoDetalhe.contains(ativoDetalhe));
   const focoAcaoDetalhe = focoNoDetalhe
     ? (ativoDetalhe.getAttribute('onclick') || '') : '';
+  // O título do detalhe também recebe foco (abertura pelo teclado):
+  // redesenho da recarga de fundo derrubava esse foco no corpo,
+  // porque título não tem onclick para casar depois.
+  const focoTituloDetalhe = focoNoDetalhe && ativoDetalhe.tagName === 'H2';
   conteudoDetalhe.innerHTML = `
     <div class="detalhe">
       ${p.imagem ? `<img class="detalhe-foto" src="${esc(p.imagem)}" alt="${esc(p.nome)}" onerror="this.outerHTML='<div class=&quot;detalhe-foto sem-foto&quot;>Sem foto</div>'">`
@@ -6207,7 +6571,10 @@ function renderDetalhe() {
         <button class="btn-ghost btn-block" type="button" onclick="fecharDetalhe()">← Voltar à loja</button>
       </div>
     </div>`;
-  if (focoNoDetalhe && focoAcaoDetalhe) {
+  if (focoTituloDetalhe) {
+    const titulo = conteudoDetalhe.querySelector('h2');
+    if (titulo) { titulo.tabIndex = -1; titulo.focus({ preventScroll: true }); }
+  } else if (focoNoDetalhe && focoAcaoDetalhe) {
     const botoes = [...conteudoDetalhe.querySelectorAll('button')]
       .filter((b) => !b.disabled);
     const alvo = botoes.find((b) => b.getAttribute('onclick') === focoAcaoDetalhe)
@@ -7649,12 +8016,13 @@ function manterEnderecoDigitado() {
   if (aviso) aviso.hidden = true;
 }
 
-// Contador dos campos do checkout com limite de tamanho: sem ele, o
-// maxlength cortava o texto em silêncio (observação de 500 letras
-// parava de aceitar sem dizer por quê). Cada campo mostra
+// Contador dos campos com limite de tamanho (checkout e Minha
+// conta): sem ele, o maxlength cortava o texto colado em silêncio
+// (observação de 500 letras parava de aceitar sem dizer por quê;
+// nome/e-mail/endereço da conta idem). Cada campo mostra
 // "usado/limite" e, no limite, avisa que não cabe mais.
-function atualizarContadoresCheckout() {
-  document.querySelectorAll('#checkout-backdrop [maxlength]').forEach((campo) => {
+function atualizarContadoresCampos(seletor) {
+  document.querySelectorAll(seletor).forEach((campo) => {
     const contador = document.getElementById(`contador-${campo.id}`);
     if (!contador) return;
     const limite = Number(campo.getAttribute('maxlength'));
@@ -7665,16 +8033,43 @@ function atualizarContadoresCheckout() {
     contador.classList.toggle('no-limite', usados >= limite);
   });
 }
-function iniciarContadoresCheckout() {
-  document.querySelectorAll('#checkout-backdrop [maxlength]').forEach((campo) => {
-    if (!campo.id || document.getElementById(`contador-${campo.id}`)) return;
+function atualizarContadoresCheckout() {
+  atualizarContadoresCampos('#checkout-backdrop [maxlength]');
+}
+// Na conta ficam fora: CEP (maxlength 24 é folga para colar, o
+// valor formatado tem 9 — "9/24" confundia), busca de Meus pedidos
+// (campo de busca, não de cadastro) e senha atual/login (teto de
+// 1024, contador só expunha o tamanho da senha). Senha nova e
+// confirmação (256) têm contador igual aos outros campos.
+const CAMPOS_CONTA_SEM_CONTADOR = new Set([
+  'reg-cep', 'perfil-cep', 'busca-meus-pedidos',
+  'login-senha', 'perfil-email-senha', 'perfil-senha-atual',
+]);
+function atualizarContadoresConta() {
+  atualizarContadoresCampos('#view-conta [maxlength]');
+}
+function iniciarContadoresCampos(seletor, semContador, atualizar) {
+  document.querySelectorAll(seletor).forEach((campo) => {
+    if (!campo.id || (semContador && semContador.has(campo.id))
+        || document.getElementById(`contador-${campo.id}`)) return;
     const contador = document.createElement('small');
     contador.id = `contador-${campo.id}`;
     contador.className = 'contador-campo';
-    campo.insertAdjacentElement('afterend', contador);
-    campo.addEventListener('input', atualizarContadoresCheckout);
+    // Campo de senha mora dentro do envoltório do olho: o contador
+    // entra depois do envoltório, não entre o campo e o olho.
+    const referencia = campo.closest('.campo-senha') || campo;
+    referencia.insertAdjacentElement('afterend', contador);
+    campo.addEventListener('input', atualizar);
   });
-  atualizarContadoresCheckout();
+  atualizar();
+}
+function iniciarContadoresCheckout() {
+  iniciarContadoresCampos('#checkout-backdrop [maxlength]', null,
+    atualizarContadoresCheckout);
+}
+function iniciarContadoresConta() {
+  iniciarContadoresCampos('#view-conta [maxlength]',
+    CAMPOS_CONTA_SEM_CONTADOR, atualizarContadoresConta);
 }
 
 // Rascunho do checkout na sessão do navegador, para convidado E
@@ -8235,6 +8630,11 @@ function alternarEndereco() {
   }
   document.getElementById('ck-bairro').required = tipo === 'entrega';
   document.getElementById('ck-cep').required = tipo === 'entrega';
+  // Exemplo da observação acompanha o tipo: "entregar depois das
+  // 18h" na retirada confundia (ninguém entrega nada, a pessoa vem
+  // buscar) — retirada sugere horário de passar na loja.
+  document.getElementById('ck-observacoes').placeholder = tipo === 'retirada'
+    ? 'Ex.: passo aí depois das 18h' : 'Ex.: entregar depois das 18h';
   atualizarInfoHorarioCheckout();
   atualizarResumoCheckout(tipo);
   atualizarBotaoEnvioCep('ck');
@@ -8880,10 +9280,21 @@ function previsaoExibivelPedido(pedido) {
   return `${relativo[2]}, ${relativo[3]}/${relativo[4]}/${base.getUTCFullYear()}${relativo[5]}`;
 }
 function mensagemWhatsApp(pedido) {
+  // Reenviar pedido já entregue/cancelado como "quero fazer um
+  // pedido" fazia a loja achar que era compra nova (e preparar de
+  // novo). Encerrado se apresenta como reenvio com o status; pedido
+  // em andamento também nomeia o status atual. Pedido novo
+  // (pendente, confirmação) segue a mensagem de sempre.
+  const encerrado = pedido.status === 'entregue'
+    || pedido.status === 'cancelado';
   const linhas = [
-    'Olá! Quero fazer um pedido na S/A Armazém Pet:',
+    encerrado
+      ? `Olá! Estou reenviando meu pedido nº ${pedido.id}, que já foi ${pedido.status === 'entregue' ? 'entregue' : 'cancelado'} — não é um pedido novo:`
+      : 'Olá! Quero fazer um pedido na S/A Armazém Pet:',
     '',
     `Pedido nº ${pedido.id}`,
+    ...(pedido.status && pedido.status !== 'pendente'
+      ? [`Status atual: ${rotuloStatusPedido(pedido.status)}`] : []),
     `Nome: ${textoUmaLinhaCliente(pedido.cliente_nome)}`,
     `Telefone: ${formatarTelefone(pedido.telefone)}`,
   ];
@@ -9462,6 +9873,7 @@ function mostrarCadastroCliente() {
   document.getElementById('card-entrar').hidden = true;
   document.getElementById('card-criar-conta').hidden = false;
   restaurarRascunhoCadastroCliente();
+  atualizarContadoresConta();
   atualizarFaltandoCliente('reg', true);
   focarCardConta('card-criar-conta');
 }
@@ -9748,8 +10160,17 @@ async function atualizarConta(abaDesejada = null) {
   document.getElementById('conta-subtitulo').hidden = logado;
   if (!logado) {
     document.getElementById('conta-titulo').textContent = 'Minha conta';
+    document.getElementById('conta-erro-carregar').hidden = true;
     mostrarLoginCliente({ semFoco: true });
+    atualizarContadoresConta();
     return;
+  }
+  // Saudação já nasce com o nome guardado do login, sem esperar o
+  // /eu: se a busca falhar, a conta não abre em branco nem perde o
+  // nome que o login acabou de trazer.
+  const nomeSalvo = nomeClienteSalvo();
+  if (nomeSalvo) {
+    document.getElementById('conta-titulo').textContent = `Olá, ${nomeSalvo}!`;
   }
   // Aba do endereço manda (atualizar em #/conta/dados volta para Meus
   // dados); sem aba no endereço, abre em Meus pedidos como sempre.
@@ -9759,6 +10180,7 @@ async function atualizarConta(abaDesejada = null) {
     // Conta trocou em outra aba enquanto a resposta vinha: dado da
     // conta anterior não repovoa perfil/pedidos da conta nova.
     if (tokenCliente() !== token) return;
+    document.getElementById('conta-erro-carregar').hidden = true;
     document.getElementById('conta-titulo').textContent = `Olá, ${c.nome}!`;
     guardarNomeCliente(c.nome);
     // Perfil pré-preenchido com os dados atuais da conta — e, se
@@ -9775,6 +10197,7 @@ async function atualizarConta(abaDesejada = null) {
     } else {
       avisoRascunhoPerfilClientePara = '';
     }
+    atualizarContadoresConta();
     await carregarMeusPedidos(true);
   } catch (e) {
     if (tokenCliente() !== token) return; // resposta da conta anterior
@@ -9786,8 +10209,12 @@ async function atualizarConta(abaDesejada = null) {
       toast('Sua sessão expirou. Entre de novo para ver sua conta.');
     } else {
       // Falha de rede/servidor não desloga ninguém: mantém a conta
-      // aberta e avisa que não deu para atualizar agora.
-      toast('Não consegui atualizar sua conta agora. Confira sua internet e tente de novo.');
+      // aberta, com aviso fixo e botão Tentar de novo na tela (toast
+      // some e a conta ficava em branco, sem caminho de volta senão
+      // sair e voltar). O que já estava carregado continua valendo.
+      document.getElementById('conta-erro-carregar').hidden = false;
+      atualizarContadoresConta();
+      toast('Não consegui carregar sua conta agora. Confira sua internet e toque em Tentar de novo.');
     }
   }
 }
@@ -9808,6 +10235,9 @@ let seqMeusPedidos = 0; // troca de busca/filtro invalida página em voo
 let timerBuscaMeusPedidos = null;
 function filtrarMeusPedidos() {
   clearTimeout(timerBuscaMeusPedidos);
+  // Sem sessão não agenda busca: sair da conta com a esperinha
+  // pendente gerava 401 e toast falso de "sessão expirou".
+  if (!tokenCliente()) { timerBuscaMeusPedidos = null; return; }
   timerBuscaMeusPedidos = setTimeout(() => { carregarMeusPedidos(true); }, 300);
 }
 // A lista só troca com resposta na mão: falha de rede buscando ou
@@ -9818,9 +10248,12 @@ function filtrarMeusPedidos() {
 // recarregar a página. Devolve se carregou; erro não vaza para
 // quem chamou (cada caminho já é avisado aqui, uma vez só).
 async function carregarMeusPedidos(reiniciar = false, botao = null) {
+  const token = tokenCliente();
+  // Sem token (saiu da conta com busca agendada/em voo) não chama o
+  // servidor: o 401 daí virava toast falso de sessão expirada.
+  if (!token) return false;
   if (reiniciar) seqMeusPedidos++;
   const seq = seqMeusPedidos;
-  const token = tokenCliente();
   const paginaPedida = reiniciar ? 1 : paginaMeusPedidos;
   const params = new URLSearchParams({
     pagina: String(paginaPedida), por_pagina: String(LOTE_PEDIDOS_CLIENTE),
@@ -9994,13 +10427,27 @@ function processarAndamentosCliente(estado, pedidos) {
   estado.primeiraVerificacao = false;
   return mudancas;
 }
-function textoAvisoAndamentoCliente(mudanca) {
+function textoAvisoAndamentoCliente(mudanca, contexto = {}) {
+  // "Pronto" fora do horário (domingo, depois do fechamento, pausa)
+  // não promete "já já": nomeia a previsão calculada na hora, igual
+  // à mensagem de WhatsApp do lojista. contexto vem de
+  // verificarAndamentoCliente: { dentroHorario, previsaoTexto }.
+  const foraHorario = contexto.dentroHorario === false;
+  const frasePrevisao = foraHorario && contexto.previsaoTexto
+    ? ` Previsão de ${mudanca.tipo_entrega === 'retirada' ? 'retirada' : 'entrega'}: ${contexto.previsaoTexto}.`
+    : '';
   const textos = {
     confirmado: `Seu pedido #${mudanca.id} foi confirmado ✅`,
     preparando: `Seu pedido #${mudanca.id} está sendo preparado 🐾`,
     pronto: mudanca.tipo_entrega === 'retirada'
       ? `Seu pedido #${mudanca.id} está pronto para retirada na loja!`
-      : `Seu pedido #${mudanca.id} está pronto e já já sai para entrega 🐾`,
+        + (foraHorario
+          ? frasePrevisao
+            || ' Confira o horário de retirada da loja antes de vir.'
+          : '')
+      : foraHorario
+        ? `Seu pedido #${mudanca.id} está pronto e sai para entrega na previsão abaixo.${frasePrevisao || ' Assim que a loja abrir para entrega, ele sai.'}`
+        : `Seu pedido #${mudanca.id} está pronto e já já sai para entrega 🐾`,
     a_caminho: `Seu pedido #${mudanca.id} saiu para entrega e está a caminho 🛵`,
     entregue: `Seu pedido #${mudanca.id} foi entregue. Obrigado pela preferência!`,
     cancelado: `Seu pedido #${mudanca.id} foi cancelado. Qualquer dúvida, fale com a loja.`,
@@ -10062,9 +10509,29 @@ async function verificarAndamentoCliente() {
       carregarMeusPedidos(true);
     }
     const ultima = mudancas[mudancas.length - 1];
+    // Pronto fora do horário não promete "já já" (ver
+    // textoAvisoAndamentoCliente): config fresca + previsão de
+    // agora decidem a frase. Falha ao recarregar usa a config que
+    // já está na página.
+    let contextoPronto = {};
+    if (ultima.status === 'pronto') {
+      await recarregarConfig();
+      if (tokenCliente() !== token) return;
+      try {
+        const tipo = ultima.tipo_entrega === 'retirada'
+          ? 'retirada' : 'entrega';
+        const previsao = previsaoRecebimentoCliente(tipo,
+          horariosDaConfig(), new Date(), datasFechadasDaConfig(),
+          horariosEspeciaisDaConfig(), pausasDaConfig());
+        contextoPronto = {
+          dentroHorario: !!previsao.dentro_horario,
+          previsaoTexto: previsao.texto || '',
+        };
+      } catch (e) { /* sem previsão calculável: frase de sempre */ }
+    }
     toast(mudancas.length === 1
-      ? textoAvisoAndamentoCliente(ultima)
-      : `${mudancas.length} pedidos seus mudaram de andamento. Último: ${textoAvisoAndamentoCliente(ultima)}`,
+      ? textoAvisoAndamentoCliente(ultima, contextoPronto)
+      : `${mudancas.length} pedidos seus mudaram de andamento. Último: ${textoAvisoAndamentoCliente(ultima, contextoPronto)}`,
       ultima.status !== 'cancelado', 8000);
   } catch (e) {
     // Sessão vencida: encerra a sessão local (nome sai do menu) e
@@ -10084,44 +10551,61 @@ document.addEventListener('visibilitychange', () => {
   if (!document.hidden) verificarAndamentoCliente();
 });
 
-// Aviso ao digitar a senha de LOGIN (cliente e lojista, irmãos):
-// Caps Lock ligado e espaço no começo/fim são os dois motivos
-// clássicos de "minha senha não entra" — a senha cadastrada não
-// tem espaço nas pontas, então espaço ali é quase sempre sem
-// querer. O aviso aparece embaixo do campo, sem travar nada.
-function ligarAvisosSenhaLogin() {
-  for (const [campoId, avisoId] of [
-    ['login-senha', 'login-senha-aviso'],
-    ['admin-senha', 'admin-senha-aviso'],
-  ]) {
-    const campo = document.getElementById(campoId);
-    const aviso = document.getElementById(avisoId);
-    if (!campo || !aviso || campo.dataset.avisoLogin) continue;
-    campo.dataset.avisoLogin = '1';
-    let capsLigado = false;
-    const atualizar = () => {
-      const partes = [];
-      if (capsLigado) partes.push('Caps Lock está ligado.');
-      const valor = campo.value;
-      if (valor && valor !== valor.trim()) {
-        partes.push('Sua senha começa ou termina com espaço — '
-          + 'confira se não foi sem querer.');
+// Aviso ao digitar QUALQUER senha da loja (login, cadastro, troca
+// de e-mail/senha, senha atual das ações sensíveis, solicitar
+// acesso, adicionar lojista — cliente e lojista): Caps Lock ligado
+// e espaço no começo/fim são os motivos clássicos de "minha senha
+// não entra"/"senha atual incorreta" — a senha cadastrada não tem
+// espaço nas pontas (o servidor recusa criar assim), então espaço
+// ali é quase sempre sem querer. Antes só o login avisava; no
+// cadastro/troca a pessoa só ouvia a recusa depois de enviar. O
+// aviso aparece embaixo do campo, sem travar nada. Campo de senha
+// novo no index.html já ganha o aviso sozinho (igual ao olho).
+function ligarAvisosSenha() {
+  document.querySelectorAll('input[data-senha="1"], input[type="password"]')
+    .forEach((campo) => {
+      if (!campo.id || campo.dataset.avisoSenha) return;
+      campo.dataset.avisoSenha = '1';
+      let aviso = document.getElementById(`${campo.id}-aviso`);
+      if (!aviso) {
+        aviso = document.createElement('p');
+        aviso.id = `${campo.id}-aviso`;
+        aviso.className = 'muted small';
+        aviso.setAttribute('role', 'status');
+        aviso.setAttribute('aria-live', 'polite');
+        aviso.hidden = true;
+        const rotulo = campo.closest('label');
+        if (rotulo) rotulo.insertAdjacentElement('afterend', aviso);
+        else campo.insertAdjacentElement('afterend', aviso);
       }
-      aviso.textContent = partes.join(' ');
-      aviso.hidden = !partes.length;
-    };
-    const lerCaps = (e) => {
-      if (e && typeof e.getModifierState === 'function') {
-        capsLigado = !!e.getModifierState('CapsLock');
-      }
-      atualizar();
-    };
-    campo.addEventListener('keydown', lerCaps);
-    campo.addEventListener('keyup', lerCaps);
-    campo.addEventListener('input', atualizar);
-    campo.addEventListener('change', atualizar);
-    campo.addEventListener('focus', atualizar);
-  }
+      const ehNova = campo.getAttribute('autocomplete') === 'new-password';
+      let capsLigado = false;
+      const atualizar = () => {
+        const partes = [];
+        if (capsLigado) partes.push('Caps Lock está ligado.');
+        const valor = campo.value;
+        if (valor && valor !== valor.trim()) {
+          partes.push(ehNova
+            ? 'A senha começa ou termina com espaço — senha assim é '
+              + 'recusada. Tire o espaço das pontas.'
+            : 'Sua senha começa ou termina com espaço — '
+              + 'confira se não foi sem querer.');
+        }
+        aviso.textContent = partes.join(' ');
+        aviso.hidden = !partes.length;
+      };
+      const lerCaps = (e) => {
+        if (e && typeof e.getModifierState === 'function') {
+          capsLigado = !!e.getModifierState('CapsLock');
+        }
+        atualizar();
+      };
+      campo.addEventListener('keydown', lerCaps);
+      campo.addEventListener('keyup', lerCaps);
+      campo.addEventListener('input', atualizar);
+      campo.addEventListener('change', atualizar);
+      campo.addEventListener('focus', atualizar);
+    });
 }
 
 async function loginCliente(event) {
@@ -10271,6 +10755,91 @@ async function salvarDadosCliente(event) {
   }
 }
 
+// Falha ao trocar e-mail/senha (cliente e lojista, irmãos): erro
+// definitivo do servidor (senha atual errada 400, e-mail em uso,
+// limite 429) só mostra o motivo e mantém o digitado. Já 401/409
+// (sessão morta — inclusive o segundo envio depois de uma resposta
+// perdida que VALEU) e resposta perdida (rede, prazo, 5xx) não
+// podem deixar a tela "logada" com as senhas nos campos e a pessoa
+// sem saber se trocou: as senhas saem da tela e, na resposta
+// perdida, a tela confere a sessão com o token antigo — se ele
+// ainda vale, a troca ainda não valeu e dá para tentar de novo; se
+// caiu (401), a sessão encerra aqui e o aviso diz para entrar com
+// o dado novo e, se não entrar, com o antigo. Devolve true se
+// tratou (quem chamou não mostra outro toast).
+async function tratarFalhaTrocaCredencial({
+  erro, token, tipo, ehAdmin, form, novoEmail = '',
+}) {
+  const tokenAtual = ehAdmin ? tokenAdmin() : tokenCliente();
+  if (tokenAtual !== token) return true; // conta trocou no meio
+  const status = erro && erro.status;
+  const limparSenhas = () => {
+    if (!form) return;
+    form.querySelectorAll('input[data-senha="1"]').forEach((campo) => {
+      campo.value = '';
+      fecharOlhoSenha(campo);
+      esconderAvisoSenha(campo);
+    });
+  };
+  const encerrar = () => {
+    if (ehAdmin) {
+      encerrarSessaoAdmin();
+      document.getElementById('admin-email')?.focus({ preventScroll: true });
+    } else {
+      encerrarSessaoCliente();
+      atualizarConta();
+      focarCardConta('card-entrar');
+    }
+  };
+  const entrarComNovo = tipo === 'email'
+    ? `Entre com o e-mail novo${novoEmail ? ` (${novoEmail})` : ''}; se não entrar, use o e-mail antigo.`
+    : 'Entre com a senha nova; se não entrar, use a senha antiga.';
+  if (status === 401 || status === 403) {
+    encerrar();
+    toast('Sua sessão encerrou e não deu para confirmar se a troca '
+      + `valeu. ${entrarComNovo}`, false, 12000);
+    return true;
+  }
+  if (status === 409 && /alterado em outro aparelho/.test(erro.message || '')) {
+    // Alterado em outro aparelho: o token desta tela já não vale —
+    // encerrar em vez de seguir "logado" com sessão morta. (409 de
+    // e-mail já em uso é recusa definitiva e cai no caminho abaixo.)
+    encerrar();
+    toast(erro.message, false, 12000);
+    return true;
+  }
+  if (status && status < 500) return false; // recusa definitiva
+  // Resposta perdida: pode ter valido no servidor.
+  limparSenhas();
+  try {
+    const eu = await api(ehAdmin ? '/api/admin/eu' : '/api/auth/eu',
+      { token, prazoMs: 8000 });
+    if ((ehAdmin ? tokenAdmin() : tokenCliente()) !== token) return true;
+    // Token antigo ainda vale: a troca ainda não valeu.
+    if (tipo === 'email' && eu && eu.email) {
+      const atual = document.getElementById(
+        ehAdmin ? 'perfil-admin-email-atual' : 'perfil-email-atual');
+      if (atual) atual.textContent = eu.email;
+    }
+    toast('A resposta se perdeu, mas conferi agora: a troca ainda '
+      + 'não valeu. Confira sua internet, digite a senha de novo e '
+      + 'tente outra vez.', false, 12000);
+  } catch (e2) {
+    if ((ehAdmin ? tokenAdmin() : tokenCliente()) !== token) return true;
+    if (e2 && (e2.status === 401 || e2.status === 403)) {
+      encerrar();
+      toast('A resposta se perdeu e a sessão encerrou: a troca pode '
+        + `ter valido. ${entrarComNovo}`, false, 12000);
+    } else {
+      toast('Não consegui confirmar se a troca valeu: a resposta se '
+        + 'perdeu e ela pode ter valido. As senhas foram limpas da '
+        + `tela. Saia da conta e ${entrarComNovo.charAt(0).toLowerCase()}${entrarComNovo.slice(1)}`,
+      false, 12000);
+    }
+  }
+  return true;
+}
+
 async function trocarEmailCliente(event) {
   event.preventDefault();
   const novoEmail = document.getElementById('perfil-novo-email').value.trim();
@@ -10302,7 +10871,12 @@ async function trocarEmailCliente(event) {
     }
     limparFormularioSeNaoMexeu(event.target, foto);
     toast(c.mensagem || 'E-mail trocado! Da próxima vez que entrar, use o e-mail novo.', true);
-  } catch (e) { if (tokenCliente() === token) toast(e.message); }
+  } catch (e) {
+    if (!await tratarFalhaTrocaCredencial({
+      erro: e, token, tipo: 'email', ehAdmin: false,
+      form: event.target, novoEmail,
+    }) && tokenCliente() === token) toast(e.message);
+  }
 }
 
 async function trocarSenhaCliente(event) {
@@ -10335,7 +10909,11 @@ async function trocarSenhaCliente(event) {
     }
     limparFormularioSeNaoMexeu(event.target, foto);
     toast(r.mensagem || 'Senha trocada!', true);
-  } catch (e) { if (tokenCliente() === token) toast(e.message); }
+  } catch (e) {
+    if (!await tratarFalhaTrocaCredencial({
+      erro: e, token, tipo: 'senha', ehAdmin: false, form: event.target,
+    }) && tokenCliente() === token) toast(e.message);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -17802,7 +18380,12 @@ async function trocarEmailAdmin(event) {
     limparFormularioSeNaoMexeu(event.target, foto);
     capturarRascunhoPerfilAdmin();
     toast(eu.mensagem || 'E-mail trocado! Da próxima vez que entrar, use o e-mail novo.', true);
-  } catch (e) { if (tokenAdmin() === token) toast(e.message); }
+  } catch (e) {
+    if (!await tratarFalhaTrocaCredencial({
+      erro: e, token, tipo: 'email', ehAdmin: true,
+      form: event.target, novoEmail,
+    }) && tokenAdmin() === token) toast(e.message);
+  }
 }
 
 async function trocarSenhaAdmin(event) {
@@ -17828,7 +18411,11 @@ async function trocarSenhaAdmin(event) {
     if (r.token) localStorage.setItem('token_admin', r.token);
     limparFormularioSeNaoMexeu(event.target, foto);
     toast(r.mensagem || 'Senha trocada!', true);
-  } catch (e) { if (tokenAdmin() === token) toast(e.message); }
+  } catch (e) {
+    if (!await tratarFalhaTrocaCredencial({
+      erro: e, token, tipo: 'senha', ehAdmin: true, form: event.target,
+    }) && tokenAdmin() === token) toast(e.message);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -17877,26 +18464,29 @@ function ligarOlhosSenha() {
 // mostra spinner + texto de espera e não aceita clique duplo. Lista:
 // "Carregando…" na primeira carga e "Atualizando…" discreto depois.
 // ---------------------------------------------------------------------------
+// [texto de espera, grupo da trava de envio duplo] — irmãos que
+// mexem na mesma conta compartilham o grupo e não enviam juntos.
 const FORMULARIOS_COM_CARREGAMENTO = {
-  loginCliente: 'Entrando…',
-  registrarCliente: 'Criando conta…',
-  salvarDadosCliente: 'Salvando…',
-  trocarEmailCliente: 'Trocando e-mail…',
-  trocarSenhaCliente: 'Trocando senha…',
-  solicitarAcesso: 'Enviando pedido…',
-  loginAdmin: 'Entrando…',
-  salvarProduto: 'Salvando produto…',
-  criarCategoria: 'Adicionando…',
-  salvarConfig: 'Salvando…',
-  adicionarLojista: 'Adicionando…',
-  salvarNomeAdmin: 'Salvando…',
-  trocarEmailAdmin: 'Trocando e-mail…',
-  trocarSenhaAdmin: 'Trocando senha…',
+  loginCliente: ['Entrando…', 'entrar-cliente'],
+  registrarCliente: ['Criando conta…', 'entrar-cliente'],
+  salvarDadosCliente: ['Salvando…', 'conta-cliente'],
+  trocarEmailCliente: ['Trocando e-mail…', 'conta-cliente'],
+  trocarSenhaCliente: ['Trocando senha…', 'conta-cliente'],
+  solicitarAcesso: ['Enviando pedido…', 'entrar-admin'],
+  loginAdmin: ['Entrando…', 'entrar-admin'],
+  salvarProduto: ['Salvando produto…', 'produto-admin'],
+  criarCategoria: ['Adicionando…', 'categoria-admin'],
+  salvarConfig: ['Salvando…', 'config-admin'],
+  adicionarLojista: ['Adicionando…', 'equipe-admin'],
+  salvarNomeAdmin: ['Salvando…', 'perfil-admin'],
+  trocarEmailAdmin: ['Trocando e-mail…', 'perfil-admin'],
+  trocarSenhaAdmin: ['Trocando senha…', 'perfil-admin'],
 };
-for (const [nome, texto] of Object.entries(FORMULARIOS_COM_CARREGAMENTO)) {
+for (const [nome, [texto, grupo]] of Object.entries(FORMULARIOS_COM_CARREGAMENTO)) {
   const original = window[nome];
   if (typeof original !== 'function') continue;
-  window[nome] = (event) => comFormularioCarregando(event, texto, () => original(event));
+  window[nome] = (event) => comFormularioCarregando(
+    event, texto, () => original(event), grupo);
 }
 
 const LISTAS_COM_CARREGAMENTO = {
@@ -17919,8 +18509,9 @@ for (const [nome, ids] of Object.entries(LISTAS_COM_CARREGAMENTO)) {
 
 // ---------------------------------------------------------------------------
 ligarOlhosSenha();
-ligarAvisosSenhaLogin();
+ligarAvisosSenha();
 iniciarContadoresCheckout();
+iniciarContadoresConta();
 iniciarRascunhoCheckoutConvidado();
 iniciarRascunhoAdminSessao();
 resolverLoginDuplicadoAntigo();

@@ -50,7 +50,7 @@
   <div id="view-loja">
     <header class="header">
       <div class="header-inner">
-        <button type="button" class="btn-menu" id="btn-menu" aria-label="Abrir menu" aria-expanded="false" aria-controls="menu" onclick="alternarMenu()">☰ <span>Menu</span></button>
+        <button type="button" class="btn-menu" id="btn-menu" aria-label="Abrir menu" aria-expanded="false" aria-controls="menu" onclick="alternarMenu(event)">☰ <span>Menu</span></button>
         <a href="#" class="brand" onclick="irParaInicio(); return false;">
           <img src="/logo.svg" alt="S/A Armazém Pet — Agropecuária e Petshop" class="logo">
           <span class="brand-sub">AGROPECUÁRIA E PETSHOP · MURIAÉ/MG</span>
@@ -238,6 +238,10 @@
         </div>
       </div>
       <div id="conta-logada" hidden>
+        <div class="aviso" id="conta-erro-carregar" role="alert" hidden>
+          Não consegui carregar sua conta agora. Confira sua internet e tente de novo — você continua logado(a).
+          <button type="button" class="btn-secondary" onclick="atualizarConta()">Tentar de novo</button>
+        </div>
         <!-- Abas da conta: pedidos logo de cara, dados pessoais e
              troca de senha nas outras, para o pedido não ficar
              escondido lá embaixo. -->
@@ -297,14 +301,14 @@
               <h3>Troca de senha</h3>
             </div>
             <p class="muted">Seu e-mail atual é <strong id="perfil-email-atual"></strong>. Para trocar o e-mail ou a senha, confirme com a sua senha atual.</p>
-            <form onsubmit="trocarEmailCliente(event)">
+            <form novalidate onsubmit="trocarEmailCliente(event)">
               <label>Novo e-mail <input type="email" id="perfil-novo-email" autocomplete="email" maxlength="254" required></label>
               <label>Confirmar novo e-mail <input type="email" id="perfil-confirmar-novo-email" autocomplete="email" maxlength="254" required></label>
               <label>Senha atual <input type="password" id="perfil-email-senha" autocomplete="current-password" maxlength="1024" required></label>
               <button class="btn-primary btn-block" type="submit">Trocar e-mail</button>
             </form>
             <p class="auth-divisor"><span>ou</span></p>
-            <form onsubmit="trocarSenhaCliente(event)">
+            <form novalidate onsubmit="trocarSenhaCliente(event)">
               <label>Senha atual <input type="password" id="perfil-senha-atual" autocomplete="current-password" maxlength="1024" required></label>
               <label>Nova senha (mín. 6 caracteres) <input type="password" id="perfil-nova-senha" autocomplete="new-password" minlength="6" maxlength="256" required></label>
               <label>Confirmar nova senha <input type="password" id="perfil-confirmar-senha" autocomplete="new-password" minlength="6" maxlength="256" required></label>
@@ -360,7 +364,7 @@
             <li>O administrador total aprova</li>
             <li>Você entra com a conta aprovada</li>
           </ol>
-          <form onsubmit="solicitarAcesso(event)">
+          <form novalidate onsubmit="solicitarAcesso(event)">
             <label>Nome <input type="text" id="sol-nome" autocomplete="name" maxlength="120" required></label>
             <label>E-mail <input type="email" id="sol-email" autocomplete="email" maxlength="254" required></label>
             <label>Celular (WhatsApp) <span class="campo-telefone"><select class="pais-telefone" data-telefone-para="sol-telefone" aria-label="País do telefone"></select><input type="tel" inputmode="tel" autocomplete="tel-national" id="sol-telefone" placeholder="(32) 98853-2033" required></span></label>
@@ -406,7 +410,7 @@
           </div>
           <div class="card">
             <h3 id="form-produto-titulo">Adicionar produto</h3>
-            <form id="form-produto" onsubmit="salvarProduto(event)">
+            <form novalidate id="form-produto" onsubmit="salvarProduto(event)">
               <input type="hidden" id="prod-id">
               <label>Nome <input type="text" id="prod-nome" maxlength="120" required></label>
               <label>Descrição <textarea id="prod-descricao" rows="2" maxlength="2000"></textarea></label>
@@ -477,7 +481,7 @@
           </div>
           <div class="card">
             <h3>Nova categoria</h3>
-            <form onsubmit="criarCategoria(event)" class="inline-form form-nova-categoria">
+            <form novalidate onsubmit="criarCategoria(event)" class="inline-form form-nova-categoria">
               <input type="text" id="nova-categoria" placeholder="Ex.: Brinquedos" maxlength="80" required aria-label="Nome da nova categoria">
               <label class="campo-categoria-nova">Ícone <select id="nova-categoria-icone" aria-label="Ícone da nova categoria"></select></label>
               <label class="campo-categoria-nova">Posição <input type="number" id="nova-categoria-ordem" min="1" max="9999" step="1" placeholder="Automática" aria-label="Posição da nova categoria na vitrine, 1 é a primeira (opcional)"></label>
@@ -547,7 +551,7 @@
             <h3>Valores e contato</h3>
             <p class="muted">Estes valores aparecem para o cliente na loja e no fechamento do pedido.</p>
             <p class="muted small" id="cfg-somente-total" hidden>Só o administrador total pode alterar estas configurações. Você está vendo os valores atuais.</p>
-            <form onsubmit="salvarConfig(event)">
+            <form novalidate onsubmit="salvarConfig(event)">
               <div class="grid-2">
                 <label>Taxa de entrega (R$, com vírgula) <input type="text" inputmode="decimal" autocomplete="off" class="campo-dinheiro" id="cfg-taxa" placeholder="0,00" required><small class="previa-dinheiro" data-previa-para="cfg-taxa"></small></label>
                 <label>Frete grátis a partir de (R$, com vírgula) <input type="text" inputmode="decimal" autocomplete="off" class="campo-dinheiro" id="cfg-gratis" placeholder="0,00" required><small class="previa-dinheiro" data-previa-para="cfg-gratis"></small></label>
@@ -645,7 +649,7 @@
           <div class="card" id="equipe-adicionar-card" hidden>
             <h3>Adicionar lojista</h3>
             <p class="muted">Só o administrador total adiciona lojistas direto. A nova conta poderá alterar produtos e pedidos; configurações da loja só o administrador total altera.</p>
-            <form onsubmit="adicionarLojista(event)">
+            <form novalidate onsubmit="adicionarLojista(event)">
               <label>Nome <input type="text" id="eq-nome" autocomplete="off" maxlength="120" required></label>
               <label>E-mail <input type="email" id="eq-email" autocomplete="off" maxlength="254" required></label>
               <label>Celular (WhatsApp, opcional) <span class="campo-telefone"><select class="pais-telefone" data-telefone-para="eq-telefone" aria-label="País do telefone"></select><input type="tel" inputmode="tel" autocomplete="off" id="eq-telefone" placeholder="(32) 98853-2033"></span></label>
@@ -671,7 +675,7 @@
               </div>
               <p class="muted">E-mail atual: <strong id="perfil-admin-email-atual"></strong><br>
               Papel: <strong id="perfil-admin-papel"></strong> <span class="small">(o papel não muda pelo perfil)</span></p>
-              <form onsubmit="salvarNomeAdmin(event)">
+              <form novalidate onsubmit="salvarNomeAdmin(event)">
                 <label>Nome <input type="text" id="perfil-admin-nome" autocomplete="name" maxlength="120" required></label>
                 <label>Celular (WhatsApp, opcional) <span class="campo-telefone"><select class="pais-telefone" data-telefone-para="perfil-admin-telefone" aria-label="País do telefone"></select><input type="tel" inputmode="tel" autocomplete="tel-national" id="perfil-admin-telefone" placeholder="(32) 98853-2033"></span></label>
                 <button class="btn-primary btn-block" type="submit" data-foco-admin="salvar-dados-perfil-admin">Salvar dados</button>
@@ -683,14 +687,14 @@
                 <h3>E-mail e senha</h3>
               </div>
               <p class="muted">Para trocar o e-mail ou a senha, confirme com a sua senha atual. Você continua logado depois da troca; na próxima entrada, use os dados novos.</p>
-              <form onsubmit="trocarEmailAdmin(event)">
+              <form novalidate onsubmit="trocarEmailAdmin(event)">
                 <label>Novo e-mail <input type="email" id="perfil-admin-novo-email" autocomplete="email" maxlength="254" required></label>
                 <label>Confirmar novo e-mail <input type="email" id="perfil-admin-confirmar-novo-email" autocomplete="email" maxlength="254" required></label>
                 <label>Senha atual <input type="password" id="perfil-admin-email-senha" autocomplete="current-password" maxlength="1024" required></label>
                 <button class="btn-primary btn-block" type="submit" data-foco-admin="trocar-email-perfil-admin">Trocar e-mail</button>
               </form>
               <p class="auth-divisor"><span>ou</span></p>
-              <form onsubmit="trocarSenhaAdmin(event)">
+              <form novalidate onsubmit="trocarSenhaAdmin(event)">
                 <label>Senha atual <input type="password" id="perfil-admin-senha-atual" autocomplete="current-password" maxlength="1024" required></label>
                 <label>Nova senha (mín. 6 caracteres) <input type="password" id="perfil-admin-nova-senha" autocomplete="new-password" minlength="6" maxlength="256" required></label>
                 <label>Confirmar nova senha <input type="password" id="perfil-admin-confirmar-senha" autocomplete="new-password" minlength="6" maxlength="256" required></label>
@@ -734,7 +738,7 @@
         <h3 id="checkout-titulo">Finalizar pedido</h3>
         <button type="button" class="btn-ghost" id="btn-fechar-checkout" onclick="fecharCheckout()">Fechar ✕</button>
       </div>
-      <form onsubmit="finalizarPedido(event)">
+      <form novalidate onsubmit="finalizarPedido(event)">
         <div id="checkout-aviso-conta" class="aviso" hidden>
           Você está comprando como convidado. <button type="button" class="linklike" onclick="irEntrarDoCheckout()">Entrar ou criar conta</button> para acompanhar o pedido — o que você já digitou aqui continua guardado.
         </div>

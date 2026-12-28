@@ -57,7 +57,11 @@ WhatsApp da loja.
   catálogo é "para" (não tamanho P). Milhar com ponto vale ("1.500g"
   é 1500g, sem quebrar o decimal "1.5kg"), fração e meio valem
   ("meio quilo", "1/2kg" e "½kg" acham o 500g), "coleira peitoral"
-  acha os peitorais e tamanho "XG" acha o GG/EXG do catálogo. Erro de digitação de uma letra
+  acha os peitorais e tamanho "XG" acha o GG/EXG do catálogo.
+  "Pelo" é o pelo do pet, não palavra de ligação ("pelo"/"pelos"
+  acham, "bola de pelo" é só bola de pelo, "pelo gato" não despeja
+  todo produto de gato), "sabão" acha os sabonetes e "areia
+  sanitária" acha as areias higiênicas. Erro de digitação de uma letra
   sugere "Você quis dizer?" clicável em vez de zerar sem saída —
   inclusive com pouquíssimo resultado ("coleiraa", "racao gto").
   Busca só com
@@ -83,8 +87,15 @@ WhatsApp da loja.
   pela sugestão de busca, que volta para a grade da busca. "Ver mais" de seção da home
   só aparece quando há mais produto além do mostrado. A faixa de
   categorias marca o que está aberto de verdade (busca e ofertas não
-  marcam "Todas", tema de banner marca as categorias do tema) e rola
-  até a categoria selecionada no celular.
+  marcam "Todas", tema de banner marca as categorias do tema — e
+  termo digitado e não enviado não apaga a marca da categoria
+  aberta) e rola até a categoria selecionada no celular. Se a rede
+  falhar ao abrir busca/categoria/ofertas, o erro aparece com
+  **Tentar de novo** repetindo aquela tela (nunca a grade anterior
+  sob o título novo), e o mesmo vale para as sugestões da busca e
+  para a página do produto. Categoria ainda sem produto diz isso e
+  oferece **Ver todos os produtos**. Menu aberto pelo teclado já
+  nasce com o foco dentro dele.
 - **Promoções relâmpago agendadas** — o lojista marca preço promocional com
   data e hora de início e fim; a promoção entra e sai sozinha, com selo de
   desconto — inclusive com a página já aberta ou ao voltar à aba, sem
@@ -109,7 +120,11 @@ WhatsApp da loja.
   seção de promoções, selo ou preço promocional no cartão/detalhe —
   vale para produto sem opções e para cada opção. Produto que aparece duas vezes na home (promoção e seção da categoria)
   mostra a mesma quantidade nos dois cartões, e adicionar nunca passa
-  do estoque.
+  do estoque. No cartão, a descrição corta em 3 linhas e a lista de
+  opções em 2 (a descrição completa, com as quebras de linha do
+  cadastro, fica no detalhe); opção esgotada aparece marcada
+  "(esgotada)" na lista e, com todas esgotadas, o botão do cartão é
+  **Esgotado** em vez de "Ver opções".
 - **Carrossel de banners** — na página inicial, os banners passam sozinhos
   de 5 em 5 segundos (o de promoção fica 12 segundos), com pontinhos para navegar e pausa ao passar o mouse
   ou tocar: entrega em Muriaé com frete grátis a partir de R$ 100, "Tudo
@@ -228,8 +243,14 @@ WhatsApp da loja.
   some ao fechar a aba, ao fechar o pedido ou ao trocar de conta).
   O cadastro também guarda rascunho da sessão (sem as senhas) e a
   edição de Meus dados sobrevive à sessão expirada, voltando ao
-  entrar de novo na mesma conta. Login avisa **Caps Lock** ligado e
-  espaço na ponta da senha.
+  entrar de novo na mesma conta. **Todos os campos de senha**
+  (login, cadastro, troca de e-mail/senha e senha atual, do cliente
+  e do lojista) avisam **Caps Lock** ligado e espaço na ponta da
+  senha, e nenhum formulário usa a bolha de validação do navegador
+  (tudo é `novalidate`, com aviso da própria loja). O exemplo das
+  **observações** acompanha o tipo de recebimento: entrega sugere
+  "entregar depois das 18h", retirada sugere "passo aí depois das
+  18h".
   Depois do pedido, observação e troco são limpos, o tipo de
   recebimento volta para **Entrega** e os dados
   do convidado não ficam expostos no aparelho para a próxima pessoa.
@@ -344,11 +365,22 @@ WhatsApp da loja.
   de agendar/cancelar ou salvar, o formulário volta ao padrão —
   pausa já criada não conta como edição não salva no Sair. Durante a
   pausa o cliente continua podendo pedir: o pop-up de confirmação
-  avisa a pausa e a hora da volta, a previsão (tela e servidor)
-  sai para **depois do retorno** respeitando fechamento, domingo,
-  feriado e horário especial (janela de 1 a 2 horas contando do
-  retorno) e o texto de horário da home/rodapé anuncia
-  "entrega pausada até ...". Criar/cancelar pausa com a tela velha
+  avisa a pausa e a hora da volta, a previsão (tela e servidor,
+  **mesma lógica nos dois**) sai para **depois do retorno**
+  respeitando fechamento, domingo, feriado e horário especial
+  (janela de 1 a 2 horas contando do retorno) — inclusive quando a
+  pausa ainda **não começou**, mas cobre a abertura ou a janela
+  prevista (ex.: pedido segunda à noite com pausa terça das 7h às
+  10h30 sai terça **entre 11h30 e 12h30**, com o pop-up nomeando a
+  pausa programada e o motivo). O texto de horário da home/rodapé
+  anuncia a pausa vigente ("entrega pausada até ...", com o motivo)
+  e a **próxima pausa programada** em até 60 dias. A chave de
+  conferência da previsão que a tela manda ao fechar o pedido cobre
+  também os fechamentos no caminho **com o motivo de cada um**, os
+  horários especiais anunciados no aviso e as pausas anunciadas
+  (período, escopo e motivo): mudou qualquer um deles entre o
+  pop-up e o OK, o servidor pede reconfirmação em vez de fechar com
+  aviso diferente do que a pessoa leu. Criar/cancelar pausa com a tela velha
   (outro aparelho mexeu na lista no meio) é recusado sem
   sobrescrever — a lista inteira vai com o **esperado** lido,
   igual ao resto das configurações, e salvar as outras
@@ -429,10 +461,16 @@ WhatsApp da loja.
   cada pedido aparece legível com ano, ex.: 19/12/2026 às 13:17, cada
   item mostra o seu valor, o cartão mostra **endereço completo,
   telefone e observações** e há botão para **reenviar o pedido no
-  WhatsApp** da loja); a aba
+  WhatsApp** da loja — reenvio de pedido **entregue/cancelado se
+  apresenta como reenvio com o status**, nunca como pedido novo, e
+  pedido em andamento nomeia o status atual na mensagem); a aba
   **Meus dados** reúne editar nome, telefone e endereço de onde mora
   (edição não salva é **restaurada ao sair e voltar**, com aviso, em
-  vez de sumir em silêncio; as abas respondem às setas do teclado)
+  vez de sumir em silêncio — inclusive quando **outra aba troca o
+  e-mail/senha** da mesma conta no meio da edição; as abas respondem
+  às setas do teclado). Os campos da conta com limite de tamanho
+  mostram **contador usado/limite** igual ao checkout (colar texto
+  longo não corta em silêncio)
   (tela aberta há muito tempo **não salva por cima** de alteração
   feita em outro aparelho: o servidor recusa e o formulário recarrega
   com os dados atuais), e a
@@ -444,7 +482,14 @@ WhatsApp da loja.
   dos dois encerra as sessões dos outros aparelhos — sem apagar o
   checkout nem a confirmação de outra aba da mesma conta, e resposta
   atrasada de conta trocada em outra aba é descartada, nunca repovoa
-  dados antigos). A senha some do campo depois de entrar e o olho de
+  dados antigos). **Entrar/criar conta e trocar e-mail/senha têm
+  trava de envio duplo** (Enter repetido e os dois formulários
+  irmãos ao mesmo tempo não mandam duas vezes — vale também para o
+  lojista). Se a **resposta da troca se perder**, a tela confere a
+  sessão: troca que ainda não valeu pede para tentar de novo, troca
+  que pode ter valido encerra a sessão e diz para entrar com o dado
+  novo (e, se não entrar, com o antigo) — nunca fica "logada" com
+  as senhas nos campos sem saber se trocou. A senha some do campo depois de entrar e o olho de
   mostrar senha fecha ao sair. Sessão vencida é conferida na abertura:
   o nome sai do menu e a tela avisa que expirou, em vez de parecer
   logada. Quem desiste de entrar pelo checkout e entra depois pela
@@ -454,9 +499,15 @@ WhatsApp da loja.
   clicar ali abre a Minha conta. A conta tem **endereço próprio**
   (`#/conta`, `#/conta/dados`, `#/conta/senha`): atualizar a página
   nela volta para a mesma aba, em vez de cair na vitrine. Falha de
-  rede ao buscar/filtrar Meus pedidos **mantém a lista que estava na
-  tela** (com aviso e botão Tentar de novo), sem botão morto nem
-  lista velha em silêncio. Sessão que expira **no meio do checkout**
+  rede ao **abrir a conta** mantém a saudação com o nome do login e
+  mostra aviso fixo com **Tentar de novo** (não abre em branco nem
+  desloga); falha ao buscar/filtrar Meus pedidos **mantém a lista
+  que estava na tela** (com aviso e botão Tentar de novo), sem botão
+  morto nem lista velha em silêncio — e sair da conta com a busca
+  ainda na esperinha não gera aviso falso de sessão expirada. O
+  aviso de **pedido pronto fora do horário** (domingo, depois do
+  fechamento, pausa) não promete "já já": nomeia a **previsão**
+  calculada na hora, igual à mensagem do lojista. Sessão que expira **no meio do checkout**
   limpa pedidos/perfil da conta da página, mas preserva o checkout
   digitado para entrar de novo ou fechar como convidado.
 - **Celular com seletor de país** — Brasil (+55) já vem escolhido e a pessoa
@@ -997,7 +1048,8 @@ aberta, formulários e a aba aberta: o próximo lojista começa do zero.
   protótipo: total criado sem telefone salva o nome normalmente),
   e-mail e senha com
   confirmação da senha atual; trocar e-mail ou senha encerra as
-  sessões dos outros aparelhos. Edição **não salva** de Meu perfil (e
+  sessões dos outros aparelhos, com a mesma trava de envio duplo e
+  o mesmo cuidado com resposta perdida da conta do cliente. Edição **não salva** de Meu perfil (e
   de Configurações) **não some ao trocar de aba**: o digitado volta ao
   retornar (senha nunca fica guardada); **Sair com edição não
   salva** em Configurações/Meu perfil avisa na confirmação,
@@ -1353,7 +1405,7 @@ de outra pasta.
 | `POST /api/auth/registro` · `POST /api/auth/login` · `POST /api/auth/logout` | Conta do cliente; sair revoga a sessão no servidor |
 | `GET /api/auth/eu` · `PUT /api/auth/perfil` | Dados e perfil do cliente logado |
 | `PUT /api/auth/email` · `PUT /api/auth/senha` | Trocar e-mail/senha do cliente (exige a senha atual) |
-| `POST /api/pedidos` | Criar pedido (convidado ou cliente logado); grava a `previsao_recebimento` pela regra de horários, com a janela de entrega de 1 a 2 horas (pediu 9h, entre 10h e 11h; fora do horário conta da abertura do próximo dia de entrega; domingo e data fechada/feriado são pulados; em data de horário especial vale o período especial — 31/12 depois das 14h sai sábado 02/01/2027) e recusa com `409 previsao_mudou` se a `previsao_esperada` da tela não for mais a previsão atual (a chave cobre também entrar/sair horário especial **e a janela de 1 a 2 horas**; só a janela andando até 2 minutos, com o resto igual, ainda confere, para o minuto virando não virar loop de 409); compra de convidado com o mesmo telefone de um cadastro apaga o carrinho espelhado dessa conta |
+| `POST /api/pedidos` | Criar pedido (convidado ou cliente logado); grava a `previsao_recebimento` pela regra de horários, com a janela de entrega de 1 a 2 horas (pediu 9h, entre 10h e 11h; fora do horário conta da abertura do próximo dia de entrega; domingo e data fechada/feriado são pulados; em data de horário especial vale o período especial — 31/12 depois das 14h sai sábado 02/01/2027) e recusa com `409 previsao_mudou` se a `previsao_esperada` da tela não for mais a previsão atual (a chave cobre também entrar/sair horário especial, os fechamentos no caminho com o motivo de cada um, os horários especiais e as pausas anunciados no aviso — vigente, futura que empurra a previsão ou próxima programada, com período, escopo e motivo — **e a janela de 1 a 2 horas**; só a janela andando até 2 minutos, com o resto igual, ainda confere, para o minuto virando não virar loop de 409); compra de convidado com o mesmo telefone de um cadastro apaga o carrinho espelhado dessa conta |
 | `GET /api/pedidos` | Pedidos do cliente logado, paginados e filtrados no banco com `?busca=` (número, item, endereço/bairro/CEP, pagamento, tipo, status, observações) e `?status=`; cada item traz o valor da linha e o pedido a data também em ISO (`criado_em_iso`) |
 | `GET /api/pedidos/andamento` | Consulta leve do aviso de andamento: id/status dos pedidos do cliente logado |
 | `POST /api/admin/solicitar-acesso` | Pedir acesso de lojista (fica pendente até a aprovação) |
