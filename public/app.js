@@ -1254,7 +1254,7 @@ function limparDadosAdminDOM() {
     'busca-admin', 'busca-pedidos-admin', 'status-pedidos-admin', 'busca-clientes-admin',
     'nova-categoria', 'nova-categoria-ordem', 'cfg-taxa', 'cfg-gratis',
     'cfg-pag-pix', 'cfg-pag-dinheiro', 'cfg-pag-cartao',
-    'cfg-whatsapp', 'cfg-endereco-loja',
+    'cfg-whatsapp', 'cfg-endereco-loja', 'cfg-senha-atual', 'equipe-senha-atual',
     'pausa-inicio', 'pausa-fim', 'pausa-motivo',
     'outra-data-config',
     'eq-nome', 'eq-email', 'eq-telefone', 'eq-senha', 'eq-confirmar-senha',
@@ -7351,11 +7351,18 @@ async function executarConferenciaCarrinho() {
       let v = item.variante_id
         ? (p.variantes || []).find((x) => x.id === item.variante_id) : null;
       if (!v && item.variante_rotulo) {
-        const chave = normalizarBusca(item.variante_rotulo);
-        v = (p.variantes || []).find((x) => normalizarBusca(x.rotulo) === chave) || null;
+        // Mesma chave do servidor (só letras/números): "15kg"
+        // recriada como "15 kg" remapeia aqui igual ao espelho.
+        const chave = normalizarBusca(item.variante_rotulo)
+          .replace(/[^\p{L}\p{N}]+/gu, '');
+        v = (p.variantes || []).find((x) => normalizarBusca(x.rotulo)
+          .replace(/[^\p{L}\p{N}]+/gu, '') === chave) || null;
         if (v) item.variante_id = v.id; // opção recriada: remapeia
       }
-      if (item.variante_id && !v && (p.variantes || []).length) {
+      // Opção escolhida que sumiu sai avisando — inclusive quando
+      // removeram TODAS as opções: item de "15kg" não vira produto
+      // base em silêncio (tentativa pendente fica, para reenviar).
+      if ((item.variante_id || item.variante_rotulo) && !v) {
         if (qtdPendente) { novoCarrinho.push(item); continue; }
         avisos.push(`A opção escolhida de "${nome}" não existe mais e saiu do carrinho.`);
         continue;
@@ -7416,7 +7423,8 @@ async function executarConferenciaCarrinho() {
         // Opção renomeada na loja não troca o item em silêncio:
         // avisa a troca de nome para o cliente conferir.
         if (item.variante_rotulo && !qtdPendente
-            && normalizarBusca(item.variante_rotulo) !== normalizarBusca(v.rotulo)) {
+            && normalizarBusca(item.variante_rotulo).replace(/[^\p{L}\p{N}]+/gu, '')
+              !== normalizarBusca(v.rotulo).replace(/[^\p{L}\p{N}]+/gu, '')) {
           avisos.push(`"${nome}": a opção mudou de nome na loja, de "${item.variante_rotulo}" para "${v.rotulo}". Confira o item no carrinho antes de confirmar.`);
         }
         item.variante_rotulo = v.rotulo;
@@ -10491,8 +10499,11 @@ async function abaAdmin(aba) {
   if (abaAdminAtual === 'config') capturarRascunhoConfigAdmin();
   if (abaAdminAtual === 'perfil') capturarRascunhoPerfilAdmin();
   if (abaAdminAtual && abaAdminAtual !== aba) {
+    if (abaAdminAtual === 'config') {
+      limparCamposPorId(['cfg-senha-atual']);
+    }
     if (abaAdminAtual === 'equipe') {
-      limparCamposPorId(['eq-senha', 'eq-confirmar-senha']);
+      limparCamposPorId(['eq-senha', 'eq-confirmar-senha', 'equipe-senha-atual']);
     }
     if (abaAdminAtual === 'perfil') {
       limparCamposPorId(['perfil-admin-email-senha', 'perfil-admin-senha-atual',
@@ -17260,6 +17271,7 @@ async function salvarConfig(event) {
       confirmar_whatsapp_estrangeiro: estrangeiro,
       confirmar_taxa_maior_que_frete_gratis: confirmarTaxaMaior,
       confirmar_fechamento_parcial: novosFechamentos.length > 0,
+      senha_atual: document.getElementById('cfg-senha-atual')?.value || '',
   };
   try {
     let cfg;
@@ -17307,6 +17319,8 @@ async function salvarConfig(event) {
     aplicarFormularioPausaConfig(null);
     preencherHorariosConfig(cfg.horarios, cfg.datas_fechadas,
       cfg.horarios_especiais);
+    const campoSenhaCfg = document.getElementById('cfg-senha-atual');
+    if (campoSenhaCfg) campoSenhaCfg.value = '';
     toast('Configurações salvas!', true);
     // Fica no painel: recarregar tudo reaplicava a rota e jogava o
     // lojista para a vitrine ao salvar as configurações.
@@ -17411,6 +17425,7 @@ async function carregarEquipe() {
   const seq = ++seqEquipeAdmin;
   const eu = adminEuGuardado() || {};
   const ehTotal = eu.papel === 'total';
+  document.getElementById('equipe-senha-card').hidden = !ehTotal;
   document.getElementById('solicitacoes-card').hidden = !ehTotal;
   document.getElementById('equipe-adicionar-card').hidden = !ehTotal;
 
@@ -17496,6 +17511,9 @@ async function acaoEquipeComRecarga(acao, mensagemSucesso, aoSucesso = null) {
     return null;
   }
   if (tokenAdmin() !== token) return null;
+  // Senha atual não fica digitada na tela depois da ação.
+  const campoSenhaEquipe = document.getElementById('equipe-senha-atual');
+  if (campoSenhaEquipe) campoSenhaEquipe.value = '';
   if (aoSucesso) aoSucesso(resultado);
   const mensagem = typeof mensagemSucesso === 'function'
     ? mensagemSucesso(resultado) : mensagemSucesso;
@@ -17511,6 +17529,16 @@ async function acaoEquipeComRecarga(acao, mensagemSucesso, aoSucesso = null) {
   return resultado;
 }
 
+function senhaAtualEquipeAdmin() {
+  const campo = document.getElementById('equipe-senha-atual');
+  return campo ? campo.value : '';
+}
+function exigirSenhaAtualEquipeAdmin() {
+  if (senhaAtualEquipeAdmin()) return true;
+  toast('Informe a sua senha atual no campo da aba Equipe para confirmar esta alteração.');
+  document.getElementById('equipe-senha-atual')?.focus();
+  return false;
+}
 async function recusarTodasSolicitacoes(botao) {
   // Só os pedidos que estão na tela, com a quantidade na confirmação:
   // pedido que chegou depois da lista aberta (ou além do "Mostrar
@@ -17526,10 +17554,11 @@ async function recusarTodasSolicitacoes(botao) {
     + (naoMostrados
       ? ` Pedido que não está na tela (${naoMostrados} além destes, ou que chegar agora) NÃO é recusado.`
       : ' Pedido que chegar depois desta confirmação não é recusado.'))) return;
+  if (!exigirSenhaAtualEquipeAdmin()) return;
   await comBotaoCarregando(botao, 'Recusando…', async () => {
     await acaoEquipeComRecarga(
       () => api('/api/admin/solicitacoes/recusar-pendentes',
-        { metodo: 'POST', corpo: { ids }, token: tokenAdmin() }),
+        { metodo: 'POST', corpo: { ids, senha_atual: senhaAtualEquipeAdmin() }, token: tokenAdmin() }),
       (r) => `${r.recusados} pedido(s) recusado(s).`
         + (r.expirados
           ? ` ${r.expirados} já tinha(m) expirado (mais de 90 dias aguardando).`
@@ -17555,10 +17584,11 @@ async function aprovarSolicitacao(id, botao) {
   const nome = (solicitacao && solicitacao.nome)
     || (botao && botao.dataset.nome) || 'esta pessoa';
   if (!confirm(`Aprovar o acesso de ${nome}${identificacaoEquipeAdmin(solicitacao)}? A pessoa passa a entrar como lojista.`)) return;
+  if (!exigirSenhaAtualEquipeAdmin()) return;
   await comBotaoCarregando(botao, 'Aprovando…', async () => {
     await acaoEquipeComRecarga(
       () => api(`/api/admin/solicitacoes/${id}/aprovar`,
-        { metodo: 'POST', token: tokenAdmin() }),
+        { metodo: 'POST', corpo: { senha_atual: senhaAtualEquipeAdmin() }, token: tokenAdmin() }),
       'Acesso aprovado! O novo lojista já pode entrar.');
   });
 }
@@ -17569,10 +17599,11 @@ async function recusarSolicitacao(id, botao) {
   const nome = (solicitacao && solicitacao.nome)
     || (botao && botao.dataset.nome) || 'esta pessoa';
   if (!confirm(`Recusar o pedido de acesso de ${nome}${identificacaoEquipeAdmin(solicitacao)}?`)) return;
+  if (!exigirSenhaAtualEquipeAdmin()) return;
   await comBotaoCarregando(botao, 'Recusando…', async () => {
     await acaoEquipeComRecarga(
       () => api(`/api/admin/solicitacoes/${id}/recusar`,
-        { metodo: 'POST', token: tokenAdmin() }),
+        { metodo: 'POST', corpo: { senha_atual: senhaAtualEquipeAdmin() }, token: tokenAdmin() }),
       'Pedido recusado.');
   });
 }
@@ -17584,10 +17615,11 @@ async function removerLojista(id, botao) {
   const pessoa = equipeAdmin.find((a) => String(a.id) === String(id));
   const nome = pessoa?.nome || '';
   if (!confirm(`Remover ${nome}${identificacaoEquipeAdmin(pessoa)} da equipe? Ele não vai mais conseguir entrar.`)) return;
+  if (!exigirSenhaAtualEquipeAdmin()) return;
   await comBotaoCarregando(botao, 'Removendo…', async () => {
     await acaoEquipeComRecarga(
       () => api(`/api/admin/equipe/${id}`,
-        { metodo: 'DELETE', token: tokenAdmin() }),
+        { metodo: 'DELETE', corpo: { senha_atual: senhaAtualEquipeAdmin() }, token: tokenAdmin() }),
       'Lojista removido.');
   });
 }
@@ -17600,6 +17632,7 @@ async function adicionarLojista(event) {
     document.getElementById('eq-confirmar-senha').focus();
     return;
   }
+  if (!exigirSenhaAtualEquipeAdmin()) return;
   const foto = fotoFormulario(event.target);
   await acaoEquipeComRecarga(
     () => api('/api/admin/equipe', { metodo: 'POST', corpo: {
@@ -17608,6 +17641,7 @@ async function adicionarLojista(event) {
       telefone: telefoneDoCampo('eq-telefone'),
       senha: document.getElementById('eq-senha').value,
       confirmar_senha: document.getElementById('eq-confirmar-senha').value,
+      senha_atual: senhaAtualEquipeAdmin(),
     }, token: tokenAdmin() }),
     'Lojista adicionado!',
     () => limparFormularioSeNaoMexeu(event.target, foto));
