@@ -3442,7 +3442,7 @@ const FULFILLMENT_PAUSA_CLIENTE = {
 };
 const MAX_PAUSAS_CLIENTE = 50;
 const MAX_MOTIVO_PAUSA_CLIENTE = 80;
-const MAX_PAUSA_MINUTOS_CLIENTE = 7 * 24 * 60; // teto de 7 dias por pausa
+const MAX_PAUSA_MINUTOS_CLIENTE = 31 * 24 * 60; // teto de 31 dias por pausa
 function truncarMinutoCliente(data) {
   return new Date(Math.floor(data.getTime() / 60000) * 60000);
 }
@@ -3593,7 +3593,7 @@ function instanteSaoPauloCliente(ano, mes, dia, hora, minuto) {
 }
 // Valida a lista de pausas vinda da tela/API (modelo do protótipo).
 // Cada pausa: startsAt/endsAt ISO com fuso, fim depois do início,
-// no máximo 7 dias, início no máximo 3 anos à frente, fulfillment
+// no máximo 31 dias, início no máximo 3 anos à frente, fulfillment
 // válido e reason de até 80 caracteres. Pausa já vencida é recusada
 // nomeando o período (quem salva de novo a lista com uma pausa que
 // venceu no meio deve tirá-la — a rota de config já descarta as que
@@ -3628,7 +3628,7 @@ function validarPausasCliente(valor, agora = new Date()) {
       return { erro: 'O fim da pausa precisa ser depois do início. Confira os horários e tente de novo.' };
     }
     if (fim.getTime() - inicio.getTime() > MAX_PAUSA_MINUTOS_CLIENTE * 60000) {
-      return { erro: 'Cada pausa pode durar no máximo 7 dias. Para fechar por mais tempo, use as datas fechadas em Feriados.' };
+      return { erro: 'Cada pausa pode durar no máximo 31 dias. Para fechar por mais tempo, use as datas fechadas em Feriados.' };
     }
     if (inicio > limiteInicio) {
       return { erro: `A pausa está longe demais: só dá para agendar pausa até ${MAX_ANOS_DATA_FUTURA_CLIENTE} anos à frente. Confira se a data não foi digitada errada.` };
@@ -3695,7 +3695,7 @@ function validarPausaCliente(valor, agora = new Date()) {
     const duracao = valor.duracao_minutos;
     if (!Number.isInteger(duracao) || duracao < 5
         || duracao > MAX_PAUSA_MINUTOS_CLIENTE) {
-      return { erro: 'A pausa precisa durar de 5 minutos a 7 dias. Escolha uma duração (ex.: 1 hora) ou um horário de retorno.' };
+      return { erro: 'A pausa precisa durar de 5 minutos a 31 dias. Escolha uma duração (ex.: 1 hora) ou um horário de retorno.' };
     }
     // Sem +1 minuto: 60 min às 15h34:27 volta às 16h34 (truncado).
     ate = truncarMinutoCliente(new Date(agora.getTime() + duracao * 60000));
@@ -3721,7 +3721,7 @@ function validarPausaCliente(valor, agora = new Date()) {
     return { erro: 'O retorno da pausa já passou: escolha um horário daqui para frente.' };
   }
   if (ate.getTime() - agora.getTime() > MAX_PAUSA_MINUTOS_CLIENTE * 60000) {
-    return { erro: 'A pausa pode durar no máximo 7 dias. Para fechar por mais tempo, use as datas fechadas em Feriados.' };
+    return { erro: 'A pausa pode durar no máximo 31 dias. Para fechar por mais tempo, use as datas fechadas em Feriados.' };
   }
   const pausa = normalizarUmaPausaCliente({
     startsAt: truncarMinutoCliente(agora).toISOString(),
@@ -11792,15 +11792,40 @@ function resumoOpcoesAdmin(p) {
   }).join(' · ');
   return `<br><small class="muted opcoes-admin">${variantes.length} opção(ões) · estoque total ${estoqueTotal} — ${opcoes}</small>`;
 }
+// Preço na lista do lojista (NÃO é o cartão do cliente — esse usa
+// resumoPrecoProduto direto e não muda aqui): promoção VIGENTE
+// aparece com preço antigo riscado + promocional mesmo esgotada ou
+// inativa, igual à linha de cada opção em resumoOpcoesAdmin; o
+// textoPromoAdmin ao lado é quem nomeia "esgotado"/"inativo".
+// Agendada ou encerrada (fora da janela) não mostra promocional.
 function precoAdminHtml(p) {
   const variantes = p.variantes || [];
   if (!variantes.length) {
     const promo = promoDoItemCliente(p);
-    return `${promo && promo.ativa ? `<span class="preco-antigo">${fmt(p.preco)}</span> ` : ''}<strong>${fmt(precoVigente(p))}</strong>`;
+    if (promo && promo.vigente) {
+      return `<span class="preco-antigo">${fmt(promo.base)}</span> <strong>${fmt(promo.preco)}</strong>`;
+    }
+    return `<strong>${fmt(precoVigente(p))}</strong>`;
   }
   const resumo = resumoPrecoProduto(p);
-  if (resumo.esgotado) return '<strong>Esgotado</strong>';
-  return `${resumo.base != null ? `<span class="preco-antigo">${fmt(resumo.base)}</span> ` : ''}<strong><small class="muted">a partir de </small>${fmt(resumo.preco)}</strong>`;
+  if (!resumo.esgotado) {
+    return `${resumo.base != null ? `<span class="preco-antigo">${fmt(resumo.base)}</span> ` : ''}<strong><small class="muted">a partir de </small>${fmt(resumo.preco)}</strong>`;
+  }
+  // Todas as opções esgotadas: "Esgotado" sem esconder o preço —
+  // "a partir de" o menor entre as opções, contando a promoção
+  // vigente de cada uma (igual à linha da opção), com a base
+  // riscada quando a mais barata é a que está em promoção vigente.
+  const opcoes = variantes.map((v) => {
+    const promo = promoDoItemCliente(v);
+    const vigente = !!(promo && promo.vigente);
+    return {
+      preco: vigente ? promo.preco : Number(v.preco),
+      base: vigente ? promo.base : null,
+    };
+  }).sort((a, b) => a.preco - b.preco
+    || Number(b.base != null) - Number(a.base != null));
+  const menor = opcoes[0];
+  return `<strong>Esgotado</strong> · ${menor.base != null ? `<span class="preco-antigo">${fmt(menor.base)}</span> ` : ''}<strong><small class="muted">a partir de </small>${fmt(menor.preco)}</strong>`;
 }
 
 // Lista do lojista paginada no servidor (etapa 3): busca, filtro
