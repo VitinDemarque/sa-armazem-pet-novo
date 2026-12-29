@@ -5,6 +5,7 @@
 const path = require('node:path');
 const fs = require('node:fs');
 const crypto = require('node:crypto');
+const zlib = require('node:zlib');
 
 // Lê o arquivo .env (se existir) ANTES de carregar o banco e a
 // autenticação, para JWT_SECRET, PORT, DB_PATH e UPLOADS_DIR dele
@@ -87,6 +88,122 @@ app.use((req, res, next) => {
   if (req.secure) { // req.secure já considera X-Forwarded-Proto só com TRUST_PROXY
     res.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
   }
+  next();
+});
+
+// Compressão gzip com o zlib nativo do Node, sem dependência nova:
+// o app.js sozinho passa de 900 KB de texto e a página de produtos
+// é JSON de dezenas de KB — comprimidos, os dois caem para uma
+// fração disso no celular do cliente. Só GET de texto/JSON/SVG com
+// 1 KB ou mais e só para quem declarou Accept-Encoding: gzip.
+// Foto não recomprime (JPEG/PNG já são comprimidos e /uploads nem
+// entra aqui), Range passa direto sem compressão (o 206 precisa
+// ser fatia do arquivo original, não do gzip), HEAD responde os
+// cabeçalhos do arquivo como antes e POST/PUT nunca comprimem
+// (resposta de login/pedido não ganha codificação nenhuma).
+// Cache: a resposta comprimida leva Vary: Accept-Encoding (cache
+// compartilhado nunca entrega gzip para quem não aceita) e sai SEM
+// o ETag do arquivo — o ETag fraco do express.static identifica a
+// versão sem compressão, e o mesmo ETag nas duas versões faria o
+// navegador reaproveitar a errada num 304. O Last-Modified fica, e
+// a revalidação continua funcionando por ele; quem já tem a versão
+// sem compressão em cache e manda If-None-Match continua recebendo
+// 304 e usando a cópia dele, que é o mesmo conteúdo. O JSON da API
+// já não tinha ETag (app.disable('etag') acima). Arquivo estático
+// comprimido fica em memória (chave: caminho + ETag, que muda com
+// tamanho/data do arquivo) para o app.js não ser recomprimido a
+// cada visita; JSON dinâmico comprime na hora, é pequeno.
+const TAMANHO_MINIMO_GZIP = 1024;
+const TAMANHO_MAXIMO_BUFFER_GZIP = 8 * 1024 * 1024;
+const cacheGzipEstatico = new Map(); // "caminho|etag" -> Buffer comprimido
+function aceitaGzip(req) {
+  const cabecalho = String(req.headers['accept-encoding'] || '').toLowerCase();
+  if (!cabecalho) return false;
+  let curingaAceita = false;
+  for (const parte of cabecalho.split(',')) {
+    const [nome, ...parametros] = parte.trim().split(';');
+    const parametroQ = parametros.map((p) => p.trim())
+      .find((p) => p.startsWith('q='));
+    const qualidade = parametroQ ? parseFloat(parametroQ.slice(2)) : 1;
+    if (nome === 'gzip') return qualidade > 0; // gzip;q=0 é recusa expressa
+    if (nome === '*') curingaAceita = qualidade > 0;
+  }
+  return curingaAceita;
+}
+app.use((req, res, next) => {
+  if (req.method !== 'GET' || req.headers.range || !aceitaGzip(req)
+      || String(req.path || '').startsWith('/uploads/')) {
+    return next();
+  }
+  const writeOriginal = res.write.bind(res);
+  const endOriginal = res.end.bind(res);
+  let pedacos = [];
+  let total = 0;
+  let desistiu = false; // resposta gigante: entrega sem comprimir, em fluxo
+  const guardar = (pedaco, codificacao) => {
+    if (pedaco == null || pedaco === '') return;
+    const buffer = Buffer.isBuffer(pedaco) ? pedaco
+      : Buffer.from(pedaco, typeof codificacao === 'string' ? codificacao : 'utf8');
+    pedacos.push(buffer);
+    total += buffer.length;
+  };
+  const descarregarSemComprimir = () => {
+    desistiu = true;
+    const junto = Buffer.concat(pedacos, total);
+    pedacos = [];
+    if (junto.length) writeOriginal(junto);
+  };
+  res.write = (pedaco, codificacao, callback) => {
+    const cb = typeof codificacao === 'function' ? codificacao : callback;
+    if (desistiu) return writeOriginal(pedaco, codificacao, callback);
+    guardar(pedaco, codificacao);
+    if (total > TAMANHO_MAXIMO_BUFFER_GZIP) descarregarSemComprimir();
+    if (cb) process.nextTick(cb);
+    return true;
+  };
+  res.end = (pedaco, codificacao, callback) => {
+    const cb = typeof pedaco === 'function' ? pedaco
+      : (typeof codificacao === 'function' ? codificacao : callback);
+    if (desistiu) {
+      return endOriginal(
+        typeof pedaco === 'function' ? undefined : pedaco,
+        typeof codificacao === 'function' ? undefined : codificacao, cb);
+    }
+    if (typeof pedaco !== 'function') guardar(pedaco, codificacao);
+    const corpo = Buffer.concat(pedacos, total);
+    pedacos = [];
+    const tipo = String(res.getHeader('Content-Type') || '').toLowerCase();
+    const cacheControl = String(res.getHeader('Cache-Control') || '').toLowerCase();
+    const podeComprimir = (res.statusCode === 200 || res.statusCode === 404)
+      && corpo.length >= TAMANHO_MINIMO_GZIP
+      && /^(text\/|application\/(json|javascript|xml)\b|image\/svg\+xml\b)/.test(tipo)
+      && !res.getHeader('Content-Encoding')
+      && !res.getHeader('Content-Range')
+      && !cacheControl.includes('no-transform');
+    if (!podeComprimir) return endOriginal(corpo.length ? corpo : undefined, cb);
+    const etag = res.getHeader('ETag');
+    const chaveCache = etag ? `${req.path}|${etag}` : null;
+    let comprimido = chaveCache ? cacheGzipEstatico.get(chaveCache) : null;
+    if (comprimido) {
+      cacheGzipEstatico.delete(chaveCache); // renova a posição no cache
+      cacheGzipEstatico.set(chaveCache, comprimido);
+    } else {
+      comprimido = zlib.gzipSync(corpo, { level: 6 });
+      if (chaveCache && comprimido.length < corpo.length) {
+        cacheGzipEstatico.set(chaveCache, comprimido);
+        while (cacheGzipEstatico.size > 64) {
+          cacheGzipEstatico.delete(cacheGzipEstatico.keys().next().value);
+        }
+      }
+    }
+    if (comprimido.length >= corpo.length) return endOriginal(corpo, cb);
+    res.setHeader('Content-Encoding', 'gzip');
+    res.setHeader('Content-Length', String(comprimido.length));
+    res.removeHeader('ETag'); // ETag do arquivo é da versão sem compressão
+    res.removeHeader('Accept-Ranges'); // faixa é do arquivo, não do gzip
+    if (typeof res.vary === 'function') res.vary('Accept-Encoding');
+    return endOriginal(comprimido, cb);
+  };
   next();
 });
 
@@ -1248,8 +1365,19 @@ function cepDigitos(valor) {
 // com 8 dígitos escondidos passava e gravava o CEP "certo" de um
 // endereço digitado errado. cepDigitos continua extraindo para
 // comparar/gravar o que já foi validado e para dado antigo.
+// "00000-000" e "99999-999" também são recusados: têm o formato,
+// mas não são CEP de lugar nenhum — é o preenchimento de quem não
+// sabe o CEP, e gravado ele pré-preenche a entrega errado e a
+// coerência cidade/CEP não pega (não é faixa de Muriaé nem de
+// cidade nenhuma). Vale em todo caminho que usa esta função:
+// cadastro e perfil do cliente (camposClienteFaltando, os dois),
+// coerência cidade/CEP e a faixa de Muriaé da entrega (que já
+// recusava os dois pela faixa). Endereço da loja nas configurações
+// é texto livre do lojista e não passa por aqui, de propósito.
 function cepValido(valor) {
-  return ehTexto(valor) && /^\d{5}-?\d{3}$/.test(valor.trim());
+  if (!ehTexto(valor) || !/^\d{5}-?\d{3}$/.test(valor.trim())) return false;
+  const digitos = cepDigitos(valor);
+  return digitos !== '00000000' && digitos !== '99999999';
 }
 function cepEhMuriae(valor) {
   if (!cepValido(valor)) return false;
@@ -2390,6 +2518,9 @@ function normalizarBusca(s) {
 function singularizarPalavraBusca(palavra) {
   const p = String(palavra || '');
   if (p.length <= 3) return p;
+  // "bois" é plural de boi, não de "bol": a regra do -ois abaixo
+  // transformava a busca "bois" em "bol" e ela trazia bola, não boi.
+  if (p === 'bois') return 'boi';
   if (p.endsWith('oes')) return `${p.slice(0, -3)}ao`; // rações -> ração
   if (p.endsWith('aes')) return `${p.slice(0, -3)}ao`; // cães -> cão
   if (p.endsWith('eis')) return `${p.slice(0, -3)}el`; // papéis -> papel
@@ -2416,6 +2547,11 @@ const SINONIMOS_BUSCA = {
   // nunca regra de trocar o "a" final: "coleira" não vira "coleiro".
   castrada: 'castrado', adulta: 'adulto', idosa: 'idoso',
   media: 'medio', pequena: 'pequeno', filhota: 'filhote',
+  // "Pequenino" é o pequeno com diminutivo dentro da palavra: sem
+  // o sinônimo, "pequenino"/"pequenininho" não casava com o
+  // PEQUENO do catálogo (o diminutivo genérico gera "pequenino"
+  // como base de "pequenininho" e o sinônimo leva até "pequeno").
+  pequenino: 'pequeno', pequenina: 'pequeno',
   obesa: 'obeso', alergica: 'alergico', diabetica: 'diabetico',
   urinaria: 'urinario', digestiva: 'digestivo', cardiaca: 'cardiaco',
   higienica: 'higienico',
@@ -2436,6 +2572,27 @@ const SINONIMOS_BUSCA = {
   remedio: 'remedio', medicamento: 'remedio',
   comida: 'racao',
   cortador: 'corte',
+  // "Passarinho" é o pássaro do catálogo (bebedouro/mistura/gaiola
+  // para pássaros): sem o sinônimo achava zero, porque o diminutivo
+  // genérico (ver basesDiminutivoBusca) só casa palavra com palavra
+  // e "passarinho" sozinho não virava "passaro" no índice nem na
+  // sugestão. Não vira "ave" de propósito: ave é o grupo inteiro
+  // (ração, remédio, ninho...) e quem digita passarinho quer o
+  // produto de pássaro, não as centenas de produtos de aves.
+  passarinho: 'passaro', passarinha: 'passaro',
+  // Bifinho é o bife do catálogo (18 BIFINHO, nenhum BIFE): o
+  // diminutivo genérico não gera "bife" de "bifinho" (radical
+  // curto demais para a base em -e, ver basesDiminutivoBusca).
+  bifinho: 'bife',
+  // "Boi" é o bovino do catálogo: o catálogo nunca escreve boi
+  // (escreve BOVINO/BOVINA em osso, bebedouro, brinco, remédio) e
+  // a busca "boi" só achava a BOIA do bebedouro, pelo começo da
+  // palavra. Com o sinônimo dos dois lados, "boi"/"bois" acham o
+  // bovino e a boia sai do caminho (quem quer a boia digita boia).
+  // "Bovina" entra junto: o feminino é a mesma busca do masculino,
+  // igual às cores/adjetivos acima — sem isso, "boi" acharia o
+  // BOVINO mas não a ORELHA BOVINA.
+  boi: 'bovino', bovina: 'bovino',
 };
 // Palavra de ligação não filtra nada: "ração pra gato" é "ração gato",
 // "cor preta" é "preta" e "tamanho m" é o tamanho "m" exato ("cores"
@@ -2450,6 +2607,13 @@ const PALAVRAS_LIGACAO_BUSCA = new Set([
   'um', 'uma', 'uns', 'umas', 'e', 'em', 'no', 'na', 'nos', 'nas',
   'por', 'pela', 'ao', 'aos',
   'cor', 'core', 'tamanho',
+  // "tam" é o tamanho abreviado ("bota tam 39", "meia tam p"): é
+  // ligação igual a "tamanho", dos dois lados — o catálogo também
+  // escreve TAM (vestido/meia/peitoral) e esse TAM some do índice
+  // do mesmo jeito, então "meia tam p" continua achando a meia P.
+  // Sem isso, "bota tam 39" achava zero ("tam" só casava com
+  // "tampa") e "bota tamanho 39" achava as botas 39.
+  'tam',
 ]);
 // Unidade por extenso e a grafia "GR" do catálogo viram a abreviação
 // de sempre, dos dois lados: "15 quilos" é "15kg", "1 litro" é "1l",
@@ -2562,6 +2726,34 @@ function tokensParaBusca(s) {
   // "p/" do catálogo é "para" (ligação), não tamanho P: "COLEIRA
   // P/ CAES" não pode entrar na busca "coleira p".
   texto = texto.replace(/\bp\/\s*/g, 'para ');
+  // "c/" é "com" e "s/" é "sem", dos dois lados: o catálogo escreve
+  // "BEBEDOURO C/ BOIA", "FOICE S/CABO" e o cliente digita "com
+  // boia"/"sem cabo" (e o contrário). Antes o "c"/"s" solto virava
+  // tamanho exato de 1 letra e a busca só acertava quando a
+  // descrição escrevia com/sem por extenso. Com/sem continuam
+  // palavra de verdade (não ligação): "sem cabo" não pode trazer a
+  // foice COM cabo. Duas exceções antes da regra geral: "S/O" da
+  // Royal Canin Urinary é nome da fórmula, não "sem o" — vira o
+  // token "so" e "urinary s/o" continua achando só os 4 dela, sem
+  // trazer coador s/tela nem foice s/cabo; e "S/N" é "sem número".
+  texto = texto.replace(/\bs\/o\b/g, 'so');
+  texto = texto.replace(/\bs\/n\b/g, 'sem numero');
+  texto = texto.replace(/\bc\/\s*/g, 'com ');
+  texto = texto.replace(/\bs\/\s*/g, 'sem ');
+  // "Pasta de dente" é o gel/creme dental do catálogo: a loja não
+  // vende pasta de dente com esse nome (PASTA no catálogo é pasta
+  // de vermífugo, ENRO/HANDICAP) e a busca achava zero. A frase
+  // inteira vira o token interno "pastadente", dos dois lados:
+  // "pasta de dente", "pasta dental", "creme de dente" e "gel de
+  // dente" acham o gel e o creme dental (que ganham o token na
+  // expansão do índice, ver expansoesIndiceBusca), sem trazer a
+  // pasta de vermífugo nem o DENTAL BONE/mordedor dental, que
+  // virar só "dental" trazia na frente. "Pasta" sozinha continua
+  // achando a pasta de vermífugo, como antes, e "creme dental"/
+  // "gel dental" continuam sendo cada um o seu (o nome do produto
+  // já diz assim e a busca exata não pode alargar).
+  texto = texto.replace(/\b(?:pasta|creme|gel)\s+(?:de\s+)?dentes?\b/g, 'pastadente');
+  texto = texto.replace(/\bpasta\s+dental\b/g, 'pastadente');
   // Fração/"meio quilo" vira decimal com unidade (ver
   // fracoesParaBusca) antes de qualquer outra quebra.
   texto = fracoesParaBusca(texto);
@@ -2577,9 +2769,17 @@ function tokensParaBusca(s) {
       + (decimal || ''));
   // Dimensão de qualquer grafia é o mesmo token: "50 x 65",
   // "50x65cm" e "2em1"/"2 x 1" viram "50x65cm"/"2x1" dos dois lados.
+  // Três lados também são um token só ("40X25X25" do aquário,
+  // "30X38X38" do vaso, "152,4 X 19,0 X 31,8" da pedra): antes a
+  // regra só juntava dois lados e o terceiro grudava no token
+  // ("40x25x25" não era dimensão reconhecida e "40x25"/"aquario
+  // 40" achavam zero). "50 por 65" e o "×" de copiar/colar são a
+  // mesma dimensão escrita de outro jeito.
   texto = texto.replace(/\b(\d+)\s*em\s*(\d+)\b/g, '$1x$2');
-  texto = texto.replace(/\b(\d+(?:[.,]\d+)?)\s*x\s*(\d+(?:[.,]\d+)?)(?:\s*(cm|mm|m)\b)?/g,
-    (_t, a, b, u) => `${a.replace('.', ',')}x${b.replace('.', ',')}${u || ''}`);
+  texto = texto.replace(
+    /\b(\d+(?:[.,]\d+)?(?:\s*(?:x|×|por)\s*\d+(?:[.,]\d+)?)+)(?:\s*(cm|mm|m)\b)?/g,
+    (_t, lados, u) => lados.split(/\s*(?:x|×|por)\s*/)
+      .map((lado) => lado.replace('.', ',')).join('x') + (u || ''));
   texto = texto.replace(/(\d)[.,](\d)/g, '$1,$2');
   texto = texto.replace(/\b(?:quilos?|kilos?)\b/g, 'kg');
   texto = texto.replace(
@@ -2694,12 +2894,21 @@ function juncoesVizinhasBusca(tokens) {
 //   "xg"; produto que um dia diga XG também entra como GG e EXG,
 //   para a busca por qualquer grafia achar. GG e EXG entre si
 //   continuam distintos ("gg" não traz só-EXG e vice-versa).
+// - Gel/creme dental é a "pasta de dente" do cliente: o produto
+//   com gel/creme + dental no mesmo campo também é indexado com
+//   o token interno "pastadente", que é o que a frase digitada
+//   vira (ver tokensParaBusca). DENTAL BONE e mordedor dental
+//   não ganham o token: não são pasta de dente.
 function expansoesIndiceBusca(canonicos) {
   const extras = [];
   for (const t of canonicos) {
     if (t === 'peitoral') extras.push('coleira');
     if (t === 'gg' || t === 'exg') extras.push('xg');
     if (t === 'xg') extras.push('gg', 'exg');
+  }
+  if (canonicos.includes('dental')
+      && (canonicos.includes('gel') || canonicos.includes('creme'))) {
+    extras.push('pastadente');
   }
   return extras;
 }
@@ -2767,9 +2976,85 @@ function partesMedidaBusca(token) {
 // é SEMPRE tamanho exato, acompanhada ou não (decisão do dono):
 // "coleira g" é a coleira tamanho G, nunca a de 500GR/250GR — em
 // troca, "sachê g"/"shampoo l" não valem mais como unidade.
+// Diminutivo é a mesma busca da palavra normal, dos dois lados:
+// quem digita "coleirinha"/"caminha"/"brinquedinho"/"petisquinho"/
+// "comidinha"/"tapetinho" quer a coleira/cama/brinquedo/petisco/
+// ração/tapete do catálogo (achava zero ou só o produto que por
+// acaso diz o diminutivo no nome), e quem digita "sapato"/"bife"/
+// "pinto"/"osso" quer também o SAPATINHO/BIFINHO/PINTINHO/OSSINHO
+// do catálogo (o começo da palavra não casava: sapato x sapatinho).
+// A base é candidata, não troca definitiva: "casinha" gera casa
+// (e "tapetinho" gera tapeto/tapete) e só casa se o token for
+// exatamente uma delas — a vogal final que o diminutivo engoliu
+// não dá para saber por inteiro (casa->casinha, caso->casinho,
+// peixe->peixinho, filhote->filhotinho), mas o gênero do sufixo
+// manda: -inha gera base em -a, -inho em -o, e a base em -e só
+// entra onde ela é plausível (radical comprido terminado em
+// t/d/x/v/f: tapete, grande, peixe, chave) — sem isso "patinha"
+// trazia o PATÊ na frente e "carinha" trazia os produtos CARE.
+// Base em -io/-ia também entra (remedio->remedinho, historia->
+// historinha: o i do radical some no diminutivo). A grafia que muda
+// também entra: petisco->petisquinho, porco->porquinho, rosca->
+// rosquinha, frango->franguinho, boca->boquinha (qu/gu voltam a
+// c/g) sem perder lingua->linguinha/agua->aguinha, em que o gu é
+// da palavra. "-zinho" guarda a palavra inteira (raçãozinha->
+// racao, sachezinho->sache, arranhadorzinho->arranhador,
+// pezinho->pe). A base ainda passa pelo sinônimo (comidinha->
+// comida->racao, cachorrinho->cachorro->cao). Palavra que só
+// PARECE diminutivo não entra: caminho não é cama, carinho não é
+// cara, focinho não é foco, galinha não é gala, farinha não é
+// fara — as de radical curto (ninho, vinho, linha, rainha) já
+// caem fora pelo tamanho mínimo do radical.
+const NAO_EH_DIMINUTIVO_BUSCA = new Set([
+  'caminho', 'carinho', 'focinho', 'golfinho', 'espinho', 'cominho',
+  'sobrinho', 'sobrinha', 'padrinho', 'madrinha', 'marinho',
+  'galinha', 'farinha', 'sardinha', 'andorinha', 'campainha',
+  'vizinha', 'ladainha',
+]);
+const cacheBasesDiminutivoBusca = new Map();
+function basesDiminutivoBusca(palavra) {
+  const guardadas = cacheBasesDiminutivoBusca.get(palavra);
+  if (guardadas) return guardadas;
+  let bases = [];
+  if (/^[a-z]+$/.test(palavra) && !NAO_EH_DIMINUTIVO_BUSCA.has(palavra)) {
+    if (/(?:zinho|zinha)$/.test(palavra)) {
+      const radical = palavra.slice(0, -5);
+      if (radical.length >= 3 || radical === 'pe') bases = [radical];
+    } else if (/(?:inho|inha)$/.test(palavra)) {
+      const radical = palavra.slice(0, -4);
+      if (radical.length >= 3) {
+        const feminino = palavra.endsWith('inha');
+        bases = [radical + (feminino ? 'a' : 'o'),
+          radical + (feminino ? 'ia' : 'io')];
+        if (radical.length >= 4 && /[tdxvf]$/.test(radical)) {
+          bases.push(`${radical}e`);
+        }
+        if (radical.endsWith('qu')) {
+          bases.push(radical.slice(0, -2) + (feminino ? 'ca' : 'co'));
+        }
+        if (radical.endsWith('gu')) {
+          bases.push(radical.slice(0, -2) + (feminino ? 'ga' : 'go'));
+        }
+      }
+    }
+  }
+  bases = [...new Set(bases.flatMap((base) =>
+    [base, SINONIMOS_BUSCA[base]].filter(Boolean)))];
+  if (cacheBasesDiminutivoBusca.size > 20000) cacheBasesDiminutivoBusca.clear();
+  cacheBasesDiminutivoBusca.set(palavra, bases);
+  return bases;
+}
+function diminutivoCasaBusca(token, palavra) {
+  if (!/(?:inho|inha)$/.test(token) && !/(?:inho|inha)$/.test(palavra)) {
+    return false;
+  }
+  return basesDiminutivoBusca(palavra).includes(token)
+    || basesDiminutivoBusca(token).includes(palavra);
+}
 function partesDimensaoBusca(token) {
-  const m = String(token).match(/^(\d+(?:,\d+)?)x(\d+(?:,\d+)?)(cm|mm|m)?$/);
-  return m ? { a: m[1], b: m[2], unidade: m[3] || '' } : null;
+  const m = String(token)
+    .match(/^(\d+(?:,\d+)?(?:x\d+(?:,\d+)?)+)(cm|mm|m)?$/);
+  return m ? { lados: m[1].split('x'), unidade: m[2] || '' } : null;
 }
 const BASE_COMPRIMENTO_BUSCA = { mm: 1, cm: 10, m: 1000 };
 function valorComprimentoBusca(numero, unidade) {
@@ -2779,15 +3064,35 @@ function valorComprimentoBusca(numero, unidade) {
 function dimensaoCasaBusca(token, palavra) {
   const a = partesDimensaoBusca(palavra);
   const b = partesDimensaoBusca(token);
-  if (!a || !b) return false;
+  if (!a || !b || a.lados.length > b.lados.length) return false;
+  // Dimensão parcial casa com a dimensão maior que contém os lados
+  // procurados: "40x25" acha o aquário "40X25X25" e "30x38" acha o
+  // vaso "30X38X38" — quem digita dois lados não pode ficar sem o
+  // produto porque o catálogo escreveu os três. A ordem dos lados
+  // não manda ("tapete 65x50" é o tapete 50x65 virado), mas cada
+  // lado procurado consome um lado do produto: "25x25" casa com
+  // 40x25x25 e "40x40" não. Dimensão procurada com MAIS lados que
+  // a do produto não casa (40x25x25 não é o tapete 40x25).
   // Com/sem unidade é a mesma dimensão ("50x65" acha "50x65cm" e o
-  // contrário); com unidade dos dois lados, converte ("50x65cm" é
-  // "500x650mm").
-  if (!a.unidade || !b.unidade) return a.a === b.a && a.b === b.b;
-  return Math.abs(valorComprimentoBusca(a.a, a.unidade)
-      - valorComprimentoBusca(b.a, b.unidade)) < 0.001
-    && Math.abs(valorComprimentoBusca(a.b, a.unidade)
-      - valorComprimentoBusca(b.b, b.unidade)) < 0.001;
+  // contrário, valor cru); com unidade dos dois lados, converte
+  // ("50x65cm" é "500x650mm"). "2em1"/"2x1" continua exato: os
+  // dois lados precisam estar no produto, então 2x1 não traz o
+  // shampoo 10x1 nem o 5x1. Fórmula com hífen (10-10-10) nem
+  // chega aqui: é token de hífen, não dimensão.
+  const restantes = [...b.lados];
+  return a.lados.every((lado) => {
+    const indice = restantes.findIndex((outro) => {
+      if (!a.unidade || !b.unidade) {
+        return Math.abs(parseFloat(lado.replace(',', '.'))
+          - parseFloat(outro.replace(',', '.'))) < 0.001;
+      }
+      return Math.abs(valorComprimentoBusca(lado, a.unidade)
+        - valorComprimentoBusca(outro, b.unidade)) < 0.001;
+    });
+    if (indice < 0) return false;
+    restantes.splice(indice, 1);
+    return true;
+  });
 }
 function tokenCasaPalavraBusca(token, palavra, totalPalavras = 2) {
   // 1 letra é tamanho exato sempre ("coleira g" não traz gramas);
@@ -2798,8 +3103,26 @@ function tokenCasaPalavraBusca(token, palavra, totalPalavras = 2) {
     return token === palavra || (!!medida && medida.unidade === palavra);
   }
   if (/^\d+(,\d+)?$/.test(palavra)) {
+    if (token === palavra) return true;
     const medida = partesMedidaBusca(token);
-    return token === palavra || (!!medida && medida.numero === palavra);
+    if (medida && medida.numero === palavra) return true;
+    // Número solto casa com o LADO da dimensão: "tapete 50" e
+    // "tapete 65" acham o tapete gelado 50X65 (antes só achavam o
+    // tapete higiênico de 50UN e o 65 achava zero), "aquario 40"
+    // acha o aquário 40X25X25 e "colar 50" o colar 3,5X50CM. O
+    // lado vale cru (agulha 40 é a de 1,2X40MM) e também em cm,
+    // que é como o cliente lê tapete/aquário (dimensão sem unidade
+    // é cm; lado em mm/m converte). Lado é exato: "tapete 5" não
+    // casa com 50X65 e medida com unidade continua exata ("1kg"
+    // não casa "10,1kg", ramo de baixo).
+    const dim = partesDimensaoBusca(token);
+    if (!dim) return false;
+    const alvo = parseFloat(palavra.replace(',', '.'));
+    return dim.lados.some((lado) => {
+      const cru = parseFloat(lado.replace(',', '.'));
+      const emCm = valorComprimentoBusca(lado, dim.unidade || 'cm') / 10;
+      return Math.abs(cru - alvo) < 0.001 || Math.abs(emCm - alvo) < 0.001;
+    });
   }
   if (partesDimensaoBusca(palavra)) {
     return dimensaoCasaBusca(token, palavra);
@@ -2813,13 +3136,12 @@ function tokenCasaPalavraBusca(token, palavra, totalPalavras = 2) {
     const medidaPalavra = partesMedidaBusca(palavra);
     if (dim && medidaPalavra && BASE_COMPRIMENTO_BUSCA[medidaPalavra.unidade]) {
       const alvo = valorComprimentoBusca(medidaPalavra.numero, medidaPalavra.unidade);
-      const lados = dim.unidade
-        ? [valorComprimentoBusca(dim.a, dim.unidade),
-          valorComprimentoBusca(dim.b, dim.unidade)]
-        // Dimensão sem unidade no catálogo é cm ("40x50" do tapete):
-        // "50cm"/"500mm" casam o lado, "1m" não casa o "2em1".
-        : [valorComprimentoBusca(dim.a, 'cm'),
-          valorComprimentoBusca(dim.b, 'cm')];
+      // Dimensão sem unidade no catálogo é cm ("40x50" do tapete):
+      // "50cm"/"500mm" casam o lado, "1m" não casa o "2em1". Vale
+      // para qualquer lado, inclusive o terceiro do aquário
+      // 40X25X25 ("aquario 25cm" acha).
+      const lados = dim.lados.map((lado) =>
+        valorComprimentoBusca(lado, dim.unidade || 'cm'));
       if (lados.some((lado) => Math.abs(lado - alvo) < 0.001)) return true;
     }
     // Medida equivalente em outra unidade é a mesma medida:
@@ -2861,7 +3183,21 @@ function tokenCasaPalavraBusca(token, palavra, totalPalavras = 2) {
     return token === palavra
       || (token.startsWith(palavra) && !/\d/.test(token[palavra.length] || ''));
   }
-  return token.startsWith(palavra);
+  // "com"/"sem" são palavra inteira, não começo de palavra: "sem
+  // cabo" não pode casar com SEMENTEIRA nem "com guizo" com
+  // COMEDOURO/COMBO pelo prefixo — é o com/sem do "c/"/"s/" do
+  // catálogo (ver tokensParaBusca) e a distinção com x sem é o
+  // sentido da busca. "so" é o token interno do "S/O" da Royal
+  // Canin: exato também, senão "urinary s/o" trazia SOFT/SOLUCAO
+  // pelo começo da palavra.
+  if (palavra === 'com' || palavra === 'sem' || palavra === 'so') {
+    return token === palavra;
+  }
+  if (token.startsWith(palavra)) return true;
+  // Diminutivo dos dois lados (ver basesDiminutivoBusca):
+  // "coleirinha" casa com o token "coleira" e "sapato" casa com o
+  // token "sapatinho", sem alargar o começo de palavra acima.
+  return diminutivoCasaBusca(token, palavra);
 }
 function correspondePalavraBusca(texto, palavra, totalPalavras = 2) {
   const tokens = Array.isArray(texto) ? texto : texto.split(' ').filter(Boolean);
@@ -3100,7 +3436,11 @@ function vocabularioBusca(ativas) {
   const vocabulario = new Map(); // palavra -> quantos produtos
   for (const e of ativas) {
     for (const t of new Set([...e.tokensNome, ...e.tokensDescricao])) {
-      if (/^[a-z]{4,}$/.test(t)) vocabulario.set(t, (vocabulario.get(t) || 0) + 1);
+      // "pastadente" é token interno da frase "pasta de dente":
+      // nunca pode aparecer como sugestão "você quis dizer".
+      if (t !== 'pastadente' && /^[a-z]{4,}$/.test(t)) {
+        vocabulario.set(t, (vocabulario.get(t) || 0) + 1);
+      }
     }
   }
   // Apelido de sinônimo também é candidata: o índice guarda "cao",

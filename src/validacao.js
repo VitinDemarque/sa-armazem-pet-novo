@@ -14,7 +14,13 @@ function emailValidoEntrada(email) {
   // a@exemplo..com, a@.exemplo.com e josé@... no cadastro, mas o campo
   // de login do navegador barrava — conta criada e inacessível, sem
   // recuperação de senha para salvar. Só ASCII, sem ponto dobrado nem
-  // ponto/hífen nas pontas de cada parte do domínio.
+  // ponto/hífen nas pontas de cada parte do domínio. Cada rótulo do
+  // domínio tem no máximo 63 caracteres (limite do DNS): rótulo maior
+  // não é domínio de verdade e o navegador/servidor de e-mail recusa —
+  // conta com ele nasceria inacessível do mesmo jeito. Vale para todo
+  // caminho que usa esta função: cadastro, troca de e-mail do cliente
+  // e do lojista, solicitar acesso, adicionar à equipe e os scripts
+  // de terminal (criar-admin-total/trocar-senha-admin).
   if (!ehTexto(email)) return false;
   const e = email.trim();
   if (e.length > LIMITE_EMAIL || !/^[\x21-\x7e]+$/.test(e)) return false;
@@ -26,7 +32,8 @@ function emailValidoEntrada(email) {
   const rotulos = dominio.split('.');
   if (rotulos.length < 2) return false;
   if (!/^[A-Za-z]{2,}$/.test(rotulos[rotulos.length - 1])) return false;
-  return rotulos.every((r) => /^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$/.test(r));
+  return rotulos.every((r) => r.length <= 63
+    && /^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$/.test(r));
 }
 
 // Forma comparável da senha/palavra: sem acento, caixa nem símbolo
@@ -71,8 +78,9 @@ function senhaNovaValida(senha, contexto = {}) {
   // Contexto da conta (quando quem chama sabe): o próprio telefone
   // — com DDD, sem DDD ou com o 55 na frente, formatado ou não — e
   // o começo do e-mail (antes do @, ou a primeira parte dele),
-  // sozinhos ou com número no fim, também são senha óbvia. Sem
-  // contexto (scripts de terminal) valem só as regras de cima.
+  // sozinhos ou com número no fim, também são senha óbvia. Os
+  // scripts de terminal passam o mesmo contexto (e-mail da conta
+  // e, na troca, o telefone gravado): a regra é uma só.
   const dados = contexto && typeof contexto === 'object' ? contexto : {};
   const digitosTelefone = String(dados.telefone || '').replace(/\D/g, '');
   if (digitosTelefone.length >= 8) {
