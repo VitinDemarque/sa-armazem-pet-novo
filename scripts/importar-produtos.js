@@ -264,10 +264,13 @@ for (const p of produtos) {
     invalido('ativo não veio explícito no seed (precisa ser true/false ou 1/0)'); continue;
   }
   const ativoSeed = (p.ativo === true || p.ativo === 1) ? 1 : 0;
-  // Fracionado é granel (kg): trunca. Negativo/absurdo não entra.
+  // Estoque fracionado (granel em kg na planilha, ex.: 2,9) NÃO
+  // trunca em silêncio para 2: é relatado como inválido nomeando o
+  // valor, igual a negativo/absurdo — quem corrige é o seed.
   if (typeof p.estoque !== 'number' || !Number.isFinite(p.estoque)
+      || !Number.isInteger(p.estoque)
       || p.estoque < 0 || p.estoque > 1000000) {
-    invalido(`estoque inválido (${p.estoque}) — precisa ser de 0 a 1.000.000`); continue;
+    invalido(`estoque inválido (${p.estoque}) — precisa ser número inteiro de 0 a 1.000.000`); continue;
   }
   if (p.categoria != null && (typeof p.categoria !== 'string'
       || p.categoria.trim().length > 80
@@ -329,7 +332,7 @@ for (const p of produtos) {
       slugsCategoria.set(slug, categoriaResolvida);
     }
   }
-  const estoqueSeed = Math.trunc(p.estoque);
+  const estoqueSeed = p.estoque; // já validado inteiro acima
   // Identidade: mapa primeiro (excluído/renomeado), depois nome igual.
   const mapa = mapaSeed.get(chave);
   if (mapa && mapa.produto_id == null) {

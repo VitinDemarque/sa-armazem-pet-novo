@@ -908,9 +908,11 @@ function importarSeedProdutos() {
       // item sem o campo não nasce inativo em silêncio — é pulado,
       // igual à reimportação relata como inválido.
       if (![true, false, 1, 0].includes(p.ativo)) continue;
-      // Estoque fracionado é granel (kg) da planilha: trunca como
-      // sempre foi. Negativo ou absurdo é que não entra.
+      // Estoque fracionado (granel em kg da planilha) não trunca em
+      // silêncio: item pulado, igual à reimportação, que relata o
+      // valor como inválido. Negativo ou absurdo também não entra.
       if (typeof p.estoque !== 'number' || !Number.isFinite(p.estoque)
+          || !Number.isInteger(p.estoque)
           || p.estoque < 0 || p.estoque > 1000000) continue;
       const chave = chaveNomeSeed(p.nome);
       // Duplicado só por pontuação/espaço ("Produto!" x "Produto")
@@ -973,7 +975,7 @@ function importarSeedProdutos() {
         preco,
         categoriaId(categoria),
         imagemSeed,
-        Math.trunc(p.estoque),
+        p.estoque, // já validado inteiro acima
         p.ativo ? 1 : 0,
       );
       gravarMapa.run(chave, semBidiInvisivelDb(p.nome).trim(), r.lastInsertRowid);

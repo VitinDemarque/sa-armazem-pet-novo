@@ -4384,7 +4384,13 @@ function pagamentoEhDinheiro(pagamento) {
 function trocoDoCorpo(corpo) {
   const bruto = corpo && typeof corpo === 'object' ? corpo.troco_para : null;
   if (bruto == null || bruto === '') return null;
-  return dinheiro(bruto);
+  // Sem o teto de preço (R$ 1 milhão): o teto do troco é a faixa do
+  // total do pedido + R$ 500, conferida na rota — pedido acima de
+  // R$ 1 milhão com troco dentro da faixa não é "valor inválido".
+  // Valor absurdo continua recusado lá, pela faixa. Aqui também vale
+  // para o resumo de idempotência antigo (incluirTroco): troco
+  // gravado acima de R$ 1 milhão precisa conferir com o reenvio.
+  return dinheiro(bruto, Number.POSITIVE_INFINITY);
 }
 function resumoCorpoPedido(corpo, clienteId, opcoes = {}) {
   // Observação, complemento, referência e troco NÃO entram (igual à
@@ -4520,10 +4526,11 @@ function responderPedidoRepetido(req, res, pedidoExistente) {
 
 // A chave da previsão inclui a janela de 1 a 2 horas: janela de
 // horas atrás (checkout aberto das 9h07 às 11h30) não confere e o
-// pedido para para reconfirmar. Mas o minuto virando entre a tela
-// conferir e o servidor gravar não pode virar loop de 409 a cada
-// minuto: só a janela andando até 2 minutos, com todo o resto da
-// chave igual, ainda confere.
+// pedido para para reconfirmar. Mas a janela andando entre a tela
+// conferir e o servidor gravar não pode virar loop de 409: só a
+// janela andando até 15 minutos (mesma tolerância da tela depois
+// do pop-up e do protótipo), com todo o resto da chave igual,
+// ainda confere.
 function previsaoEsperadaConfere(esperada, atual) {
   if (esperada === atual) return true;
   if (!ehTexto(esperada) || !ehTexto(atual)) return false;
@@ -4535,8 +4542,8 @@ function previsaoEsperadaConfere(esperada, atual) {
   const a = janelaDe(esperada);
   const b = janelaDe(atual);
   return !!a && !!b && a.resto === b.resto
-    && Math.abs(a.inicio - b.inicio) <= 2
-    && Math.abs(a.fim - b.fim) <= 2;
+    && Math.abs(a.inicio - b.inicio) <= 15
+    && Math.abs(a.fim - b.fim) <= 15;
 }
 
 app.post('/api/pedidos', (req, res) => {
@@ -4623,7 +4630,10 @@ app.post('/api/pedidos', (req, res) => {
   }
   // Troco só faz sentido pagando em dinheiro: em outra forma, valor
   // de troco vindo no envio é recusado em vez de gravado à toa.
-  const trocoPara = troco_para == null || troco_para === '' ? null : dinheiro(troco_para);
+  // Sem o teto de preço: quem limita o troco é a faixa total + R$ 500
+  // conferida abaixo, depois do total esperado (ver trocoDoCorpo).
+  const trocoPara = troco_para == null || troco_para === ''
+    ? null : dinheiro(troco_para, Number.POSITIVE_INFINITY);
   if (troco_para != null && troco_para !== '' && pagamentoFinal !== 'Dinheiro') {
     return erro(res, 400, 'Troco só vale para pagamento em dinheiro.');
   }
@@ -7408,25 +7418,27 @@ function ajustarEstoquePedido(itens, sinal, pedidoId = null) {
       variante = varianteDoCarrinho(
         item.produto_id, item.variante_id || null, item.variante_rotulo || '');
       if (!variante) {
-        // Legado: opção removida depois do pedido e produto hoje sem
-        // opções — a devolução cai no estoque do produto, não some.
+        // Na baixa (reabrir cancelado), opção que não existe mais
+        // barra a reabertura nomeando a opção removida — inclusive
+        // quando TODAS as opções foram removidas e o produto hoje
+        // não tem opção nenhuma: baixar do estoque base seria
+        // entregar sem baixar a opção que o cliente escolheu (e a
+        // mensagem antiga, "estoque insuficiente, restam 0", não
+        // dizia o que aconteceu). Nada baixa: quem chamou desfaz a
+        // transação e o status não muda.
+        if (sinal < 0) {
+          return `Não dá para reativar o pedido: a opção ${item.variante_rotulo || ''} de ${item.nome} não existe mais na loja.`;
+        }
+        // Devolução (cancelar): opção removida depois do pedido e
+        // produto hoje sem opções — a devolução cai no estoque do
+        // produto, não some. Com outras opções restantes, não há o
+        // que ajustar (devolver ao base inflaria estoque invisível).
         const produtoBase = db.prepare('SELECT * FROM produtos WHERE id = ?').get(item.produto_id);
         const temOpcoesHoje = produtoBase
           && db.prepare('SELECT 1 FROM variantes WHERE produto_id = ? LIMIT 1').get(item.produto_id);
         if (produtoBase && !temOpcoesHoje) {
-          if (sinal < 0 && item.quantidade > produtoBase.estoque) {
-            return `Estoque insuficiente para reativar o pedido: ${item.nome}. Restam ${produtoBase.estoque}.`;
-          }
           db.prepare('UPDATE produtos SET estoque = estoque + ?, versao = versao + 1 WHERE id = ?')
             .run(sinal * item.quantidade, item.produto_id);
-          continue;
-        }
-        // Na devolução (cancelar) não há o que ajustar; na baixa
-        // (reabrir cancelado), item que não existe mais barra a
-        // reabertura — senão o pedido volta e chega a entregue sem
-        // baixar estoque nenhum.
-        if (sinal < 0) {
-          return `Não dá para reativar o pedido: a opção ${item.variante_rotulo || ''} de ${item.nome} não existe mais na loja.`;
         }
         continue;
       }

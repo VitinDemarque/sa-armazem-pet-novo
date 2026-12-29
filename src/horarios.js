@@ -429,7 +429,7 @@ const FULFILLMENT_PAUSA = {
 };
 const MAX_PAUSAS = 50;
 const MAX_MOTIVO_PAUSA = 80;
-const MAX_PAUSA_MINUTOS = 7 * 24 * 60; // teto de 7 dias por pausa
+const MAX_PAUSA_MINUTOS = 31 * 24 * 60; // teto de 31 dias por pausa (igual ao protótipo)
 function truncarMinuto(data) {
   return new Date(Math.floor(data.getTime() / 60000) * 60000);
 }
@@ -439,8 +439,29 @@ function truncarMinuto(data) {
 function instanteComFuso(valor) {
   if (typeof valor !== 'string') return null;
   const texto = valor.trim();
-  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$/i
-    .test(texto)) return null;
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$/i
+    .exec(texto);
+  if (!m) return null;
+  // Data/hora precisa EXISTIR: o Date rola 31/02 para 03/03 e
+  // 24:00 para o dia seguinte em silêncio — pausa agendada pela API
+  // cairia noutro dia sem ninguém perceber. Confere cada parte
+  // (ano bissexto inclusive) antes de aceitar o instante.
+  const [ano, mes, dia, hora, minuto, segundo] = m.slice(1, 7)
+    .map((parte) => (parte == null ? 0 : Number(parte)));
+  if (mes < 1 || mes > 12 || hora > 23 || minuto > 59 || segundo > 59) {
+    return null;
+  }
+  const conferencia = new Date(Date.UTC(ano, mes - 1, dia));
+  if (conferencia.getUTCFullYear() !== ano
+      || conferencia.getUTCMonth() !== mes - 1
+      || conferencia.getUTCDate() !== dia) return null;
+  if (m[7].toUpperCase() !== 'Z') {
+    const fuso = m[7].replace(':', '');
+    const horaFuso = Number(fuso.slice(1, 3));
+    const minutoFuso = Number(fuso.slice(3, 5));
+    if (horaFuso > 14 || minutoFuso > 59
+        || (horaFuso === 14 && minutoFuso > 0)) return null;
+  }
   const data = new Date(texto);
   return Number.isNaN(data.getTime()) ? null : data;
 }
@@ -505,7 +526,12 @@ function normalizarPausas(valor, agora = new Date()) {
   for (const item of lista) {
     const pausa = normalizarUmaPausa(item, agora);
     if (!pausa) continue;
-    const chave = `${pausa.startsAt}|${pausa.endsAt}|${pausa.fulfillment}|${pausa.reason}`;
+    // Mesmo período e mesmo escopo é a MESMA pausa, mesmo com
+    // motivo diferente: o id nasce de período+escopo, então duas
+    // assim teriam o mesmo id e o cliente veria um motivo só.
+    // Na leitura (banco antigo/manual) fica a primeira; ao salvar,
+    // validarPausas recusa a repetida nomeando a que já existe.
+    const chave = `${pausa.startsAt}|${pausa.endsAt}|${pausa.fulfillment}`;
     if (vistas.has(chave)) continue;
     vistas.add(chave);
     pausas.push(pausa);
@@ -554,7 +580,7 @@ function instanteSaoPaulo(ano, mes, dia, hora, minuto) {
 }
 // Valida a lista de pausas vinda da tela/API (modelo do protótipo).
 // Cada pausa: startsAt/endsAt ISO com fuso, fim depois do início,
-// no máximo 7 dias, início no máximo 3 anos à frente, fulfillment
+// no máximo 31 dias, início no máximo 3 anos à frente, fulfillment
 // válido e reason de até 80 caracteres. Pausa já vencida é recusada
 // nomeando o período (quem salva de novo a lista com uma pausa que
 // venceu no meio deve tirá-la — a rota de config já descarta as que
@@ -581,7 +607,7 @@ function validarPausas(valor, agora = new Date()) {
     const inicioBruto = instanteComFuso(item.startsAt ?? item.inicio);
     const fimBruto = instanteComFuso(item.endsAt ?? item.fim ?? item.ate);
     if (!inicioBruto || !fimBruto) {
-      return { erro: 'Informe o início e o fim da pausa com data, hora e fuso (ex.: 2026-12-27T15:00:00-03:00). Horário sem fuso não entra, para a pausa não cair na hora errada.' };
+      return { erro: 'Informe o início e o fim da pausa com data que existe, hora e fuso (ex.: 2026-12-27T15:00:00-03:00). Data inexistente (31/02), 24:00 e horário sem fuso não entram, para a pausa não cair no dia ou na hora errada.' };
     }
     const inicio = truncarMinuto(inicioBruto);
     const fim = truncarMinuto(fimBruto);
@@ -589,7 +615,7 @@ function validarPausas(valor, agora = new Date()) {
       return { erro: 'O fim da pausa precisa ser depois do início. Confira os horários e tente de novo.' };
     }
     if (fim.getTime() - inicio.getTime() > MAX_PAUSA_MINUTOS * 60000) {
-      return { erro: 'Cada pausa pode durar no máximo 7 dias. Para fechar por mais tempo, use as datas fechadas em Feriados.' };
+      return { erro: 'Cada pausa pode durar no máximo 31 dias. Para fechar por mais tempo, use as datas fechadas em Feriados.' };
     }
     if (inicio > limiteInicio) {
       return { erro: `A pausa está longe demais: só dá para agendar pausa até ${MAX_ANOS_DATA_FUTURA} anos à frente. Confira se a data não foi digitada errada.` };
@@ -607,6 +633,15 @@ function validarPausas(valor, agora = new Date()) {
       agora);
     if (!pausa) {
       return { erro: 'Pausa em formato inválido. Recarregue a página e tente de novo.' };
+    }
+    // Repetida (mesmo período e escopo, motivo igual ou não) não
+    // entra: as duas teriam o mesmo id e o cliente veria um motivo
+    // só, sem saber qual vale. Recusa nomeando a que já existe —
+    // para trocar o motivo, cancela a atual e agenda de novo.
+    const repetida = pausas.find((p) => p.startsAt === pausa.startsAt
+      && p.endsAt === pausa.endsAt && p.fulfillment === pausa.fulfillment);
+    if (repetida) {
+      return { erro: `Já existe uma pausa de ${repetida.fulfillment} ${textoPeriodoPausa(repetida)}${textoMotivoPausa(repetida)}: o mesmo período não entra duas vezes. Para mudar o motivo, cancele essa pausa e agende de novo.` };
     }
     pausas.push(pausa);
   }
@@ -647,7 +682,7 @@ function validarPausa(valor, agora = new Date()) {
     const duracao = valor.duracao_minutos;
     if (!Number.isInteger(duracao) || duracao < 5
         || duracao > MAX_PAUSA_MINUTOS) {
-      return { erro: 'A pausa precisa durar de 5 minutos a 7 dias. Escolha uma duração (ex.: 1 hora) ou um horário de retorno.' };
+      return { erro: 'A pausa precisa durar de 5 minutos a 31 dias. Escolha uma duração (ex.: 1 hora) ou um horário de retorno.' };
     }
     // Sem +1 minuto: 60 min às 15h34:27 volta às 16h34 (truncado).
     ate = truncarMinuto(new Date(agora.getTime() + duracao * 60000));
@@ -665,7 +700,7 @@ function validarPausa(valor, agora = new Date()) {
   } else {
     ate = instanteComFuso(valor.ate);
     if (!ate) {
-      return { erro: 'Horário de retorno da pausa inválido: informe data e hora com fuso (ex.: 2026-12-27T15:00:00-03:00), ou escolha uma duração (ex.: 1 hora).' };
+      return { erro: 'Horário de retorno da pausa inválido: informe data que existe, hora e fuso (ex.: 2026-12-27T15:00:00-03:00) — 31/02 e 24:00 não valem —, ou escolha uma duração (ex.: 1 hora).' };
     }
     ate = truncarMinuto(ate);
   }
@@ -673,7 +708,7 @@ function validarPausa(valor, agora = new Date()) {
     return { erro: 'O retorno da pausa já passou: escolha um horário daqui para frente.' };
   }
   if (ate.getTime() - agora.getTime() > MAX_PAUSA_MINUTOS * 60000) {
-    return { erro: 'A pausa pode durar no máximo 7 dias. Para fechar por mais tempo, use as datas fechadas em Feriados.' };
+    return { erro: 'A pausa pode durar no máximo 31 dias. Para fechar por mais tempo, use as datas fechadas em Feriados.' };
   }
   const pausa = normalizarUmaPausa({
     startsAt: truncarMinuto(agora).toISOString(),
