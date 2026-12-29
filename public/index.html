@@ -111,6 +111,7 @@
           <h2 class="section-title" id="titulo-produtos">Nossos produtos</h2>
           <button type="button" class="btn-ghost" id="btn-voltar-ofertas" onclick="voltarOfertas()" hidden>← Voltar à loja</button>
         </div>
+        <p class="empty empty-compact busca-sugerida" id="busca-sugerida" hidden></p>
         <div class="produtos" id="produtos"></div>
         <div id="produtos-mais"></div>
         <p class="empty" id="produtos-vazio" hidden>
@@ -200,7 +201,7 @@
           </div>
           <p class="muted">Com a conta, seus dados já vêm preenchidos no checkout e você acompanha seus pedidos aqui.</p>
           <form novalidate onsubmit="loginCliente(event)">
-            <label>E-mail <input type="email" id="login-email" autocomplete="email" maxlength="254" required></label>
+            <label>E-mail <input type="email" id="login-email" autocomplete="username" maxlength="254" required></label>
             <label>Senha <input type="password" id="login-senha" autocomplete="current-password" maxlength="1024" required></label>
             <p class="muted small" id="login-senha-aviso" role="status" aria-live="polite" hidden></p>
             <button class="btn-primary btn-block" type="submit">Entrar</button>
@@ -222,7 +223,7 @@
             <p class="cep-status muted small" id="reg-cep-status" role="status" aria-live="polite" hidden></p>
             <label>Endereço (rua/av.) <input type="text" id="reg-endereco" autocomplete="street-address" maxlength="200" required></label>
             <div class="grid-2">
-              <div class="campo-numero"><label>Número <input type="text" id="reg-numero" autocomplete="address-line2" maxlength="20" required></label><label class="check sem-numero"><input type="checkbox" id="reg-sem-numero" onchange="alternarSemNumero('reg')"> Sem número</label></div>
+              <div class="campo-numero"><label>Número <input type="text" id="reg-numero" autocomplete="off" maxlength="20" required></label><label class="check sem-numero"><input type="checkbox" id="reg-sem-numero" onchange="alternarSemNumero('reg')"> Sem número</label></div>
               <label>Bairro <input type="text" id="reg-bairro" autocomplete="address-level3" maxlength="100" required></label>
             </div>
             <label>Cidade <input type="text" id="reg-cidade" autocomplete="address-level2" maxlength="80" required></label>
@@ -282,7 +283,7 @@
               <p class="cep-status muted small" id="perfil-cep-status" role="status" aria-live="polite" hidden></p>
               <label>Endereço (rua/av.) <input type="text" id="perfil-endereco" autocomplete="street-address" maxlength="200" required></label>
               <div class="grid-2">
-                <div class="campo-numero"><label>Número <input type="text" id="perfil-numero" autocomplete="address-line2" maxlength="20" required></label><label class="check sem-numero"><input type="checkbox" id="perfil-sem-numero" onchange="alternarSemNumero('perfil')"> Sem número</label></div>
+                <div class="campo-numero"><label>Número <input type="text" id="perfil-numero" autocomplete="off" maxlength="20" required></label><label class="check sem-numero"><input type="checkbox" id="perfil-sem-numero" onchange="alternarSemNumero('perfil')"> Sem número</label></div>
                 <label>Bairro <input type="text" id="perfil-bairro" autocomplete="address-level3" maxlength="100" required></label>
               </div>
               <label>Cidade <input type="text" id="perfil-cidade" autocomplete="address-level2" maxlength="80" required></label>
@@ -302,8 +303,8 @@
             </div>
             <p class="muted">Seu e-mail atual é <strong id="perfil-email-atual"></strong>. Para trocar o e-mail ou a senha, confirme com a sua senha atual.</p>
             <form novalidate onsubmit="trocarEmailCliente(event)">
-              <label>Novo e-mail <input type="email" id="perfil-novo-email" autocomplete="email" maxlength="254" required></label>
-              <label>Confirmar novo e-mail <input type="email" id="perfil-confirmar-novo-email" autocomplete="email" maxlength="254" required></label>
+              <label>Novo e-mail <input type="email" id="perfil-novo-email" autocomplete="off" maxlength="254" required></label>
+              <label>Confirmar novo e-mail <input type="email" id="perfil-confirmar-novo-email" autocomplete="off" maxlength="254" required></label>
               <label>Senha atual <input type="password" id="perfil-email-senha" autocomplete="current-password" maxlength="1024" required></label>
               <button class="btn-primary btn-block" type="submit">Trocar e-mail</button>
             </form>
@@ -696,8 +697,8 @@
               </div>
               <p class="muted">Para trocar o e-mail ou a senha, confirme com a sua senha atual. Você continua logado depois da troca; na próxima entrada, use os dados novos.</p>
               <form novalidate onsubmit="trocarEmailAdmin(event)">
-                <label>Novo e-mail <input type="email" id="perfil-admin-novo-email" autocomplete="email" maxlength="254" required></label>
-                <label>Confirmar novo e-mail <input type="email" id="perfil-admin-confirmar-novo-email" autocomplete="email" maxlength="254" required></label>
+                <label>Novo e-mail <input type="email" id="perfil-admin-novo-email" autocomplete="off" maxlength="254" required></label>
+                <label>Confirmar novo e-mail <input type="email" id="perfil-admin-confirmar-novo-email" autocomplete="off" maxlength="254" required></label>
                 <label>Senha atual <input type="password" id="perfil-admin-email-senha" autocomplete="current-password" maxlength="1024" required></label>
                 <button class="btn-primary btn-block" type="submit" data-foco-admin="trocar-email-perfil-admin">Trocar e-mail</button>
               </form>
@@ -764,7 +765,7 @@
           <p class="cep-status muted small" id="ck-cep-status" role="status" aria-live="polite" hidden></p>
           <label>Endereço (rua/av.) <input type="text" id="ck-endereco" maxlength="200" autocomplete="street-address"></label>
           <div class="grid-2">
-            <div class="campo-numero"><label>Número <input type="text" id="ck-numero" maxlength="20"></label><label class="check sem-numero"><input type="checkbox" id="ck-sem-numero" onchange="alternarSemNumero('ck')"> Sem número</label></div>
+            <div class="campo-numero"><label>Número <input type="text" id="ck-numero" autocomplete="off" maxlength="20"></label><label class="check sem-numero"><input type="checkbox" id="ck-sem-numero" onchange="alternarSemNumero('ck')"> Sem número</label></div>
             <label>Bairro <input type="text" id="ck-bairro" maxlength="100"></label>
           </div>
           <label>Cidade <input type="text" id="ck-cidade" value="Muriaé" readonly aria-readonly="true" title="A entrega é só em Muriaé"></label>

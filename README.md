@@ -61,9 +61,17 @@ WhatsApp da loja.
   "Pelo" é o pelo do pet, não palavra de ligação ("pelo"/"pelos"
   acham, "bola de pelo" é só bola de pelo, "pelo gato" não despeja
   todo produto de gato), "sabão" acha os sabonetes e "areia
-  sanitária" acha as areias higiênicas. Erro de digitação de uma letra
+  sanitária" acha as areias higiênicas. Diminutivo vale
+  ("comedourinho", "coleirinha", "caminha", "petisquinho" acham o
+  produto no tamanho normal, sem confundir "galinha"/"farinha"),
+  "passarinho" acha pássaro, "boi" acha bovino (não só a boia),
+  "pasta de dente" acha creme/gel dental, "c/"/"s/" valem com/sem e
+  "tam 39" é tamanho 39. Lado solto de dimensão também acha
+  ("tapete 50" acha o 50x65; "aquario 40x25" acha o 40x25x25). Erro de digitação de uma letra
   sugere "Você quis dizer?" clicável em vez de zerar sem saída —
-  inclusive com pouquíssimo resultado ("coleiraa", "racao gto").
+  inclusive acima da grade quando achou só 1–2 produtos, e voltar
+  do produto restaura o aviso. Link de produto quebrado avisa e
+  volta para a loja, igual ao de categoria.
   Busca só com
   palavra de ligação, símbolo ou uma letra não despeja o catálogo:
   nenhum resultado, com aviso do que digitar (uma letra só vale como
@@ -580,7 +588,10 @@ WhatsApp da loja.
   página de cada vez, sem baixar o catálogo inteiro e sem esconder produto
   da busca nem dos banners — pedir a lista de produtos sem página devolve
   só a primeira página, e a busca usa um índice pronto no servidor, sem
-  varrer o catálogo a cada tecla. "Mostrar mais" nunca mistura página de
+  varrer o catálogo a cada tecla. Texto da vitrine e respostas da
+  API vão comprimidos (gzip) quando o navegador aceita — o arquivo
+  principal cai de ~950 KB para ~250 KB na primeira visita; foto
+  enviada não é recomprimida. "Mostrar mais" nunca mistura página de
   um filtro na lista de outro, mesmo trocando o filtro com a página
   carregando. O **carrinho é o mesmo nas abas abertas** da loja: o que uma
   aba adiciona aparece nas outras, nenhuma aba apaga item da outra ao
@@ -1440,7 +1451,10 @@ rode Node.js serve. O caminho recomendado é uma **VPS**:
 3. Rode com um gerenciador de processos:
    `npm install -g pm2 && pm2 start server.js --name armazem-pet`
 4. Aponte o domínio **saarmazempet.com.br** para o IP do servidor e coloque
-   um proxy reverso (Nginx) com HTTPS (Let's Encrypt / certbot).
+   um proxy reverso (Nginx) com HTTPS (Let's Encrypt / certbot). A
+   compressão gzip já sai do próprio Node; depois de subir, confira
+   com `curl -sI -H "Accept-Encoding: gzip" https://saarmazempet.com.br/app.js`
+   (tem que vir `Content-Encoding: gzip`).
 5. Crie o administrador total, confira o catálogo importado e faça um pedido
    de teste como convidado, conferindo a mensagem no WhatsApp da loja.
 6. Atualizações depois disso: `bash scripts/deploy.sh` — e backup regular

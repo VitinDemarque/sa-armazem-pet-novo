@@ -1401,6 +1401,7 @@ label { line-height: 1.35; }
 .etiqueta { border-radius: 999px; padding: 3px 8px; }
 .empty { line-height: 1.5; margin: 16px 0; }
 .empty-compact { padding: 24px 18px; margin: 0 0 12px; }
+.busca-sugerida { padding: 14px 16px; }
 .carregando {
   grid-column: 1 / -1;
   display: flex; align-items: center; justify-content: center; gap: 12px;

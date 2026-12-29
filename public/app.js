@@ -129,7 +129,11 @@ function telefoneCanonicoCliente(valor) {
   const internacional = texto.startsWith('+') || texto.startsWith('00');
   let digitos = texto.replace(/\D/g, '');
   if (digitos.startsWith('00')) digitos = digitos.slice(2);
-  if (!digitos || digitos.length < 8 || digitos.length > 15) return '';
+  // Começando com 0 não é código de país nenhum (o servidor recusa):
+  // "+0 32 98853-2033" não vira link de WhatsApp nem passa no
+  // WhatsApp da loja.
+  if (!digitos || digitos.startsWith('0')
+    || digitos.length < 8 || digitos.length > 15) return '';
   if (!internacional && (digitos.length === 10 || digitos.length === 11)
     && telefoneBrasileiroValidoCliente(digitos)) {
     return `55${digitos}`;
@@ -579,12 +583,16 @@ function buscarEnderecoPorCep(prefixo, cep) {
         // CEP trocado para um não encontrado/genérico: o endereço da
         // busca anterior sai, para não ficar misturado com este CEP.
         limparEnderecoAplicadoViaCep(prefixo);
-        // CEP genérico da cidade (ex.: 36880-000) não está na base da
-        // ViaCEP: não é erro de digitação, é só preencher na mão.
-        const faixaMuriae = cep >= '36880000' && cep <= '36889999';
-        mostrarStatusCep(prefixo, faixaMuriae
+        // Só o CEP geral conhecido de Muriaé (36880-000) não está na
+        // base da ViaCEP sem ser erro de digitação: é só preencher na
+        // mão. Outro CEP da faixa de Muriaé não encontrado pode estar
+        // errado — não ganha o aviso de "CEP geral" nem a certeza de
+        // que está certo.
+        mostrarStatusCep(prefixo, cep === '36880000'
           ? 'Esse é o CEP geral de Muriaé, sem rua cadastrada. Preencha a rua e o bairro na mão — ou informe o CEP da sua rua para preencher sozinho.'
-          : 'CEP não encontrado. Confira os números ou preencha o endereço na mão.', false);
+          : (cep >= '36880000' && cep <= '36889999'
+            ? 'CEP não encontrado. Confira os números — esse CEP pode estar errado — ou preencha o endereço na mão.'
+            : 'CEP não encontrado. Confira os números ou preencha o endereço na mão.'), false);
         return resultado;
       }
       cepBuscaBemSucedida[prefixo] = true;
@@ -2249,6 +2257,10 @@ function guardarGradeAtual() {
     secoesHomeDados,
     busca: filtroGradeAtual.busca,
     buscaSemPalavraValida,
+    // A sugestão ("você quis dizer") faz parte da grade guardada:
+    // voltar do produto devolve o aviso acima dos 1-2 resultados,
+    // sem depender de buscar de novo (nem herdar a de outra busca).
+    voceQuisDizerBusca,
     titulo: document.getElementById('titulo-produtos')?.textContent || '',
   };
   // Grade que não é deste endereço não é guardada nele: ao voltar,
@@ -2312,7 +2324,24 @@ async function aplicarRotaAtual(opcoes = {}) {
   if (voltandoDoDetalhe) focoCartaoPendenteId = produtoIdAntesDetalhe;
   aplicandoRota = true;
   try {
-    if (partes[0] === 'produto' && /^\d+$/.test(partes[1] || '')) {
+    if (partes[0] === 'produto'
+        && (partes.length !== 2 || !/^\d+$/.test(partes[1] || '')
+          || Number(partes[1]) < 1)) {
+      // Link de produto inválido (#/produto/abc, endereço velho
+      // digitado): avisa igual ao de categoria e limpa o endereço —
+      // antes caía na loja toda em silêncio, com o endereço errado
+      // preso na barra (atualizar repetia o mesmo nada). Produto
+      // numérico que não existe continua na tela de detalhe com o
+      // aviso do servidor e o botão de voltar.
+      toast('Produto não encontrado. Ele pode ter sido excluído — '
+        + 'mostramos a loja toda.', false, 7000);
+      gradeGuardadaPorRota.delete(location.hash || '#/');
+      try {
+        history.replaceState(
+          { ...(history.state || {}), loja: true }, '', '#/');
+      } catch (e) { /* sem histórico: a tela já está limpa */ }
+      // Cai no fluxo da loja toda logo abaixo.
+    } else if (partes[0] === 'produto' && /^\d+$/.test(partes[1] || '')) {
       // Link direto/atualizar no produto: a vitrine carrega atrás para
       // carrinho e preços terem a lista, e o detalhe abre por cima.
       if (opcoes.prepararVitrine) {
@@ -2418,6 +2447,7 @@ async function aplicarRotaAtual(opcoes = {}) {
       somenteOfertas = guardada.somenteOfertas;
       secoesHomeDados = guardada.secoesHomeDados;
       buscaSemPalavraValida = !!guardada.buscaSemPalavraValida;
+      voceQuisDizerBusca = guardada.voceQuisDizerBusca || '';
       filtroGradeAtual = {
         busca: guardada.busca || '',
         categoriaFiltro: guardada.categoriaFiltro || '',
@@ -5236,6 +5266,7 @@ async function carregarProdutos(opcoes = {}) {
         pagina: Math.min(paginasPreservar,
           paginas[0].total_paginas || paginasPreservar),
         busca_sem_palavra_valida: !!paginas[0].busca_sem_palavra_valida,
+        voce_quis_dizer: paginas[0].voce_quis_dizer || '',
       };
     } else {
       resposta = await api('/api/produtos?' + paramsDaPagina(1).toString());
@@ -6268,6 +6299,21 @@ function renderProdutos() {
   const modoSecoes = !filtro.categoriaFiltro && !filtro.somenteOfertas && !busca;
 
   const mais = document.getElementById('produtos-mais');
+  // "Você quis dizer" com 1-2 resultados: o aviso vai ACIMA da
+  // grade (o servidor já manda a sugestão com até 2; antes ela só
+  // aparecia com zero, no texto de vazio). Com mais resultados, ou
+  // fora da busca, o aviso some.
+  const sugerida = document.getElementById('busca-sugerida');
+  const mostrarSugerida = !carregandoProdutos && !erroCarregarProdutos
+    && !!busca && !!voceQuisDizerBusca && !modoSecoes
+    && produtos.length > 0 && totalGrade <= 2;
+  if (sugerida) {
+    sugerida.hidden = !mostrarSugerida;
+    sugerida.innerHTML = mostrarSugerida
+      ? 'Você quis dizer '
+        + `<button type="button" class="btn-ver-mais" onclick="buscarSugerido()">${esc(voceQuisDizerBusca)}</button>?`
+      : '';
+  }
   if (carregandoProdutos) {
     tituloLinha.hidden = true;
     el.hidden = false;
@@ -7366,6 +7412,29 @@ function alterarQtd(id, delta, varianteId = null) {
         sincronizarCarrinhoOutraAba();
         const jaVoltou = carrinho.find((i) => i.produto_id === id
           && (i.variante_id || null) === (varianteId || null));
+        // Desfazer respeita o estoque de agora: outra aba pode ter
+        // posto o item de volta (ou o estoque ter caído) enquanto o
+        // aviso estava na tela — voltar por cima prometia o que a
+        // loja não tem, igual ao "+" que já trava.
+        const r = restanteEstoque(id, varianteId);
+        const estoqueConhecido = r ? r.estoque
+          : (Number.isFinite(Number(removido.estoque_conhecido))
+            ? Number(removido.estoque_conhecido) : null);
+        const noCarrinho = jaVoltou ? jaVoltou.quantidade : 0;
+        if (estoqueConhecido != null && noCarrinho >= estoqueConhecido) {
+          toast(estoqueConhecido <= 0
+            ? `"${removido.nome || 'Produto'}" esgotou e não voltou ao carrinho.`
+            : `Só temos ${estoqueConhecido} em estoque, então o item não voltou ao carrinho.`);
+          return;
+        }
+        // Item que precisa de opção: sem nenhuma opção com estoque,
+        // desfazer não ressuscita item incomprável.
+        const opcoesRemovido = removido.opcoes_disponiveis || [];
+        if (!varianteId && removido.precisa_opcao && opcoesRemovido.length
+            && !opcoesRemovido.some((v) => v.estoque > 0)) {
+          toast(`"${removido.nome || 'Produto'}" esgotou e não voltou ao carrinho.`);
+          return;
+        }
         if (jaVoltou) jaVoltou.quantidade = Math.min(999, jaVoltou.quantidade + 1);
         else if (!podeAdicionarItemDiferenteCarrinho()) return;
         else carrinho.splice(Math.min(indiceAntes, carrinho.length), 0, removido);
@@ -7453,8 +7522,51 @@ function totalComEntrega(subtotal, tipo = 'entrega') {
   return (centavosDe(subtotal) + centavosDe(taxaEntrega(subtotal, tipo))) / 100;
 }
 
+// Item que ainda precisa escolher opção entra no subtotal pelo
+// menor preço das opções: subtotal/total (e a linha do item) são
+// "a partir de", nunca valor fechado. Indisponível fora do total
+// não conta para o aviso.
+function itemPrecisaOpcaoCarrinho(item) {
+  if (!item || item.variante_id) return false;
+  if (item.precisa_opcao || (item.opcoes_disponiveis || []).length) return true;
+  const p = produtos.find((x) => x.id === item.produto_id);
+  return !!(p && (p.variantes || []).length);
+}
+function carrinhoTemPrecoAPartirDe() {
+  const pendentes = itensTentativaPendente();
+  return carrinho.some((item) => itemPrecisaOpcaoCarrinho(item)
+    && !(item.indisponivel && !itemCobertoPorTentativaPendente(item, pendentes)));
+}
+// Quantidade comprável agora, para o contador do carrinho:
+// indisponível guardado (fora do total), esgotado conhecido e item
+// sem opção com todas as opções esgotadas contam zero; quantidade
+// acima do estoque conhecido conta só até o estoque. Item da
+// tentativa pendente conta inteiro: ele é o reenvio do pedido que
+// pode já existir.
+function quantidadeCompravelCarrinho(item) {
+  if (itemCobertoPorTentativaPendente(item)) return item.quantidade;
+  if (item.indisponivel) return 0;
+  const p = produtos.find((x) => x.id === item.produto_id);
+  if (itemPrecisaOpcaoCarrinho(item)) {
+    const opcoes = (p && (p.variantes || []).length)
+      ? p.variantes : (item.opcoes_disponiveis || []);
+    if (!opcoes.length) return item.quantidade;
+    const estoqueOpcoes = opcoes.reduce(
+      (s, v) => s + Math.max(0, Number(v.estoque) || 0), 0);
+    return Math.min(item.quantidade, estoqueOpcoes);
+  }
+  if (p) {
+    const v = item.variante_id
+      ? (p.variantes || []).find((x) => x.id === item.variante_id) : null;
+    if (item.variante_id && !v) return 0; // opção removida
+    return Math.min(item.quantidade,
+      Math.max(0, Number(v ? v.estoque : p.estoque) || 0));
+  }
+  return item.quantidade;
+}
 function atualizarCarrinho() {
-  const qtd = carrinho.reduce((s, i) => s + i.quantidade, 0);
+  const qtd = carrinho.reduce(
+    (s, i) => s + quantidadeCompravelCarrinho(i), 0);
   // Contador da vitrine e do detalhe do produto, sempre juntos.
   document.querySelectorAll('.cart-count').forEach((el) => { el.textContent = qtd; });
 
@@ -7519,16 +7631,17 @@ function atualizarCarrinho() {
       // reenvio da chave): só o indisponível comum fica fora.
       const indisponivel = !!item.indisponivel
         && !itemCobertoPorTentativaPendente(item);
+      const aPartirDe = !indisponivel && itemPrecisaOpcaoCarrinho(item);
       return `
       <div class="carrinho-item">
         ${p && p.imagem ? `<img src="${esc(p.imagem)}" alt="" loading="lazy" decoding="async" onerror="this.outerHTML='<span class=&quot;carrinho-sem-foto&quot;>Sem foto</span>'">` : '<span class="carrinho-sem-foto">Sem foto</span>'}
-        <span class="nome">${esc(nome)}${rotulo}<br><small class="muted">${indisponivel ? 'Indisponível no momento — fora do total. Remova para continuar.' : `${fmt(preco)} cada`}</small>${indisponivel ? `<br><button type="button" class="link-remover-item" onclick="removerItemCarrinho(${item.produto_id}, ${idVar})">Remover</button>` : seletorOpcao}</span>
+        <span class="nome">${esc(nome)}${rotulo}<br><small class="muted">${indisponivel ? 'Indisponível no momento — fora do total. Remova para continuar.' : `${aPartirDe ? 'a partir de ' : ''}${fmt(preco)} cada`}</small>${indisponivel ? `<br><button type="button" class="link-remover-item" onclick="removerItemCarrinho(${item.produto_id}, ${idVar})">Remover</button>` : seletorOpcao}</span>
         <span class="qtd">
           <button type="button" onclick="alterarQtd(${item.produto_id}, -1, ${idVar})" aria-label="Diminuir a quantidade de ${esc(nome)}">−</button>
           <span aria-live="polite" aria-label="Quantidade de ${esc(nome)}">${item.quantidade}</span>
           <button type="button" onclick="alterarQtd(${item.produto_id}, 1, ${idVar})" aria-label="Aumentar a quantidade de ${esc(nome)}" ${noLimite || indisponivel ? 'disabled' : ''}>+</button>
         </span>
-        <strong class="carrinho-item-total">${indisponivel ? '—' : fmt(preco * item.quantidade)}</strong>
+        <strong class="carrinho-item-total">${indisponivel ? '—' : `${aPartirDe ? 'a partir de ' : ''}${fmt(preco * item.quantidade)}`}</strong>
       </div>`;
     }).join('');
 
@@ -7537,12 +7650,14 @@ function atualizarCarrinho() {
   // "Grátis" — mesma regra do checkout. O total já soma a entrega,
   // menos no carrinho vazio, que continua R$ 0,00.
   const entrega = taxaEntrega(subtotal);
-  document.getElementById('carrinho-subtotal').textContent = fmt(subtotal);
+  const prefixoAPartirDe = carrinhoTemPrecoAPartirDe() ? 'a partir de ' : '';
+  document.getElementById('carrinho-subtotal').textContent =
+    `${prefixoAPartirDe}${fmt(subtotal)}`;
   const elFrete = document.getElementById('carrinho-frete');
   elFrete.textContent = vazio ? '—' : (entrega === 0 ? 'Grátis' : fmt(entrega));
   elFrete.classList.toggle('frete-gratis', !vazio && entrega === 0);
   document.getElementById('carrinho-total').textContent =
-    fmt(vazio ? 0 : totalComEntrega(subtotal));
+    `${vazio ? '' : prefixoAPartirDe}${fmt(vazio ? 0 : totalComEntrega(subtotal))}`;
 }
 
 
@@ -8251,18 +8366,24 @@ function atualizarResumoCheckout(tipo) {
       const rotulo = item.variante_rotulo ? ` — ${esc(item.variante_rotulo)}` : '';
       const indisponivelFora = item.indisponivel
         && !itemCobertoPorTentativaPendente(item);
-      return `<div class="linha"><span>${item.quantidade}x ${esc(nome)}${rotulo}${indisponivelFora ? ' (indisponível — fora do total)' : ''}</span>`
-        + `<strong>${indisponivelFora ? '—' : fmt(precoItemCarrinho(item) * item.quantidade)}</strong></div>`;
+      const aPartirDe = !indisponivelFora && itemPrecisaOpcaoCarrinho(item);
+      return `<div class="linha"><span>${item.quantidade}x ${esc(nome)}${rotulo}${indisponivelFora ? ' (indisponível — fora do total)' : aPartirDe ? ' (opção a escolher)' : ''}</span>`
+        + `<strong>${indisponivelFora ? '—' : `${aPartirDe ? 'a partir de ' : ''}${fmt(precoItemCarrinho(item) * item.quantidade)}`}</strong></div>`;
     }).join('');
   }
-  document.getElementById('ck-subtotal').textContent = fmt(subtotal);
+  const prefixoAPartirDe = carrinhoTemPrecoAPartirDe() ? 'a partir de ' : '';
+  document.getElementById('ck-subtotal').textContent =
+    `${prefixoAPartirDe}${fmt(subtotal)}`;
   // Rótulo pelo tipo escolhido: retirada é "Retirada: Grátis",
   // nunca "Entrega: Grátis" no resumo de quem vai buscar na loja.
   const rotuloFrete = document.getElementById('ck-frete-rotulo');
   if (rotuloFrete) rotuloFrete.textContent = tipo === 'retirada' ? 'Retirada' : 'Entrega';
   document.getElementById('ck-frete').textContent = frete === 0 ? 'Grátis' : fmt(frete);
   const total = totalComEntrega(subtotal, tipo);
-  document.getElementById('ck-total').textContent = fmt(total);
+  // O prefixo não quebra a leitura do total escrito na tela na
+  // confirmação (ela extrai só dígitos e vírgula).
+  document.getElementById('ck-total').textContent =
+    `${prefixoAPartirDe}${fmt(total)}`;
   totalExibidoCheckoutCentavos = centavosDe(total);
   composicaoExibidaCheckout = composicaoCarrinho();
   atualizarTrocoCalculado();
@@ -9628,10 +9749,6 @@ async function carregarNomeClienteMenu(token) {
 // a pessoa digita) e destaca os campos que faltam depois que ela
 // começa a preencher ou tenta enviar. O servidor confere de novo com
 // a mesma lista — aqui é só o aviso rápido, sem deixar enviar faltando.
-function textoClientePreenchido(valor) {
-  const t = String(valor || '').trim();
-  return !!t && !/^(null|undefined)$/i.test(t);
-}
 function telefoneClienteValido(idCampo) {
   const campo = document.getElementById(idCampo);
   const seletor = seletorPaisDoCampo(idCampo);
@@ -9647,6 +9764,15 @@ function telefoneClienteValido(idCampo) {
   // "Outro país": o campo já guarda o número completo com o código
   // (ex.: +353...), então ele é o canônico inteiro, sem somar seletor.
   if (codigo === 'outro') {
+    // Igual ao servidor: começando com 0 não é código de país
+    // nenhum ("+0 32 98853-2033" passava na tela e o servidor
+    // recusava no envio), e +55 com DDD inexistente/fixo/sem o 9
+    // é celular brasileiro inválido, não número estrangeiro.
+    if (nacional.startsWith('0')) return false;
+    if (nacional.startsWith('55')
+        && (nacional.length === 12 || nacional.length === 13)) {
+      return telefoneBrasileiroValidoCliente(nacional.slice(2));
+    }
     return nacional.length >= 10 && nacional.length <= 15;
   }
   const canonico = codigo + nacional;
@@ -9688,7 +9814,26 @@ function emailClienteValido(email) {
       || local.includes('..') || !/^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+$/.test(local)) return false;
   const rotulos = dominio.split('.');
   if (rotulos.length < 2 || !/^[A-Za-z]{2,}$/.test(rotulos[rotulos.length - 1])) return false;
-  return rotulos.every((r) => /^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$/.test(r));
+  // Cada parte do domínio tem no máximo 63 caracteres (igual ao
+  // servidor): parte maior que isso é e-mail inválido na lista do
+  // que falta, com o mesmo aviso, sem esperar o envio recusar.
+  return rotulos.every((r) => r.length <= 63
+    && /^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$/.test(r));
+}
+// Cidade de verdade, igual ao servidor: pelo menos duas letras.
+// "A", "1" e "null" entram na lista do que falta em vez de virarem
+// cadastro que o servidor recusa no envio.
+function cidadeClienteValida(valor) {
+  const t = String(valor || '').replace(/\s+/g, ' ').trim();
+  if (/^(null|undefined)$/i.test(t)) return false;
+  return t.length >= 2 && ((t.match(/\p{L}/gu) || []).length) >= 2;
+}
+// CEP de mentira (00000-000/99999-999) não é CEP de lugar nenhum:
+// a lista do que falta aponta igual ao servidor ("CEP válido"),
+// em vez de contar como preenchido e só recusar no envio.
+function cepClienteValido(valor) {
+  const d = cepDigitosCliente(valor);
+  return d.length === 8 && d !== '00000000' && d !== '99999999';
 }
 function senhaClienteValida(senha) {
   const s = String(senha || '');
@@ -9705,11 +9850,11 @@ function camposObrigatoriosCliente(prefixo, incluirConta) {
       { id: `${prefixo}-email`, rotulo: 'e-mail válido', valido: () => emailClienteValido(valor('email')) },
     ] : []),
     { id: `${prefixo}-telefone`, rotulo: 'celular válido com DDD', valido: () => telefoneClienteValido(`${prefixo}-telefone`) },
-    { id: `${prefixo}-cep`, rotulo: 'CEP com 8 dígitos', valido: () => cepDigitosCliente(valor('cep')).length === 8 },
+    { id: `${prefixo}-cep`, rotulo: 'CEP válido com 8 dígitos', valido: () => cepClienteValido(valor('cep')) },
     { id: `${prefixo}-endereco`, rotulo: 'endereço de verdade (rua/avenida)', valido: () => ruaPedidoValidaCliente(valor('endereco')) },
     { id: `${prefixo}-numero`, rotulo: 'número válido (ou marque Sem número)', valido: () => semNumeroMarcado(prefixo) || numeroPedidoValidoCliente(valor('numero')) },
     { id: `${prefixo}-bairro`, rotulo: 'bairro de verdade', valido: () => bairroPedidoValidoCliente(valor('bairro')) },
-    { id: `${prefixo}-cidade`, rotulo: 'cidade', valido: () => textoClientePreenchido(valor('cidade')) },
+    { id: `${prefixo}-cidade`, rotulo: 'cidade de verdade (pelo menos duas letras)', valido: () => cidadeClienteValida(valor('cidade')) },
     ...(incluirConta ? [
       { id: `${prefixo}-senha`, rotulo: 'senha com pelo menos 6 caracteres, sem espaço no começo ou no fim', valido: () => senhaClienteValida(valor('senha')) },
       { id: `${prefixo}-confirmar-senha`, rotulo: 'confirmação da senha igual à senha', valido: () => valor('senha').length >= 6 && document.getElementById(`${prefixo}-confirmar-senha`)?.value === valor('senha') },
