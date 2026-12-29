@@ -222,6 +222,11 @@ app.use('/api', (req, res, next) => {
   }
   next();
 });
+// Consulta da lista do lojista leva as marcas de foto quebrada do
+// catálogo inteiro (compactas, id + hash do endereço): teto próprio
+// maior que o geral, ainda limitado, para milhares de marcas não
+// caírem no 413 genérico. O resto da API segue em 100kb.
+app.use('/api/admin/produtos/consulta', express.json({ limit: '512kb' }));
 app.use(express.json({ limit: '100kb' }));
 app.use(express.urlencoded({ extended: true, limit: '100kb' }));
 // Corpo JSON precisa ser um objeto: lista, texto ou número solto é
@@ -6365,6 +6370,18 @@ app.delete('/api/admin/categorias/:id', exigirAdmin, (req, res) => {
 // 10.000 caracteres, a consulta era recusada e a lista velha ficava
 // na tela sem aviso; busca colada longa idem. No corpo não há esse
 // teto de URL nem corte nos 500 primeiros ids quebrados.
+// Hash curto (FNV-1a 64) do endereço da foto quebrada: a tela manda
+// [id, hash] em vez do endereço inteiro, e o servidor confere contra
+// o endereço atual — foto trocada sai do "Sem foto" na hora, igual
+// à marca com endereço, sem estourar o corpo da consulta.
+function hashEnderecoFoto(imagem) {
+  let h = 0xcbf29ce484222325n;
+  for (const byte of Buffer.from(String(imagem || '').trim(), 'utf8')) {
+    h ^= BigInt(byte);
+    h = (h * 0x100000001b3n) & 0xffffffffffffffffn;
+  }
+  return h.toString(16).padStart(16, '0');
+}
 function consultarAdminProdutos({ busca, categoria, semFoto, quebradas, soIds, pag, cursor = null }) {
   limparPromocoesVencidas();
   const agora = agoraLocal();
@@ -6380,7 +6397,8 @@ function consultarAdminProdutos({ busca, categoria, semFoto, quebradas, soIds, p
   const ehSemFoto = (p) => imagemEhSemFoto(p.imagem)
     || (quebradas.has(p.id)
       && (quebradas.get(p.id) == null
-        || quebradas.get(p.id) === String(p.imagem || '').trim()));
+        || quebradas.get(p.id) === String(p.imagem || '').trim()
+        || quebradas.get(p.id) === `#${hashEnderecoFoto(p.imagem)}`));
   // Mesmo índice leve da vitrine (ordem alfabética pt-BR, texto de
   // busca pronto): contadores enxergam o catálogo inteiro sem baixar
   // nem varrer o banco a cada página.
@@ -6490,6 +6508,8 @@ app.post('/api/admin/produtos/consulta', exigirAdmin, (req, res) => {
   const categoria = corpo.categoria == null ? '' : String(corpo.categoria);
   const quebradas = corpo.quebradas == null ? [] : corpo.quebradas;
   const quebradaValida = (q) => inteiroValido(q, 1)
+    || (Array.isArray(q) && q.length === 2 && inteiroValido(q[0], 1)
+      && ehTexto(q[1]) && /^[0-9a-f]{16}$/.test(q[1]))
     || (q && typeof q === 'object' && !Array.isArray(q)
       && inteiroValido(q.id, 1) && ehTexto(q.imagem) && q.imagem.length <= 4000);
   if (!ehTexto(busca) || busca.length > 120
@@ -6513,8 +6533,9 @@ app.post('/api/admin/produtos/consulta', exigirAdmin, (req, res) => {
   return res.json(consultarAdminProdutos({
     busca, categoria,
     semFoto: corpo.sem_foto === true || corpo.sem_foto === '1' || corpo.sem_foto === 1,
-    quebradas: new Map(quebradas.map((q) => (typeof q === 'object'
-      ? [q.id, q.imagem.trim()] : [q, null]))),
+    quebradas: new Map(quebradas.map((q) => (Array.isArray(q)
+      ? [q[0], `#${q[1]}`]
+      : typeof q === 'object' ? [q.id, q.imagem.trim()] : [q, null]))),
     soIds: corpo.ids === true || corpo.ids === '1' || corpo.ids === 1,
     pag,
     cursor: corpo.cursor || null,
@@ -8020,7 +8041,12 @@ app.patch('/api/admin/pedidos/:id', exigirAdmin, (req, res) => {
       }
       return !texto;
     })();
-    if (baixa || (voltaPendente && previsaoVencida)) {
+    // Avançar pedido aberto (confirmar, preparar, pronto, a caminho)
+    // com a previsão vencida também recalcula: o cliente não fica
+    // vendo data passada em Meus pedidos nem na mensagem de
+    // andamento. Entregue/cancelado escondem a previsão, não recalculam.
+    if (baixa || (previsaoVencida
+        && !['entregue', 'cancelado'].includes(status))) {
       const cfg = getAllConfig();
       novaPrevisao = previsaoRecebimento(atual.tipo_entrega, cfg.horarios,
         new Date(), cfg.datas_fechadas, cfg.horarios_especiais, cfg.pausas).texto;
@@ -8187,6 +8213,34 @@ function mapaLembretes() {
       if (daConta || doTelefone) grupo.ultimoLembrete = l;
     }
   }
+  // Convidado x conta com o MESMO telefone de destino: quem comprou
+  // ontem logado e há 40 dias como convidado (ou o contrário) não
+  // recebe lembrete dizendo "faz 40 dias" — a compra recente e o
+  // pedido aberto do outro grupo seguram este. Duas CONTAS com o
+  // mesmo telefone continuam separadas (família dividindo número):
+  // lembrete e compra de uma não suprimem a outra.
+  const listaGrupos = [...grupos.values()];
+  for (const grupo of listaGrupos) {
+    const destino = telefoneCanonico(grupo.telefone)
+      || soDigitos(grupo.telefone);
+    grupo.compraOutroGrupo = null;
+    grupo.pedidoAbertoOutroGrupo = null;
+    if (!destino) continue;
+    for (const outro of listaGrupos) {
+      if (outro === grupo) continue;
+      const cruzado = (grupo.cliente_id == null)
+        !== (outro.cliente_id == null);
+      if (!cruzado || !outro.telefones.has(destino)) continue;
+      if (outro.pedidoAberto && !grupo.pedidoAbertoOutroGrupo) {
+        grupo.pedidoAbertoOutroGrupo = outro.pedidoAberto;
+      }
+      if (outro.ultimaCompra && (!grupo.compraOutroGrupo
+          || dataCompraPedido(outro.ultimaCompra)
+            > dataCompraPedido(grupo.compraOutroGrupo))) {
+        grupo.compraOutroGrupo = outro.ultimaCompra;
+      }
+    }
+  }
   return grupos;
 }
 // Elegível para lembrar AGORA? Devolve { elegivel, motivo, dias,
@@ -8212,8 +8266,19 @@ function situacaoLembrete(grupo) {
   if (lembrado && lembrado.criado_em >= dataCompraPedido(compra)) {
     return { elegivel: false, motivo: 'ja_lembrado', dias, compra, aberto, lembrado, grupo };
   }
-  if (aberto) {
-    return { elegivel: false, motivo: 'pedido_aberto', dias, compra, aberto, lembrado, grupo };
+  if (aberto || grupo.pedidoAbertoOutroGrupo) {
+    return { elegivel: false, motivo: 'pedido_aberto', dias, compra,
+      aberto: aberto || grupo.pedidoAbertoOutroGrupo, lembrado, grupo };
+  }
+  if (grupo.compraOutroGrupo
+      && dataCompraPedido(grupo.compraOutroGrupo) > dataCompraPedido(compra)) {
+    const dataOutra = new Date(
+      String(dataCompraPedido(grupo.compraOutroGrupo)).replace(' ', 'T'));
+    const diasOutra = Math.floor((Date.now() - dataOutra.getTime()) / 86400000);
+    if (Number.isFinite(diasOutra) && diasOutra < DIAS_LEMBRETE) {
+      return { elegivel: false, motivo: 'compra_recente', dias: diasOutra,
+        compra: grupo.compraOutroGrupo, aberto, lembrado, grupo };
+    }
   }
   if (dias < DIAS_LEMBRETE) {
     return { elegivel: false, motivo: 'compra_recente', dias, compra, aberto, lembrado, grupo };
@@ -9593,6 +9658,61 @@ app.put('/api/admin/config', exigirAdminTotal, async (req, res) => {
     const recusa = await conferirSenhaAtualAdminTotal(
       req, req.body.senha_atual);
     if (recusa) return erro(res, recusa.status, recusa.mensagem);
+    // A conferência da senha leva um tempo (bcrypt): outro aparelho
+    // pode ter salvo nesse meio-tempo, e gravar por cima desfazia a
+    // mudança dele em silêncio, com os dois vendo "salvo". Relê o
+    // gravado: campo que este salvamento escreve, que mudou depois
+    // da leitura e que não é igual ao que esta tela manda, recusa
+    // com o mesmo 409 de tela velha. Igual ao já gravado (resposta
+    // perdida) continua sucesso.
+    const fresco = getAllConfig();
+    const centavosCfg = (v) => Math.round(Number(v) * 100);
+    const digitosCfg = (v) => String(v || '').replace(/\D/g, '');
+    const chavePausasCfg = (lista) => normalizarPausas(lista)
+      .map((x) => `${x.startsAt}|${x.endsAt}|${x.fulfillment}|${x.reason}`)
+      .sort().join(';');
+    const valorAtualCfg = (cfg, chave) => {
+      switch (chave) {
+        case 'taxa_entrega': return centavosCfg(cfg.taxa_entrega);
+        case 'frete_gratis_acima': return centavosCfg(cfg.frete_gratis_acima);
+        case 'formas_pagamento': return JSON.stringify(cfg.formas_pagamento);
+        case 'whatsapp': return digitosCfg(cfg.whatsapp);
+        case 'endereco_loja': return textoUmaLinha(cfg.endereco_loja);
+        case 'horario_loja': return textoUmaLinha(cfg.horario_loja);
+        case 'horarios_funcionamento':
+          return JSON.stringify(normalizarHorarios(cfg.horarios));
+        case 'datas_fechadas':
+          return JSON.stringify(normalizarDatasFechadas(cfg.datas_fechadas));
+        case 'horarios_especiais':
+          return JSON.stringify(
+            normalizarHorariosEspeciais(cfg.horarios_especiais));
+        case 'pausas_atendimento': return chavePausasCfg(cfg.pausas);
+        default: return null;
+      }
+    };
+    const valorNovoCfg = (chave, valor) => {
+      switch (chave) {
+        case 'taxa_entrega':
+        case 'frete_gratis_acima': return centavosCfg(valor);
+        case 'whatsapp': return digitosCfg(valor);
+        case 'endereco_loja':
+        case 'horario_loja': return textoUmaLinha(valor);
+        case 'pausas_atendimento': return chavePausasCfg(JSON.parse(valor));
+        case 'pausa_atendimento': return null;
+        default: return valor;
+      }
+    };
+    const mudouNoMeio = Object.entries(novos).some(([chave, valor]) => {
+      const antes = valorAtualCfg(atual, chave);
+      const agora = valorAtualCfg(fresco, chave);
+      return antes !== agora && valorNovoCfg(chave, valor) !== agora;
+    });
+    if (mudouNoMeio) {
+      return res.status(409).json({
+        erro: 'As configurações foram alteradas em outro aparelho depois que esta tela abriu. Nada foi salvo por cima: a tela foi recarregada com os valores atuais — confira e salve de novo se ainda quiser mudar.',
+        config_alterada: true,
+      });
+    }
   }
   db.exec('BEGIN');
   try {
@@ -9735,6 +9855,9 @@ app.post('/api/admin/solicitacoes/:id/aprovar', exigirAdminTotal, async (req, re
       return res.json({ ...jaLojista, ja_estava: true });
     }
   }
+  if (pedido.status === 'recusado') {
+    return erro(res, 409, 'Este pedido já foi recusado — ninguém virou lojista. Recarregue a lista para conferir.');
+  }
   if (pedido.status !== 'pendente') return erro(res, 409, 'Este pedido já foi decidido.');
   if (solicitacaoAcessoExpirada(pedido)) {
     db.prepare(`UPDATE solicitacoes_acesso SET status = 'recusado' WHERE id = ?`).run(pedido.id);
@@ -9743,6 +9866,24 @@ app.post('/api/admin/solicitacoes/:id/aprovar', exigirAdminTotal, async (req, re
   const recusaSenha = await conferirSenhaAtualAdminTotal(
     req, req.body && req.body.senha_atual);
   if (recusaSenha) return erro(res, recusaSenha.status, recusaSenha.mensagem);
+  // Aprovar x recusar ao mesmo tempo: a conferência da senha abre
+  // janela para a outra decisão entrar. Relê o pedido: decisão
+  // contrária que já valeu não é sobrescrita (conta ativa com
+  // histórico "recusado" não acontece); quem perdeu recebe 409
+  // nomeando a decisão que valeu.
+  const pedidoFresco = db.prepare(
+    'SELECT * FROM solicitacoes_acesso WHERE id = ?').get(pedido.id);
+  if (!pedidoFresco) return erro(res, 404, 'Pedido não encontrado.');
+  if (pedidoFresco.status === 'recusado') {
+    return erro(res, 409, 'Este pedido já foi recusado em outro aparelho — ninguém virou lojista. Recarregue a lista para conferir.');
+  }
+  if (pedidoFresco.status === 'aprovado') {
+    const jaLojista = db.prepare(
+      'SELECT id, nome, email, telefone, papel, criado_em FROM admins WHERE email = ?')
+      .get(pedido.email);
+    if (jaLojista) return res.json({ ...jaLojista, ja_estava: true });
+    return erro(res, 409, 'Este pedido já foi aprovado em outro aparelho. Recarregue a lista para conferir.');
+  }
   if (db.prepare('SELECT 1 FROM admins WHERE email = ?').get(pedido.email)) {
     // Pedido órfão (conta criada por outro caminho): fecha o pedido
     // em vez de deixar pendente impossível de aprovar para sempre.
@@ -9753,7 +9894,7 @@ app.post('/api/admin/solicitacoes/:id/aprovar', exigirAdminTotal, async (req, re
   try {
     const r = db.prepare('INSERT INTO admins (nome, email, senha_hash, telefone, papel) VALUES (?, ?, ?, ?, \'lojista\')')
       .run(pedido.nome, pedido.email, pedido.senha_hash, pedido.telefone || '');
-    db.prepare(`UPDATE solicitacoes_acesso SET status = 'aprovado' WHERE id = ?`).run(pedido.id);
+    db.prepare(`UPDATE solicitacoes_acesso SET status = 'aprovado' WHERE id = ? AND status = 'pendente'`).run(pedido.id);
     db.exec('COMMIT');
     // Conta que acabou de nascer não herda palpite nem rede
     // reconhecida de antes: aprovado entra na primeira tentativa,
@@ -9778,12 +9919,26 @@ app.post('/api/admin/solicitacoes/:id/recusar', exigirAdminTotal, async (req, re
     if (recusaSenha) return erro(res, recusaSenha.status, recusaSenha.mensagem);
     return res.json({ ok: true, expirado: false, ja_estava: true });
   }
+  if (pedido.status === 'aprovado') {
+    return erro(res, 409, 'Este pedido já foi aprovado e a pessoa já é lojista — a recusa não valeu. Para tirar o acesso, remova na Equipe.');
+  }
   if (pedido.status !== 'pendente') return erro(res, 409, 'Este pedido já foi decidido.');
   const recusaSenha = await conferirSenhaAtualAdminTotal(
     req, req.body && req.body.senha_atual);
   if (recusaSenha) return erro(res, recusaSenha.status, recusaSenha.mensagem);
-  const expirado = solicitacaoAcessoExpirada(pedido);
-  db.prepare(`UPDATE solicitacoes_acesso SET status = 'recusado' WHERE id = ?`).run(pedido.id);
+  // Idem aprovar: decisão que entrou durante a conferência da
+  // senha vale — recusar não sobrescreve aprovação já feita.
+  const pedidoFresco = db.prepare(
+    'SELECT * FROM solicitacoes_acesso WHERE id = ?').get(pedido.id);
+  if (!pedidoFresco) return erro(res, 404, 'Pedido não encontrado.');
+  if (pedidoFresco.status === 'aprovado') {
+    return erro(res, 409, 'Este pedido já foi aprovado em outro aparelho e a pessoa já é lojista — a recusa não valeu. Para tirar o acesso, remova na Equipe.');
+  }
+  if (pedidoFresco.status === 'recusado') {
+    return res.json({ ok: true, expirado: false, ja_estava: true });
+  }
+  const expirado = solicitacaoAcessoExpirada(pedidoFresco);
+  db.prepare(`UPDATE solicitacoes_acesso SET status = 'recusado' WHERE id = ? AND status = 'pendente'`).run(pedido.id);
   res.json({ ok: true, expirado });
 });
 
