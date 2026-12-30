@@ -1178,7 +1178,11 @@ function limparDadosClienteDOM(opcoes = {}) {
 // Idem no lojista: listas com dados de cliente, perfil, configurações
 // e o banner de WhatsApp de andamento saem do DOM ao sair — o banner
 // com telefone do cliente não fica esperando o próximo login.
-function limparDadosAdminDOM() {
+// `descartarRascunho` só no Sair confirmado (que avisa a perda):
+// sessão expirada/troca de login preserva o rascunho guardado na
+// sessão, preso à conta — ele volta ao entrar de novo na mesma
+// conta e é apagado se outra conta entrar neste aparelho.
+function limparDadosAdminDOM(opcoes = {}) {
   listaPedidosAdmin = [];
   totalPedidosAdmin = 0;
   temMaisPedidosAdmin = false;
@@ -1187,6 +1191,7 @@ function limparDadosAdminDOM() {
   seqAdminProdutos++;
   seqCategoriaAberta++;
   categoriasAdmin = [];
+  categoriasAdminCarregadas = false;
   produtosAdminCache.clear();
   produtosAdminCarregados = [];
   paginaAdminProdutos = 1;
@@ -1222,9 +1227,10 @@ function limparDadosAdminDOM() {
   rascunhoConfigAdmin = null;
   perfilAdminLido = null;
   rascunhoPerfilAdmin = null;
-  // Rascunho guardado na sessão também é da conta que saiu.
-  try { sessionStorage.removeItem(CHAVE_RASCUNHO_ADMIN); } catch (e) { /* segue */ }
-  try { sessionStorage.removeItem(CHAVE_RASCUNHO_PRODUTOS_ADMIN); } catch (e) { /* segue */ }
+  if (opcoes.descartarRascunho) {
+    try { sessionStorage.removeItem(CHAVE_RASCUNHO_ADMIN); } catch (e) { /* segue */ }
+    try { sessionStorage.removeItem(CHAVE_RASCUNHO_PRODUTOS_ADMIN); } catch (e) { /* segue */ }
+  }
   rascunhoProdutosAdminMemoria = null;
   iconeNovaCategoriaPendenteAdmin = null;
   abaAdminAtual = null;
@@ -1388,14 +1394,47 @@ function revogarSessaoNoServidor(caminho, token) {
     }).catch(() => {});
   } catch { /* sem rede: sessão local já saiu */ }
 }
-function encerrarSessaoAdmin(revogar = false) {
+let rascunhoAdminPreservadoNaSaida = false;
+function capturarRascunhosAdminAntesDeSair() {
+  // Edição ainda na tela vira rascunho preso à conta ANTES de o
+  // token sair (igual ao cliente): sessão expirada com o painel
+  // aberto não apaga o digitado sem aviso. Só captura o que está
+  // sujo na tela — tela limpa não apaga rascunho guardado na
+  // sessão ainda não restaurado.
+  if (!tokenAdmin()) return false;
+  if (abaAdminAtual === 'config') capturarRascunhoConfigAdmin();
+  if (abaAdminAtual === 'perfil') capturarRascunhoPerfilAdmin();
+  const massaSuja = ['massa-categoria', 'massa-ativo', 'massa-preco',
+    'massa-estoque'].some(
+    (id) => (document.getElementById(id)?.value || '').trim() !== '');
+  const novaCategoriaSuja = !!(
+    (document.getElementById('nova-categoria')?.value || '').trim()
+    || (document.getElementById('nova-categoria-ordem')?.value || '').trim());
+  const massaCategoriaSuja = Object.values(camposMassaCategoriaAdmin || {})
+    .some((v) => String(v).trim() !== '');
+  if (!document.getElementById('admin-panel')?.hidden
+      && (formProdutoSujo() || massaSuja || novaCategoriaSuja
+        || massaCategoriaSuja)) {
+    capturarRascunhosProdutosAdmin();
+  }
+  try {
+    return !!(sessionStorage.getItem(CHAVE_RASCUNHO_ADMIN)
+      || sessionStorage.getItem(CHAVE_RASCUNHO_PRODUTOS_ADMIN));
+  } catch (e) {
+    return !!(rascunhoConfigAdmin || rascunhoPerfilAdmin
+      || rascunhoProdutosAdminMemoria);
+  }
+}
+function encerrarSessaoAdmin(revogar = false, opcoes = {}) {
   const tinha = !!tokenAdmin();
+  rascunhoAdminPreservadoNaSaida = tinha && !opcoes.descartarRascunho
+    ? capturarRascunhosAdminAntesDeSair() : false;
   if (revogar) revogarSessaoNoServidor('/api/admin/logout', tokenAdmin());
   pararAvisoPedidos();
   localStorage.removeItem('token_admin');
   localStorage.removeItem('admin_eu');
   window._adminEu = null;
-  limparDadosAdminDOM();
+  limparDadosAdminDOM(opcoes);
   document.getElementById('admin-panel').hidden = true;
   document.getElementById('admin-auth').hidden = false;
   return tinha;
@@ -1576,6 +1615,7 @@ window.addEventListener('storage', (e) => {
     }
     // Saiu ou trocou de lojista em outra aba: nada do anterior fica
     // na tela desta aba (listas, perfil, banner de WhatsApp).
+    capturarRascunhosAdminAntesDeSair();
     pararAvisoPedidos();
     window._adminEu = null;
     limparDadosAdminDOM();
@@ -6768,11 +6808,20 @@ function observarFotos() {
       });
       img.addEventListener('load', () => {
         // Se o mesmo endereço voltar a carregar (falha passageira de rede),
-        // o produto sai do registro de fotos quebradas.
-        if (id && fotosQuebradasAdmin.get(id) === String(img.dataset.src || '').trim()) {
+        // o produto sai do registro de fotos quebradas. O contador só
+        // baixa se a marca ainda valia: marca vencida já saiu da
+        // contagem do servidor no ciclo, e baixar de novo aqui
+        // subcontava 1 até o próximo ciclo. Link de rede social
+        // expirado conta no servidor mesmo carregando: também não baixa.
+        const endereco = String(img.dataset.src || '').trim();
+        if (id && fotosQuebradasAdmin.get(id) === endereco) {
+          const aindaContava = fotoQuebradaValida(id, endereco)
+            && !/fbcdn|facebook|instagram|cdninstagram/i.test(endereco);
           fotosQuebradasAdmin.delete(id);
           fotosQuebradasQuando.delete(id);
-          semFotoTotalAdmin = Math.max(0, semFotoTotalAdmin - 1);
+          if (aindaContava) {
+            semFotoTotalAdmin = Math.max(0, semFotoTotalAdmin - 1);
+          }
           atualizarBotaoFiltroSemFotoAdmin();
         }
       });
@@ -11145,7 +11194,7 @@ function sairAdmin() {
     ? ` Você tem edição não salva em ${listaEdicoes}: ao sair, ela é perdida.`
     : '';
   if (!confirm(`Sair da área do lojista? A sessão deste aparelho é encerrada.${aviso}`)) return;
-  encerrarSessaoAdmin(true);
+  encerrarSessaoAdmin(true, { descartarRascunho: true });
   mostrarAdmin();
 }
 
@@ -11277,7 +11326,9 @@ async function abaAdmin(aba) {
       // (a lista abaixo tenta e avisa se não der).
       if (e && e.status === 401) {
         encerrarSessaoAdmin();
-        toast('Sua sessão de lojista expirou. Entre de novo para continuar.', false, 9000);
+        toast('Sua sessão de lojista expirou. Entre de novo para continuar.'
+        + (rascunhoAdminPreservadoNaSaida
+          ? ' Seu rascunho não salvo ficou guardado e volta ao entrar de novo na mesma conta.' : ''), false, 9000);
         mostrarAdmin();
         throw e;
       }
@@ -11337,7 +11388,9 @@ async function abaAdmin(aba) {
     // de mandar conferir a internet com a sessão morta.
     if (e && e.status === 401 && tokenAdmin()) {
       encerrarSessaoAdmin();
-      toast('Sua sessão de lojista expirou. Entre de novo para continuar.', false, 9000);
+      toast('Sua sessão de lojista expirou. Entre de novo para continuar.'
+        + (rascunhoAdminPreservadoNaSaida
+          ? ' Seu rascunho não salvo ficou guardado e volta ao entrar de novo na mesma conta.' : ''), false, 9000);
       mostrarAdmin();
       throw e;
     }
@@ -11667,7 +11720,9 @@ async function verificarPedidosNovos() {
     // ouvir pedido novo. Falha de rede: tenta no próximo ciclo.
     if (e && e.status === 401 && tokenAdmin()) {
       encerrarSessaoAdmin();
-      toast('Sua sessão de lojista expirou e o aviso de pedido novo parou. Entre de novo para voltar a receber os pedidos.', false, 9000);
+      toast('Sua sessão de lojista expirou e o aviso de pedido novo parou. Entre de novo para voltar a receber os pedidos.'
+        + (rascunhoAdminPreservadoNaSaida
+          ? ' Seu rascunho não salvo ficou guardado e volta ao entrar de novo na mesma conta.' : ''), false, 9000);
       mostrarAdmin();
     }
   } finally {
@@ -12003,14 +12058,36 @@ function guardarProdutosAdminCache(lista) {
 // (10 minutos). Vão no CORPO da consulta, nunca na URL: com
 // milhares de quebradas, os ids na URL passavam de 10.000
 // caracteres, o servidor recusava e a lista velha ficava sem aviso.
+// Mesmo hash curto do servidor (FNV-1a 64 do endereço): a marca vai
+// compacta [id, hash], não com o endereço inteiro — milhares de
+// fotos quebradas estouravam os 100kb do corpo e a lista inteira
+// caía no erro genérico. O servidor confere o hash contra o
+// endereço atual: foto trocada sai do "Sem foto" na hora.
+function hashEnderecoFotoCliente(imagem) {
+  let h = 0xcbf29ce484222325n;
+  for (const byte of new TextEncoder().encode(String(imagem || '').trim())) {
+    h ^= BigInt(byte);
+    h = (h * 0x100000001b3n) & 0xffffffffffffffffn;
+  }
+  return h.toString(16).padStart(16, '0');
+}
 function fotosQuebradasAdminConsulta() {
   const agora = Date.now();
-  // Id + endereço que quebrou: o servidor só conta se a foto atual
-  // ainda é esse endereço — trocar a foto tira do "Sem foto" na
-  // hora, sem esperar a marca de 10 minutos vencer.
-  return [...fotosQuebradasAdmin.entries()]
+  const validas = [...fotosQuebradasAdmin.entries()]
     .filter(([id]) => agora - (fotosQuebradasQuando.get(id) || 0) <= VALIDADE_FOTO_QUEBRADA_MS)
-    .map(([id, imagem]) => ({ id, imagem }));
+    // Mais recentes primeiro: se um dia passar do orçamento, quem
+    // fica de fora é a marca mais velha, perto de vencer.
+    .sort((a, b) => (fotosQuebradasQuando.get(b[0]) || 0)
+      - (fotosQuebradasQuando.get(a[0]) || 0));
+  const entradas = [];
+  let tamanho = 2;
+  for (const [id, imagem] of validas) {
+    const entrada = [id, hashEnderecoFotoCliente(imagem)];
+    tamanho += JSON.stringify(entrada).length + 1;
+    if (tamanho > 450000) break;
+    entradas.push(entrada);
+  }
+  return entradas;
 }
 // Filtros da lista do lojista para o POST /consulta: busca (colada
 // longa inclusive, sem estourar URL nem teto de 200), "sem foto" e
@@ -12103,6 +12180,7 @@ async function carregarAdminProdutos(reiniciar = true, botao = null, paginaAlvo 
   // categoria excluída em outro aparelho avisa nomeando.
   const avisosCategoria = atualizarSeletoresCategoriaAdmin(cats);
   categoriasAdmin = cats;
+  categoriasAdminCarregadas = true;
   if (avisosCategoria.length) {
     toast(`Atenção: ${avisosCategoria.join('; ')}.`, false, 12000);
   }
@@ -12136,6 +12214,10 @@ async function carregarAdminProdutos(reiniciar = true, botao = null, paginaAlvo 
 let buscaAdmin = '';
 let filtroSemFotoAdmin = false;
 let selecionadosAdmin = new Set();
+// A lista de categorias já carregou nesta sessão do painel? Sem
+// isto, rascunho restaurado com a rede caída declarava a categoria
+// "não existe mais" só porque o seletor ainda estava vazio.
+let categoriasAdminCarregadas = false;
 // Lista pesada no celular: desenha em lotes de 60 linhas. Busca,
 // filtro e seleção em massa continuam valendo para o conjunto
 // filtrado inteiro — o lote é só o desenho na tela.
@@ -12240,6 +12322,7 @@ async function recarregarAdminProdutosCiclo() {
   }
   const rolagem = window.scrollY;
   categoriasAdmin = cats;
+  categoriasAdminCarregadas = true;
   produtosAdminCarregados = novaLista;
   guardarProdutosAdminCache(novaLista);
   paginaAdminProdutos = pagina;
@@ -12271,7 +12354,7 @@ function normalizarBusca(s) {
 function produtoSemFotoAdmin(p) {
   const imagem = String(p.imagem || '').trim();
   if (!imagem) return true;
-  if (/fbcdn|facebook/i.test(imagem)) return true;
+  if (/fbcdn|facebook|instagram|cdninstagram/i.test(imagem)) return true;
   return fotoQuebradaValida(p.id, imagem);
 }
 
@@ -12502,6 +12585,14 @@ function atualizarBarraExclusao() {
     totalSelecionados === 0 ? 'Editar selecionados' : `Editar selecionados (${totalSelecionados})`;
   const btnLimparSelecao = document.getElementById('btn-limpar-selecao');
   if (btnLimparSelecao) btnLimparSelecao.disabled = totalSelecionados === 0;
+  // Título do painel aberto acompanha marcar/desmarcar (igual à
+  // massa de Categorias): contagem velha fazia aplicar achando que
+  // eram outros produtos.
+  const tituloMassa = document.getElementById('edicao-massa-titulo');
+  if (tituloMassa) {
+    tituloMassa.textContent =
+      `Editar ${totalSelecionados} produto(s) selecionado(s)`;
+  }
   const todos = document.getElementById('selecionar-todos');
   todos.checked = totalAdminProdutos > 0 && totalSelecionados >= totalAdminProdutos
     && selecionadosVisiveis === produtosAdminCarregados.length;
@@ -12671,6 +12762,16 @@ function esperadoExclusaoProdutoAdmin(id, resumos = null) {
   if (!lido || !lido.nome) return null;
   return { nome: lido.nome, ...(lido.versao != null ? { versao: lido.versao } : {}) };
 }
+// Esperados SÓ do lote que vai na requisição: mandar o mapa do
+// catálogo inteiro em cada lote de 500 estourava os 100kb do corpo
+// e excluir/editar em massa nunca acontecia, com aviso genérico.
+function esperadosDoLoteAdmin(esperados, lote) {
+  const doLote = {};
+  for (const id of lote) {
+    if (esperados[id]) doLote[id] = esperados[id];
+  }
+  return doLote;
+}
 function esperadosExclusaoAdmin(ids, resumos = null) {
   const esperados = {};
   for (const id of ids) {
@@ -12741,7 +12842,8 @@ async function excluirSelecionados() {
   try {
     agregado = await enviarMassaEmLotes(ids, (lote) => api('/api/admin/produtos/excluir-massa', {
       metodo: 'POST',
-      corpo: { ids: lote, esperados }, token: tokenAdmin(), prazoMs: 60000,
+      corpo: { ids: lote, esperados: esperadosDoLoteAdmin(esperados, lote) },
+      token: tokenAdmin(), prazoMs: 60000,
     }), botao, 'Excluindo…');
     // Produto em carrinho guardado de cliente não some calado:
     // confirma nomeando os carrinhos e só então exclui esses.
@@ -12782,7 +12884,7 @@ async function excluirSelecionados() {
         const segundo = await enviarMassaEmLotes(idsCarrinhos,
           (lote) => api('/api/admin/produtos/excluir-massa', {
             metodo: 'POST',
-            corpo: { ids: lote, esperados, confirmar_aviso: true },
+            corpo: { ids: lote, esperados: esperadosDoLoteAdmin(esperados, lote), confirmar_aviso: true },
             token: tokenAdmin(), prazoMs: 60000,
           }), botao, 'Excluindo…');
         agregado.resultados.push(...segundo.resultados);
@@ -12926,11 +13028,22 @@ async function executarEdicaoMassa(ids, campos, botao, resumos = null) {
   // que outro aparelho já mudou NÃO é sobrescrito — pergunta
   // nomeando e aplica o resto, ou cancela tudo.
   try {
-    const conferencia = await api('/api/admin/produtos/massa', {
-      metodo: 'POST',
-      corpo: { ids, campos, esperados, apenas_conferir: true },
-      token: tokenAdmin(),
-    });
+    // Conferência também em lotes de 500 com esperados do lote:
+    // ids + esperados do catálogo inteiro numa requisição só
+    // estourava o corpo e a edição em massa morria no genérico.
+    const conferencia = { avisos: [], conflitos: [] };
+    for (let i = 0; i < ids.length; i += 500) {
+      const lote = ids.slice(i, i + 500);
+      const parte = await api('/api/admin/produtos/massa', {
+        metodo: 'POST',
+        corpo: { ids: lote, campos,
+          esperados: esperadosDoLoteAdmin(esperados, lote),
+          apenas_conferir: true },
+        token: tokenAdmin(),
+      });
+      conferencia.avisos.push(...(parte.avisos || []));
+      conferencia.conflitos.push(...(parte.conflitos || []));
+    }
     const avisos = conferencia.avisos || [];
     if (avisos.length) {
       const texto = avisos.length === 1
@@ -12956,7 +13069,8 @@ async function executarEdicaoMassa(ids, campos, botao, resumos = null) {
   const enviar = (confirmar) => enviarMassaEmLotes(ids,
     (lote) => api('/api/admin/produtos/massa', {
       metodo: 'POST',
-      corpo: { ids: lote, campos, esperados,
+      corpo: { ids: lote, campos,
+        esperados: esperadosDoLoteAdmin(esperados, lote),
         ...(confirmar ? { confirmar_aviso: true } : {}) },
       token: tokenAdmin(), prazoMs: 60000,
     }), botao, 'Aplicando…');
@@ -14190,6 +14304,7 @@ async function recarregarAdminCategoriasCiclo() {
   const rolagem = window.scrollY;
   const avisosCategoria = atualizarSeletoresCategoriaAdmin(cats);
   categoriasAdmin = cats;
+  categoriasAdminCarregadas = true;
   contagensCategoriasAdmin = ultimo.contagens_categorias || contagensCategoriasAdmin;
   semCategoriaTotalAdmin = ultimo.sem_categoria_total ?? semCategoriaTotalAdmin;
   totalGeralAdmin = ultimo.total_geral ?? totalGeralAdmin;
@@ -14228,6 +14343,7 @@ async function carregarAdminCategorias() {
   // nomeando categoria escolhida que foi excluída.
   const avisosCategoria = atualizarSeletoresCategoriaAdmin(cats);
   categoriasAdmin = cats;
+  categoriasAdminCarregadas = true;
   const seletorNova = document.getElementById('nova-categoria-icone');
   if (seletorNova && !seletorNova.options.length) {
     seletorNova.innerHTML = opcoesIconeCategoria('paw');
@@ -17103,8 +17219,22 @@ function restaurarRascunhosProdutosAdmin() {
     const selCategoria = document.getElementById('prod-categoria');
     if (v.categoria
         && ![...selCategoria.options].some((o) => o.value === v.categoria)) {
-      avisos.push(`a categoria "${v.categoria_nome || 'do rascunho'}" não existe mais e o produto ficou sem categoria — confira antes de salvar`);
-      selCategoria.value = '';
+      if (categoriasAdminCarregadas) {
+        avisos.push(`a categoria "${v.categoria_nome || 'do rascunho'}" não existe mais e o produto ficou sem categoria — confira antes de salvar`);
+        selCategoria.value = '';
+      } else {
+        // Lista de categorias ainda não carregou (rede caída): não
+        // declara excluída nem perde a escolha — a categoria do
+        // rascunho fica como opção escolhida e a conferência
+        // acontece quando a lista carregar (se sumiu de verdade,
+        // o aviso de excluída aparece aí).
+        const opcao = document.createElement('option');
+        opcao.value = v.categoria;
+        opcao.textContent = v.categoria_nome || 'Categoria do rascunho';
+        selCategoria.appendChild(opcao);
+        selCategoria.value = v.categoria;
+        avisos.push(`não deu para conferir a categoria "${v.categoria_nome || 'do rascunho'}" agora porque a lista de categorias não carregou — ela ficou escolhida, confira antes de salvar`);
+      }
     } else {
       selCategoria.value = v.categoria || '';
     }
@@ -17157,8 +17287,18 @@ function restaurarRascunhosProdutosAdmin() {
       const sel = document.getElementById('massa-categoria');
       if (campos.categoria
           && ![...sel.options].some((o) => o.value === campos.categoria)) {
-        avisos.push(`a categoria "${dados.massa.categoria_nome || 'da edição em massa'}" não existe mais e ela ficou em "Manter a categoria"`);
-        sel.value = '';
+        if (categoriasAdminCarregadas) {
+          avisos.push(`a categoria "${dados.massa.categoria_nome || 'da edição em massa'}" não existe mais e ela ficou em "Manter a categoria"`);
+          sel.value = '';
+        } else {
+          const opcao = document.createElement('option');
+          opcao.value = campos.categoria;
+          opcao.textContent = dados.massa.categoria_nome
+            || 'Categoria do rascunho';
+          sel.appendChild(opcao);
+          sel.value = campos.categoria;
+          avisos.push(`não deu para conferir a categoria "${dados.massa.categoria_nome || 'da edição em massa'}" agora porque a lista de categorias não carregou — ela ficou escolhida, confira antes de aplicar`);
+        }
       } else {
         sel.value = campos.categoria || '';
       }
@@ -17198,7 +17338,7 @@ function restaurarRascunhosProdutosAdmin() {
       };
       if (camposMassaCategoriaAdmin.categoria
           && camposMassaCategoriaAdmin.categoria !== '__sem__'
-          && categoriasAdmin.length
+          && categoriasAdminCarregadas
           && !categoriasAdmin.some(
             (c) => String(c.id) === camposMassaCategoriaAdmin.categoria)) {
         avisos.push(`a categoria "${dados.massa_categoria.categoria_nome || 'da edição em massa de Categorias'}" não existe mais e ela ficou em "Manter a categoria"`);
@@ -18589,8 +18729,12 @@ async function carregarAdminConfig(forcar = false) {
   if (!forcar) restaurarRascunhosAdminSessao();
   const ehTotal = (adminEuGuardado() || {}).papel === 'total';
   document.getElementById('cfg-somente-total').hidden = ehTotal;
+  // Lojista comum nem vê o campo de senha atual: tudo o resto já
+  // está desabilitado e o campo convidava a digitar senha à toa.
+  const rotuloSenhaCfg = document.getElementById('cfg-senha-atual-rotulo');
+  if (rotuloSenhaCfg) rotuloSenhaCfg.hidden = !ehTotal;
   for (const id of ['cfg-taxa', 'cfg-gratis', 'cfg-whatsapp',
-    'cfg-endereco-loja', 'btn-salvar-config',
+    'cfg-endereco-loja', 'cfg-senha-atual', 'btn-salvar-config',
     ...PAGAMENTOS_FIXOS.map((f) => f.campo)]) {
     document.getElementById(id).disabled = !ehTotal;
   }

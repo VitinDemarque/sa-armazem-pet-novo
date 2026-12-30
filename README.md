@@ -631,8 +631,9 @@ aberta, formulários e a aba aberta: o próximo lojista começa do zero.
   tela viu quebrada ao carregar, com nova tentativa, soma na mesma
   definição nos dois; o botão **"Verificar todas as fotos"** confere
   todos os links externos de uma vez e marca os quebrados, igual ao
-  protótipo; as fotos quebradas (id + endereço que quebrou, para a
-  marca cair na hora em que a foto é trocada) e a busca — cortada
+  protótipo; as fotos quebradas (id + hash curto do endereço que
+  quebrou, para a marca cair na hora em que a foto é trocada sem
+  estourar o corpo da consulta com milhares de marcas) e a busca — cortada
   em 120 caracteres, o teto do servidor — vão no corpo da consulta,
   nunca na URL, e se a lista não atualizar a tela avisa em vez de
   manter a lista velha calada),
@@ -644,7 +645,10 @@ aberta, formulários e a aba aberta: o próximo lojista começa do zero.
   sobe a versão (sem conflito falso para outro lojista) e o relatório
   diz quantos **já estavam assim, sem mudança**; em produto com opções, preço/estoque em massa são pulados com aviso
   (vale o preço e o estoque de cada opção). Edição e exclusão em massa
-  vão em **lote** (uma requisição por lote de 500, transação no
+  vão em **lote** (uma requisição por lote de 500 — inclusive a
+  conferência prévia e os valores esperados de cada lote, para o
+  catálogo inteiro selecionado não estourar o corpo da requisição —,
+  transação no
   servidor, progresso no botão e relatório por item com id e nome —
   inclusive de quem está fora da página carregada). Quem falhar na edição em
   massa continua selecionado, com o painel aberto, para tentar de novo
@@ -801,6 +805,8 @@ aberta, formulários e a aba aberta: o próximo lojista começa do zero.
   quando fecha —, sem avisar andamento antigo
   ao abrir, sem repetir o mesmo andamento e sem aviso falso ao trocar
   de conta em outra aba), além de ver em Meus
+  **Previsão vencida recalcula ao confirmar/avançar** o pedido em
+  aberto (o cliente não fica vendo data passada em Meus pedidos).
   Cancelar pede confirmação, **devolve o estoque** e reabrir um
   cancelado **pede confirmação nomeando o pedido** (volta a pendente,
   desconta o estoque de novo e apita como pedido novo), sempre
@@ -913,7 +919,11 @@ aberta, formulários e a aba aberta: o próximo lojista começa do zero.
   agrupa **pela conta**, com nome e telefone **atuais do cadastro**:
   quem trocou de número e comprou (ou tem pedido aberto) com o
   número novo não recebe lembrete no antigo; convidado agrupa pelo
-  telefone do pedido. Contador e lista acompanham
+  telefone do pedido. **Convidado e conta com o mesmo telefone** se
+  enxergam na elegibilidade: compra recente ou pedido aberto de um
+  segura o lembrete do outro (nada de "faz 40 dias" para quem
+  comprou ontem logado); duas contas com o mesmo telefone continuam
+  separadas. Contador e lista acompanham
   o painel aberto **de minuto em minuto** (só redesenha se mudou),
   para dois aparelhos não mandarem a mesma mensagem; resposta
   atrasada do ciclo não **ressuscita** quem já foi lembrado (idem
@@ -1019,6 +1029,9 @@ aberta, formulários e a aba aberta: o próximo lojista começa do zero.
   administrador total** (senha errada continua no genérico "e-mail ou
   senha incorretos", sem revelar o pedido). Só ele adiciona,
   aprova e remove lojistas — **confirmando com a senha atual dele**
+  (aprovar e recusar o mesmo pedido ao mesmo tempo: uma decisão só
+  vale, a outra recebe aviso nomeando a que valeu — conta ativa com
+  histórico "recusado" não acontece)
   (adicionar, aprovar, recusar e remover; sessão aberta copiada não
   cria lojista próprio, e palpite errado conta no mesmo contador do
   login), e só ele vê e-mail e telefone da equipe
@@ -1068,7 +1081,10 @@ aberta, formulários e a aba aberta: o próximo lojista começa do zero.
   de Configurações) **não some ao trocar de aba**: o digitado volta ao
   retornar (senha nunca fica guardada); **Sair com edição não
   salva** em Configurações/Meu perfil avisa na confirmação,
-  nomeando a aba, que o digitado é perdido. E tela velha não desfaz outro
+  nomeando a aba, que o digitado é perdido; **sessão expirada** com
+  o painel aberto, ao contrário, **preserva o rascunho** (preso à
+  conta, volta ao entrar de novo na mesma conta, com aviso) — só o
+  Sair confirmado descarta. E tela velha não desfaz outro
   aparelho: salvar manda os valores lidos ao abrir (`esperado`) e, se
   perfil ou configurações mudaram no meio, o servidor **recusa (409)**,
   a tela avisa e recarrega com os valores atuais, sem sobrescrever. Se a consulta de quem está logado
@@ -1100,7 +1116,11 @@ aberta, formulários e a aba aberta: o próximo lojista começa do zero.
   rodapé e nos blocos da home, e é dos horários que sai a previsão
   do pedido (depois do horário de entrega, o pedido sai no próximo
   dia de entrega, com aviso no checkout), sem mexer no código. Só o
-  **administrador total** altera (lojista comum só vê os valores). Tudo é conferido antes
+  **administrador total** altera (lojista comum só vê os valores,
+  sem nem o campo de senha atual). Salvar em dois aparelhos ao
+  mesmo tempo não desfaz um ao outro: depois de conferir a senha
+  atual o servidor relê o gravado e quem perdeu recebe o aviso de
+  tela velha. Tudo é conferido antes
   de salvar: se um campo estiver errado, nada é gravado pela metade.
   **Trocar o WhatsApp da loja sempre confirma antigo → novo**,
   brasileiro ou não (número de outro país também gera link válido, só
