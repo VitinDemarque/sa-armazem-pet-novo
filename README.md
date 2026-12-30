@@ -1367,6 +1367,23 @@ exibido nesta, os scripts de terminal recusam a mesma senha
 recusa, e a margem do cartão de pausa ativa e o "cerca de
 1 minuto" foram corrigidos.
 
+Correções da varredura da noite de 29/12 (6 achados): flood de
+login com e-mails únicos não enche mais a memória do servidor (os
+contadores de tentativa têm teto de tamanho com despejo dos mais
+antigos, e rede estourada não cria registro novo por e-mail);
+preço/promoção/taxa legados fora da faixa não cobram errado —
+promoção maior ou igual ao preço, zero ou negativa não vale (cobra
+o preço normal, igual à tela), preço vigente zero/negativo não
+fecha pedido grátis, taxa negativa lê como zero e limite de frete
+grátis inválido volta ao padrão; o teto de leitura pesada da
+vitrine (300/min por rede) vale para toda a grade pública,
+inclusive promoções e categoria; o teto de pedidos de acesso por
+rede reserva a vaga antes do hash da senha (6 simultâneos não
+criam 6 pendentes com teto 5; o cadastro de cliente ganhou a mesma
+reserva); e-mail com "|" não apaga mais a rede reconhecida de outra
+conta; e `total_esperado: null` no pedido é campo ausente, não
+R$ 0,00.
+
 ## 📸 As fotos não somem ao atualizar
 
 As fotos enviadas pelo lojista ficam na pasta `uploads/` do servidor e o
