@@ -649,8 +649,17 @@ function getConfig(chave) {
 function getAllConfig() {
   const out = {};
   for (const chave of Object.keys(PADROES)) out[chave] = getConfig(chave);
-  out.taxa_entrega = Number(out.taxa_entrega);
-  out.frete_gratis_acima = Number(out.frete_gratis_acima);
+  // Dado legado/manual fora da faixa não vira desconto nem total
+  // quebrado: taxa negativa lê como zero (entrega grátis, nunca
+  // desconto no total), taxa não numérica volta ao padrão e limite
+  // de frete grátis zero/negativo/não numérico volta ao padrão
+  // (zero deixaria TODA entrega grátis, o painel recusa gravar).
+  // O painel mostra já o valor lido assim; salvar grava o certo.
+  const taxaLida = Number(out.taxa_entrega);
+  out.taxa_entrega = Number.isFinite(taxaLida) ? Math.max(0, taxaLida) : 7;
+  const freteLido = Number(out.frete_gratis_acima);
+  out.frete_gratis_acima = Number.isFinite(freteLido) && freteLido > 0
+    ? freteLido : 100;
   try { out.formas_pagamento = normalizarFormasPagamento(JSON.parse(out.formas_pagamento)); }
   catch { out.formas_pagamento = [...FORMAS_PAGAMENTO_FIXAS]; }
   // Os três interruptores, para a tela de configurações ligar/desligar

@@ -1432,6 +1432,34 @@ function problemaCoerenciaEndereco({ cidade = '', cep = '', uf = '' } = {}) {
 // aceitável para uma loja deste tamanho e dispensa biblioteca nova.
 // ---------------------------------------------------------------------------
 const tentativas = new Map(); // chave -> { falhas, bloqueadoAte, ultima }
+// Teto de tamanho do mapa: flood de login com e-mails únicos criava
+// registro novo por e-mail (conta + IP+e-mail) sem teto nenhum —
+// 6.000 logins em ~11s subiram a memória ~20 MB e, sustentando, a
+// loja caía. 2.000 registros é muito acima do uso de verdade (são
+// ~1.000 contas tentando ao mesmo tempo na janela de 15 min).
+// Ao encher: saem primeiro os vencidos/parados, depois os mais
+// antigos sem bloqueio e sem conferência em voo, em lote (para o
+// flood não pagar varredura a cada inserção); bloqueio ativo só
+// sai em último caso, quando nada mais pode sair — memória
+// limitada vale mais que um bloqueio esquecido no meio de um flood.
+const MAX_REGISTROS_TENTATIVAS = 2000;
+function podarTentativas(agora = Date.now()) {
+  if (tentativas.size < MAX_REGISTROS_TENTATIVAS) return;
+  for (const [k, v] of tentativas) {
+    if (v.bloqueadoAte <= agora && !(v.emVoo > 0)
+        && agora - v.ultima > 15 * 60 * 1000) tentativas.delete(k);
+  }
+  if (tentativas.size < MAX_REGISTROS_TENTATIVAS) return;
+  const alvo = MAX_REGISTROS_TENTATIVAS - 400;
+  for (const [k, v] of tentativas) {
+    if (tentativas.size <= alvo) break;
+    if (v.bloqueadoAte <= agora && !(v.emVoo > 0)) tentativas.delete(k);
+  }
+  for (const [k, v] of tentativas) {
+    if (tentativas.size <= alvo) break;
+    if (!(v.emVoo > 0)) tentativas.delete(k);
+  }
+}
 
 function ipDaRequisicao(req) {
   return req.ip || req.socket?.remoteAddress || 'sem-ip';
@@ -1467,6 +1495,7 @@ function bloqueadoPorTentativasConta(res, escopo, email, mensagem) {
 
 function registrarFalhaChave(chave, maxFalhas, bloqueioMs) {
   const agora = Date.now();
+  if (!tentativas.has(chave)) podarTentativas(agora);
   let registro = tentativas.get(chave);
   // Falha velha (mais de 15 min sem tentar) não conta mais.
   if (!registro || agora - registro.ultima > 15 * 60 * 1000) {
@@ -1479,12 +1508,6 @@ function registrarFalhaChave(chave, maxFalhas, bloqueioMs) {
     registro.falhas = 0;
   }
   tentativas.set(chave, registro);
-  // Limpeza ocasional para o mapa não crescer para sempre.
-  if (tentativas.size > 5000) {
-    for (const [k, v] of tentativas) {
-      if (v.bloqueadoAte <= agora && agora - v.ultima > 15 * 60 * 1000) tentativas.delete(k);
-    }
-  }
 }
 
 function registrarFalhaTentativa(req, escopo, email, maxFalhas, bloqueioMs) {
@@ -1512,6 +1535,7 @@ function registroTentativa(chave) {
   }
   if (!registro || (agora - registro.ultima > 15 * 60 * 1000
       && registro.bloqueadoAte <= agora && !(registro.emVoo > 0))) {
+    if (!registro) podarTentativas(agora);
     registro = { falhas: 0, bloqueadoAte: 0, ultima: agora, emVoo: 0, reservas: [], falhasBloqueio: 0 };
     tentativas.set(chave, registro);
   }
@@ -1561,10 +1585,14 @@ function finalizarTentativaChave(chave, maxFalhas, bloqueioMs, foiFalha, limpar 
     registro.falhasBloqueio = 0;
   }
 }
+// Ordem da reserva: o teto da REDE primeiro. Rede estourada não
+// cria registro novo de conta/IP+e-mail para cada e-mail do flood
+// (era metade do crescimento do mapa); só quem passa da rede ganha
+// os registros da própria conta.
 const CHAVES_LOGIN = (req, escopo, email) => [
-  [chaveTentativaConta(`${escopo}-conta`, email), MAX_FALHAS_LOGIN_CONTA],
-  [chaveTentativa(req, escopo, email), 10],
   [chaveTentativa(req, `${escopo}-ip`, ''), MAX_FALHAS_LOGIN_IP],
+  [chaveTentativa(req, escopo, email), 10],
+  [chaveTentativaConta(`${escopo}-conta`, email), MAX_FALHAS_LOGIN_CONTA],
 ];
 // MAX_* sao declarados mais abaixo no arquivo; as funcoes so rodam
 // depois do modulo inteiro carregar, entao a referencia resolve.
@@ -1586,7 +1614,7 @@ function reservarTentativaLogin(req, escopo, email) {
 function finalizarTentativaLogin(req, escopo, email, resultado) {
   CHAVES_LOGIN(req, escopo, email).forEach(([chave, maximo], i) => {
     finalizarTentativaChave(chave, maximo, 15 * 60 * 1000,
-      resultado === 'falha', resultado === 'sucesso' && i < 2);
+      resultado === 'falha', resultado === 'sucesso' && i > 0);
   });
 }
 
@@ -1618,55 +1646,114 @@ const JANELA_SUCESSOS_MS = 15 * 60 * 1000;
 // e-mails duplicados com 1 cadastro válido enumerava e-mails para
 // sempre sem nunca tomar 429).
 const MAX_SUCESSOS_REGISTRO_CLIENTE_IP = 10;
-const sucessosSolicitacaoAcesso = new Map(); // ip -> [instantes dos sucessos]
-const sucessosRegistroCliente = new Map(); // ip -> [instantes dos sucessos]
-function sucessosRecentes(mapa, req, agora) {
-  const ip = ipDaRequisicao(req);
+// Sucesso conta com RESERVA antes do hash da senha: conferir o
+// teto no começo e só registrar o sucesso depois do bcrypt (que
+// demora) deixava 6 pedidos simultâneos criarem 6 pendentes com
+// teto 5 — todos conferiram antes de qualquer um registrar. Quem
+// passou da validação reserva a vaga (sucessos + reservas contam
+// no teto, conferido também no começo da rota, antes de olhar o
+// e-mail); sucesso confirma a reserva, falha/corrida libera.
+// Reserva velha (hash que nunca voltou) expira em 2 minutos, igual
+// à reserva de login — vaga presa não tranca a rede.
+const JANELA_RESERVA_SUCESSO_MS = 2 * 60 * 1000;
+const controleSucessosSolicitacaoAcesso = { sucessos: new Map(), reservas: new Map() };
+const controleSucessosRegistroCliente = { sucessos: new Map(), reservas: new Map() };
+function instantesRecentes(mapa, ip, agora, janelaMs) {
   const recentes = (mapa.get(ip) || [])
-    .filter((instante) => agora - instante < JANELA_SUCESSOS_MS);
+    .filter((instante) => agora - instante < janelaMs);
   if (recentes.length) mapa.set(ip, recentes);
   else mapa.delete(ip);
   return recentes;
 }
-function bloqueadoPorSucessos(mapa, maximo, req, res, mensagem) {
+function podarMapaPorIp(mapa, agora, janelaMs) {
+  if (mapa.size <= 5000) return;
+  for (const [ip, instantes] of mapa) {
+    if (!instantes.some((instante) => agora - instante < janelaMs)) {
+      mapa.delete(ip);
+    }
+  }
+  // Flood de IPs únicos: vencido não basta, sai o mais antigo.
+  while (mapa.size > 5000) mapa.delete(mapa.keys().next().value);
+}
+function ocupacaoSucessos(controle, req, agora) {
+  const ip = ipDaRequisicao(req);
+  const sucessos = instantesRecentes(controle.sucessos, ip, agora, JANELA_SUCESSOS_MS);
+  const reservas = instantesRecentes(controle.reservas, ip, agora, JANELA_RESERVA_SUCESSO_MS);
+  return { ip, sucessos, reservas, total: sucessos.length + reservas.length };
+}
+function bloqueadoPorSucessos(controle, maximo, req, res, mensagem) {
   const agora = Date.now();
-  const recentes = sucessosRecentes(mapa, req, agora);
-  if (recentes.length < maximo) return false;
-  const esperaMs = recentes[0] + JANELA_SUCESSOS_MS - agora;
+  const { sucessos, reservas, total } = ocupacaoSucessos(controle, req, agora);
+  if (total < maximo) return false;
+  // Espera até a vaga mais cedo liberar: sucesso sai em 15 min,
+  // reserva em voo sai em 2 min (ou confirma e vira sucesso).
+  const esperaMs = Math.min(
+    ...sucessos.map((t) => t + JANELA_SUCESSOS_MS - agora),
+    ...reservas.map((t) => t + JANELA_RESERVA_SUCESSO_MS - agora));
   const minutos = Math.max(1, Math.ceil(esperaMs / 60000));
   res.set('Retry-After', String(Math.max(1, Math.ceil(esperaMs / 1000))));
   erro(res, 429, `${mensagem} Tente de novo em ${minutos} ${minutos === 1 ? 'minuto' : 'minutos'}.`);
   return true;
 }
-function registrarSucesso(mapa, req) {
+// Devolve o instante reservado, ou null já tendo respondido 429.
+function reservarSucesso(controle, maximo, req, res, mensagem) {
+  if (bloqueadoPorSucessos(controle, maximo, req, res, mensagem)) return null;
   const agora = Date.now();
-  const recentes = sucessosRecentes(mapa, req, agora);
+  const { ip, reservas } = ocupacaoSucessos(controle, req, agora);
+  reservas.push(agora);
+  controle.reservas.set(ip, reservas);
+  podarMapaPorIp(controle.reservas, agora, JANELA_RESERVA_SUCESSO_MS);
+  return agora;
+}
+function liberarReservaSucesso(controle, req, reserva) {
+  if (reserva == null) return;
+  const ip = ipDaRequisicao(req);
+  const reservas = controle.reservas.get(ip) || [];
+  const indice = reservas.indexOf(reserva);
+  if (indice >= 0) reservas.splice(indice, 1);
+  if (reservas.length) controle.reservas.set(ip, reservas);
+  else controle.reservas.delete(ip);
+}
+function confirmarSucesso(controle, req, reserva) {
+  liberarReservaSucesso(controle, req, reserva);
+  const agora = Date.now();
+  const ip = ipDaRequisicao(req);
+  const recentes = instantesRecentes(controle.sucessos, ip, agora, JANELA_SUCESSOS_MS);
   recentes.push(agora);
-  mapa.set(ipDaRequisicao(req), recentes);
-  // Limpeza ocasional para o mapa não crescer para sempre.
-  if (mapa.size > 5000) {
-    for (const [ip, instantes] of mapa) {
-      if (!instantes.some((instante) => agora - instante < JANELA_SUCESSOS_MS)) {
-        mapa.delete(ip);
-      }
-    }
-  }
+  controle.sucessos.set(ip, recentes);
+  podarMapaPorIp(controle.sucessos, agora, JANELA_SUCESSOS_MS);
 }
 function bloqueadoPorSucessosSolicitacaoAcesso(req, res) {
-  return bloqueadoPorSucessos(sucessosSolicitacaoAcesso,
+  return bloqueadoPorSucessos(controleSucessosSolicitacaoAcesso,
     MAX_SUCESSOS_SOLICITACAO_ACESSO_IP, req, res,
     'Muitos pedidos de acesso seguidos desta rede.');
 }
-function registrarSucessoSolicitacaoAcesso(req) {
-  registrarSucesso(sucessosSolicitacaoAcesso, req);
+function reservarSucessoSolicitacaoAcesso(req, res) {
+  return reservarSucesso(controleSucessosSolicitacaoAcesso,
+    MAX_SUCESSOS_SOLICITACAO_ACESSO_IP, req, res,
+    'Muitos pedidos de acesso seguidos desta rede.');
+}
+function liberarReservaSolicitacaoAcesso(req, reserva) {
+  liberarReservaSucesso(controleSucessosSolicitacaoAcesso, req, reserva);
+}
+function confirmarSucessoSolicitacaoAcesso(req, reserva) {
+  confirmarSucesso(controleSucessosSolicitacaoAcesso, req, reserva);
 }
 function bloqueadoPorSucessosRegistroCliente(req, res) {
-  return bloqueadoPorSucessos(sucessosRegistroCliente,
+  return bloqueadoPorSucessos(controleSucessosRegistroCliente,
     MAX_SUCESSOS_REGISTRO_CLIENTE_IP, req, res,
     'Muitos cadastros seguidos desta rede.');
 }
-function registrarSucessoRegistroCliente(req) {
-  registrarSucesso(sucessosRegistroCliente, req);
+function reservarSucessoRegistroCliente(req, res) {
+  return reservarSucesso(controleSucessosRegistroCliente,
+    MAX_SUCESSOS_REGISTRO_CLIENTE_IP, req, res,
+    'Muitos cadastros seguidos desta rede.');
+}
+function liberarReservaRegistroCliente(req, reserva) {
+  liberarReservaSucesso(controleSucessosRegistroCliente, req, reserva);
+}
+function confirmarSucessoRegistroCliente(req, reserva) {
+  confirmarSucesso(controleSucessosRegistroCliente, req, reserva);
 }
 
 // Login também tem teto por IP, para barrar a varredura de senhas
@@ -1691,15 +1778,21 @@ function loginReconhecido(req, escopo, email) {
   return true;
 }
 function reconhecerLogin(req, escopo, email) {
-  loginsReconhecidos.set(
-    chaveTentativa(req, `${escopo}-reconhecido`, email),
-    Date.now() + 30 * 24 * 60 * 60 * 1000);
-  if (loginsReconhecidos.size > 5000) {
+  const chave = chaveTentativa(req, `${escopo}-reconhecido`, email);
+  // Teto de tamanho igual ao das tentativas: conta nova em flood
+  // não enche a memória de rede reconhecida. Vencida sai primeiro;
+  // depois, a reconhecida há mais tempo (renovar move para o fim).
+  if (!loginsReconhecidos.has(chave) && loginsReconhecidos.size >= 5000) {
     const agora = Date.now();
     for (const [k, validade] of loginsReconhecidos) {
       if (validade <= agora) loginsReconhecidos.delete(k);
     }
+    while (loginsReconhecidos.size >= 5000) {
+      loginsReconhecidos.delete(loginsReconhecidos.keys().next().value);
+    }
   }
+  loginsReconhecidos.delete(chave);
+  loginsReconhecidos.set(chave, Date.now() + 30 * 24 * 60 * 60 * 1000);
 }
 // Teto da CONTA (sem IP): 15 senhas erradas em 15 min, venham de
 // onde vierem, e a conta entra em espera de 15 min. Rede reconhecida
@@ -1737,13 +1830,23 @@ function loginSenhaErradaBloqueado(req, res, escopo, email, senhaOk) {
 // se o mesmo e-mail voltar com outra senha. Esquece as redes
 // reconhecidas e os contadores DESTE e-mail (conta e IP+e-mail);
 // o teto só do IP fica, porque ele é da rede inteira, não da conta.
+// E-mail guardado numa chave "escopo|ip|email": é o que vem depois
+// do SEGUNDO "|". Comparar só o final do texto (endsWith) fazia
+// cadastrar "vitima@..." apagar a rede reconhecida de
+// "a|vitima@..." — e-mail pode ter "|" na parte local. A comparação
+// é do e-mail inteiro, nunca do sufixo.
+function emailDaChaveTentativa(chave, prefixo) {
+  if (!chave.startsWith(prefixo)) return null;
+  const resto = chave.slice(prefixo.length);
+  const separador = resto.indexOf('|');
+  return separador < 0 ? null : resto.slice(separador + 1);
+}
 function esquecerRedesEContadoresDoEmail(escopo, email, escoposExtras = []) {
   const emailLimpo = String(email || '').trim().toLowerCase();
   if (!emailLimpo) return;
-  const sufixo = `|${emailLimpo}`;
   const prefixoReconhecido = `${escopo}-reconhecido|`;
   for (const chave of [...loginsReconhecidos.keys()]) {
-    if (chave.startsWith(prefixoReconhecido) && chave.endsWith(sufixo)) {
+    if (emailDaChaveTentativa(chave, prefixoReconhecido) === emailLimpo) {
       loginsReconhecidos.delete(chave);
     }
   }
@@ -1751,7 +1854,7 @@ function esquecerRedesEContadoresDoEmail(escopo, email, escoposExtras = []) {
   for (const escopoTentativa of [escopo, ...escoposExtras]) {
     const prefixo = `${escopoTentativa}|`;
     for (const chave of [...tentativas.keys()]) {
-      if (chave.startsWith(prefixo) && chave.endsWith(sufixo)) {
+      if (emailDaChaveTentativa(chave, prefixo) === emailLimpo) {
         tentativas.delete(chave);
       }
     }
@@ -1795,10 +1898,10 @@ function registrarSucessoLogin(req, escopo, email) {
 // conferindo palpite depois da troca (igual ao protótipo, que
 // esquece os outros aparelhos).
 function esquecerLoginsReconhecidos(req, escopo, emailAntigo, emailNovo) {
-  const sufixo = `|${String(emailAntigo || '').trim().toLowerCase()}`;
+  const emailLimpo = String(emailAntigo || '').trim().toLowerCase();
   const prefixo = `${escopo}-reconhecido|`;
   for (const chave of [...loginsReconhecidos.keys()]) {
-    if (chave.startsWith(prefixo) && chave.endsWith(sufixo)) {
+    if (emailDaChaveTentativa(chave, prefixo) === emailLimpo) {
       loginsReconhecidos.delete(chave);
     }
   }
@@ -1828,6 +1931,14 @@ function agoraLocal(agora = new Date()) {
 // início, vale a partir dele; com só o fim, vale até ele.
 function emPromocao(p, agora) {
   if (!p || p.preco_promocional == null) return false;
+  // Dado legado/manual fora da faixa não é promoção: promocional
+  // maior ou igual ao preço (a tela já ignorava e o servidor
+  // cobrava a MAIOR), zero ou negativo (fechava o pedido grátis)
+  // não vale — cobra o preço normal, igual ao que o cliente viu.
+  const precoBase = Number(p.preco);
+  const precoPromo = Number(p.preco_promocional);
+  if (!Number.isFinite(precoBase) || !Number.isFinite(precoPromo)
+      || !(precoPromo > 0) || precoPromo >= precoBase) return false;
   const a = agora || agoraLocal();
   if (p.promo_inicio && a < p.promo_inicio) return false;
   if (p.promo_fim && a > p.promo_fim) return false;
@@ -1925,7 +2036,7 @@ function avisoPromocaoMantida(atual, precoNovo, estoqueAtual, ativoAtual = 1) {
 // oferta não baixa o de 1kg junto. Mínimo R$ 0,01, nunca grátis.
 function precoVarianteVigente(p, v, agora) {
   if (!v) return precoVigente(p, agora);
-  if (emPromocao(v, agora)) return Math.max(0.01, v.preco_promocional);
+  if (emPromocao(v, agora)) return Number(v.preco_promocional);
   return v.preco;
 }
 function descontoPercentual(preco, precoPromocional) {
@@ -1947,7 +2058,7 @@ function variantePublica(v, agora, publico = false) {
   // Opção esgotada não está em promoção para o cliente: sem selo, sem
   // preço promocional no cartão/detalhe (igual à regra do produto).
   const emPromo = v.estoque > 0 && emPromocao(v, agora);
-  const vigente = emPromo ? Math.max(0.01, v.preco_promocional) : v.preco;
+  const vigente = emPromo ? Number(v.preco_promocional) : v.preco;
   const desconto = emPromo ? descontoPercentual(v.preco, vigente) : 0;
   const esconderPromo = publico && !emPromocao(v, agora);
   return {
@@ -3527,13 +3638,19 @@ function leituraPesadaBloqueada(req, res) {
         leiturasPesadasPorIp.delete(k);
       }
     }
+    while (leiturasPesadasPorIp.size > 5000) {
+      leiturasPesadasPorIp.delete(leiturasPesadasPorIp.keys().next().value);
+    }
   }
   return false;
 }
 
 app.get('/api/produtos', (req, res) => {
-  if ((req.query.busca || req.query.secoes === '1')
-      && leituraPesadaBloqueada(req, res)) return;
+  // Toda a grade pública conta no teto, não só busca/seções:
+  // promocao=1 e a grade comum (categoria, "Ver produtos") fazem o
+  // mesmo trabalho de filtrar/ordenar o catálogo e contornavam o
+  // limite de 300/min. Uso de verdade fica muito abaixo disso.
+  if (leituraPesadaBloqueada(req, res)) return;
   limparPromocoesVencidas();
   const { busca = '', categoria = '', promocao = '', limite = '', secoes = '', depois_de = '' } = req.query;
   if (![busca, categoria, promocao, limite, secoes, depois_de].every(ehTexto)
@@ -3893,7 +4010,18 @@ app.post('/api/auth/registro', async (req, res) => {
     registrarFalhaTentativa(req, 'registro-cliente-ip', '', 20, 15 * 60 * 1000);
     return erro(res, 409, 'Já existe uma conta com este e-mail.');
   }
-  const senhaHashRegistro = await hashSenha(senha, ipDaRequisicao(req));
+  // Reserva a vaga do teto de cadastros ANTES do hash: simultâneos
+  // não furam o teto conferindo todos antes de qualquer registrar.
+  const reservaRegistro = reservarSucessoRegistroCliente(req, res);
+  if (reservaRegistro == null) return;
+  let senhaHashRegistro;
+  try {
+    senhaHashRegistro = await hashSenha(senha, ipDaRequisicao(req));
+  } catch (e) {
+    liberarReservaRegistroCliente(req, reservaRegistro);
+    if (e && e.filaCheia) return erro(res, 429, 'Muitas tentativas ao mesmo tempo. Tente de novo em instantes.');
+    throw e;
+  }
   let r;
   try {
     r = db.prepare(
@@ -3902,6 +4030,7 @@ app.post('/api/auth/registro', async (req, res) => {
   } catch (e) {
     // Dois cadastros simultâneos com o mesmo e-mail: quem perde a
     // corrida ouve que é o e-mail, não um genérico.
+    liberarReservaRegistroCliente(req, reservaRegistro);
     if (/UNIQUE constraint failed/i.test(e.message || '')) {
       registrarFalhaTentativa(req, 'registro-cliente', email, 5, 15 * 60 * 1000);
       registrarFalhaTentativa(req, 'registro-cliente-ip', '', 20, 15 * 60 * 1000);
@@ -3914,7 +4043,7 @@ app.post('/api/auth/registro', async (req, res) => {
   // Palpite de login de antes de a conta existir também sai: conta
   // recém-criada não nasce bloqueada na rede nova por chute alheio.
   limparTentativas(req, 'registro-cliente', email);
-  registrarSucessoRegistroCliente(req);
+  confirmarSucessoRegistroCliente(req, reservaRegistro);
   esquecerRedesEContadoresDoEmail('login-cliente', emailNormalizado);
   reconhecerLogin(req, 'login-cliente', email);
   const cliente = db.prepare('SELECT * FROM clientes WHERE id = ?').get(r.lastInsertRowid);
@@ -4374,6 +4503,9 @@ function sincronizacaoCarrinhoBloqueada(clienteId, soAtividade) {
       if (!instantes.some((instante) => agora - instante < 60000)) {
         sincronizacoesCarrinho.delete(id);
       }
+    }
+    while (sincronizacoesCarrinho.size > 5000) {
+      sincronizacoesCarrinho.delete(sincronizacoesCarrinho.keys().next().value);
     }
   }
   return false;
@@ -5044,7 +5176,13 @@ app.post('/api/pedidos', (req, res) => {
     // O preço é o vigente na hora do pedido: promocional só quando a
     // promoção está dentro da janela agendada; fora dela, o normal.
     const preco = precoVarianteVigente(produto, variante);
-    const disponivel = variante ? variante.estoque : produto.estoque;
+    // Preço vigente zero/negativo só existe em dado legado/manual
+    // (o painel não grava): pedido não fecha grátis nem com total
+    // negativo — o cliente é avisado e a loja corrige o cadastro.
+    if (!Number.isFinite(Number(preco)) || !(Number(preco) > 0)) {
+      return erro(res, 400, `${produto.nome} está com o preço em revisão na loja e não pode ser pedido agora. Tente de novo mais tarde ou fale com a loja.`);
+    }
+    const disponivel = Math.max(0, variante ? variante.estoque : produto.estoque);
     const chaveItem = `${produto.id}|${variante ? variante.id : ''}`;
     const totalPedidoItem = (pedidoPorItem.get(chaveItem) || 0) + quantidade;
     pedidoPorItem.set(chaveItem, totalPedidoItem);
@@ -5080,14 +5218,17 @@ app.post('/api/pedidos', (req, res) => {
   // o checkout aberto, o pedido NÃO fecha cobrando outro valor em
   // silêncio — devolve o total novo para a tela atualizar e a pessoa
   // confirmar de novo vendo o valor certo.
-  if (req.body.total_esperado != null
+  if (req.body.total_esperado != null && req.body.total_esperado !== ''
       && (typeof req.body.total_esperado !== 'number'
         || !Number.isFinite(req.body.total_esperado)
         || req.body.total_esperado < 0
         || req.body.total_esperado > LIMITES.preco * LIMITES.itensPorPedido * LIMITES.quantidadePorItem)) {
     return erro(res, 400, 'Confira o total do pedido e tente de novo.');
   }
-  const totalEsperado = Number(req.body.total_esperado);
+  // null/vazio é campo AUSENTE, não R$ 0,00: Number(null) é 0 e
+  // pedido válido voltava 409 "preço mudou" para quem manda null.
+  const totalEsperado = req.body.total_esperado == null
+    || req.body.total_esperado === '' ? NaN : Number(req.body.total_esperado);
   if (Number.isFinite(totalEsperado) && Math.abs(totalEsperado - total) > 0.004) {
     return res.status(409).json({
       erro: 'O preço ou a taxa de entrega mudou enquanto você finalizava. Confira o novo total e confirme de novo.',
@@ -5694,15 +5835,29 @@ app.post('/api/admin/solicitar-acesso', async (req, res) => {
   // adicionar lojista/trocar e-mail/solicitar ao mesmo tempo não
   // cria pedido órfão nem apaga a senha da primeira solicitação —
   // quem perde a corrida recebe 409 nomeando o que já existe.
-  const senhaHashPedido = await hashSenha(senha, ipDaRequisicao(req));
+  // Reserva a vaga do teto de pedidos ANTES do hash: 6 simultâneos
+  // não criam 6 pendentes com teto 5 (todos conferiam o teto no
+  // começo e só registravam o sucesso depois do bcrypt).
+  const reservaSolicitacao = reservarSucessoSolicitacaoAcesso(req, res);
+  if (reservaSolicitacao == null) return;
+  let senhaHashPedido;
+  try {
+    senhaHashPedido = await hashSenha(senha, ipDaRequisicao(req));
+  } catch (e) {
+    liberarReservaSolicitacaoAcesso(req, reservaSolicitacao);
+    if (e && e.filaCheia) return erro(res, 429, 'Muitas tentativas ao mesmo tempo. Tente de novo em instantes.');
+    throw e;
+  }
   expirarSolicitacoesAcesso();
   if (db.prepare('SELECT 1 FROM admins WHERE email = ?').get(emailNormalizado)) {
+    liberarReservaSolicitacaoAcesso(req, reservaSolicitacao);
     registrarFalhaSolicitacao();
     return erro(res, 409, 'Já existe um lojista com este e-mail.');
   }
   const pedidoAgora = db.prepare(
     'SELECT * FROM solicitacoes_acesso WHERE email = ?').get(emailNormalizado);
   if (pedidoAgora && pedidoAgora.status === 'pendente') {
+    liberarReservaSolicitacaoAcesso(req, reservaSolicitacao);
     registrarFalhaSolicitacao();
     return erro(res, 409, 'Já existe um pedido de acesso pendente com este e-mail. Aguarde a aprovação do administrador total.');
   }
@@ -5718,6 +5873,7 @@ app.post('/api/admin/solicitar-acesso', async (req, res) => {
     ).run(textoUmaLinha(nome), senhaHashPedido, telefoneCanonico(telefone) || '',
       pedidoAgora.id, pedidoAgora.status);
     if (!r.changes) {
+      liberarReservaSolicitacaoAcesso(req, reservaSolicitacao);
       registrarFalhaSolicitacao();
       return erro(res, 409, 'Já existe um pedido de acesso pendente com este e-mail. Aguarde a aprovação do administrador total.');
     }
@@ -5728,6 +5884,7 @@ app.post('/api/admin/solicitar-acesso', async (req, res) => {
          VALUES (?, ?, ?, ?, 'pendente')`
       ).run(textoUmaLinha(nome), emailNormalizado, senhaHashPedido, telefoneCanonico(telefone) || '');
     } catch (e) {
+      liberarReservaSolicitacaoAcesso(req, reservaSolicitacao);
       if (/UNIQUE constraint failed/i.test(e.message || '')) {
         registrarFalhaSolicitacao();
         return erro(res, 409, 'Já existe um pedido de acesso pendente com este e-mail. Aguarde a aprovação do administrador total.');
@@ -5740,7 +5897,7 @@ app.post('/api/admin/solicitar-acesso', async (req, res) => {
   // e-mails sem nunca estourar o limite de falhas do IP) e o pedido
   // entra no teto de sucessos da rede.
   limparTentativas(req, 'solicitar-acesso', email);
-  registrarSucessoSolicitacaoAcesso(req);
+  confirmarSucessoSolicitacaoAcesso(req, reservaSolicitacao);
   res.status(201).json({ ok: true, mensagem: 'Pedido enviado. O administrador total precisa aprovar seu acesso antes de você entrar.' });
 });
 
@@ -8657,7 +8814,11 @@ function prepararCarrinhoEsquecido(linha) {
     // 10x com estoque 1 mostra, soma e sugere só 1, avisando o
     // corte — a mensagem não pede para separar o que não existe.
     const quantidadeDisponivel = Math.min(quantidade, estoque);
-    const disponivel = quantidadeDisponivel > 0;
+    // Preço legado zero/negativo não é oferecido como grátis na
+    // mensagem: item fica indisponível nomeado, fora do total,
+    // igual ao checkout que recusa fechar com esse preço.
+    const disponivel = quantidadeDisponivel > 0
+      && Number.isFinite(Number(preco)) && Number(preco) > 0;
     const subtotalCentavos = disponivel
       ? Math.round(preco * 100) * quantidadeDisponivel : 0;
     totalCentavos += subtotalCentavos;
