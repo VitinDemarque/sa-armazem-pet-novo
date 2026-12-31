@@ -111,9 +111,12 @@ WhatsApp da loja.
   vitrine nem na API pública (só o painel do lojista a vê). Produto com opções tem **promoção própria por opção** (preço e
   janela só daquela opção: dá para pôr só o saco de 15 kg em oferta), e
   cartão, sugestão da busca e detalhe mostram riscado, selo e "Só até" da
-  opção do preço exibido (promoção de 1 centavo não mostra selo
-  "-0%": percentual que arredonda para zero fica escondido, o preço
-  riscado continua). "Melhores Promoções" mostra uma prévia de
+  opção do preço exibido (promoção com desconto que arredonda para
+  0% — ex.: 1 centavo em R$ 100,00 — vale como preço, mas não acende
+  a vitrine de ofertas: sem etiqueta, sem riscado, fora de
+  "Melhores Promoções", do banner e da busca por "promoção"; o
+  painel do lojista nomeia o preço promocional vigente com desconto
+  menor que 1%). "Melhores Promoções" mostra uma prévia de
   **8 produtos** na home (quem dá para comprar primeiro, esgotado no fim
   da seção — vale para todas as seções), vem ordenada pelo maior desconto,
   promoção já vencida ao salvar é apagada em silêncio (igual ao
@@ -1384,6 +1387,26 @@ reserva); e-mail com "|" não apaga mais a rede reconhecida de outra
 conta; e `total_esperado: null` no pedido é campo ausente, não
 R$ 0,00.
 
+Correções da varredura da noite de 30/12 (8 achados, paridade com o
+protótipo): promoção com desconto arredondado 0% vale como preço,
+mas não acende banner, seção de promoções, etiqueta nem riscado;
+o teto de leitura pública (300/min por rede, um contador só) vale
+também para config, categorias e detalhe do produto, e a limpeza
+de promoção vencida só escreve quando há vencida (índice em
+`promo_fim`); endereço com percent-encoding malformado em parâmetro
+de rota responde 400, sem erro interno; CEP de dígito repetido
+(11111-111 e irmãos) é recusado no cadastro, no perfil e na tela,
+igual ao protótipo; os textos de recusa (nome, CEP de entrega,
+troco fora do dinheiro, telefone, produto que saiu do carrinho,
+senha fraca e sessão inválida) e os textos de config (endereço com
+vírgula antes do CEP e horário derivado já anunciando o especial
+próximo) ficaram numa redação única para os dois sites; e os
+limites da API exposta alinharam — lote de conferência do carrinho
+até 100 ids, `limite` da vitrine corta em 60 (`por_pagina` em 100),
+`categoria` com até 50 ids e cursor de "Mostrar mais" inválido
+responde 400 em vez de voltar calado para a primeira página (a
+tela se recupera recarregando a grade com as páginas abertas).
+
 ## 📸 As fotos não somem ao atualizar
 
 As fotos enviadas pelo lojista ficam na pasta `uploads/` do servidor e o
@@ -1453,7 +1476,7 @@ de outra pasta.
 | Rota | O que faz |
 | --- | --- |
 | `GET /api/config` | Configurações públicas da loja (entrega, frete grátis, pagamentos, WhatsApp, endereço da loja, horários estruturados de entrega/retirada **por dia da semana** (`horarios: {entrega: {dias: [domingo..sábado]}, retirada: {...}}`, cada dia `[início, fim]` ou `null` fechado; o formato antigo agrupado `{semana, sabado, domingo}` continua aceito no salvamento e é expandido), datas fechadas (`datas_fechadas`, ISO), horários especiais por data (`horarios_especiais`: lista `{data, entrega, retirada}`, padrão 31/12/2026 até as 14h nos dois), **pausas agendadas** (`pausas`/`storePauses`: lista de até 50 `{id, startsAt, endsAt, fulfillment, reason}` + `pausa` = a vigente agora ou `null` — vencida some sozinha) e os textos derivados, já anunciando o especial próximo e a pausa) |
-| `GET /api/categorias` · `GET /api/produtos` | Categorias na ordem manual do banco, com ícone; vitrine paginada (`?pagina=&por_pagina=`, `?secoes=1` para a home — 8 promoções, 4 por categoria, esgotados por último; sem página, vem a primeira — nunca o catálogo inteiro), com `?busca=` (sem depender de acento, plural e apelidos valem), `?categoria=` e `?promocao=1`; produto e opção trazem preço vigente e desconto já calculados |
+| `GET /api/categorias` · `GET /api/produtos` · `GET /api/produtos/:id` · `POST /api/produtos/lote` | Categorias na ordem manual do banco, com ícone; vitrine paginada (`?pagina=&por_pagina=` corta em 100 por página, `?limite=` corta em 60, `?secoes=1` para a home — 8 promoções, 4 por categoria, esgotados por último; sem página, vem a primeira — nunca o catálogo inteiro), com `?busca=` (sem depender de acento, plural e apelidos valem; "promoção"/"ofertas"/"desconto" ligam o filtro de ofertas), `?categoria=` (até 50 ids) e `?promocao=1`; cursor `?depois_de=` inválido é 400; lote de conferência do carrinho até 100 ids; leitura pública (config, categorias, grade, detalhe e lote) tem teto compartilhado de 300/min por rede; produto e opção trazem preço vigente e desconto já calculados (`em_promocao` só com desconto arredondado de 1% ou mais) |
 | `POST /api/auth/registro` · `POST /api/auth/login` · `POST /api/auth/logout` | Conta do cliente; sair revoga a sessão no servidor |
 | `GET /api/auth/eu` · `PUT /api/auth/perfil` | Dados e perfil do cliente logado |
 | `PUT /api/auth/email` · `PUT /api/auth/senha` | Trocar e-mail/senha do cliente (exige a senha atual) |
