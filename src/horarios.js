@@ -747,8 +747,53 @@ function textoMotivoPausa(pausa) {
   const reason = pausa && (pausa.reason || pausa.motivo);
   return reason ? ` (motivo: ${reason})` : '';
 }
-// Pausas que o texto de horários anuncia para um tipo: a vigente e
-// a próxima futura em até 60 dias. É a mesma lista que entra na
+// Cadeia de pausas encadeadas/sobrepostas a partir de uma: quem
+// começa antes de a cadeia atual terminar entra junto (9h-10h e
+// 10h-11h são um fechamento só, com dois motivos). Anunciar só a
+// última escondia a vigente e o motivo dela; anunciar só a
+// primeira prometia volta no meio da segunda.
+function pausasEncadeadasAPartir(inicial, doTipo) {
+  if (!inicial) return [];
+  const mesma = (a, b) => a.id === b.id && a.startsAt === b.startsAt
+    && a.endsAt === b.endsAt;
+  const cadeia = [inicial];
+  let fim = new Date(inicial.endsAt).getTime();
+  let mudou = true;
+  while (mudou) {
+    mudou = false;
+    for (const pausa of doTipo || []) {
+      if (cadeia.some((x) => mesma(x, pausa))) continue;
+      if (new Date(pausa.startsAt).getTime() <= fim) {
+        cadeia.push(pausa);
+        fim = Math.max(fim, new Date(pausa.endsAt).getTime());
+        mudou = true;
+      }
+    }
+  }
+  return cadeia.sort((a, b) => a.startsAt.localeCompare(b.startsAt)
+    || a.endsAt.localeCompare(b.endsAt));
+}
+// Abertura do aviso nomeando a cadeia inteira, cada pausa com
+// período e motivo: a vigente como "pausada agora e volta...", as
+// seguintes como pausa programada. Uma só mantém o texto de sempre.
+function textoCadeiaPausas(rotulo, cadeia, agora = new Date()) {
+  if (!cadeia || !cadeia.length) return '';
+  const [primeira, ...extras] = cadeia;
+  const vigente = new Date(primeira.startsAt) <= agora;
+  let texto = vigente
+    ? `A ${rotulo} está pausada agora (pausa da loja) e volta ${textoRetornoPausa(primeira)}${textoMotivoPausa(primeira)}.`
+    : `Há uma pausa programada de ${rotulo} ${textoPeriodoPausa(primeira)}${textoMotivoPausa(primeira)}${extras.length ? '.' : ', então o atendimento sai depois dela.'}`;
+  for (const extra of extras) {
+    texto += ` Também há outra pausa programada de ${rotulo} `
+      + `${textoPeriodoPausa(extra)}${textoMotivoPausa(extra)}.`;
+  }
+  if (extras.length) texto += ' Então o atendimento sai depois delas.';
+  return texto;
+}
+// Pausas que o texto de horários anuncia para um tipo: a vigente, a
+// próxima futura em até 60 dias e as encadeadas depois dela (a
+// próxima termina e outra começa em seguida: anunciar só a próxima
+// prometia volta no meio da seguinte). É a mesma lista que entra na
 // chave de conferência da previsão quando o aviso usa esse texto.
 function pausasAnunciadasTextoHorario(tipo, pausas, agora = new Date()) {
   const doTipo = pausasDoTipo(pausas, tipo, agora);
@@ -759,7 +804,11 @@ function pausasAnunciadasTextoHorario(tipo, pausas, agora = new Date()) {
     .filter((p) => new Date(p.startsAt) > agora
       && new Date(p.startsAt).getTime() <= limite)
     .sort((a, b) => a.startsAt.localeCompare(b.startsAt))[0] || null;
-  return { vigente, proxima };
+  const extras = proxima
+    ? pausasEncadeadasAPartir(proxima, doTipo)
+      .filter((p) => p !== proxima && new Date(p.startsAt) > agora)
+    : [];
+  return { vigente, proxima, extras };
 }
 
 // ---- Feriados e datas conhecidas (aba Feriados) ----
@@ -898,7 +947,7 @@ function textoHorario(tipo, horarios, datasFechadas, horariosEspeciais,
   // Pausa vigente deste tipo entra no texto que o cliente lê
   // (home, rodapé), com o motivo; a próxima pausa futura em até
   // 60 dias também é anunciada, para ninguém ser pego de surpresa.
-  const { vigente, proxima } = pausasAnunciadasTextoHorario(
+  const { vigente, proxima, extras } = pausasAnunciadasTextoHorario(
     tipo, pausa, agora);
   if (vigente) {
     texto += `; ${tipo} pausada até ${textoRetornoPausa(vigente)}`
@@ -907,6 +956,10 @@ function textoHorario(tipo, horarios, datasFechadas, horariosEspeciais,
   if (proxima) {
     texto += `; pausa programada de ${tipo} ${textoPeriodoPausa(proxima)}`
       + textoMotivoPausa(proxima);
+  }
+  for (const extra of extras || []) {
+    texto += `; pausa programada de ${tipo} ${textoPeriodoPausa(extra)}`
+      + textoMotivoPausa(extra);
   }
   return texto;
 }
@@ -1005,6 +1058,7 @@ function previsaoRecebimento(tipo, horarios, agora = new Date(), datasFechadas,
   let inicioServicoMinutos = null; // começo do atendimento (pausa)
   let inicioEhRetornoPausa = false;
   let pausaQueAtrasou = null;
+  let pausasQueAtrasaram = [];
   const absolutoPausa = (iso) => {
     const sp = partesSaoPaulo(new Date(iso));
     const dias = Math.round(
@@ -1027,6 +1081,7 @@ function previsaoRecebimento(tipo, horarios, agora = new Date(), datasFechadas,
     let abs = momentoNormal;
     let ehRetorno = false;
     let atrasou = null;
+    const atrasaram = [];
     for (let volta = 0; volta < 500; volta += 1) {
       const dia = Math.floor(abs / 1440);
       if (dia >= 1600) { abs = 1600 * 1440; break; }
@@ -1060,8 +1115,17 @@ function previsaoRecebimento(tipo, horarios, agora = new Date(), datasFechadas,
       abs = conflito.fim;
       ehRetorno = true;
       atrasou = conflito.pausa;
+      // Cadeia inteira que empurrou o atendimento (9h-10h vigente
+      // e 10h-11h em seguida): o aviso nomeia todas, não só a
+      // última — senão a vigente e o motivo dela somem do aviso.
+      if (!atrasaram.some((x) => x.id === conflito.pausa.id
+          && x.startsAt === conflito.pausa.startsAt
+          && x.endsAt === conflito.pausa.endsAt)) {
+        atrasaram.push(conflito.pausa);
+      }
     }
     candidatoAbs = abs;
+    pausasQueAtrasaram = atrasaram;
     if (abs >= 1600 * 1440) {
       deslocamento = 1600; // cai no "a combinar" abaixo
       situacao = 'pausa';
@@ -1087,8 +1151,10 @@ function previsaoRecebimento(tipo, horarios, agora = new Date(), datasFechadas,
       data: null,
       chave: `${rotulo}:sem-previsao`,
       texto: 'a combinar com a loja',
-      aviso: (pausaAtiva
-        ? `A ${rotulo} está pausada agora e volta ${textoRetornoPausa(pausaAtiva)}${textoMotivoPausa(pausaAtiva)}. `
+      aviso: ((pausasQueAtrasaram.length || pausaAtiva)
+        ? `${textoCadeiaPausas(rotulo, pausasQueAtrasaram.length
+            ? pausasQueAtrasaram
+            : pausasEncadeadasAPartir(pausaAtiva, pausasTipo), agora)} `
         : '')
         + `Não consegui calcular o próximo dia de ${rotulo} com os horários e datas fechadas atuais da loja. Você pode confirmar o pedido agora e a loja combina o dia com você pelo WhatsApp.`,
       especial_hoje: false,
@@ -1208,11 +1274,10 @@ function previsaoRecebimento(tipo, horarios, agora = new Date(), datasFechadas,
     : '';
   let aviso;
   const pausaAviso = pausaQueAtrasou || pausaAtiva;
+  const cadeiaPausaAviso = pausasQueAtrasaram.length
+    ? pausasQueAtrasaram : (pausaAviso ? [pausaAviso] : []);
   if (situacao === 'pausa' && pausaAviso) {
-    const vigenteAgora = new Date(pausaAviso.startsAt) <= agora;
-    const aberturaAviso = vigenteAgora
-      ? `A ${rotulo} está pausada agora (pausa da loja) e volta ${textoRetornoPausa(pausaAviso)}${textoMotivoPausa(pausaAviso)}.`
-      : `Há uma pausa programada de ${rotulo} ${textoPeriodoPausa(pausaAviso)}${textoMotivoPausa(pausaAviso)}, então o atendimento sai depois dela.`;
+    const aberturaAviso = textoCadeiaPausas(rotulo, cadeiaPausaAviso, agora);
     aviso = tipo === 'retirada'
       ? `${aberturaAviso}${textoFechamentos}${textoEspecialPrevisao} Você pode confirmar agora e retirar ${texto}.`
       : `${aberturaAviso}${textoFechamentos}${textoEspecialPrevisao} Você pode confirmar agora: seu pedido sai ${texto}.`;
@@ -1292,7 +1357,7 @@ function previsaoRecebimento(tipo, horarios, agora = new Date(), datasFechadas,
       pausasAnunciadas.push(p);
     }
   };
-  if (situacao === 'pausa') anunciarPausa(pausaAviso);
+  if (situacao === 'pausa') cadeiaPausaAviso.forEach(anunciarPausa);
   // Dentro do horário, o aviso traz o texto de horários, que anuncia
   // a pausa vigente e a próxima futura em até 60 dias — e também os
   // horários especiais próximos. Tudo isso entra na chave.
@@ -1300,10 +1365,11 @@ function previsaoRecebimento(tipo, horarios, agora = new Date(), datasFechadas,
     && !especialHoje;
   let especiaisAnunciados = [];
   if (avisoUsaTextoHorario) {
-    const { vigente, proxima } = pausasAnunciadasTextoHorario(
+    const { vigente, proxima, extras } = pausasAnunciadasTextoHorario(
       rotulo, pausa, agora);
     anunciarPausa(vigente);
     anunciarPausa(proxima);
+    (extras || []).forEach(anunciarPausa);
     const limiteEsp = somarDias(agoraSP.ano, agoraSP.mes, agoraSP.dia, 60);
     const limiteEspISO = `${limiteEsp.ano}-${p2(limiteEsp.mes)}-${p2(limiteEsp.dia)}`;
     especiaisAnunciados = [...especiais.values()]
@@ -1314,10 +1380,14 @@ function previsaoRecebimento(tipo, horarios, agora = new Date(), datasFechadas,
   // Pausa vigente que volta antes da abertura: não atrasa a
   // previsão, mas a pessoa fica sabendo da pausa e da volta igual.
   if (pausaAtiva && situacao !== 'pausa' && !avisoUsaTextoHorario) {
-    anunciarPausa(pausaAtiva);
-    aviso = `A ${rotulo} está pausada agora (pausa da loja) `
-      + `e volta ${textoRetornoPausa(pausaAtiva)}${textoMotivoPausa(pausaAtiva)}, antes do próximo `
-      + `horário de ${rotulo}. ${aviso}`;
+    const cadeiaAtiva = pausasEncadeadasAPartir(pausaAtiva, pausasTipo);
+    cadeiaAtiva.forEach(anunciarPausa);
+    aviso = cadeiaAtiva.length > 1
+      ? `${textoCadeiaPausas(rotulo, cadeiaAtiva, agora)} `
+        + `Tudo isso é antes do próximo horário de ${rotulo}. ${aviso}`
+      : `A ${rotulo} está pausada agora (pausa da loja) `
+        + `e volta ${textoRetornoPausa(pausaAtiva)}${textoMotivoPausa(pausaAtiva)}, antes do próximo `
+        + `horário de ${rotulo}. ${aviso}`;
   }
   // Pausa futura ainda hoje/no dia da previsão, depois do momento
   // previsto (retirada antes dela é possível; entrega sai antes):
@@ -1331,9 +1401,16 @@ function previsaoRecebimento(tipo, horarios, agora = new Date(), datasFechadas,
         && iv.inicio < fechamentoDia)
       .sort((a, b) => a.inicio - b.inicio)[0];
     if (futura) {
-      anunciarPausa(futura.pausa);
+      const cadeiaFutura = pausasEncadeadasAPartir(futura.pausa, pausasTipo)
+        .filter((p) => new Date(p.startsAt) > agora);
+      cadeiaFutura.forEach(anunciarPausa);
       aviso += ` Atenção: pausa programada de ${rotulo} `
         + `${textoPeriodoPausa(futura.pausa)}${textoMotivoPausa(futura.pausa)}.`;
+      for (const extra of cadeiaFutura) {
+        if (extra === futura.pausa) continue;
+        aviso += ` Também há outra pausa programada de ${rotulo} `
+          + `${textoPeriodoPausa(extra)}${textoMotivoPausa(extra)}.`;
+      }
     }
   }
   return {
@@ -1387,6 +1464,7 @@ module.exports = {
   validarPausa, normalizarPausa, pausaAfetaTipo, textoRetornoPausa,
   validarPausas, normalizarPausas, pausasDoTipo, textoPeriodoPausa,
   textoMotivoPausa, pausasAnunciadasTextoHorario, MAX_PAUSAS,
+  pausasEncadeadasAPartir, textoCadeiaPausas,
   feriadosConhecidos,
   textoHorario, previsaoRecebimento, partesSaoPaulo, temDataFechadaFutura,
 };

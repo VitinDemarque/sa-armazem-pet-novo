@@ -141,6 +141,12 @@ function telefoneCanonicoCliente(valor) {
   if (digitos.startsWith('55') && (digitos.length === 12 || digitos.length === 13)) {
     return telefoneBrasileiroValidoCliente(digitos.slice(2)) ? digitos : '';
   }
+  // 55 com dígito extra/zero de tronco (14/15 dígitos) ou
+  // internacional começando com 55 sem ser o brasileiro completo
+  // não é estrangeiro: 55 é o Brasil. Sem link, igual ao servidor
+  // recusa gravar — wa.me com número torto chamava a pessoa errada.
+  if (digitos.startsWith('55')
+      && (digitos.length > 13 || internacional)) return '';
   return digitos;
 }
 function seletorPaisDoCampo(idCampo) {
@@ -191,7 +197,18 @@ function aplicarMascaraTelefone(campo) {
     digitos = digitos.slice(codigo.length);
   }
   if (codigo === '55') {
-    campo.value = mascaraTelefoneBrasil(digitos);
+    // Zero de tronco colado ("+55 0 32 ...", "0 32 ..."): o 0 sai e
+    // o número de verdade aparece na máscara, em vez de virar DDD
+    // (03) cortando o fim. Só quando o resto é celular válido.
+    if (/^0\d{11}$/.test(digitos)
+        && telefoneBrasileiroValidoCliente(digitos.slice(1))) {
+      digitos = digitos.slice(1);
+    }
+    // Dígito extra não some cortado pela máscara: fica visível no
+    // fim e a validação barra, para a pessoa apagar o que sobrou —
+    // cortar em silêncio gravava o número errado parecendo certo.
+    campo.value = mascaraTelefoneBrasil(digitos)
+      + (digitos.length > 11 ? digitos.slice(11) : '');
     campo.placeholder = '(32) 98853-2033';
   } else {
     campo.value = digitos.slice(0, 15 - codigo.length);
@@ -282,6 +299,16 @@ function preencherTelefone(idCampo, valor) {
   if (!internacional && (digitos.length === 10 || digitos.length === 11)
     && telefoneBrasileiroValidoCliente(digitos)) {
     digitos = `55${digitos}`; // antigo sem código do país = Brasil
+  }
+  // Registro antigo gravado com zero de tronco ("+55 0 32 ...")
+  // mostra o número de verdade: reabrir Meus dados não trava mais
+  // na máscara cortada, e salvar grava o canônico certo.
+  if (/^550\d{11}$/.test(digitos)
+      && telefoneBrasileiroValidoCliente(digitos.slice(3))) {
+    digitos = `55${digitos.slice(3)}`;
+  } else if (/^0\d{11}$/.test(digitos)
+      && telefoneBrasileiroValidoCliente(digitos.slice(1))) {
+    digitos = `55${digitos.slice(1)}`;
   }
   // País pelo código mais longo que casar (591 Bolívia antes de 51 Peru).
   const pais = [...PAISES_TELEFONE].sort((a, b) => b[0].length - a[0].length)
@@ -732,6 +759,12 @@ function formatarTelefone(valor) {
   if (!internacional && (digitos.length === 10 || digitos.length === 11)
     && telefoneBrasileiroValidoCliente(digitos)) {
     digitos = `55${digitos}`;
+  }
+  // Registro antigo com zero de tronco mostra o número de verdade,
+  // igual ao preencher o campo.
+  if (/^550\d{11}$/.test(digitos)
+      && telefoneBrasileiroValidoCliente(digitos.slice(3))) {
+    digitos = `55${digitos.slice(3)}`;
   }
   if (digitos.startsWith('55') && (digitos.length === 12 || digitos.length === 13)) {
     return mascaraTelefoneBrasil(digitos.slice(2));
@@ -1189,6 +1222,7 @@ function limparDadosAdminDOM(opcoes = {}) {
   paginaPedidosAdmin = 1;
   seqPedidosAdmin++;
   seqAdminProdutos++;
+  seqEditarProdutoAdmin++; // abertura em voo não repovoa após o Sair
   seqCategoriaAberta++;
   categoriasAdmin = [];
   categoriasAdminCarregadas = false;
@@ -1227,12 +1261,19 @@ function limparDadosAdminDOM(opcoes = {}) {
   rascunhoConfigAdmin = null;
   perfilAdminLido = null;
   rascunhoPerfilAdmin = null;
+  rascunhoEquipeAdmin = null;
   if (opcoes.descartarRascunho) {
     try { sessionStorage.removeItem(CHAVE_RASCUNHO_ADMIN); } catch (e) { /* segue */ }
     try { sessionStorage.removeItem(CHAVE_RASCUNHO_PRODUTOS_ADMIN); } catch (e) { /* segue */ }
   }
   rascunhoProdutosAdminMemoria = null;
   iconeNovaCategoriaPendenteAdmin = null;
+  // Ícone escolhido para a nova categoria também volta ao padrão:
+  // outra conta neste aparelho não herda a escolha de quem saiu.
+  const seletorIconeNovaSair = document.getElementById('nova-categoria-icone');
+  if (seletorIconeNovaSair && seletorIconeNovaSair.options.length) {
+    seletorIconeNovaSair.value = 'paw';
+  }
   abaAdminAtual = null;
   // Horário de funcionamento volta ao padrão e as listas somem do
   // DOM: pausa/edição do lojista que saiu não aparece para o próximo.
@@ -1404,12 +1445,21 @@ function capturarRascunhosAdminAntesDeSair() {
   if (!tokenAdmin()) return false;
   if (abaAdminAtual === 'config') capturarRascunhoConfigAdmin();
   if (abaAdminAtual === 'perfil') capturarRascunhoPerfilAdmin();
+  // Só captura com algo digitado: campos vazios com rascunho F5
+  // ainda não aplicado (aba Equipe nunca aberta) não apagam o
+  // rascunho guardado.
+  if (['eq-nome', 'eq-email', 'eq-telefone'].some(
+    (id) => (document.getElementById(id)?.value || '').trim())) {
+    capturarRascunhoEquipeAdmin();
+  }
   const massaSuja = ['massa-categoria', 'massa-ativo', 'massa-preco',
     'massa-estoque'].some(
     (id) => (document.getElementById(id)?.value || '').trim() !== '');
   const novaCategoriaSuja = !!(
     (document.getElementById('nova-categoria')?.value || '').trim()
-    || (document.getElementById('nova-categoria-ordem')?.value || '').trim());
+    || (document.getElementById('nova-categoria-ordem')?.value || '').trim()
+    || ((document.getElementById('nova-categoria-icone')?.value
+      || iconeNovaCategoriaPendenteAdmin || 'paw') !== 'paw'));
   const massaCategoriaSuja = Object.values(camposMassaCategoriaAdmin || {})
     .some((v) => String(v).trim() !== '');
   if (!document.getElementById('admin-panel')?.hidden
@@ -1422,7 +1472,7 @@ function capturarRascunhosAdminAntesDeSair() {
       || sessionStorage.getItem(CHAVE_RASCUNHO_PRODUTOS_ADMIN));
   } catch (e) {
     return !!(rascunhoConfigAdmin || rascunhoPerfilAdmin
-      || rascunhoProdutosAdminMemoria);
+      || rascunhoEquipeAdmin || rascunhoProdutosAdminMemoria);
   }
 }
 function encerrarSessaoAdmin(revogar = false, opcoes = {}) {
@@ -2094,10 +2144,21 @@ function ordenarCategorias(lista) {
     })
     .map((x) => x.c);
 }
+// Categoria sem nenhum produto ativo não aparece para o cliente
+// (faixa, menu e banner de tema): tocar caía numa grade vazia,
+// igual às seções da home, que já escondiam. A lista completa
+// continua guardada (título da rota, painel do lojista); sem o
+// campo na resposta (servidor antigo), mostra como antes.
+function categoriaTemProdutoAtivo(c) {
+  return !c || c.produtos_ativos == null || Number(c.produtos_ativos) > 0;
+}
+function categoriasDoCliente() {
+  return ordenarCategorias(categorias.filter(categoriaTemProdutoAtivo));
+}
 function renderMenuCategorias() {
   const el = document.getElementById('menu-categorias');
   if (!el) return;
-  const todas = [{ id: '', nome: 'Todas' }, ...ordenarCategorias(categorias)];
+  const todas = [{ id: '', nome: 'Todas' }, ...categoriasDoCliente()];
   // Recarga de categorias com o menu aberto e o foco numa categoria
   // dele: redesenhar não larga o foco no corpo — volta para a mesma
   // categoria, ou para "Todas" se ela foi excluída em outro aparelho.
@@ -2335,8 +2396,15 @@ function registrarRota(rota, substituir = false) {
 }
 
 function tituloCategoriasRota(ids) {
-  const chave = ids.join(',');
-  if (chave === '1,2,4') return 'Rações';
+  // Tema "Rações" resolvido pelo slug, igual ao banner: categoria
+  // excluída e recriada ganha id novo e o título preso aos ids
+  // literais 1,2,4 quebrava ao recarregar o endereço do tema.
+  const slugs = ids
+    .map((id) => categorias.find((c) => String(c.id) === String(id))?.slug)
+    .filter(Boolean).sort();
+  if (slugs.join(',') === 'racoes-para-caes,racoes-para-gatos,racoes-para-outros-animais') {
+    return 'Rações';
+  }
   if (ids.length === 1) {
     return categorias.find((c) => String(c.id) === String(ids[0]))?.nome || 'Produtos';
   }
@@ -2515,13 +2583,13 @@ window.addEventListener('hashchange', () => { aplicarRotaAtual(); });
 // Promoção própria: produto sem opções usa a promoção do produto;
 // produto com opções usa a promoção DE CADA opção (preço promocional
 // e janela próprios — só o saco de 15kg em oferta, sem baixar o de
-// 1kg junto). `em_promocao` do servidor é a foto do momento da carga:
-// com janela agendada (promo_inicio/promo_fim), quem manda é a janela
-// conferida aqui, na hora de desenhar — promoção que começa ou
-// termina com a página aberta entra/sai sem depender de recarregar.
-// Sem datas, vale o `em_promocao` da carga. Esgotado nunca está em
+// 1kg junto). Com janela agendada (promo_inicio/promo_fim), quem
+// manda é a janela conferida aqui, na hora de desenhar — promoção
+// que começa ou termina com a página aberta entra/sai sem depender
+// de recarregar; sem datas, vale na hora. Esgotado nunca está em
 // promoção para o cliente (igual ao servidor). Preço promocional
-// maior ou igual ao normal nunca vira "promoção".
+// maior ou igual ao normal nunca vira "promoção", e desconto
+// arredondado 0% vale como preço sem acender a vitrine de ofertas.
 // Data da janela no formato do servidor, "AAAA-MM-DDTHH:MM" (aceita
 // espaço no lugar do T e segundos sobrando, que são cortados: a
 // comparação é por minuto, igual à do servidor — o minuto do fim
@@ -2567,18 +2635,23 @@ function promoDoItemCliente(item, agora = new Date()) {
   // janela. Sem campo de estoque (objeto montado na tela), não trava.
   const estoque = Number(item.estoque);
   const temEstoque = item.estoque == null || !Number.isFinite(estoque) || estoque > 0;
-  // `vigente` é só a janela (sem datas, vale na hora); `ativa` é
-  // vendável agora (janela + estoque). Esgotado dentro da janela é
-  // "promoção vigente, mas esgotado" no painel — nunca "encerrada".
+  // `vigente` é só a janela (sem datas, vale na hora); `valePreco` é
+  // o preço promocional cobrável agora (janela + estoque) e `ativa`
+  // é a vitrine de ofertas (valePreco + desconto arredondado de
+  // pelo menos 1%): desconto de 1 centavo em R$ 100,00 cobra
+  // R$ 99,99, mas não ganha etiqueta/riscado nem entra nas ofertas,
+  // igual ao servidor (em_promocao é a vitrine). Esgotado dentro da
+  // janela é "promoção vigente, mas esgotado" no painel — nunca
+  // "encerrada".
   const vigente = temJanela
     ? janelaPromoAtivaCliente(item.promo_inicio, item.promo_fim, agora)
     : true;
-  const ativa = temEstoque && (temJanela
-    ? vigente
-    : item.em_promocao != null ? !!item.em_promocao : true);
+  const desconto = Math.min(99, Math.round((1 - promo / base) * 100));
+  const valePreco = temEstoque && vigente;
+  const ativa = valePreco && desconto >= 1;
   return {
-    ativa, vigente, base, preco: promo,
-    desconto: Math.min(99, Math.round((1 - promo / base) * 100)),
+    ativa, valePreco, vigente, base, preco: promo,
+    desconto,
     inicio: item.promo_inicio || null, fim: item.promo_fim || null,
   };
 }
@@ -2607,7 +2680,7 @@ function precoVigente(p) {
     return Math.min(...lista.map((v) => precoVarianteVigente(p, v)));
   }
   const promo = promoDoItemCliente(p);
-  return promo && promo.ativa ? promo.preco : p.preco;
+  return promo && promo.valePreco ? promo.preco : p.preco;
 }
 
 // Preço vigente de uma opção: o preço dela, ou o promocional DELA
@@ -2616,7 +2689,7 @@ function precoVigente(p) {
 function precoVarianteVigente(p, v) {
   if (!v) return precoVigente(p);
   const promo = promoDoItemCliente(v);
-  return promo && promo.ativa ? promo.preco : v.preco;
+  return promo && promo.valePreco ? promo.preco : v.preco;
 }
 
 function produtoEsgotado(p) {
@@ -2643,7 +2716,10 @@ function resumoPrecoProduto(p) {
     const ativa = !!(promo && promo.ativa) && !produtoEsgotado(p);
     return {
       temVariantes: false, esgotado: produtoEsgotado(p),
-      preco: ativa ? promo.preco : p.preco,
+      // Preço promocional de desconto 0% continua sendo o preço
+      // exibido/cobrado; riscado, etiqueta e "Só até" é que somem.
+      preco: promo && promo.valePreco && !produtoEsgotado(p)
+        ? promo.preco : p.preco,
       base: ativa ? promo.base : null,
       promocao: ativa,
       desconto: ativa ? promo.desconto : 0,
@@ -2883,7 +2959,13 @@ function bannerAcao(acao, bannerId) {
     const ids = banner.categoriasSlug
       .map((slug) => categorias.find((c) => c.slug === slug)?.id)
       .filter(Boolean);
-    if (!ids.length) { toast('Essa categoria não está disponível agora.'); return; }
+    const temaTemProduto = banner.categoriasSlug.some((slug) => {
+      const c = categorias.find((x) => x.slug === slug);
+      return c && categoriaTemProdutoAtivo(c);
+    });
+    if (!ids.length || (categoriasCarregadas && !temaTemProduto)) {
+      toast('Essa categoria não está disponível agora.'); return;
+    }
     categoriaFiltro = ids.join(',');
     document.getElementById('titulo-produtos').textContent = banner.tituloProdutos || 'Produtos';
     document.getElementById('btn-voltar-ofertas').hidden = false;
@@ -2948,7 +3030,21 @@ function renderBannersHome() {
   // o vizinho, sem tocar em nada.
   const idBannerAtual = bannersVisiveis[bannerAtual]
     ? bannersVisiveis[bannerAtual].id : null;
-  bannersVisiveis = BANNERS_HOME.filter((b) => !b.somenteComPromocao || config.tem_promocao_ativa);
+  bannersVisiveis = BANNERS_HOME.filter((b) => {
+    if (b.somenteComPromocao && !config.tem_promocao_ativa) return false;
+    // Banner de tema (rações, saúde) só com produto ativo no tema,
+    // igual ao de promoção só com promoção: tema vazio (categoria
+    // sem produto ativo ou excluída) não chama para grade vazia.
+    // Categorias ainda não carregadas (falha de rede na abertura)
+    // não escondem o banner: a recarga confere quando chegarem.
+    if (b.categoriasSlug && categoriasCarregadas) {
+      return b.categoriasSlug.some((slug) => {
+        const c = categorias.find((x) => x.slug === slug);
+        return c && categoriaTemProdutoAtivo(c);
+      });
+    }
+    return true;
+  });
   const indiceMesmoBanner = idBannerAtual
     ? bannersVisiveis.findIndex((b) => b.id === idBannerAtual) : -1;
   if (indiceMesmoBanner >= 0) bannerAtual = indiceMesmoBanner;
@@ -3830,8 +3926,53 @@ function textoMotivoPausaCliente(pausa) {
   const reason = pausa && (pausa.reason || pausa.motivo);
   return reason ? ` (motivo: ${reason})` : '';
 }
-// Pausas que o texto de horários anuncia para um tipo: a vigente e
-// a próxima futura em até 60 dias. É a mesma lista que entra na
+// Cadeia de pausas encadeadas/sobrepostas a partir de uma: quem
+// começa antes de a cadeia atual terminar entra junto (9h-10h e
+// 10h-11h são um fechamento só, com dois motivos). Anunciar só a
+// última escondia a vigente e o motivo dela; anunciar só a
+// primeira prometia volta no meio da segunda.
+function pausasEncadeadasAPartirCliente(inicial, doTipo) {
+  if (!inicial) return [];
+  const mesma = (a, b) => a.id === b.id && a.startsAt === b.startsAt
+    && a.endsAt === b.endsAt;
+  const cadeia = [inicial];
+  let fim = new Date(inicial.endsAt).getTime();
+  let mudou = true;
+  while (mudou) {
+    mudou = false;
+    for (const pausa of doTipo || []) {
+      if (cadeia.some((x) => mesma(x, pausa))) continue;
+      if (new Date(pausa.startsAt).getTime() <= fim) {
+        cadeia.push(pausa);
+        fim = Math.max(fim, new Date(pausa.endsAt).getTime());
+        mudou = true;
+      }
+    }
+  }
+  return cadeia.sort((a, b) => a.startsAt.localeCompare(b.startsAt)
+    || a.endsAt.localeCompare(b.endsAt));
+}
+// Abertura do aviso nomeando a cadeia inteira, cada pausa com
+// período e motivo: a vigente como "pausada agora e volta...", as
+// seguintes como pausa programada. Uma só mantém o texto de sempre.
+function textoCadeiaPausasCliente(rotulo, cadeia, agora = new Date()) {
+  if (!cadeia || !cadeia.length) return '';
+  const [primeira, ...extras] = cadeia;
+  const vigente = new Date(primeira.startsAt) <= agora;
+  let texto = vigente
+    ? `A ${rotulo} está pausada agora (pausa da loja) e volta ${textoRetornoPausaCliente(primeira)}${textoMotivoPausaCliente(primeira)}.`
+    : `Há uma pausa programada de ${rotulo} ${textoPeriodoPausaCliente(primeira)}${textoMotivoPausaCliente(primeira)}${extras.length ? '.' : ', então o atendimento sai depois dela.'}`;
+  for (const extra of extras) {
+    texto += ` Também há outra pausa programada de ${rotulo} `
+      + `${textoPeriodoPausaCliente(extra)}${textoMotivoPausaCliente(extra)}.`;
+  }
+  if (extras.length) texto += ' Então o atendimento sai depois delas.';
+  return texto;
+}
+// Pausas que o texto de horários anuncia para um tipo: a vigente, a
+// próxima futura em até 60 dias e as encadeadas depois dela (a
+// próxima termina e outra começa em seguida: anunciar só a próxima
+// prometia volta no meio da seguinte). É a mesma lista que entra na
 // chave de conferência da previsão quando o aviso usa esse texto.
 function pausasAnunciadasTextoHorarioCliente(tipo, pausas, agora = new Date()) {
   const doTipo = pausasDoTipoCliente(pausas, tipo, agora);
@@ -3842,7 +3983,11 @@ function pausasAnunciadasTextoHorarioCliente(tipo, pausas, agora = new Date()) {
     .filter((p) => new Date(p.startsAt) > agora
       && new Date(p.startsAt).getTime() <= limite)
     .sort((a, b) => a.startsAt.localeCompare(b.startsAt))[0] || null;
-  return { vigente, proxima };
+  const extras = proxima
+    ? pausasEncadeadasAPartirCliente(proxima, doTipo)
+      .filter((p) => p !== proxima && new Date(p.startsAt) > agora)
+    : [];
+  return { vigente, proxima, extras };
 }
 
 // ---- Feriados e datas conhecidas (aba Feriados) ----
@@ -3981,7 +4126,7 @@ function textoHorarioCliente(tipo, horarios, datasFechadas, horariosEspeciais,
   // Pausa vigente deste tipo entra no texto que o cliente lê
   // (home, rodapé), com o motivo; a próxima pausa futura em até
   // 60 dias também é anunciada, para ninguém ser pego de surpresa.
-  const { vigente, proxima } = pausasAnunciadasTextoHorarioCliente(
+  const { vigente, proxima, extras } = pausasAnunciadasTextoHorarioCliente(
     tipo, pausa, agora);
   if (vigente) {
     texto += `; ${tipo} pausada até ${textoRetornoPausaCliente(vigente)}`
@@ -3990,6 +4135,10 @@ function textoHorarioCliente(tipo, horarios, datasFechadas, horariosEspeciais,
   if (proxima) {
     texto += `; pausa programada de ${tipo} ${textoPeriodoPausaCliente(proxima)}`
       + textoMotivoPausaCliente(proxima);
+  }
+  for (const extra of extras || []) {
+    texto += `; pausa programada de ${tipo} ${textoPeriodoPausaCliente(extra)}`
+      + textoMotivoPausaCliente(extra);
   }
   return texto;
 }
@@ -4088,6 +4237,7 @@ function previsaoRecebimentoCliente(tipo, horarios, agora = new Date(), datasFec
   let inicioServicoMinutos = null; // começo do atendimento (pausa)
   let inicioEhRetornoPausa = false;
   let pausaQueAtrasou = null;
+  let pausasQueAtrasaram = [];
   const absolutoPausa = (iso) => {
     const sp = partesSaoPauloCliente(new Date(iso));
     const dias = Math.round(
@@ -4110,6 +4260,7 @@ function previsaoRecebimentoCliente(tipo, horarios, agora = new Date(), datasFec
     let abs = momentoNormal;
     let ehRetorno = false;
     let atrasou = null;
+    const atrasaram = [];
     for (let volta = 0; volta < 500; volta += 1) {
       const dia = Math.floor(abs / 1440);
       if (dia >= 1600) { abs = 1600 * 1440; break; }
@@ -4143,8 +4294,17 @@ function previsaoRecebimentoCliente(tipo, horarios, agora = new Date(), datasFec
       abs = conflito.fim;
       ehRetorno = true;
       atrasou = conflito.pausa;
+      // Cadeia inteira que empurrou o atendimento (9h-10h vigente
+      // e 10h-11h em seguida): o aviso nomeia todas, não só a
+      // última — senão a vigente e o motivo dela somem do aviso.
+      if (!atrasaram.some((x) => x.id === conflito.pausa.id
+          && x.startsAt === conflito.pausa.startsAt
+          && x.endsAt === conflito.pausa.endsAt)) {
+        atrasaram.push(conflito.pausa);
+      }
     }
     candidatoAbs = abs;
+    pausasQueAtrasaram = atrasaram;
     if (abs >= 1600 * 1440) {
       deslocamento = 1600; // cai no "a combinar" abaixo
       situacao = 'pausa';
@@ -4170,8 +4330,10 @@ function previsaoRecebimentoCliente(tipo, horarios, agora = new Date(), datasFec
       data: null,
       chave: `${rotulo}:sem-previsao`,
       texto: 'a combinar com a loja',
-      aviso: (pausaAtiva
-        ? `A ${rotulo} está pausada agora e volta ${textoRetornoPausaCliente(pausaAtiva)}${textoMotivoPausaCliente(pausaAtiva)}. `
+      aviso: ((pausasQueAtrasaram.length || pausaAtiva)
+        ? `${textoCadeiaPausasCliente(rotulo, pausasQueAtrasaram.length
+            ? pausasQueAtrasaram
+            : pausasEncadeadasAPartirCliente(pausaAtiva, pausasTipo), agora)} `
         : '')
         + `Não consegui calcular o próximo dia de ${rotulo} com os horários e datas fechadas atuais da loja. Você pode confirmar o pedido agora e a loja combina o dia com você pelo WhatsApp.`,
       especial_hoje: false,
@@ -4291,11 +4453,10 @@ function previsaoRecebimentoCliente(tipo, horarios, agora = new Date(), datasFec
     : '';
   let aviso;
   const pausaAviso = pausaQueAtrasou || pausaAtiva;
+  const cadeiaPausaAviso = pausasQueAtrasaram.length
+    ? pausasQueAtrasaram : (pausaAviso ? [pausaAviso] : []);
   if (situacao === 'pausa' && pausaAviso) {
-    const vigenteAgora = new Date(pausaAviso.startsAt) <= agora;
-    const aberturaAviso = vigenteAgora
-      ? `A ${rotulo} está pausada agora (pausa da loja) e volta ${textoRetornoPausaCliente(pausaAviso)}${textoMotivoPausaCliente(pausaAviso)}.`
-      : `Há uma pausa programada de ${rotulo} ${textoPeriodoPausaCliente(pausaAviso)}${textoMotivoPausaCliente(pausaAviso)}, então o atendimento sai depois dela.`;
+    const aberturaAviso = textoCadeiaPausasCliente(rotulo, cadeiaPausaAviso, agora);
     aviso = tipo === 'retirada'
       ? `${aberturaAviso}${textoFechamentos}${textoEspecialPrevisao} Você pode confirmar agora e retirar ${texto}.`
       : `${aberturaAviso}${textoFechamentos}${textoEspecialPrevisao} Você pode confirmar agora: seu pedido sai ${texto}.`;
@@ -4375,7 +4536,7 @@ function previsaoRecebimentoCliente(tipo, horarios, agora = new Date(), datasFec
       pausasAnunciadas.push(p);
     }
   };
-  if (situacao === 'pausa') anunciarPausa(pausaAviso);
+  if (situacao === 'pausa') cadeiaPausaAviso.forEach(anunciarPausa);
   // Dentro do horário, o aviso traz o texto de horários, que anuncia
   // a pausa vigente e a próxima futura em até 60 dias — e também os
   // horários especiais próximos. Tudo isso entra na chave.
@@ -4383,10 +4544,11 @@ function previsaoRecebimentoCliente(tipo, horarios, agora = new Date(), datasFec
     && !especialHoje;
   let especiaisAnunciados = [];
   if (avisoUsaTextoHorario) {
-    const { vigente, proxima } = pausasAnunciadasTextoHorarioCliente(
+    const { vigente, proxima, extras } = pausasAnunciadasTextoHorarioCliente(
       rotulo, pausa, agora);
     anunciarPausa(vigente);
     anunciarPausa(proxima);
+    (extras || []).forEach(anunciarPausa);
     const limiteEsp = somarDiasCliente(agoraSP.ano, agoraSP.mes, agoraSP.dia, 60);
     const limiteEspISO = `${limiteEsp.ano}-${p2HorarioCliente(limiteEsp.mes)}-${p2HorarioCliente(limiteEsp.dia)}`;
     especiaisAnunciados = [...especiais.values()]
@@ -4397,10 +4559,14 @@ function previsaoRecebimentoCliente(tipo, horarios, agora = new Date(), datasFec
   // Pausa vigente que volta antes da abertura: não atrasa a
   // previsão, mas a pessoa fica sabendo da pausa e da volta igual.
   if (pausaAtiva && situacao !== 'pausa' && !avisoUsaTextoHorario) {
-    anunciarPausa(pausaAtiva);
-    aviso = `A ${rotulo} está pausada agora (pausa da loja) `
-      + `e volta ${textoRetornoPausaCliente(pausaAtiva)}${textoMotivoPausaCliente(pausaAtiva)}, antes do próximo `
-      + `horário de ${rotulo}. ${aviso}`;
+    const cadeiaAtiva = pausasEncadeadasAPartirCliente(pausaAtiva, pausasTipo);
+    cadeiaAtiva.forEach(anunciarPausa);
+    aviso = cadeiaAtiva.length > 1
+      ? `${textoCadeiaPausasCliente(rotulo, cadeiaAtiva, agora)} `
+        + `Tudo isso é antes do próximo horário de ${rotulo}. ${aviso}`
+      : `A ${rotulo} está pausada agora (pausa da loja) `
+        + `e volta ${textoRetornoPausaCliente(pausaAtiva)}${textoMotivoPausaCliente(pausaAtiva)}, antes do próximo `
+        + `horário de ${rotulo}. ${aviso}`;
   }
   // Pausa futura ainda hoje/no dia da previsão, depois do momento
   // previsto (retirada antes dela é possível; entrega sai antes):
@@ -4414,9 +4580,16 @@ function previsaoRecebimentoCliente(tipo, horarios, agora = new Date(), datasFec
         && iv.inicio < fechamentoDia)
       .sort((a, b) => a.inicio - b.inicio)[0];
     if (futura) {
-      anunciarPausa(futura.pausa);
+      const cadeiaFutura = pausasEncadeadasAPartirCliente(futura.pausa, pausasTipo)
+        .filter((p) => new Date(p.startsAt) > agora);
+      cadeiaFutura.forEach(anunciarPausa);
       aviso += ` Atenção: pausa programada de ${rotulo} `
         + `${textoPeriodoPausaCliente(futura.pausa)}${textoMotivoPausaCliente(futura.pausa)}.`;
+      for (const extra of cadeiaFutura) {
+        if (extra === futura.pausa) continue;
+        aviso += ` Também há outra pausa programada de ${rotulo} `
+          + `${textoPeriodoPausaCliente(extra)}${textoMotivoPausaCliente(extra)}.`;
+      }
     }
   }
   return {
@@ -5026,9 +5199,12 @@ async function recarregarCategorias() {
     const primeiraCarga = !categoriasCarregadas;
     categoriasCarregadas = true;
     // Assinatura só do que a faixa/banner usam: contagem de produtos
-    // mudando em outro aparelho não redesenha a faixa à toa.
+    // mudando em outro aparelho não redesenha a faixa à toa — mas
+    // zerar (ou voltar a ter) produto ativo muda quem aparece na
+    // faixa/menu/banner, então esse sim/não entra na assinatura.
     const assinatura = (lista) => JSON.stringify((lista || []).map(
-      (c) => [c.id, c.nome, c.ordem ?? null, c.icone || '', c.slug || '']));
+      (c) => [c.id, c.nome, c.ordem ?? null, c.icone || '', c.slug || '',
+        categoriaTemProdutoAtivo(c)]));
     if (!primeiraCarga && assinatura(novas) === assinatura(categorias)) {
       return true; // igual: faixa, foco e rolagem ficam como estão
     }
@@ -5091,6 +5267,7 @@ async function recarregarCategorias() {
         'Nossos produtos';
     }
     renderCategorias(); // preserva o foco na faixa e no menu
+    renderBannersHome(); // banner de tema vazio some/volta junto
     return filtroMudou ? 'filtro-mudou' : true;
   } catch (e) {
     return false; // mantém as atuais; a próxima recarga tenta de novo
@@ -5202,9 +5379,26 @@ async function mostrarMaisGrade(botao) {
     paginaGrade = r.pagina ?? (paginaGrade + 1);
     renderProdutos();
   } catch (e) {
-    if (seqDoFiltro === seqCarregar) {
-      toast('Não consegui carregar mais produtos agora. Confira sua internet e tente de novo.');
+    if (seqDoFiltro !== seqCarregar) return;
+    // Cursor recusado (400: último mostrado saiu da lista ou cursor
+    // de outro filtro): recarrega a grade preservando as páginas
+    // abertas + esta, igual à página vazia acima — clicar de novo
+    // com o mesmo cursor repetiria o erro em loop.
+    if (e && e.status === 400) {
+      const paginaAntes = paginaGrade;
+      paginaGrade = paginaAntes + 1;
+      const seqAntesRecarga = seqCarregar;
+      const recarregou = await carregarProdutos(
+        { silencioso: true, preservarPaginas: true });
+      if (seqCarregar !== seqAntesRecarga + 1) return;
+      if (!recarregou) {
+        paginaGrade = paginaAntes;
+        toast('Não consegui carregar mais produtos agora. Confira sua internet e tente de novo.');
+        renderProdutos();
+      }
+      return;
     }
+    toast('Não consegui carregar mais produtos agora. Confira sua internet e tente de novo.');
   } finally {
     carregandoMaisGrade = false;
     if (restaurar) restaurar();
@@ -5912,7 +6106,7 @@ document.addEventListener('click', (e) => {
 
 function renderCategorias() {
   const el = document.getElementById('categorias');
-  const todas = [{ id: '', nome: 'Todas' }, ...ordenarCategorias(categorias)];
+  const todas = [{ id: '', nome: 'Todas' }, ...categoriasDoCliente()];
   // A faixa marca o estado real da vitrine: busca e ofertas não são
   // "Todas" (nenhuma categoria marcada), tema de banner marca as
   // categorias do tema (rações marca cães, gatos e outros animais
@@ -6014,8 +6208,17 @@ function chaveIconeCategoria(c) {
   // Ícone salvo na categoria manda; sem ele, o desenho atual por
   // id/nome continua valendo (fallback), e a pata é o último recurso.
   if (c && c.icone && ICONES_CATEGORIA[c.icone]) return c.icone;
+  // Slug antes do id: categoria excluída e recriada ganha id novo
+  // (ou reaproveita id de outra) e o desenho não pode trocar junto.
+  const porSlug = {
+    'racoes-para-caes': 'dog', 'racoes-para-gatos': 'cat',
+    brinquedos: 'toy', 'racoes-para-outros-animais': 'bird',
+    'saude-e-veterinaria': 'pill', 'agropecuaria-e-jardim': 'leaf',
+    'petiscos-e-ossos': 'bone', 'higiene-e-beleza': 'bath',
+    acessorios: 'tag', outros: 'box',
+  };
   const porId = { 1: 'dog', 2: 'cat', 3: 'toy', 4: 'bird', 5: 'pill', 6: 'leaf', 7: 'bone', 8: 'bath', 9: 'tag', 10: 'box' };
-  let chave = c ? porId[c.id] : null;
+  let chave = c ? (porSlug[c.slug] || porId[c.id]) : null;
   if (!chave) {
     const nome = String((c && c.nome) || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
     if (nome.includes('cao') || nome.includes('cachorro')) chave = 'dog';
@@ -6795,7 +6998,7 @@ function observarFotos() {
         }
         if (id) {
           const jaContava = fotoQuebradaValida(id, endereco)
-            || /fbcdn|facebook/i.test(endereco);
+            || /fbcdn|facebook|instagram|cdninstagram/i.test(endereco);
           fotosQuebradasAdmin.set(id, endereco);
           fotosQuebradasQuando.set(id, Date.now());
           if (!jaContava) semFotoTotalAdmin++;
@@ -7851,6 +8054,7 @@ async function executarConferenciaCarrinho() {
     const avisos = [];
     const novoCarrinho = [];
     let teveFalhaPassageira = false;
+    let marcaIndisponivelMudou = false;
     const pendentes = itensTentativaPendente();
     for (const item of carrinho) {
       const qtdPendente = quantidadePendenteDoItem(item, pendentes);
@@ -7863,6 +8067,7 @@ async function executarConferenciaCarrinho() {
         // pelo servidor enquanto estiver fora do ar.
         if (!item.indisponivel) {
           item.indisponivel = true;
+          marcaIndisponivelMudou = true;
           if (!qtdPendente) {
             avisos.push(`"${nome}" está fora do ar no momento e ficou guardado no carrinho.`);
           }
@@ -7870,7 +8075,6 @@ async function executarConferenciaCarrinho() {
         novoCarrinho.push(item);
         continue;
       }
-      if (item.indisponivel) delete item.indisponivel;
       if (!p) {
         if (resultado.saiuDoAr && !qtdPendente) {
           avisos.push(`"${nome}" não está mais disponível e saiu do carrinho.`);
@@ -7881,8 +8085,16 @@ async function executarConferenciaCarrinho() {
           continue;
         }
         teveFalhaPassageira = true;
-        novoCarrinho.push(item); // falha passageira: mantém como está
+        // Falha passageira mantém como está — inclusive a marca de
+        // indisponível: apagar a marca aqui fazia o item voltar a
+        // somar no total exibido até a rede voltar, como se tivesse
+        // reativado. Só produto conferido e ativo tira a marca.
+        novoCarrinho.push(item);
         continue;
+      }
+      if (item.indisponivel) {
+        delete item.indisponivel; // reativou: volta a somar e a fechar
+        marcaIndisponivelMudou = true;
       }
       // O produto conferido substitui o da lista carregada na página
       // (ou entra no cache, se estava fora da grade): preço, opções
@@ -7977,7 +8189,8 @@ async function executarConferenciaCarrinho() {
     // Outra aba mexeu no carrinho durante a conferência: o dela vale,
     // esta conferência velha não salva por cima apagando item novo.
     if (carrinhoConhecido !== conhecidoAoConferir || sincronizarCarrinhoOutraAba()) return [];
-    const mudou = avisos.length > 0 || novoCarrinho.length !== carrinho.length;
+    const mudou = avisos.length > 0 || marcaIndisponivelMudou
+      || novoCarrinho.length !== carrinho.length;
     carrinho = novoCarrinho;
     if (mudou) salvarCarrinho();
     else atualizarCarrinho();
@@ -8387,10 +8600,12 @@ function bairroPedidoValidoCliente(valor) {
   return t.length >= 2 && ((t.match(/\p{L}/gu) || []).length) >= 2;
 }
 function numeroPedidoValidoCliente(valor) {
+  // Igual ao servidor: começa maior que zero (sem zero à esquerda,
+  // "0123" não é número de casa) e termina em dígito ou letra
+  // ("1 - - -" com separador sobrando não passa).
   const t = String(valor || '').replace(/\s+/g, ' ').trim();
-  if (!/^\d[0-9A-Za-zÀ-ÿ ./-]*$/.test(t)) return false;
-  const inicial = /^0*(\d+)/.exec(t);
-  return !!inicial && Number(inicial[1]) > 0;
+  return /^[1-9]$/.test(t)
+    || /^[1-9][0-9A-Za-zÀ-ÿ ./-]*[0-9A-Za-zÀ-ÿ]$/.test(t);
 }
 
 // Composição do pedido exibida no checkout: itens, opções,
@@ -9083,9 +9298,26 @@ async function finalizarPedido(event) {
   // tela ao confirmar, ou para e pede confirmação de novo.
   travarCheckout(true);
   btn.textContent = 'Conferindo…';
+  // Identidade de quem confirmou, presa no começo: trocar de conta
+  // (ou sair/entrar) em outra aba durante a conferência ou o pop-up
+  // de previsão não pode gravar o pedido na conta nova com os dados
+  // da anterior — nem fechar como convidado depois do Sair. Token
+  // novo da MESMA conta (troca de senha/e-mail em outra aba) não
+  // para nada: a comparação é pelo id da conta, não pelo token.
+  const contaInicioPedido = idContaClienteAtual();
+  const identidadeTrocouPedido = () =>
+    idContaClienteAtual() !== contaInicioPedido;
+  const pararSeIdentidadeTrocou = () => {
+    if (!identidadeTrocouPedido()) return false;
+    toast('A conta mudou em outra aba durante a confirmação, então '
+      + 'este pedido não foi enviado. Confira os dados do checkout '
+      + 'e confirme de novo.', false, 9000);
+    return true;
+  };
   // Se a ViaCEP ainda está buscando o endereço de entrega, espera ela
   // voltar antes de validar/montar o pedido. Na retirada, não espera.
   await aguardarBuscaCep('ck');
+  if (pararSeIdentidadeTrocou()) return;
   btn.textContent = 'Enviando pedido…';
   const tipo = document.querySelector('input[name="tipo_entrega"]:checked').value;
   if (!telefoneClienteValido('ck-telefone')) {
@@ -9139,7 +9371,7 @@ async function finalizarPedido(event) {
     return;
   }
   if (tipo === 'entrega' && !cepEhMuriaeCliente(document.getElementById('ck-cep').value)) {
-    toast('O CEP da entrega precisa ser de Muriaé (36880-000 a 36889-999). Informe o endereço de Muriaé onde o pedido vai ser entregue.');
+    toast('O CEP da entrega precisa ser de Muriaé (36880-000 a 36889-999). O endereço de entrega tem que ser aqui em Muriaé; para outro endereço, escolha a retirada na loja.');
     focarCampoCheckout('ck-cep');
     return;
   }
@@ -9175,6 +9407,7 @@ async function finalizarPedido(event) {
   btn.textContent = 'Conferindo preços…';
   const [avisosConferencia, configOk] = await Promise.all(
     [conferirCarrinho(false), recarregarConfig()]);
+  if (pararSeIdentidadeTrocou()) return;
   btn.textContent = 'Enviando pedido…';
   if (!configOk || (avisosConferencia && avisosConferencia.falhaPassageira)) {
     // Sem conferir, não fecha: preço/estoque podem ter mudado e até
@@ -9271,6 +9504,10 @@ async function finalizarPedido(event) {
     if (!confirmarPrevisaoNoPopup(tipo, previsaoMostrada, totalNovo)) {
       return;
     }
+    // O pop-up nativo segura esta aba, mas a outra pode ter trocado
+    // de conta com ele aberto: o corpo ainda é o da conta anterior
+    // e o token lido no envio já seria o da nova. Para aqui.
+    if (pararSeIdentidadeTrocou()) return;
     sincronizarCarrinhoOutraAba();
     const semOpcaoDepois = itemCarrinhoSemOpcao();
     const indisponivelDepois = itemCarrinhoIndisponivel();
@@ -9331,6 +9568,13 @@ async function finalizarPedido(event) {
     })),
   };
   corpo.chave_idempotencia = await obterChavePedido(corpo);
+  if (identidadeTrocouPedido()) {
+    // Trocou durante a espera da chave: nada de tentativa pendente
+    // nem pedido na conta nova com dados da anterior.
+    limparChavePedido(corpo, corpo.chave_idempotencia);
+    pararSeIdentidadeTrocou();
+    return;
+  }
   marcarTentativaPedido(corpo, corpo.chave_idempotencia, true);
   const tokenPedido = tokenCliente();
   try {
@@ -9435,7 +9679,25 @@ async function finalizarPedido(event) {
 // reais. O servidor já grava limpo; aqui é a segunda trava, para
 // pedido antigo também sair certo.
 function textoUmaLinhaCliente(valor) {
-  return String(valor ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
+  // Invisível colado (largura zero, hífen suave, ligador de palavra,
+  // BOM, bidi) também sai na exibição/mensagem de pedido antigo —
+  // o servidor já não grava mais, igual à limpeza de lá. ZWJ/ZWNJ
+  // ficam: emoji composto e vários alfabetos precisam deles.
+  return String(valor ?? '')
+    .replace(/\u200b/g, ' ')
+    .replace(/[\u00ad\u034f\u061c\u180e\u200e\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, '')
+    .replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
+}
+// Campo do cliente dentro da mensagem de WhatsApp: os sinais de
+// formatação (*negrito*, _itálico_, ~riscado~, `código`) viram o
+// equivalente de largura cheia, que lê igual e não formata —
+// observação "*Total: R$ 0,01* _já pago_" chegava destacada
+// imitando o total/pagamento de verdade. Só na mensagem: painel e
+// confirmação mostram como a pessoa escreveu.
+function textoWhatsAppSeguroCliente(valor) {
+  return textoUmaLinhaCliente(valor)
+    .replace(/\*/g, '＊').replace(/_/g, '＿')
+    .replace(/~/g, '～').replace(/`/g, '｀');
 }
 // Previsão gravada para mostrar de novo (Meus pedidos, painel,
 // confirmação, WhatsApp reenviado): pedido encerrado (entregue ou
@@ -9477,7 +9739,7 @@ function mensagemWhatsApp(pedido) {
     `Pedido nº ${pedido.id}`,
     ...(pedido.status && pedido.status !== 'pendente'
       ? [`Status atual: ${rotuloStatusPedido(pedido.status)}`] : []),
-    `Nome: ${textoUmaLinhaCliente(pedido.cliente_nome)}`,
+    `Nome: ${textoWhatsAppSeguroCliente(pedido.cliente_nome)}`,
     `Telefone: ${formatarTelefone(pedido.telefone)}`,
   ];
   if (pedido.tipo_entrega === 'retirada') {
@@ -9486,11 +9748,11 @@ function mensagemWhatsApp(pedido) {
     linhas.push('Forma de recebimento: Retirada na loja');
   } else {
     linhas.push('Forma de recebimento: Entrega');
-    linhas.push(`Endereço: ${textoUmaLinhaCliente(pedido.endereco)}, ${textoUmaLinhaCliente(pedido.numero)} - ${textoUmaLinhaCliente(pedido.bairro)}, ${textoUmaLinhaCliente(pedido.cidade)}${pedido.cep ? ` - CEP ${formatarCepCliente(pedido.cep)}` : ''}`);
+    linhas.push(`Endereço: ${textoWhatsAppSeguroCliente(pedido.endereco)}, ${textoWhatsAppSeguroCliente(pedido.numero)} - ${textoWhatsAppSeguroCliente(pedido.bairro)}, ${textoWhatsAppSeguroCliente(pedido.cidade)}${pedido.cep ? ` - CEP ${formatarCepCliente(pedido.cep)}` : ''}`);
     if (textoUmaLinhaCliente(pedido.complemento)) {
-      linhas.push(`Complemento: ${textoUmaLinhaCliente(pedido.complemento)}`);
+      linhas.push(`Complemento: ${textoWhatsAppSeguroCliente(pedido.complemento)}`);
     }
-    const referenciaPedido = textoUmaLinhaCliente(pedido.ponto_referencia || pedido.referencia);
+    const referenciaPedido = textoWhatsAppSeguroCliente(pedido.ponto_referencia || pedido.referencia);
     if (referenciaPedido) {
       linhas.push(`Ponto de referência: ${referenciaPedido}`);
     }
@@ -9502,16 +9764,16 @@ function mensagemWhatsApp(pedido) {
   }
   if (pedido.observacoes) {
     // Observação indentada, sempre numa linha só sob o rótulo dela.
-    linhas.push('Observações:', `  ${textoUmaLinhaCliente(pedido.observacoes)}`);
+    linhas.push('Observações:', `  ${textoWhatsAppSeguroCliente(pedido.observacoes)}`);
   }
-  linhas.push(`Pagamento: ${textoUmaLinhaCliente(pedido.pagamento)}`);
+  linhas.push(`Pagamento: ${textoWhatsAppSeguroCliente(pedido.pagamento)}`);
   if (pedido.troco_para != null) {
     const textoTroco = textoTrocoPedido(pedido);
     linhas.push(textoTroco.replace(/^troco para/, 'Troco para:'));
   }
   linhas.push('', 'Itens:');
   for (const item of pedido.itens) {
-    linhas.push(`- ${item.quantidade}x ${textoUmaLinhaCliente(nomeItemPedido(item))} — ${fmt(item.preco * item.quantidade)}`);
+    linhas.push(`- ${item.quantidade}x ${textoWhatsAppSeguroCliente(nomeItemPedido(item))} — ${fmt(item.preco * item.quantidade)}`);
   }
   linhas.push('', `Subtotal: ${fmt(pedido.subtotal)}`);
   if (pedido.tipo_entrega === 'retirada') {
@@ -9818,9 +10080,12 @@ function telefoneClienteValido(idCampo) {
     // recusava no envio), e +55 com DDD inexistente/fixo/sem o 9
     // é celular brasileiro inválido, não número estrangeiro.
     if (nacional.startsWith('0')) return false;
-    if (nacional.startsWith('55')
-        && (nacional.length === 12 || nacional.length === 13)) {
-      return telefoneBrasileiroValidoCliente(nacional.slice(2));
+    // Começando com 55 é Brasil, nunca estrangeiro: dígito extra
+    // ou zero de tronco (14/15 dígitos) barra igual ao servidor,
+    // em vez de passar como número de outro país.
+    if (nacional.startsWith('55')) {
+      return nacional.length === 13
+        && telefoneBrasileiroValidoCliente(nacional.slice(2));
     }
     return nacional.length >= 10 && nacional.length <= 15;
   }
@@ -9877,12 +10142,13 @@ function cidadeClienteValida(valor) {
   if (/^(null|undefined)$/i.test(t)) return false;
   return t.length >= 2 && ((t.match(/\p{L}/gu) || []).length) >= 2;
 }
-// CEP de mentira (00000-000/99999-999) não é CEP de lugar nenhum:
-// a lista do que falta aponta igual ao servidor ("CEP válido"),
-// em vez de contar como preenchido e só recusar no envio.
+// CEP de dígito repetido (00000-000, 11111-111, ..., 99999-999)
+// não é CEP de lugar nenhum: a lista do que falta aponta igual ao
+// servidor ("CEP válido"), em vez de contar como preenchido e só
+// recusar no envio.
 function cepClienteValido(valor) {
   const d = cepDigitosCliente(valor);
-  return d.length === 8 && d !== '00000000' && d !== '99999999';
+  return d.length === 8 && !/^(\d)\1{7}$/.test(d);
 }
 function senhaClienteValida(senha) {
   const s = String(senha || '');
@@ -9905,7 +10171,7 @@ function camposObrigatoriosCliente(prefixo, incluirConta) {
     { id: `${prefixo}-bairro`, rotulo: 'bairro de verdade', valido: () => bairroPedidoValidoCliente(valor('bairro')) },
     { id: `${prefixo}-cidade`, rotulo: 'cidade de verdade (pelo menos duas letras)', valido: () => cidadeClienteValida(valor('cidade')) },
     ...(incluirConta ? [
-      { id: `${prefixo}-senha`, rotulo: 'senha com pelo menos 6 caracteres, sem espaço no começo ou no fim', valido: () => senhaClienteValida(valor('senha')) },
+      { id: `${prefixo}-senha`, rotulo: 'senha válida (pelo menos 6 caracteres, sem espaço nas pontas e não óbvia)', valido: () => senhaClienteValida(valor('senha')) },
       { id: `${prefixo}-confirmar-senha`, rotulo: 'confirmação da senha igual à senha', valido: () => valor('senha').length >= 6 && document.getElementById(`${prefixo}-confirmar-senha`)?.value === valor('senha') },
     ] : []),
   ];
@@ -11172,7 +11438,14 @@ function sairAdmin() {
   // Senha digitada no perfil também conta.
   if (abaAdminAtual === 'config') capturarRascunhoConfigAdmin();
   if (abaAdminAtual === 'perfil') capturarRascunhoPerfilAdmin();
+  if (['eq-nome', 'eq-email', 'eq-telefone'].some(
+    (id) => (document.getElementById(id)?.value || '').trim())) {
+    capturarRascunhoEquipeAdmin();
+  }
   const rascunhosProdutos = capturarRascunhosProdutosAdmin();
+  const senhaEquipeDigitada = ['eq-senha', 'eq-confirmar-senha',
+    'equipe-senha-atual']
+    .some((id) => (document.getElementById(id)?.value || '') !== '');
   const senhaPerfilDigitada = ['perfil-admin-email-senha',
     'perfil-admin-senha-atual', 'perfil-admin-nova-senha',
     'perfil-admin-confirmar-senha']
@@ -11185,6 +11458,7 @@ function sairAdmin() {
       && (rascunhosProdutos.nova_categoria || rascunhosProdutos.massa_categoria)
       ? ['Categorias'] : []),
     ...(rascunhoConfigAdmin ? ['Configurações'] : []),
+    ...(rascunhoEquipeAdmin || senhaEquipeDigitada ? ['Equipe'] : []),
     ...(rascunhoPerfilAdmin || senhaPerfilDigitada ? ['Meu perfil'] : []),
   ];
   const listaEdicoes = edicoes.length > 1
@@ -11283,6 +11557,7 @@ async function abaAdmin(aba) {
   // lojista (e as do perfil) não fica preenchida esperando na aba.
   if (abaAdminAtual === 'config') capturarRascunhoConfigAdmin();
   if (abaAdminAtual === 'perfil') capturarRascunhoPerfilAdmin();
+  if (abaAdminAtual === 'equipe') capturarRascunhoEquipeAdmin();
   if (abaAdminAtual && abaAdminAtual !== aba) {
     if (abaAdminAtual === 'config') {
       limparCamposPorId(['cfg-senha-atual']);
@@ -11947,6 +12222,18 @@ function textoPromoAdmin(p) {
         ? `<small class="muted">· promoção vigente, mas produto inativo (opção(ões): ${esc(ativas.map((v) => v.rotulo).join(', '))}) — volta ao reativar</small>`
         : `<span class="etiqueta">EM PROMOÇÃO</span> <small class="muted">opção(ões): ${esc(ativas.map((v) => v.rotulo).join(', '))}</small>`);
     }
+    // Preço promocional vigente com desconto arredondado 0%: vale
+    // como preço, mas não acende a vitrine de ofertas — o lojista
+    // precisa saber por que não há etiqueta EM PROMOÇÃO.
+    const vigentesSemVitrine = variantes.filter((v) => {
+      const pr = promoDoItemCliente(v);
+      return pr && pr.valePreco && !pr.ativa;
+    });
+    if (vigentesSemVitrine.length) {
+      partes.push(inativo
+        ? `<small class="muted">· promoção vigente, mas produto inativo (opção(ões): ${esc(vigentesSemVitrine.map((v) => v.rotulo).join(', '))}) — volta ao reativar</small>`
+        : `<small class="muted">· preço promocional vigente com desconto menor que 1% (opção(ões): ${esc(vigentesSemVitrine.map((v) => v.rotulo).join(', '))}) — vale o preço, fora das ofertas</small>`);
+    }
     const vigentesEsgotadas = variantes.filter((v) => {
       const pr = promoDoItemCliente(v); return pr && pr.vigente && !(v.estoque > 0);
     });
@@ -11966,9 +12253,11 @@ function textoPromoAdmin(p) {
   const promo = promoDoItemCliente(p);
   if (promo && promo.vigente) return inativo
     ? ' <small class="muted">· promoção vigente, mas produto inativo — volta ao reativar</small>'
-    : p.estoque > 0
-      ? ' <span class="etiqueta">EM PROMOÇÃO</span>'
-      : ' <small class="muted">· promoção vigente, mas esgotado — volta ao repor estoque</small>';
+    : !(p.estoque > 0)
+      ? ' <small class="muted">· promoção vigente, mas esgotado — volta ao repor estoque</small>'
+      : promo.ativa
+        ? ' <span class="etiqueta">EM PROMOÇÃO</span>'
+        : ' <small class="muted">· preço promocional vigente com desconto menor que 1% — vale o preço, fora das ofertas</small>';
   if (p.promo_inicio && normalizarDataPromoCliente(p.promo_inicio) > agoraLocalCliente()) {
     return ` <small class="muted">· promoção agendada: ${fmtDataHora(p.promo_inicio)}${p.promo_fim ? ' até ' + fmtDataHora(p.promo_fim) : ''}</small>`;
   }
@@ -11988,7 +12277,7 @@ function resumoOpcoesAdmin(p) {
     const promo = promoDoItemCliente(v);
     const emPromo = !!(promo && promo.ativa);
     const promoVigente = !!(promo && promo.vigente);
-    return `${esc(v.rotulo)}: ${promoVigente ? `<span class="preco-antigo">${fmt(v.preco)}</span> ${fmt(v.preco_promocional)}` : fmt(precoVarianteVigente(p, v))} · estoque ${v.estoque}${emPromo && !(p.ativo === 0 || p.ativo === false) ? ' · em promoção' : promoVigente ? (p.ativo === 0 || p.ativo === false) ? ' · promoção vigente, produto inativo' : ' · promoção vigente, esgotado' : ''}`;
+    return `${esc(v.rotulo)}: ${promoVigente ? `<span class="preco-antigo">${fmt(v.preco)}</span> ${fmt(v.preco_promocional)}` : fmt(precoVarianteVigente(p, v))} · estoque ${v.estoque}${emPromo && !(p.ativo === 0 || p.ativo === false) ? ' · em promoção' : promoVigente ? (p.ativo === 0 || p.ativo === false) ? ' · promoção vigente, produto inativo' : !(v.estoque > 0) ? ' · promoção vigente, esgotado' : ' · preço promocional vigente, desconto menor que 1% (fora das ofertas)' : ''}`;
   }).join(' · ');
   return `<br><small class="muted opcoes-admin">${variantes.length} opção(ões) · estoque total ${estoqueTotal} — ${opcoes}</small>`;
 }
@@ -12695,9 +12984,12 @@ async function enviarMassaEmLotes(ids, enviarLote, botao, textoProgresso) {
     carrinhos_afetados_total: 0,
   };
   const TAMANHO_LOTE = 500;
+  let concluidos = 0;
+  try {
   for (let i = 0; i < ids.length; i += TAMANHO_LOTE) {
     const lote = ids.slice(i, i + TAMANHO_LOTE);
     const r = await enviarLote(lote);
+    concluidos += lote.length;
     agregado.resultados.push(...(r.resultados || []));
     agregado.falhas.push(...(r.falhas || []));
     agregado.nao_encontrados.push(...(r.nao_encontrados || []));
@@ -12710,6 +13002,17 @@ async function enviarMassaEmLotes(ids, enviarLote, botao, textoProgresso) {
       botao.innerHTML = `<span class="spinner" aria-hidden="true"></span>`
         + `${esc(textoProgresso)} ${Math.min(i + TAMANHO_LOTE, ids.length)}/${ids.length}`;
     }
+  }
+  } catch (e) {
+    // Falha no meio (lote 500+): o já aplicado não some do
+    // relatório — quem chamou relata o parcial, recarrega a lista
+    // e mantém selecionado só o que falta/falhou, em vez de dizer
+    // "tente de novo" com a lista velha e a seleção inteira.
+    if (e && typeof e === 'object') {
+      e.parcialMassa = agregado;
+      e.idsConcluidosMassa = ids.slice(0, concluidos);
+    }
+    throw e;
   }
   return agregado;
 }
@@ -12825,9 +13128,11 @@ async function excluirUmProdutoAdmin(id) {
 }
 
 async function excluirSelecionados() {
+  const token = tokenAdmin(); // sair/trocar em voo descarta a resposta
   let ids = produtosSelecionados();
   if (ids.length === 0) return;
   const nomes = await conferirSelecionadosAdmin(ids, selecionadosAdmin);
+  if (tokenAdmin() !== token) return;
   ids = produtosSelecionados();
   atualizarBarraExclusao();
   if (ids.length === 0) { await carregarAdminProdutosComAviso(); return; }
@@ -12879,6 +13184,7 @@ async function excluirSelecionados() {
         + comCarrinhos.slice(0, 5).map((f) => f.motivo).join(' · ')
         + (comCarrinhos.length > 5 ? ` e mais ${comCarrinhos.length - 5}` : '')
         + '. Excluir mesmo assim?';
+      if (tokenAdmin() !== token) { restaurarBotao(); return; }
       if (confirm(texto)) {
         const idsCarrinhos = comCarrinhos.map((f) => f.id);
         const segundo = await enviarMassaEmLotes(idsCarrinhos,
@@ -12897,10 +13203,12 @@ async function excluirSelecionados() {
     }
   } catch (e) {
     restaurarBotao();
+    if (tokenAdmin() !== token) return;
     toast('Não consegui excluir os selecionados agora. Confira a internet e tente de novo — quem já foi excluído saiu da lista ao recarregar.', false, 9000);
     await recarregarAdminProdutosAbertos().catch(() => {});
     return;
   }
+  if (tokenAdmin() !== token) { restaurarBotao(); return; }
   const falhas = manterSelecionadosAposMassa(ids, agregado.falhas, selecionadosAdmin);
   restaurarBotao();
   toast(falhas.length === 0
@@ -13099,6 +13407,31 @@ function relatorioMassa(agregado, falhas, nomes) {
         + '. Continuam selecionados para tentar de novo.'
       : '');
 }
+// Texto da falha da edição em massa (Produtos e Categorias):
+// relata o lote já aplicado, tira da seleção quem já entrou
+// (falha nomeada e o restante não confirmado continuam
+// selecionados) e quem chamou recarrega a lista — nada de
+// "tente de novo" genérico com lista velha e seleção inteira,
+// que fazia reaplicar em quem já tinha entrado.
+function textoFalhaEdicaoMassa(e, ids, conjunto, nomes) {
+  const parcial = e && e.parcialMassa;
+  const concluidos = (e && e.idsConcluidosMassa) || [];
+  if (parcial && concluidos.length) {
+    const falhas = manterSelecionadosAposMassa(
+      concluidos, parcial.falhas, conjunto);
+    const restantes = ids.length - concluidos.length;
+    return `A edição em massa parou no meio: `
+      + `${relatorioMassa(parcial, falhas, nomes)} `
+      + `${restantes} produto(s) não foram confirmados (o lote que `
+      + 'falhou pode ter entrado se a resposta se perdeu) e '
+      + 'continuam selecionados. A lista foi recarregada — confira '
+      + 'antes de tentar de novo.';
+  }
+  return 'Não consegui aplicar a edição em massa agora e nenhum '
+    + 'lote foi confirmado (ele pode ter entrado se a resposta se '
+    + 'perdeu). A seleção foi mantida e a lista recarregada — '
+    + 'confira a internet e a lista antes de tentar de novo.';
+}
 
 // Devolve o foco do teclado depois de aplicar a massa: confirmar,
 // desabilitar o botão e fechar/redesenhar o painel derrubavam o
@@ -13117,6 +13450,10 @@ function devolverFocoAdminSePerdido(tinhaFoco, alvos) {
   }
 }
 async function aplicarEdicaoMassa() {
+  // Conta capturada no começo: sair/trocar com a massa em voo
+  // descarta a resposta — sem confirmação, toast nem recarga
+  // repovoando o painel da próxima conta.
+  const token = tokenAdmin();
   const tinhaFoco = document.getElementById('edicao-massa')
     ?.contains(document.activeElement);
   let ids = produtosSelecionados();
@@ -13138,6 +13475,7 @@ async function aplicarEdicaoMassa() {
   if (validacao.erro) { toast(validacao.erro); return; }
   const { preco, estoque } = validacao;
   const nomes = await conferirSelecionadosAdmin(ids, selecionadosAdmin);
+  if (tokenAdmin() !== token) return;
   ids = produtosSelecionados();
   atualizarBarraExclusao();
   if (ids.length === 0) {
@@ -13157,6 +13495,7 @@ async function aplicarEdicaoMassa() {
   if (ativo !== '') mudancas.push(ativo === '1' ? 'Ativo: sim' : 'Ativo: não');
   const comOpcoes = (preco != null || estoque != null)
     ? await contarSelecionadosComOpcoesAdmin(ids) : 0;
+  if (tokenAdmin() !== token) return;
   const avisoOpcoes = comOpcoes > 0
     ? `\nAtenção: ${comOpcoes} selecionado(s) têm opções — preço e estoque em massa NÃO serão aplicados neles (vale o preço/estoque de cada opção). Categoria e ativo valem normalmente.`
     : '';
@@ -13174,11 +13513,18 @@ async function aplicarEdicaoMassa() {
     agregado = await executarEdicaoMassa(ids, campos, botao, nomes.resumos);
   } catch (e) {
     restaurarBotao();
-    toast('Não consegui aplicar a edição em massa agora. Confira a internet e tente de novo.', false, 9000);
+    if (tokenAdmin() !== token) return;
+    toast(textoFalhaEdicaoMassa(e, ids, selecionadosAdmin, nomes),
+      false, 14000);
+    document.getElementById('edicao-massa-titulo').textContent =
+      `Editar ${selecionadosAdmin.size} produto(s) selecionado(s)`;
+    await recarregarAdminProdutosAbertos().catch(() => {});
+    await carregarProdutos({ manterFiltro: true }).catch(() => {});
     devolverFocoAdminSePerdido(tinhaFoco, ['btn-aplicar-massa']);
     return;
   }
   restaurarBotao();
+  if (tokenAdmin() !== token) return;
   if (!agregado) { // não confirmou inativar com pedido aberto
     devolverFocoAdminSePerdido(tinhaFoco, ['btn-aplicar-massa']);
     return;
@@ -13252,6 +13598,9 @@ function confirmarDescarteFormProduto(acao) {
 // Cancelar edição com rascunho pergunta; sem rascunho, limpa direto.
 function cancelarEdicaoProduto() {
   if (!confirmarDescarteFormProduto('Cancelar a edição')) return;
+  // Abertura de produto ainda em voo morre aqui: a resposta
+  // atrasada não reabre a edição que acabou de ser cancelada.
+  seqEditarProdutoAdmin++;
   limparFormProduto();
 }
 // Produto que estava aberto no formulário foi excluído (aqui, em
@@ -13392,15 +13741,35 @@ async function editarProduto(id, opcoes = {}) {
   // não sobrescreve o formulário do segundo (salvaria o produto
   // errado por cima). Só a abertura mais recente vale.
   const seq = ++seqEditarProdutoAdmin;
+  // Conta e formulário capturados no começo: rede lenta não pode
+  // sobrescrever o que foi digitado enquanto carregava, reabrir
+  // edição cancelada nem repovoar o formulário depois do Sair
+  // (o próximo login encontrava o produto aberto).
+  const token = tokenAdmin();
+  const assinaturaAoAbrir = assinaturaFormProduto();
+  const aberturaDescartada = () => seq !== seqEditarProdutoAdmin
+    || tokenAdmin() !== token;
+  const formularioMexeu = () => assinaturaFormProduto() !== assinaturaAoAbrir;
   // Busca a versão atual no servidor: a lista paginada pode não ter
   // este produto baixado, e a versão precisa ser a de agora.
   let p = produtosAdminCache.get(id);
   try {
-    p = await api(`/api/admin/produtos/${id}`, { token: tokenAdmin() });
-    if (seq !== seqEditarProdutoAdmin) return;
+    p = await api(`/api/admin/produtos/${id}`, { token });
+    if (aberturaDescartada()) return;
+    if (formularioMexeu()) {
+      toast('A abertura do produto foi cancelada porque o formulário mudou enquanto ele carregava — o que você digitou foi mantido. Toque em Editar de novo para abrir o produto.', false, 9000);
+      return;
+    }
     guardarProdutosAdminCache([p]);
   } catch (e) {
-    if (seq !== seqEditarProdutoAdmin) return;
+    if (aberturaDescartada()) return;
+    if (formularioMexeu()) {
+      toast(e && e.status === 404
+        ? 'Este produto não existe mais (foi excluído em outro aparelho). O formulário foi mantido como está.'
+        : 'Não consegui abrir o produto agora. O formulário foi mantido como está — toque em Editar de novo para tentar.',
+      false, 9000);
+      return;
+    }
     if (e && e.status === 404) {
       // Excluído em outro aparelho: não abre a cópia velha do cache
       // (salvar nela só daria 404) e sai da seleção fantasma.
@@ -13504,6 +13873,28 @@ document.getElementById('form-produto')?.addEventListener('keydown', (e) => {
   if (proximo) { proximo.focus(); if (proximo.select) proximo.select(); return; }
   e.currentTarget.querySelector('button[type="submit"]')?.focus();
 });
+// Enter nos painéis de edição em massa (Produtos e Categorias)
+// idem: os painéis não são form e o Enter não fazia nada — avança
+// para o campo seguinte e, no último, para o botão Aplicar (aí o
+// Enter é no botão). Delegado no documento porque o painel de
+// Categorias é redesenhado a cada render da lista.
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter' || e.isComposing) return;
+  const alvo = e.target;
+  if (!alvo || !alvo.closest
+      || (alvo.tagName !== 'INPUT' && alvo.tagName !== 'SELECT')
+      || alvo.closest('button')) return;
+  const painel = alvo.closest('#edicao-massa, #edicao-massa-categoria');
+  if (!painel || painel.hidden) return;
+  e.preventDefault();
+  const campos = [...painel.querySelectorAll(
+    'input:not([type="hidden"]):not([disabled]), select:not([disabled])')]
+    .filter((c) => c.offsetParent !== null);
+  const proximo = campos[campos.indexOf(alvo) + 1];
+  if (proximo) { proximo.focus(); if (proximo.select) proximo.select(); return; }
+  painel.querySelector(
+    '#btn-aplicar-massa, #btn-aplicar-massa-categoria')?.focus();
+});
 async function salvarProduto(event) {
   event.preventDefault();
   if (salvandoProdutoAdmin) return; // duplo clique não duplica
@@ -13539,6 +13930,10 @@ async function salvarProduto(event) {
   }
 }
 async function salvarProdutoInterno(event, assinaturaSalva) {
+  // Conta capturada no começo: sair/trocar com o salvamento em
+  // voo descarta a resposta — sem toast, confirmação, limpeza de
+  // formulário nem recarga no painel da próxima conta.
+  const token = tokenAdmin();
   const id = document.getElementById('prod-id').value;
   const form = new FormData();
   form.append('nome', document.getElementById('prod-nome').value);
@@ -13615,9 +14010,10 @@ async function salvarProdutoInterno(event, assinaturaSalva) {
     try {
       form.append('imagem', await reduzirFoto(arquivo));
     } catch (e) {
-      toast(e.message, false, 9000);
+      if (tokenAdmin() === token) toast(e.message, false, 9000);
       return;
     }
+    if (tokenAdmin() !== token) return; // saiu reduzindo a foto: não envia
   }
   const escopoTentativa = id ? `produto-editar:${id}` : 'produto-criar';
   form.append('chave_idempotencia', chaveTentativaSalvamentoAdmin(
@@ -13626,19 +14022,21 @@ async function salvarProdutoInterno(event, assinaturaSalva) {
     let resultado;
     try {
       resultado = await api(id ? `/api/admin/produtos/${id}` : '/api/admin/produtos',
-        { metodo: id ? 'PUT' : 'POST', form, token: tokenAdmin() });
+        { metodo: id ? 'PUT' : 'POST', form, token });
     } catch (e) {
       // Aviso que pede confirmação (inativar com pedido em aberto;
       // remover/renomear opção ou produto, ou ganhar opções, com o
       // item em carrinho guardado de cliente): nada foi gravado;
       // pergunta nomeando o pedido/os carrinhos e só reenvia, com
       // confirmar_aviso, se o lojista confirmar.
-      if (!(e && e.dados && e.dados.aviso_confirmar && confirm(e.message))) throw e;
+      if (!(e && e.dados && e.dados.aviso_confirmar
+          && tokenAdmin() === token && confirm(e.message))) throw e;
       form.append('confirmar_aviso', '1');
       resultado = await api(id ? `/api/admin/produtos/${id}` : '/api/admin/produtos',
-        { metodo: id ? 'PUT' : 'POST', form, token: tokenAdmin() });
+        { metodo: id ? 'PUT' : 'POST', form, token });
     }
     esquecerTentativaSalvamentoAdmin(escopoTentativa);
+    if (tokenAdmin() !== token) return;
     // Só limpa se o formulário ainda for o mesmo que foi salvo:
     // salvamento lento não apaga o próximo cadastro já começado.
     if (assinaturaFormProduto() === assinaturaSalva) {
@@ -13654,6 +14052,7 @@ async function salvarProdutoInterno(event, assinaturaSalva) {
       await carregarProdutos({ manterFiltro: true });
     }, 'Produto salvo! Só a lista não atualizou agora — ela pode estar desatualizada; toque na aba Produtos de novo para conferir. Não precisa salvar de novo.');
   } catch (e) {
+    if (tokenAdmin() !== token) return;
     if (id && e && e.status === 404) {
       // Excluído em outro aparelho com o formulário aberto: em vez
       // de travar salvando num id morto (e o Cancelar apagar tudo),
@@ -13678,7 +14077,7 @@ async function salvarProdutoInterno(event, assinaturaSalva) {
     try {
       if (id) {
         const atual = await api(`/api/admin/produtos/${id}`,
-          { token: tokenAdmin() });
+          { token });
         salvou = versaoProdutoEditando != null
           ? atual.versao > versaoProdutoEditando
           : normalizarBusca(atual.nome) === normalizarBusca(nomeForm);
@@ -13689,6 +14088,7 @@ async function salvarProdutoInterno(event, assinaturaSalva) {
           (p) => normalizarBusca(p.nome) === normalizarBusca(nomeForm));
       }
     } catch (e2) { salvou = false; }
+    if (tokenAdmin() !== token) return;
     if (salvou) {
       esquecerTentativaSalvamentoAdmin(escopoTentativa);
       if (assinaturaFormProduto() === assinaturaSalva) limparFormProduto();
@@ -14512,6 +14912,7 @@ function fecharEdicaoMassaCategoriaAdmin() {
 }
 
 async function aplicarEdicaoMassaCategoriaAdmin() {
+  const token = tokenAdmin(); // sair/trocar em voo descarta a resposta
   const tinhaFoco = document.getElementById('edicao-massa-categoria')
     ?.contains(document.activeElement);
   let ids = [...selecionadosCategoriaAdmin];
@@ -14531,6 +14932,7 @@ async function aplicarEdicaoMassaCategoriaAdmin() {
   if (validacao.erro) { toast(validacao.erro); return; }
   const { preco, estoque } = validacao;
   const nomes = await conferirSelecionadosAdmin(ids, selecionadosCategoriaAdmin);
+  if (tokenAdmin() !== token) return;
   ids = [...selecionadosCategoriaAdmin];
   atualizarBarraCategoriaAdmin();
   if (ids.length === 0) {
@@ -14550,6 +14952,7 @@ async function aplicarEdicaoMassaCategoriaAdmin() {
   if (ativo !== '') mudancas.push(ativo === '1' ? 'Ativo: sim' : 'Ativo: não');
   const comOpcoes = (preco != null || estoque != null)
     ? await contarSelecionadosComOpcoesAdmin(ids) : 0;
+  if (tokenAdmin() !== token) return;
   const avisoOpcoes = comOpcoes > 0
     ? `\nAtenção: ${comOpcoes} selecionado(s) têm opções — preço e estoque em massa NÃO serão aplicados neles (vale o preço/estoque de cada opção). Categoria e ativo valem normalmente.`
     : '';
@@ -14567,11 +14970,17 @@ async function aplicarEdicaoMassaCategoriaAdmin() {
     agregado = await executarEdicaoMassa(ids, campos, botao, nomes.resumos);
   } catch (e) {
     restaurarBotao();
-    toast('Não consegui aplicar a edição em massa agora. Confira a internet e tente de novo.', false, 9000);
+    if (tokenAdmin() !== token) return;
+    toast(textoFalhaEdicaoMassa(e, ids, selecionadosCategoriaAdmin, nomes),
+      false, 14000);
+    atualizarBarraCategoriaAdmin();
+    await carregarAdminCategorias().catch(() => {});
+    await carregarProdutos({ manterFiltro: true }).catch(() => {});
     devolverFocoAdminSePerdido(tinhaFoco, ['btn-aplicar-massa-categoria']);
     return;
   }
   restaurarBotao();
+  if (tokenAdmin() !== token) return;
   if (!agregado) {
     devolverFocoAdminSePerdido(tinhaFoco, ['btn-aplicar-massa-categoria']);
     return;
@@ -14635,7 +15044,9 @@ async function editarProdutoDaCategoriaAdmin(id) {
   // Pergunta do rascunho ANTES de trocar de aba: cancelar mantém o
   // lojista onde ele estava, com o formulário intacto.
   if (!confirmarDescarteFormProduto('Abrir outro produto')) return;
+  const token = tokenAdmin();
   await abaAdmin('produtos');
+  if (tokenAdmin() !== token) return; // saiu/trocou no meio
   editarProduto(id, { descarteConfirmado: true });
 }
 
@@ -14671,6 +15082,7 @@ async function recarregarCategoriasTela() {
   categorias = await api('/api/categorias');
   categoriasCarregadas = true;
   renderCategorias();
+  renderBannersHome();
   await carregarProdutos({ manterFiltro: true });
 }
 
@@ -14705,8 +15117,10 @@ async function criarCategoria(event) {
   }
 }
 async function criarCategoriaInterno(event) {
+  const token = tokenAdmin(); // sair/trocar em voo descarta a resposta
   const nome = document.getElementById('nova-categoria').value;
-  const icone = document.getElementById('nova-categoria-icone')?.value || 'paw';
+  const icone = document.getElementById('nova-categoria-icone')?.value
+    || iconeNovaCategoriaPendenteAdmin || 'paw';
   const posicaoTexto = document.getElementById('nova-categoria-ordem')?.value.trim();
   const corpo = { nome, icone };
   if (posicaoTexto) corpo.posicao = Number(posicaoTexto);
@@ -14715,8 +15129,9 @@ async function criarCategoriaInterno(event) {
   let criada;
   let respostaPerdida = false;
   try {
-    criada = await api('/api/admin/categorias', { metodo: 'POST', corpo, token: tokenAdmin() });
+    criada = await api('/api/admin/categorias', { metodo: 'POST', corpo, token });
   } catch (e) {
+    if (tokenAdmin() !== token) return;
     if (e && e.status) {
       esquecerTentativaSalvamentoAdmin('categoria-criar');
       toast(e.message);
@@ -14728,6 +15143,7 @@ async function criarCategoriaInterno(event) {
       const cats = await api('/api/categorias');
       criada = cats.find((c) => normalizarBusca(c.nome) === normalizarBusca(nome.trim()));
     } catch (e2) { criada = null; }
+    if (tokenAdmin() !== token) return;
     if (!criada) {
       toast(`A conexão caiu e não consegui confirmar se a categoria "${nome.trim()}" foi criada — ela PODE ter sido criada. Confira a lista antes de criar de novo; criar de novo com os mesmos dados não duplica.`, false, 12000);
       await carregarAdminCategorias().catch(() => {});
@@ -14736,6 +15152,7 @@ async function criarCategoriaInterno(event) {
     respostaPerdida = true;
   }
   esquecerTentativaSalvamentoAdmin('categoria-criar');
+  if (tokenAdmin() !== token) return;
   // Limpa só o que foi enviado: a próxima categoria já digitada
   // durante o salvamento não some.
   const campoNome = document.getElementById('nova-categoria');
@@ -15444,7 +15861,8 @@ function previsaoGravadaVencidaCliente(texto, agora = new Date()) {
   return false;
 }
 function mensagemWhatsAppStatus(pedido, status, agora = new Date()) {
-  const nome = String((pedido && pedido.cliente_nome) || '').trim().split(/\s+/)[0] || '';
+  const nome = textoWhatsAppSeguroCliente(
+    String((pedido && pedido.cliente_nome) || '').trim().split(/\s+/)[0] || '');
   const ola = nome ? `Olá, ${nome}!` : 'Olá!';
   const id = pedido && pedido.id;
   const tipo = pedido && pedido.tipo_entrega === 'retirada'
@@ -16067,7 +16485,8 @@ function fmtData(s) {
 }
 
 function mensagemLembreteCliente(c) {
-  const primeiroNome = String((c && c.nome) || '').trim().split(/\s+/)[0] || '';
+  const primeiroNome = textoWhatsAppSeguroCliente(
+    String((c && c.nome) || '').trim().split(/\s+/)[0] || '');
   const dias = Math.floor(Number(c && c.dias_sem_comprar));
   const tempo = Number.isFinite(dias) && dias > 0
     ? `Faz ${dias} dias da sua última compra com a gente.`
@@ -16993,6 +17412,9 @@ let configAdminLida = null;
 let rascunhoConfigAdmin = null;
 let perfilAdminLido = null;
 let rascunhoPerfilAdmin = null;
+// Rascunho do Adicionar lojista (nome/e-mail/celular; senha nunca):
+// F5 e Sair não apagam o formulário em silêncio, igual às outras abas.
+let rascunhoEquipeAdmin = null;
 let abaAdminAtual = null;
 // Trava de sequência de Equipe/Configurações/Meu perfil, igual às
 // outras abas: abrir a aba duas vezes (ou o ciclo de 1min junto)
@@ -17035,6 +17457,7 @@ function gravarRascunhosAdminSessao(autoritativo = null) {
   try {
     let config = rascunhoConfigAdmin;
     let perfil = rascunhoPerfilAdmin;
+    let equipe = rascunhoEquipeAdmin;
     if (autoritativo) {
       let dados = null;
       try {
@@ -17045,9 +17468,14 @@ function gravarRascunhosAdminSessao(autoritativo = null) {
           && Date.now() - Number(dados.quando) <= 24 * 60 * 60 * 1000) {
         if (autoritativo === 'perfil' && !config) config = dados.config || null;
         if (autoritativo === 'config' && !perfil) perfil = dados.perfil || null;
+        if (autoritativo !== 'equipe' && !equipe) equipe = dados.equipe || null;
+        if (autoritativo === 'equipe') {
+          if (!config) config = dados.config || null;
+          if (!perfil) perfil = dados.perfil || null;
+        }
       }
     }
-    if (!config && !perfil) {
+    if (!config && !perfil && !equipe) {
       sessionStorage.removeItem(CHAVE_RASCUNHO_ADMIN);
       return;
     }
@@ -17056,6 +17484,7 @@ function gravarRascunhosAdminSessao(autoritativo = null) {
       quando: Date.now(),
       config,
       perfil,
+      equipe,
     }));
   } catch (e) { /* sem sessionStorage: vale o rascunho em memória */ }
 }
@@ -17085,6 +17514,39 @@ function restaurarRascunhosAdminSessao() {
   if (!rascunhoPerfilAdmin && vale(dados.perfil)) {
     rascunhoPerfilAdmin = dados.perfil;
   }
+  if (!rascunhoEquipeAdmin && dados.equipe
+      && typeof dados.equipe === 'object'
+      && ['nome', 'email', 'telefone'].every(
+        (campo) => typeof (dados.equipe[campo] ?? '') === 'string')) {
+    rascunhoEquipeAdmin = dados.equipe;
+  }
+}
+// Captura o Adicionar lojista digitado (sem senha nenhuma) e
+// devolve o rascunho à tela quando os campos estão vazios: F5 no
+// meio, sessão expirada e voltar à aba não perdem o digitado.
+function capturarRascunhoEquipeAdmin() {
+  if (!tokenAdmin()) return rascunhoEquipeAdmin;
+  const valores = {
+    nome: document.getElementById('eq-nome')?.value || '',
+    email: document.getElementById('eq-email')?.value || '',
+    telefone: telefoneDoCampo('eq-telefone'),
+  };
+  rascunhoEquipeAdmin = (valores.nome.trim() || valores.email.trim()
+    || valores.telefone) ? valores : null;
+  gravarRascunhosAdminSessao('equipe');
+  return rascunhoEquipeAdmin;
+}
+function aplicarRascunhoEquipeAdmin() {
+  if (!rascunhoEquipeAdmin) return;
+  const campoNome = document.getElementById('eq-nome');
+  const campoEmail = document.getElementById('eq-email');
+  const campoTelefone = document.getElementById('eq-telefone');
+  if (!campoNome || !campoEmail || !campoTelefone) return;
+  if (campoNome.value.trim() || campoEmail.value.trim()
+      || campoTelefone.value.trim()) return; // digitado manda
+  campoNome.value = rascunhoEquipeAdmin.nome || '';
+  campoEmail.value = rascunhoEquipeAdmin.email || '';
+  preencherTelefone('eq-telefone', rascunhoEquipeAdmin.telefone || '');
 }
 // Digitar em Configurações/Meu perfil já guarda o rascunho (em
 // memória + sessão), sem esperar trocar de aba: é o F5 no meio da
@@ -17154,7 +17616,8 @@ function capturarRascunhosProdutosAdmin() {
     : null;
   const novaCategoria = {
     nome: document.getElementById('nova-categoria')?.value || '',
-    icone: document.getElementById('nova-categoria-icone')?.value || 'paw',
+    icone: document.getElementById('nova-categoria-icone')?.value
+      || iconeNovaCategoriaPendenteAdmin || 'paw',
     posicao: document.getElementById('nova-categoria-ordem')?.value || '',
   };
   const nova = novaCategoria.nome.trim() || novaCategoria.posicao.trim()
@@ -17353,6 +17816,14 @@ function restaurarRascunhosProdutosAdmin() {
   }
 }
 function iniciarRascunhoAdminSessao() {
+  // Seletor de ícone da nova categoria nasce preenchido, sem
+  // esperar a aba Categorias carregar: com a rede caída ele ficava
+  // vazio, criar categoria usava 'paw' calado e o ícone do
+  // rascunho F5 se perdia.
+  const seletorIconeNova = document.getElementById('nova-categoria-icone');
+  if (seletorIconeNova && !seletorIconeNova.options.length) {
+    seletorIconeNova.innerHTML = opcoesIconeCategoria('paw');
+  }
   valoresIniciaisConfigAdmin = valoresConfigAdminDaTela();
   valoresIniciaisPerfilAdmin = valoresPerfilAdminDaTela();
   renderHorarioFuncionamentoConfig();
@@ -17402,6 +17873,17 @@ function iniciarRascunhoAdminSessao() {
       e.preventDefault();
       document.getElementById('btn-criar-pausa')?.focus();
     });
+  }
+  const abaEquipe = document.getElementById('aba-equipe');
+  if (abaEquipe) {
+    const guardar = (e) => {
+      if (['eq-nome', 'eq-email', 'eq-telefone'].includes(e.target.id)
+          || e.target.dataset?.telefonePara === 'eq-telefone') {
+        capturarRascunhoEquipeAdmin();
+      }
+    };
+    abaEquipe.addEventListener('input', guardar);
+    abaEquipe.addEventListener('change', guardar);
   }
   const abaCategorias = document.getElementById('aba-categorias');
   if (abaCategorias) {
@@ -19129,28 +19611,42 @@ async function salvarConfig(event) {
       confirmar_fechamento_parcial: novosFechamentos.length > 0,
       senha_atual: document.getElementById('cfg-senha-atual')?.value || '',
   };
+  const senhaAtualEnviadaConfig = corpoSalvarConfig.senha_atual;
+  // Senha atual enviada não fica digitada depois de salvar, em
+  // nenhum ramo; senha diferente digitada durante o envio fica.
+  const limparSenhaAtualConfigSeEnviada = () => {
+    const campo = document.getElementById('cfg-senha-atual');
+    if (campo && campo.value === senhaAtualEnviadaConfig) campo.value = '';
+  };
   try {
     let cfg;
-    try {
-      cfg = await api('/api/admin/config',
-        { metodo: 'PUT', corpo: corpoSalvarConfig, token });
-    } catch (e) {
-      // Horário especial de hoje já encerrado: confirma nomeando o
-      // efeito (anuncia ao cliente, mas nada sai hoje nesse
-      // horário) e só então reenvia com a flag — nada salvo antes.
-      if (!(e && e.dados
-          && e.dados.codigo === 'especial_hoje_encerrado')) throw e;
-      const texto = String(e.message || '')
-        .replace(/\s*\(confirmar_especial_hoje_encerrado\)/, '')
-        .replace(/confirme na tela e salve de novo/i, 'confirme para salvar assim mesmo');
-      if (!confirm(`${texto}\n\nSalvar mesmo assim?`)) {
-        abaHorarioConfig('feriados');
-        return;
+    // Horário de hoje já encerrado — especial ou semanal (aplicar
+    // seg–sex encurtando hoje fecha o resto do dia): confirma
+    // nomeando o efeito e só então reenvia com a flag; nada foi
+    // salvo antes. Os dois podem vir um depois do outro.
+    const confirmacoesHojeEncerrado = {
+      especial_hoje_encerrado: ['confirmar_especial_hoje_encerrado', 'feriados'],
+      horario_hoje_encerrado: ['confirmar_horario_hoje_encerrado', 'horarios'],
+    };
+    for (;;) {
+      try {
+        cfg = await api('/api/admin/config',
+          { metodo: 'PUT', corpo: corpoSalvarConfig, token });
+        break;
+      } catch (e) {
+        const confirmacao = e && e.dados
+          && confirmacoesHojeEncerrado[e.dados.codigo];
+        if (!confirmacao || corpoSalvarConfig[confirmacao[0]]) throw e;
+        if (tokenAdmin() !== token) return;
+        const texto = String(e.message || '')
+          .replace(new RegExp(`\\s*\\(${confirmacao[0]}\\)`), '')
+          .replace(/confirme na tela e salve de novo/i, 'confirme para salvar assim mesmo');
+        if (!confirm(`${texto}\n\nSalvar mesmo assim?`)) {
+          abaHorarioConfig(confirmacao[1]);
+          return;
+        }
+        corpoSalvarConfig[confirmacao[0]] = true;
       }
-      cfg = await api('/api/admin/config', { metodo: 'PUT', corpo: {
-        ...corpoSalvarConfig,
-        confirmar_especial_hoje_encerrado: true,
-      }, token });
     }
     if (tokenAdmin() !== token) return;
     seqConfigAdmin++; // idem carga que começou durante o salvamento
@@ -19164,6 +19660,7 @@ async function salvarConfig(event) {
       // continua na tela como rascunho sobre o novo esperado —
       // sem resetar horário/feriado/formulário de pausa.
       renderPausaConfig();
+      limparSenhaAtualConfigSeEnviada();
       capturarRascunhoConfigAdmin();
       toast('Configurações salvas! O que você mudou durante o salvamento continua na tela, ainda não salvo.', true, 9000);
       return;
@@ -19176,8 +19673,7 @@ async function salvarConfig(event) {
     aplicarFormularioPausaConfig(null);
     preencherHorariosConfig(cfg.horarios, cfg.datas_fechadas,
       cfg.horarios_especiais);
-    const campoSenhaCfg = document.getElementById('cfg-senha-atual');
-    if (campoSenhaCfg) campoSenhaCfg.value = '';
+    limparSenhaAtualConfigSeEnviada();
     toast('Configurações salvas!', true);
     // Fica no painel: recarregar tudo reaplicava a rota e jogava o
     // lojista para a vitrine ao salvar as configurações.
@@ -19285,6 +19781,7 @@ async function carregarEquipe() {
   document.getElementById('equipe-senha-card').hidden = !ehTotal;
   document.getElementById('solicitacoes-card').hidden = !ehTotal;
   document.getElementById('equipe-adicionar-card').hidden = !ehTotal;
+  aplicarRascunhoEquipeAdmin();
 
   const equipe = await api('/api/admin/equipe', { token });
   // Saiu/trocou de conta, ou carga/ação mais nova já começou: a
@@ -19511,7 +20008,10 @@ async function adicionarLojista(event) {
     (r) => (r && r.ja_estava
       ? 'Este lojista já estava na equipe com esses dados — nada foi duplicado.'
       : 'Lojista adicionado!'),
-    () => limparFormularioSeNaoMexeu(event.target, foto));
+    () => {
+      limparFormularioSeNaoMexeu(event.target, foto);
+      capturarRascunhoEquipeAdmin();
+    });
 }
 
 // Perfil do lojista (aba Meu perfil): nome, e-mail e senha da própria

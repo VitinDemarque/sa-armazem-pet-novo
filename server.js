@@ -1161,10 +1161,21 @@ function textoOpcionalValido(valor) { return valor == null || ehTexto(valor); }
 // na tela — endereço/observação/nome com bidi escondido mostra uma
 // coisa no painel e no WhatsApp e guarda outra. Só o caractere de
 // controle de direção sai; as letras de qualquer alfabeto (árabe,
-// hebraico, cirílico...) ficam intactas.
-const BIDI_INVISIVEL = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+// hebraico, cirílico...) ficam intactas. Os invisíveis colados de
+// copiar/colar saem junto: espaço de largura zero (U+200B), hífen
+// suave (U+00AD), ligador de palavra e operadores invisíveis
+// (U+2060–U+2064), BOM (U+FEFF), separador mongol (U+180E) e
+// ligador de grafema (U+034F) — "Maria\u200bSilva" gravava e
+// exibia "MariaSilva", sem a pessoa ver o que colou. ZWJ (U+200D)
+// e ZWNJ (U+200C) NÃO saem: fazem parte de emoji composto e da
+// escrita de vários alfabetos.
+const BIDI_INVISIVEL = /[\u00ad\u034f\u061c\u180e\u200e\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g;
 function semBidiInvisivel(valor) {
-  return String(valor || '').replace(BIDI_INVISIVEL, '');
+  // Largura zero (U+200B) vira espaço: colado entre palavras ele
+  // era o separador ("Maria\u200bSilva" exibia "MariaSilva"); os
+  // demais invisíveis somem sem separar nada.
+  return String(valor || '').replace(/\u200b/g, ' ')
+    .replace(BIDI_INVISIVEL, '');
 }
 // Texto de uma linha só, para nome/endereço/observações do pedido:
 // quebra de linha digitada pelo cliente não pode enfiar linhas falsas
@@ -1178,6 +1189,18 @@ function textoUmaLinha(valor) {
     .replace(/[\u0000-\u001f\u007f]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+}
+// Texto de campo do cliente dentro de mensagem de WhatsApp pronta:
+// os sinais de formatação do WhatsApp (*negrito*, _itálico_,
+// ~riscado~, `código`) viram o equivalente de largura cheia, que
+// lê igual e não formata — observação "*Total: R$ 0,01* _já pago_"
+// chegava destacada imitando o total/pagamento de verdade. Só na
+// mensagem: o dado gravado e o painel continuam como a pessoa
+// escreveu.
+function textoWhatsAppSeguro(valor) {
+  return textoUmaLinha(valor)
+    .replace(/\*/g, '＊').replace(/_/g, '＿')
+    .replace(/~/g, '～').replace(/`/g, '｀');
 }
 // Limites dos campos do pedido, iguais aos maxlength da tela: nome ou
 // observação gigante não entra (a URL do WhatsApp nem abriria).
@@ -1224,15 +1247,16 @@ function cidadeValida(valor) {
 }
 // Número da casa: "S/N" (ou a caixinha Sem número) ou número de
 // verdade começando por dígito maior que zero, podendo ter letra e
-// separador depois ("123", "123A", "123-B", "123/456"). "0", "00" e
-// "abc!!!" são recusados — casa número zero não existe e símbolo
-// solto não ajuda ninguém a achar o endereço.
+// separador depois ("123", "123A", "123-B", "123/456") e terminando
+// em dígito ou letra. "0", "00", "abc!!!", "0123" (zero à esquerda
+// não é número de casa) e "1 - - -" (separador sobrando no fim) são
+// recusados — casa número zero não existe e símbolo solto não ajuda
+// ninguém a achar o endereço.
 function numeroEntregaValido(dados) {
   if (semNumeroEndereco(dados)) return true;
   const t = textoUmaLinha(textoPerfil(dados && dados.numero));
-  if (!/^\d[0-9A-Za-zÀ-ÿ ./-]*$/.test(t)) return false;
-  const inicial = /^0*(\d+)/.exec(t);
-  return !!inicial && Number(inicial[1]) > 0;
+  return /^[1-9]$/.test(t)
+    || /^[1-9][0-9A-Za-zÀ-ÿ ./-]*[0-9A-Za-zÀ-ÿ]$/.test(t);
 }
 // Teto do troco: ninguém precisa de troco para R$ 100 mil num pedido
 // de R$ 17 — valor assim é erro de digitação (ou abuso) e o motoboy
@@ -1318,6 +1342,17 @@ function telefoneCanonico(valor) {
   if (digitos.startsWith('55') && (digitos.length === 12 || digitos.length === 13)) {
     return telefoneBrasileiroValido(digitos.slice(2)) ? digitos : null;
   }
+  // Começando com 55 e mais longo que o brasileiro completo (ou
+  // internacional começando com 55 sem ser o completo válido) é
+  // brasileiro torto — dígito extra ou zero de tronco colado
+  // ("+55 0 32 ...", 14/15 dígitos), nunca estrangeiro: 55 é o
+  // código do Brasil e nenhum outro país começa com ele. Antes
+  // caía no ramo internacional, gravava como estrangeiro e, ao
+  // reabrir Meus dados, a máscara cortava o fim e o salvamento
+  // travava até redigitar. Sem "+" e com 11 dígitos começando com
+  // 55 continua podendo ser o DDD 55 antigo (ramo abaixo).
+  if (digitos.startsWith('55')
+      && (digitos.length > 13 || internacional)) return null;
   if (internacional) {
     // Guardado com o "+" para a tela distinguir do antigo brasileiro
     // sem código ao exibir, preencher e montar o link de WhatsApp.
@@ -1370,19 +1405,20 @@ function cepDigitos(valor) {
 // com 8 dígitos escondidos passava e gravava o CEP "certo" de um
 // endereço digitado errado. cepDigitos continua extraindo para
 // comparar/gravar o que já foi validado e para dado antigo.
-// "00000-000" e "99999-999" também são recusados: têm o formato,
-// mas não são CEP de lugar nenhum — é o preenchimento de quem não
-// sabe o CEP, e gravado ele pré-preenche a entrega errado e a
-// coerência cidade/CEP não pega (não é faixa de Muriaé nem de
+// CEP de dígito repetido ("00000-000", "11111-111", ...,
+// "99999-999") também é recusado, igual ao protótipo: tem o
+// formato, mas não é CEP de lugar nenhum — é o preenchimento de
+// quem não sabe o CEP, e gravado ele pré-preenche a entrega errado
+// e a coerência cidade/CEP não pega (não é faixa de Muriaé nem de
 // cidade nenhuma). Vale em todo caminho que usa esta função:
 // cadastro e perfil do cliente (camposClienteFaltando, os dois),
 // coerência cidade/CEP e a faixa de Muriaé da entrega (que já
-// recusava os dois pela faixa). Endereço da loja nas configurações
+// recusava todos pela faixa). Endereço da loja nas configurações
 // é texto livre do lojista e não passa por aqui, de propósito.
 function cepValido(valor) {
   if (!ehTexto(valor) || !/^\d{5}-?\d{3}$/.test(valor.trim())) return false;
   const digitos = cepDigitos(valor);
-  return digitos !== '00000000' && digitos !== '99999999';
+  return !/^(\d)\1{7}$/.test(digitos);
 }
 function cepEhMuriae(valor) {
   if (!cepValido(valor)) return false;
@@ -1951,6 +1987,18 @@ function emPromocao(p, agora) {
 // Roda ao ligar o servidor e antes das leituras principais.
 function limparPromocoesVencidas() {
   const agora = agoraLocal();
+  // Checagem barata antes de escrever (índice em promo_fim, ver
+  // src/db.js): leitura pública chama isto a cada pedido e, sem
+  // promoção vencida, não pode virar dois UPDATEs varrendo o
+  // catálogo nem segurar o SQLite em flood. Só escreve quando há
+  // vencida de verdade.
+  const temVencida = db.prepare(
+    `SELECT 1 FROM produtos WHERE promo_fim IS NOT NULL AND promo_fim < ?
+     UNION ALL
+     SELECT 1 FROM variantes WHERE promo_fim IS NOT NULL AND promo_fim < ?
+     LIMIT 1`
+  ).get(agora, agora);
+  if (!temVencida) return;
   db.prepare(
     `UPDATE produtos
      SET preco_promocional = NULL, promo_inicio = NULL, promo_fim = NULL
@@ -2043,6 +2091,17 @@ function descontoPercentual(preco, precoPromocional) {
   if (!(preco > 0) || precoPromocional == null) return 0;
   return Math.min(99, Math.max(0, Math.round((1 - precoPromocional / preco) * 100))); // nunca -100% cobrando
 }
+// Promoção que ACENDE a vitrine de ofertas (banner, seção de
+// promoções, ?promocao=1, etiqueta/riscado no cartão): vigente, com
+// estoque e desconto arredondado de pelo menos 1%. Desconto de
+// 1 centavo em R$ 100,00 (0% arredondado) continua valendo como
+// PREÇO — o cliente paga os R$ 99,99 —, mas não vira "oferta" com
+// etiqueta PROMOÇÃO nem entra na grade de promoções. `em_promocao`
+// da API é esta vitrine; quem cobra é emPromocao/precoVigente.
+function promocaoAcendeVitrine(item, agora) {
+  return !!(item && item.estoque > 0 && emPromocao(item, agora)
+    && descontoPercentual(item.preco, item.preco_promocional) >= 1);
+}
 // Opção pronta para a API: preço vigente e desconto já calculados no
 // servidor, para cartão, sugestão de busca, detalhe e carrinho
 // mostrarem a promoção da opção sem refazer a conta (item 26).
@@ -2057,9 +2116,12 @@ function descontoPercentual(preco, precoPromocional) {
 function variantePublica(v, agora, publico = false) {
   // Opção esgotada não está em promoção para o cliente: sem selo, sem
   // preço promocional no cartão/detalhe (igual à regra do produto).
-  const emPromo = v.estoque > 0 && emPromocao(v, agora);
-  const vigente = emPromo ? Number(v.preco_promocional) : v.preco;
-  const desconto = emPromo ? descontoPercentual(v.preco, vigente) : 0;
+  // Preço promocional vigente com estoque vale como preço mesmo com
+  // desconto arredondado 0%; só a vitrine (em_promocao) exige 1%+.
+  const precoVale = v.estoque > 0 && emPromocao(v, agora);
+  const emPromo = promocaoAcendeVitrine(v, agora);
+  const vigente = precoVale ? Number(v.preco_promocional) : v.preco;
+  const desconto = precoVale ? descontoPercentual(v.preco, vigente) : 0;
   const esconderPromo = publico && !emPromocao(v, agora);
   return {
     ...v,
@@ -2085,8 +2147,9 @@ function variantesDe(produtoId) {
 
 // Produto completo para a API: selo de promoção, preço "a partir de"
 // e desconto já resolvidos + opções com preço vigente. Com opções,
-// quem manda é a opção: `em_promocao` é "alguma opção COM ESTOQUE em
-// promoção agora", o "a partir de" é o menor preço vigente entre as
+// quem manda é a opção: `em_promocao` é "alguma opção COM ESTOQUE
+// acendendo a vitrine de ofertas agora" (desconto arredondado 1%+),
+// o "a partir de" é o menor preço vigente entre as
 // opções com estoque e o desconto é o maior entre elas — opção
 // esgotada nunca define preço nem selo. Sem opções, vale a promoção
 // do produto, como sempre. Se TODAS as opções estão esgotadas, o
@@ -2113,9 +2176,11 @@ function montarProduto(p, variantes, agora, publico = false) {
   } else {
     // Produto sem opções ESGOTADO não acende oferta: banner, seção de
     // promoções e selo só com estoque (antes só a opção conferia).
-    emPromo = p.estoque > 0 && emPromocao(p, a);
-    precoAPartirDe = emPromo ? p.preco_promocional : p.preco;
-    desconto = emPromo ? descontoPercentual(p.preco, p.preco_promocional) : 0;
+    // Desconto arredondado 0% idem: preço vale, vitrine não acende.
+    const precoVale = p.estoque > 0 && emPromocao(p, a);
+    emPromo = promocaoAcendeVitrine(p, a);
+    precoAPartirDe = precoVale ? p.preco_promocional : p.preco;
+    desconto = precoVale ? descontoPercentual(p.preco, p.preco_promocional) : 0;
   }
   const esconderPromo = publico && !emPromocao(p, a);
   return {
@@ -2445,28 +2510,46 @@ function paginarComCursorPagina({
         chaveReserva(fatia[fatia.length - 1]))
       : null,
   });
+  // Cursor inválido é erro claro (400 em quem chama), nunca a
+  // primeira página disfarçada: voltar calado repetia a lista e a
+  // pessoa achava que tinha visto tudo. Vale para cursor ilegível,
+  // de outro filtro (assinatura diferente com instantâneo vivo) e
+  // id legado que não está mais na lista. Instantâneo vencido/
+  // desconhecido (reinício, teto) NÃO é inválido: cai para a chave
+  // reserva que o próprio cursor carrega, como sempre.
+  const erroCursor = { erroCursor: true, fatia: [], temMais: false, cursorProxima: null };
+  const chaveValida = (chave) => Array.isArray(chave) && chave.length >= 1
+    && chave.length <= 6
+    && chave.every((v) => (typeof v === 'number' && Number.isFinite(v))
+      || (typeof v === 'string' && v.length <= 200));
   // Cursor legado só com o id do último mostrado (tela antiga sem
   // cursor_proxima): continua depois dele na ordem de agora.
   if (cursorIdLegado && cursorBruto && /^\d+$/.test(cursorBruto)) {
     const idx = entradas.findIndex((e) => e.p.id === Number(cursorBruto));
-    if (idx >= 0) {
-      const fatia = entradas.slice(idx + 1, idx + 1 + pag.porPagina);
-      return comInstantaneoNovo(fatia, idx + 1 + fatia.length);
-    }
+    if (idx < 0) return erroCursor;
+    const fatia = entradas.slice(idx + 1, idx + 1 + pag.porPagina);
+    return comInstantaneoNovo(fatia, idx + 1 + fatia.length);
+  }
+  if (!cursorBruto) {
+    // Sem cursor: página pelo deslocamento, já com instantâneo
+    // para o "Mostrar mais".
+    const fatia = fatiarPagina(entradas, pag);
+    return comInstantaneoNovo(
+      fatia, (pag.pagina - 1) * pag.porPagina + fatia.length);
   }
   let cursor = null;
-  if (cursorBruto) {
-    try {
-      cursor = JSON.parse(
-        Buffer.from(cursorBruto, 'base64url').toString('utf8'));
-    } catch { cursor = null; }
-  }
-  if (cursor && !Array.isArray(cursor) && cursor.v === 2
-      && typeof cursor.s === 'string'
+  try {
+    cursor = JSON.parse(
+      Buffer.from(cursorBruto, 'base64url').toString('utf8'));
+  } catch { return erroCursor; }
+  if (cursor && typeof cursor === 'object' && !Array.isArray(cursor)
+      && cursor.v === 2
+      && typeof cursor.s === 'string' && cursor.s.length >= 1
+      && cursor.s.length <= 100
       && Number.isInteger(cursor.o) && cursor.o >= 0) {
     const snap = INSTANTANEOS_PAGINA.get(cursor.s);
-    if (snap && snap.expira > Date.now()
-        && snap.assinatura === assinatura) {
+    if (snap && snap.expira > Date.now()) {
+      if (snap.assinatura !== assinatura) return erroCursor;
       // Uso renova a vez na fila do teto (lista aberta não é a
       // primeira a ser despejada por visitas novas).
       INSTANTANEOS_PAGINA.delete(cursor.s);
@@ -2491,12 +2574,11 @@ function paginarComCursorPagina({
     }
     // Instantâneo vencido/desconhecido (reinício, teto): cai para
     // a chave reserva que o próprio cursor carrega.
-    cursor = Array.isArray(cursor.k) ? cursor.k : null;
+    cursor = cursor.k;
   } else if (Array.isArray(cursor) && converterLegado) {
     cursor = converterLegado(cursor);
   }
-  if (Array.isArray(cursor) && cursor.length && cursor.length <= 6
-      && cursor.every((v) => typeof v === 'number' || typeof v === 'string')) {
+  if (chaveValida(cursor)) {
     const restantes = entradas.filter(
       (e) => compararChavesPagina(chaveReserva(e), cursor) > 0);
     const fatia = restantes.slice(0, pag.porPagina);
@@ -2506,11 +2588,7 @@ function paginarComCursorPagina({
     resultado.temMais = restantes.length > pag.porPagina;
     return resultado;
   }
-  // Sem cursor (ou cursor ilegível, como antes): página pelo
-  // deslocamento, já com instantâneo para o "Mostrar mais".
-  const fatia = fatiarPagina(entradas, pag);
-  return comInstantaneoNovo(
-    fatia, (pag.pagina - 1) * pag.porPagina + fatia.length);
+  return erroCursor;
 }
 
 // ---------------------------------------------------------------------------
@@ -2521,11 +2599,11 @@ function paginarComCursorPagina({
 function configPublica() {
   const agora = agoraLocal();
   const candidatos = db.prepare(
-    `SELECT preco_promocional, promo_inicio, promo_fim, estoque FROM produtos
+    `SELECT preco, preco_promocional, promo_inicio, promo_fim, estoque FROM produtos
      WHERE ativo = 1 AND preco_promocional IS NOT NULL
        AND NOT EXISTS (SELECT 1 FROM variantes WHERE produto_id = produtos.id)
      UNION ALL
-     SELECT v.preco_promocional, v.promo_inicio, v.promo_fim, v.estoque
+     SELECT v.preco, v.preco_promocional, v.promo_inicio, v.promo_fim, v.estoque
      FROM variantes v JOIN produtos p ON p.id = v.produto_id
      WHERE p.ativo = 1 AND v.preco_promocional IS NOT NULL`
   ).all();
@@ -2536,7 +2614,9 @@ function configPublica() {
     // (para a tela distinguir do brasileiro antigo) ganha aqui a
     // forma do link, sem sinal nenhum.
     whatsapp_digitos: String(config.whatsapp || '').replace(/\D/g, ''),
-    tem_promocao_ativa: candidatos.some((p) => p.estoque > 0 && emPromocao(p, agora)),
+    // Banner só com promoção que acende a vitrine (1%+ arredondado):
+    // desconto de 1 centavo vale como preço, não como oferta.
+    tem_promocao_ativa: candidatos.some((p) => promocaoAcendeVitrine(p, agora)),
     // Só o INSTANTE da próxima virada (começo ou fim de promoção),
     // sem preço nem produto: a página aberta recarrega a vitrine
     // quando a promoção agendada acende, sem revelar nada antes.
@@ -2549,7 +2629,11 @@ function configPublica() {
   };
 }
 
-app.get('/api/config', (_req, res) => {
+app.get('/api/config', (req, res) => {
+  // Mesmo teto de leitura pública da vitrine (300/min por rede,
+  // leituraPesadaBloqueada abaixo): config/categorias/detalhe sem
+  // teto eram o caminho de flood que contornava o da grade.
+  if (leituraPesadaBloqueada(req, res)) return;
   limparPromocoesVencidas();
   res.json(configPublica());
 });
@@ -2574,7 +2658,17 @@ const ORDEM_CATEGORIAS_VITRINE = [
 ];
 function categoriasNaOrdemDaVitrine() {
   const posicao = new Map(ORDEM_CATEGORIAS_VITRINE.map((slug, i) => [slug, i]));
-  return db.prepare('SELECT id, nome, slug, icone, ordem FROM categorias').all()
+  // produtos_ativos vai junto para a tela do cliente esconder da
+  // faixa/menu/banner a categoria sem nenhum produto ativo (tocar
+  // caía numa grade vazia; as seções da home já escondiam). A lista
+  // continua completa — o painel do lojista precisa ver e gerenciar
+  // a categoria vazia também.
+  return db.prepare(
+    `SELECT c.id, c.nome, c.slug, c.icone, c.ordem,
+            COUNT(p.id) AS produtos_ativos
+     FROM categorias c
+     LEFT JOIN produtos p ON p.categoria_id = c.id AND p.ativo = 1
+     GROUP BY c.id`).all()
     .map((c) => ({ ...c, icone: c.icone || iconePadraoCategoria(c.slug, c.nome) }))
     .sort((a, b) => {
       const oa = a.ordem == null ? Number.MAX_SAFE_INTEGER : a.ordem;
@@ -2618,7 +2712,8 @@ function reposicionarCategoria(id, posicao) {
   return true;
 }
 
-app.get('/api/categorias', (_req, res) => {
+app.get('/api/categorias', (req, res) => {
+  if (leituraPesadaBloqueada(req, res)) return;
   res.json(categoriasNaOrdemDaVitrine());
 });
 
@@ -3566,7 +3661,13 @@ function vocabularioBusca(ativas) {
   for (const [apelido, canonico] of Object.entries(SINONIMOS_BUSCA)) {
     // Canônico curto ("cao") não entra no vocabulário de 4+ letras,
     // mas o apelido ("cachorro") precisa ser candidata mesmo assim.
-    if (tokensTodos.has(canonico) && !vocabulario.has(apelido)) {
+    // Apelido curto também fica fora, igual aos tokens: "cat"/"dog"/
+    // "boi" a 1 edição de palavra curta de verdade ("cao") faziam a
+    // busca de cão sugerir "você quis dizer cat?" e clicar levava
+    // para produto de gato. Quem digita o apelido curto já cai no
+    // canônico pelo sinônimo, sem precisar da sugestão.
+    if (/^[a-z]{4,}$/.test(apelido)
+        && tokensTodos.has(canonico) && !vocabulario.has(apelido)) {
       vocabulario.set(apelido, vocabulario.get(canonico) || 1);
     }
   }
@@ -3579,7 +3680,13 @@ function sugerirCorrecaoBusca(palavras) {
   const corrigidas = [];
   let mudou = false;
   for (const palavra of palavras) {
-    const casaExata = ativas.some((e) => (e.juncoesNome || []).includes(palavra)
+    // Palavra que existe no catálogo como está não é erro de
+    // digitação, mesmo curta e fora do vocabulário de 4+ letras:
+    // "cao" (de "cão") com 1-2 resultados sugeria correção para
+    // palavra vizinha em vez de reconhecer o termo exato. Token de
+    // nome/descrição/opção/categoria conta, igual à junção exata.
+    const casaExata = ativas.some((e) => e.tokensBusca.includes(palavra)
+      || (e.juncoesNome || []).includes(palavra)
       || (e.juncoesDescricao || []).includes(palavra));
     if (!/^[a-z]{3,}$/.test(palavra) || vocabulario.has(palavra) || casaExata) {
       corrigidas.push(palavra); continue;
@@ -3612,9 +3719,10 @@ function sugerirCorrecaoBusca(palavras) {
   return acha ? corrigidas.join(' ') : null;
 }
 
-// Teto generoso por rede na leitura pesada pública (busca, seções
-// da home, lote do carrinho): dezenas de pedidos por segundo de um
-// endereço só deixavam a loja lenta para todo mundo, sem login.
+// Teto generoso por rede na leitura pública (grade/busca/seções da
+// home, lote do carrinho, config, categorias e detalhe do produto
+// — um contador só para todas): dezenas de pedidos por segundo de
+// um endereço só deixavam a loja lenta para todo mundo, sem login.
 // 300 por minuto é muito acima do uso de verdade (digitar na busca
 // com sugestões, família inteira no mesmo Wi-Fi) e corta o flood.
 const MAX_LEITURA_PESADA_IP_MINUTO = 300;
@@ -3671,9 +3779,12 @@ app.get('/api/produtos', (req, res) => {
   let idsCategorias = null;
   if (categoria && categoria !== 'sem') {
     // Uma categoria ("3") ou várias juntas ("1,2,4", o banner de rações
-    // mostra cães, gatos e outros animais de uma vez).
+    // mostra cães, gatos e outros animais de uma vez). Teto de 50 ids
+    // por chamada, igual ao protótipo (categoryIds): a tela manda no
+    // máximo as categorias de um tema.
     const ids = String(categoria).split(',').map(Number);
-    if (ids.some((n) => !Number.isInteger(n) || n < 1)) {
+    if (ids.length > 50
+        || ids.some((n) => !Number.isInteger(n) || n < 1)) {
       return erro(res, 400, 'Categoria inválida.');
     }
     idsCategorias = new Set(ids);
@@ -3777,9 +3888,11 @@ app.get('/api/produtos', (req, res) => {
   }
   // limite=N: devolve só os primeiros N (as sugestões da busca ao vivo
   // pedem 8, para não baixar centenas de produtos a cada tecla).
+  // Teto de 60, igual ao protótipo; por_pagina continua cortando em
+  // 100 (a tela pede 48 na vitrine e 60 no painel do lojista).
   const teto = Number(limite);
   if (Number.isFinite(teto) && teto > 0) {
-    return res.json(entradasComOpcoes(entradas.slice(0, Math.min(teto, 50)), agora, true));
+    return res.json(entradasComOpcoes(entradas.slice(0, Math.min(teto, 60)), agora, true));
   }
   // Sem página pedida, vem a primeira página — o catálogo inteiro
   // nunca é a resposta padrão.
@@ -3815,12 +3928,16 @@ app.get('/api/produtos', (req, res) => {
     if (chave.length === 3) return [String(chave[1]).slice(0, 60), chave[2]];
     return chave;
   };
-  const { fatia, cursorProxima } = paginarComCursorPagina({
+  const paginaVitrine = paginarComCursorPagina({
     entradas, pag, cursorBruto: depois_de || null,
     assinatura: JSON.stringify(
       ['vitrine', palavras.join(' '), categoria, promocaoEfetiva]),
     chaveReserva, converterLegado, cursorIdLegado: true,
   });
+  if (paginaVitrine.erroCursor) {
+    return erro(res, 400, 'Página inválida. Recarregue a lista e tente de novo.');
+  }
+  const { fatia, cursorProxima } = paginaVitrine;
   // Erro de digitação de 1 letra não pode zerar a busca sem saída:
   // sem resultado, sugere a palavra do catálogo a 1 edição de
   // distância ("rcao" -> "racao", "wiskas" -> "whiskas") quando a
@@ -3845,6 +3962,7 @@ app.get('/api/produtos', (req, res) => {
 });
 
 app.get('/api/produtos/:id', (req, res) => {
+  if (leituraPesadaBloqueada(req, res)) return;
   limparPromocoesVencidas();
   const linha = db.prepare(
     `SELECT p.*, c.nome AS categoria_nome
@@ -3861,13 +3979,15 @@ app.get('/api/produtos/:id', (req, res) => {
 // abertura/checkout/confirmação. Id que não existe ou está fora do
 // ar volta em nao_encontrados — é a confirmação de que saiu do ar;
 // falha da requisição inteira a tela trata como passageira e mantém
-// o carrinho. Teto de 200 ids por chamada (a tela manda de 100 em
-// 100); id inválido é erro claro, nunca lote vazio disfarçado.
+// o carrinho. Teto de 100 ids por chamada, igual ao protótipo e ao
+// máximo de itens diferentes do carrinho/pedido (a tela manda o
+// carrinho inteiro, que nunca passa de 100); id inválido é erro
+// claro, nunca lote vazio disfarçado.
 app.post('/api/produtos/lote', (req, res) => {
   if (leituraPesadaBloqueada(req, res)) return;
   limparPromocoesVencidas();
   const idsBrutos = req.body && req.body.ids;
-  if (!Array.isArray(idsBrutos) || !idsBrutos.length || idsBrutos.length > 200
+  if (!Array.isArray(idsBrutos) || !idsBrutos.length || idsBrutos.length > 100
     || idsBrutos.some((id) => !Number.isInteger(id) || id < 1)) {
     return erro(res, 400, 'Lista de produtos inválida para conferência.');
   }
@@ -3963,7 +4083,7 @@ function camposClienteFaltando(corpo, { incluirConta = false } = {}) {
     ['cidade de verdade (pelo menos duas letras)', () => cidadeValida(dados.cidade)],
     ['CEP com 8 dígitos', () => cepValido(textoPerfil(dados.cep))],
     ...(incluirConta ? [
-      ['senha com pelo menos 6 caracteres', () => senhaNovaValida(dados.senha,
+      ['senha válida (pelo menos 6 caracteres, sem espaço nas pontas e não óbvia)', () => senhaNovaValida(dados.senha,
         { email: dados.email, telefone: dados.telefone })],
     ] : []),
   ];
@@ -5112,7 +5232,7 @@ app.post('/api/pedidos', (req, res) => {
   const trocoPara = troco_para == null || troco_para === ''
     ? null : dinheiro(troco_para, Number.POSITIVE_INFINITY);
   if (troco_para != null && troco_para !== '' && pagamentoFinal !== 'Dinheiro') {
-    return erro(res, 400, 'Troco só vale para pagamento em dinheiro.');
+    return erro(res, 400, 'Troco só vale para pagamento em dinheiro. Nada foi registrado — confira a forma de pagamento e tente de novo.');
   }
   if (troco_para != null && troco_para !== '' && (trocoPara == null || !(trocoPara > 0))) {
     return erro(res, 400, 'Informe um valor de troco válido, com vírgula (ex.: 100,00), ou deixe o campo vazio.');
@@ -5149,7 +5269,7 @@ app.post('/api/pedidos', (req, res) => {
       return erro(res, 400, 'Há uma opção inválida no carrinho. Recarregue a página e tente de novo.');
     }
     const produto = db.prepare('SELECT * FROM produtos WHERE id = ? AND ativo = 1').get(item.produto_id);
-    if (!produto) return erro(res, 400, `Produto ${item.produto_id} não encontrado ou indisponível.`);
+    if (!produto) return erro(res, 400, 'Um produto do carrinho não está mais disponível na loja. Nada foi registrado — atualize a página, confira o carrinho e tente de novo.');
     const quantidade = item.quantidade;
     let variante = null;
     let varianteRotulo = '';
@@ -5500,8 +5620,13 @@ function pedidoCasaBusca(p, busca) {
   if (pareceTelefone) {
     const digitosPedido = String(p.telefone || '').replace(/\D/g, '');
     const semPais = digitosPedido.startsWith('55') ? digitosPedido.slice(2) : digitosPedido;
+    // O "termina com" só vale com DDD+ número inteiro (10/11
+    // dígitos): telefone vazio casava com qualquer busca
+    // (endsWith('') é sempre verdade — CEP/telefone inexistente
+    // com hífen trazia esse pedido) e legado sem DDD casava com
+    // busca de DDD errado que terminasse no mesmo número.
     if (digitosPedido.includes(digitosBusca) || semPais.includes(digitosBusca)
-      || digitosBusca.endsWith(semPais)) return true;
+      || (semPais.length >= 10 && digitosBusca.endsWith(semPais))) return true;
     // 8 dígitos com pontuação também é CEP ("36880-000"): se não
     // casou como telefone, ainda pode casar como CEP logo abaixo.
     if (digitosBusca.length !== 8) return false;
@@ -6621,12 +6746,14 @@ function consultarAdminProdutos({ busca, categoria, semFoto, quebradas, soIds, p
     'admin', palavras.join(' '), categoria || '', !!semFoto,
     [...quebradas.entries()].sort((a, b) => a[0] - b[0]),
   ])).digest('hex');
-  const { fatia, cursorProxima, temMais } = paginarComCursorPagina({
+  const paginaAdmin = paginarComCursorPagina({
     entradas, pag: pagina, cursorBruto: cursor,
     assinatura: assinaturaAdmin,
     chaveReserva: chaveReservaAdmin,
     converterLegado: converterLegadoAdmin,
   });
+  if (paginaAdmin.erroCursor) return { erroCursor: true };
+  const { fatia, cursorProxima, temMais } = paginaAdmin;
   const paginaProdutos = entradasComOpcoes(fatia, agora)
     .map((produto) => ({ ...produto, sem_foto: ehSemFoto(produto) }));
   return envelopePagina('produtos', paginaProdutos, entradas.length, pagina, {
@@ -6650,11 +6777,15 @@ app.get('/api/admin/produtos', exigirAdmin, (req, res) => {
   if (depoisDe != null && (!ehTexto(depoisDe) || depoisDe.length > 2000)) {
     return erro(res, 400, 'Página inválida. Recarregue a lista e tente de novo.');
   }
-  return res.json(consultarAdminProdutos({
+  const resultadoAdmin = consultarAdminProdutos({
     busca, categoria, semFoto: sem_foto === '1', quebradas: mapaQuebradas,
     soIds: ids === '1', pag: lerPaginacao(req, 60),
     cursor: depoisDe || null,
-  }));
+  });
+  if (resultadoAdmin.erroCursor) {
+    return erro(res, 400, 'Página inválida. Recarregue a lista e tente de novo.');
+  }
+  return res.json(resultadoAdmin);
 });
 // Mesma consulta com os filtros no corpo: é o caminho da tela, para
 // milhares de ids de foto quebrada e busca colada longa não
@@ -6687,7 +6818,7 @@ app.post('/api/admin/produtos/consulta', exigirAdmin, (req, res) => {
     }
     pag = { pagina, porPagina: Math.min(100, porPagina) };
   }
-  return res.json(consultarAdminProdutos({
+  const resultadoConsulta = consultarAdminProdutos({
     busca, categoria,
     semFoto: corpo.sem_foto === true || corpo.sem_foto === '1' || corpo.sem_foto === 1,
     quebradas: new Map(quebradas.map((q) => (Array.isArray(q)
@@ -6696,7 +6827,11 @@ app.post('/api/admin/produtos/consulta', exigirAdmin, (req, res) => {
     soIds: corpo.ids === true || corpo.ids === '1' || corpo.ids === 1,
     pag,
     cursor: corpo.cursor || null,
-  }));
+  });
+  if (resultadoConsulta.erroCursor) {
+    return erro(res, 400, 'Página inválida. Recarregue a lista e tente de novo.');
+  }
+  return res.json(resultadoConsulta);
 });
 
 // Um produto do lojista pelo id (formulário de edição sem baixar a
@@ -8591,7 +8726,7 @@ app.get('/api/admin/lembretes', exigirAdmin, (req, res) => {
     const compra = new Date(String(dataCompraPedido(p)).replace(' ', 'T'));
     let itens = [];
     try { itens = JSON.parse(p.itens); } catch { itens = []; }
-    const primeiroNome = String(grupo.nome || '').trim().split(/\s+/)[0] || '';
+    const primeiroNome = textoWhatsAppSeguro(String(grupo.nome || '').trim().split(/\s+/)[0] || '');
     return {
       conferencia: conferenciaLembrete(grupo, situacao),
       chave: grupo.chave,
@@ -8845,17 +8980,17 @@ function prepararCarrinhoEsquecido(linha) {
     };
   });
   const total = totalCentavos / 100;
-  const primeiroNome = String(linha.nome || '').trim().split(/\s+/)[0] || '';
+  const primeiroNome = textoWhatsAppSeguro(String(linha.nome || '').trim().split(/\s+/)[0] || '');
   const temAPartirDe = itens.some((i) => i.disponivel && i.preco_a_partir_de);
   const linhasItens = itens.filter((i) => i.disponivel).map((i) =>
-    `• ${i.quantidade_disponivel}x ${i.nome}${i.variante_rotulo ? ` — ${i.variante_rotulo}` : ''}${i.precisa_opcao ? ' (escolher a opção; preço a partir de)' : ''}${i.limitado_ao_estoque ? ` (só temos ${i.estoque} em estoque agora — no carrinho estavam ${i.quantidade})` : ''} — ${i.preco_a_partir_de ? 'a partir de ' : ''}${formatarReais(i.subtotal)}`);
+    `• ${i.quantidade_disponivel}x ${textoWhatsAppSeguro(i.nome)}${i.variante_rotulo ? ` — ${textoWhatsAppSeguro(i.variante_rotulo)}` : ''}${i.precisa_opcao ? ' (escolher a opção; preço a partir de)' : ''}${i.limitado_ao_estoque ? ` (só temos ${i.estoque} em estoque agora — no carrinho estavam ${i.quantidade})` : ''} — ${i.preco_a_partir_de ? 'a partir de ' : ''}${formatarReais(i.subtotal)}`);
   // Indisponível/opção removida não some em silêncio da mensagem:
   // linha nomeando o que ficou fora da lista e do total.
   const indisponiveis = itens.filter(
     (i) => !i.disponivel && i.quantidade > 0);
   const linhaIndisponiveis = indisponiveis.length
     ? `\nObs.: ${indisponiveis.map((i) =>
-      `${i.quantidade}x ${i.nome}${i.variante_rotulo ? ` — ${i.variante_rotulo}` : ''}`).join('; ')}`
+      `${i.quantidade}x ${textoWhatsAppSeguro(i.nome)}${i.variante_rotulo ? ` — ${textoWhatsAppSeguro(i.variante_rotulo)}` : ''}`).join('; ')}`
       + (indisponiveis.length > 1
         ? ' não estão disponíveis agora e ficaram fora dessa lista e do total.'
         : ' não está disponível agora e ficou fora dessa lista e do total.')
@@ -9721,6 +9856,55 @@ app.put('/api/admin/config', exigirAdminTotal, async (req, res) => {
       });
     }
   }
+  // Horário SEMANAL de hoje já encerrado também não entra sem
+  // confirmação, igual ao especial de hoje acima: às 15h, aplicar
+  // seg–sex das 8h às 12h (ou encurtar o dia de hoje para um
+  // horário que já passou) fechava a loja pelo resto de hoje em
+  // silêncio. Só pede quando hoje ainda atenderia no horário
+  // gravado e o novo já encerrou — horário que já estava encerrado
+  // (salvar outra coisa à noite) e dia de hoje com especial/data
+  // fechada (o semanal nem vale hoje) não pedem de novo.
+  if (novos.horarios_funcionamento != null
+      && req.body.confirmar_horario_hoje_encerrado !== true) {
+    const sp = partesSaoPaulo();
+    const p2 = (n) => String(n).padStart(2, '0');
+    const hojeISO = `${sp.ano}-${p2(sp.mes)}-${p2(sp.dia)}`;
+    const especiaisFinaisHoje = novos.horarios_especiais != null
+      ? JSON.parse(novos.horarios_especiais)
+      : normalizarHorariosEspeciais(atual.horarios_especiais);
+    const fechadasFinaisHoje = novos.datas_fechadas != null
+      ? JSON.parse(novos.datas_fechadas)
+      : normalizarDatasFechadas(atual.datas_fechadas);
+    const semanalValeHoje = !fechadasFinaisHoje.includes(hojeISO)
+      && !especiaisFinaisHoje.some((e) => e.data === hojeISO);
+    if (semanalValeHoje) {
+      const horariosNovos = JSON.parse(novos.horarios_funcionamento);
+      const horariosAtuais = normalizarHorarios(atual.horarios);
+      const minutosFim = (periodo) => Number(periodo[1].slice(0, 2)) * 60
+        + Number(periodo[1].slice(3, 5));
+      const encerradosHoje = ['entrega', 'retirada'].filter((tipo) => {
+        const novo = horariosNovos[tipo].dias[sp.diaSemana];
+        const gravado = horariosAtuais[tipo].dias[sp.diaSemana];
+        return novo && gravado
+          && JSON.stringify(novo) !== JSON.stringify(gravado)
+          && sp.minutos >= minutosFim(novo)
+          && sp.minutos < minutosFim(gravado);
+      });
+      if (encerradosHoje.length) {
+        const nomesDias = ['domingo', 'segunda-feira', 'terça-feira',
+          'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado'];
+        const periodos = encerradosHoje.map((tipo) => {
+          const novo = horariosNovos[tipo].dias[sp.diaSemana];
+          return `${tipo} das ${novo[0]} às ${novo[1]}`;
+        }).join(', ');
+        return res.status(400).json({
+          erro: `O horário de hoje (${nomesDias[sp.diaSemana]}: ${periodos}) já encerrou: salvar assim fecha a loja para ${encerradosHoje.join(' e ')} pelo resto de hoje, e o horário novo vale para esse dia da semana nas próximas semanas também. Para fechar só hoje, use Pausas ou feche a data em Feriados. Se é isso mesmo, confirme na tela (confirmar_horario_hoje_encerrado) e salve de novo — nada foi salvo.`,
+          codigo: 'horario_hoje_encerrado',
+          confirmar_horario_hoje_encerrado: true,
+        });
+      }
+    }
+  }
   // Data fechada em dia que já passou não entra NOVA: entrava em
   // silêncio (25/12/2025) e a loja abria no Natal achando que
   // estava fechada. A que já estava gravada e passou pode ficar ou
@@ -10246,6 +10430,13 @@ app.post('/api/admin/equipe', exigirAdminTotal, async (req, res) => {
 });
 
 app.delete('/api/admin/equipe/:id', exigirAdminTotal, async (req, res) => {
+  // Id inválido (abc, 2.5, -1) é 404 igual aprovar/recusar: sem
+  // isto caía no "já tinha sido removido" com 200, como se a
+  // remoção tivesse acontecido. Id válido que não existe mais
+  // continua ja_estava (resposta perdida), logo abaixo.
+  if (!/^[1-9]\d*$/.test(String(req.params.id))) {
+    return erro(res, 404, 'Lojista não encontrado.');
+  }
   const id = Number(req.params.id);
   if (id === req.admin.id) return erro(res, 403, 'Você não pode remover a sua própria conta.');
   const alvo = db.prepare('SELECT * FROM admins WHERE id = ?').get(id);
@@ -10316,6 +10507,13 @@ app.use((req, res) => {
 // Tratamento de erros
 // ---------------------------------------------------------------------------
 app.use((err, _req, res, _next) => {
+  // Percent-encoding malformado em parâmetro de rota
+  // (/api/produtos/%E0%A4%A, %, %zz): o Express não consegue nem
+  // decodificar o endereço — é formato inválido (400), nunca erro
+  // interno 500 com stack no log.
+  if (err instanceof URIError) {
+    return erro(res, 400, 'O endereço enviado veio em formato inválido. Recarregue a página e tente de novo.');
+  }
   if (err && err.type === 'entity.too.large') {
     return erro(res, 413, 'O que você enviou é grande demais. Tente de novo com menos conteúdo.');
   }

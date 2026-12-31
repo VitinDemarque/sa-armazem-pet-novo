@@ -672,7 +672,7 @@ function getAllConfig() {
   // Horários estruturados (a regra do checkout) + textos derivados
   // para a tela: horario_entrega, horario_retirada e o nome antigo
   // horario_loja apontando para o texto da retirada.
-  // Endereço da loja na mesma redação do protótipo ("..., CEP ..."):
+  // Endereço da loja na redação final ("..., CEP ...", com vírgula):
   // banco antigo gravou "... - CEP ..." e a tela mostra com vírgula
   // sem o dono precisar redigitar (ao salvar, grava já com vírgula).
   out.endereco_loja = String(out.endereco_loja || '')
@@ -1002,6 +1002,16 @@ function importarSeedProdutos() {
   }
   return inseridos;
 }
+
+// Índices do fim da promoção: a limpeza de promoção vencida roda
+// nas leituras públicas e, sem índice, varria produtos/opções a
+// cada chamada. Ficam aqui, depois das migrações que criam as
+// colunas promo_fim em banco antigo (no CREATE TABLE inicial o
+// índice quebraria a subida de banco sem a coluna).
+db.exec(`
+  CREATE INDEX IF NOT EXISTS idx_produtos_promo_fim ON produtos(promo_fim);
+  CREATE INDEX IF NOT EXISTS idx_variantes_promo_fim ON variantes(promo_fim);
+`);
 
 importarSeedProdutos();
 
