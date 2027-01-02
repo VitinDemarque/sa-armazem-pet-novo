@@ -329,7 +329,7 @@
           <img src="/logo.svg" alt="S/A Armazém Pet" class="logo">
           <span class="brand-sub">ÁREA DO LOJISTA</span>
         </a>
-        <button type="button" class="btn-ghost" onclick="mostrarLoja({ registrar: true })">← Voltar à loja</button>
+        <button type="button" class="btn-ghost" aria-label="Voltar à loja" onclick="mostrarLoja({ registrar: true })"><span class="voltar-longo">← Voltar à loja</span><span class="voltar-curto" aria-hidden="true">← Loja</span></button>
       </div>
     </header>
     <main class="container container-admin">
@@ -413,7 +413,8 @@
             <h3 id="form-produto-titulo">Adicionar produto</h3>
             <form novalidate id="form-produto" onsubmit="salvarProduto(event)">
               <input type="hidden" id="prod-id">
-              <label>Nome <input type="text" id="prod-nome" maxlength="120" required></label>
+              <!-- maxlength dobrado: o navegador conta emoji como 2, mas o teto é 120 caracteres visíveis (quem confere é o servidor) -->
+              <label>Nome <input type="text" id="prod-nome" maxlength="240" required></label>
               <label>Descrição <textarea id="prod-descricao" rows="2" maxlength="2000"></textarea></label>
               <div class="grid-2">
                 <label>Preço (R$, com vírgula) <input type="text" inputmode="decimal" autocomplete="off" class="campo-dinheiro" id="prod-preco" placeholder="0,00" required><small class="previa-dinheiro" data-previa-para="prod-preco"></small></label>
@@ -483,7 +484,8 @@
           <div class="card">
             <h3>Nova categoria</h3>
             <form novalidate onsubmit="criarCategoria(event)" class="inline-form form-nova-categoria">
-              <input type="text" id="nova-categoria" placeholder="Ex.: Brinquedos" maxlength="80" required aria-label="Nome da nova categoria">
+              <!-- maxlength dobrado: o navegador conta emoji como 2, mas o teto é 80 caracteres visíveis (quem confere é o servidor) -->
+              <input type="text" id="nova-categoria" placeholder="Ex.: Brinquedos" maxlength="160" required aria-label="Nome da nova categoria">
               <label class="campo-categoria-nova">Ícone <select id="nova-categoria-icone" aria-label="Ícone da nova categoria"></select></label>
               <label class="campo-categoria-nova">Posição <input type="number" id="nova-categoria-ordem" min="1" max="9999" step="1" placeholder="Automática" aria-label="Posição da nova categoria na vitrine, 1 é a primeira (opcional)"></label>
               <button class="btn-primary" type="submit">Adicionar</button>
@@ -648,7 +650,7 @@
             <p class="muted">Quem pode mexer na loja e os pedidos de acesso esperando a aprovação do administrador total.</p>
           </div>
           <div class="card" id="equipe-senha-card" hidden>
-            <label>Sua senha atual (para aprovar, recusar, adicionar ou remover lojista) <input type="password" id="equipe-senha-atual" autocomplete="current-password" maxlength="1024"></label>
+            <label>Sua senha atual (para aprovar, recusar, adicionar ou remover lojista) <input type="password" id="equipe-senha-atual" autocomplete="current-password" maxlength="1024" onkeydown="confirmarSenhaAtualEquipe(event)"></label>
           </div>
           <div class="card" id="solicitacoes-card" hidden>
             <h3>Pedidos de acesso pendentes</h3>

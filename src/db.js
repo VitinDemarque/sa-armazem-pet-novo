@@ -233,23 +233,58 @@ function chaveNomeSeed(nome) {
   return semBidiInvisivelDb(nome).normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     .toLowerCase().replace(/\s+/g, ' ').trim();
 }
-// Chave do PAINEL para nome de produto: só letras/números contam,
-// pontuação/espaço não diferenciam ("Produto!" é "Produto"). O seed
-// usa a mesma regra para não nascer duplicado que o painel recusaria
+// Chave do PAINEL para nome de produto: letras, números, emoji e
+// símbolos contam; pontuação comum/espaço não diferenciam
+// ("Produto!" é "Produto", mas "Ração 🐶" não é "Ração 🐱" nem
+// "Ração", e "Cães & Gatos" não é "Cães/Gatos"). O seed usa a
+// mesma regra para não nascer duplicado que o painel recusaria
 // (a chave de identidade do mapa continua a de cima).
 function chaveNomePainel(nome) {
   return String(nome || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\p{S}&%#@*§\u203c\u2049\u3030\u303d]+/gu, '');
+}
+// Comprimento visível (grafemas), igual ao painel: emoji conta 1.
+const SEGMENTADOR_GRAFEMAS_DB = typeof Intl.Segmenter === 'function'
+  ? new Intl.Segmenter('pt-BR', { granularity: 'grapheme' }) : null;
+function comprimentoVisivelDb(valor) {
+  const texto = String(valor || '');
+  if (!SEGMENTADOR_GRAFEMAS_DB) return [...texto].length;
+  let total = 0;
+  for (const _parte of SEGMENTADOR_GRAFEMAS_DB.segment(texto)) total++;
+  return total;
 }
 function nomeSeedValido(nome) {
   return typeof nome === 'string' && !!nome.trim()
-    && nome.trim().length <= 120
+    && comprimentoVisivelDb(nome.trim()) <= 120
     && !/[\u0000-\u001f\u007f]/.test(nome)
     && /[\p{L}\p{N}]/u.test(nome);
 }
 function slugCategoria(nome) {
-  const base = semBidiInvisivelDb(nome).normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '');
+  // Emoji/símbolo entra codificado no slug ("Cães & Gatos" vira
+  // caes--26--gatos, diferente de caes-gatos de "Cães/Gatos"): sem
+  // isso as duas categorias geravam o mesmo endereço e a segunda
+  // era recusada como "parecida demais", mesmo sendo nome
+  // diferente na chave do painel. O hífen dobrado não nasce de
+  // pontuação digitada (corrida de pontuação vira um hífen só),
+  // então "Pet -26- Shop" nunca colide com "Pet & Shop". Nome sem
+  // símbolo gera o slug de sempre.
+  const limpo = semBidiInvisivelDb(nome).normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const partes = [];
+  let palavra = '';
+  const fecharPalavra = () => {
+    if (palavra) { partes.push(palavra); palavra = ''; }
+  };
+  for (const ch of limpo) {
+    if (/[\p{L}\p{N}]/u.test(ch)) { palavra += ch; continue; }
+    fecharPalavra();
+    if (/[\p{S}&%#@*§\u203c\u2049\u3030\u303d]/u.test(ch)) {
+      partes.push(`-${ch.codePointAt(0).toString(16)}-`);
+    }
+  }
+  fecharPalavra();
+  const base = partes.join('-').replace(/^-+|-+$/g, '');
   return base || 'categoria';
 }
 {
@@ -908,11 +943,14 @@ function importarSeedProdutos() {
       if (!nomeSeedValido(p.nome)) continue;
       if (typeof p.preco !== 'number' || !Number.isFinite(p.preco)
           || !(p.preco > 0) || p.preco > 1000000) continue;
-      // Preço que arredonda para R$ 0,00 (ex.: 0,004) não entra:
-      // nasceria ativo e vendável por zero. O mínimo que entra é
-      // R$ 0,01 já arredondado, igual à reimportação.
-      const preco = Math.round(Number(p.preco) * 100) / 100;
-      if (!(preco >= 0.01)) continue;
+      // Preço fora dos centavos inteiros (2.675, 0,004) não entra
+      // nem arredonda em silêncio: nasceria vendável por outro
+      // valor (ou grátis). Igual à reimportação, que relata o
+      // item como inválido nomeando o valor.
+      const precoCentavos = Number(p.preco) * 100;
+      if (Math.abs(precoCentavos - Math.round(precoCentavos)) >= 1e-6
+          || Math.round(precoCentavos) < 1) continue;
+      const preco = Math.round(precoCentavos) / 100;
       // Ativo precisa vir explícito no seed (true/false ou 1/0):
       // item sem o campo não nasce inativo em silêncio — é pulado,
       // igual à reimportação relata como inválido.
@@ -949,7 +987,7 @@ function importarSeedProdutos() {
       if (p.categoria != null && p.categoria !== ''
           && (typeof p.categoria !== 'string'
             || /[\u0000-\u001f\u007f]/.test(p.categoria)
-            || p.categoria.trim().length > 80
+            || comprimentoVisivelDb(p.categoria.trim()) > 80
             || !/[\p{L}\p{N}]/u.test(p.categoria))) continue;
       // Foto http vira https (http pode ser bloqueado quando o site
       // hospedado abrir em https) e arquivo /uploads/ que não está
@@ -1013,6 +1051,28 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_variantes_promo_fim ON variantes(promo_fim);
 `);
 
+// Índices de volume (tarde 31/12): a lista de pedidos ordena por
+// COALESCE(aviso_seq, id) e recarrega a cada 10s — sem índice da
+// expressão ela ordenava a tabela inteira; o de status+marco serve
+// ao filtro por andamento e ao aviso de pedido novo. Lembretes
+// ordena por criado_em a cada ciclo do contador. Ficam aqui, depois
+// da migração que cria aviso_seq em banco antigo.
+db.exec(`
+  CREATE INDEX IF NOT EXISTS idx_pedidos_aviso_seq
+    ON pedidos(COALESCE(aviso_seq, id) DESC, id DESC);
+  CREATE INDEX IF NOT EXISTS idx_pedidos_status_aviso
+    ON pedidos(status, COALESCE(aviso_seq, id) DESC, id DESC);
+  CREATE INDEX IF NOT EXISTS idx_lembretes_criado
+    ON lembretes_enviados(criado_em DESC, id DESC);
+  CREATE INDEX IF NOT EXISTS idx_lembretes_cliente
+    ON lembretes_enviados(cliente_id, criado_em DESC, id DESC);
+  -- Leitura leve dos Lembretes (só estas colunas, nesta ordem) sem
+  -- abrir a linha larga do pedido (itens/endereço) a cada ciclo.
+  CREATE INDEX IF NOT EXISTS idx_pedidos_lembretes
+    ON pedidos(criado_em DESC, id DESC, status, cliente_id, telefone,
+               cliente_nome, total, entregue_em);
+`);
+
 importarSeedProdutos();
 
 // Contador do marco de aviso já nasce inicializado (>= maior
@@ -1025,7 +1085,7 @@ garantirContadorAviso();
 // são os da loja e devem ser cadastrados na área do lojista.
 
 module.exports = {
-  db, DB_PATH, getConfig, getAllConfig, setConfig, categoriaId, slugCategoria, chaveNomeSeed, chaveNomePainel, nomeSeedValido,
+  db, DB_PATH, getConfig, getAllConfig, setConfig, categoriaId, slugCategoria, chaveNomeSeed, chaveNomePainel, nomeSeedValido, comprimentoVisivelDb,
   proximoMarcoAvisoPedido,
   iconePadraoCategoria, ICONES_CATEGORIA_VALIDOS,
   FORMAS_PAGAMENTO_FIXAS, formaPagamentoCanonica, normalizarFormasPagamento,

@@ -29,8 +29,16 @@ const JWT_SECRET = (() => {
 // mesma. Por isso a senha passa antes por um SHA-256 (base64, 44
 // caracteres) e é esse resumo que o bcrypt guarda — senha de qualquer
 // tamanho conta inteira, sem corte silencioso.
+// Antes do resumo a senha é normalizada em NFC: "Café" digitado com
+// o acento composto (teclado comum) e o mesmo "Café" decomposto
+// (colar de outro aparelho/app, que separa letra e acento) são a
+// MESMA senha para a pessoa, mas bytes diferentes — sem normalizar,
+// quem cadastrou de um jeito não entrava do outro (401 com a senha
+// "certa"). Vale para todo caminho, porque cadastro, login, troca e
+// os scripts de admin passam por hashSenha/confereSenha daqui.
 function resumoSenha(senha) {
-  return crypto.createHash('sha256').update(String(senha), 'utf8').digest('base64');
+  return crypto.createHash('sha256')
+    .update(String(senha).normalize('NFC'), 'utf8').digest('base64');
 }
 
 // Bcrypt assíncrono com fila curta: login errado não congela a
@@ -87,8 +95,21 @@ async function confereSenha(senha, hash, rede) {
     // sem resumo); e-mail inexistente paga a MESMA 2ª contra o hash
     // falso — senão o tempo de resposta revelava se a conta existe
     // (~250ms com conta, ~128ms sem, cliente e lojista).
-    const legado = await bcryptCompare(String(senha), alvo);
-    return !!hash && legado; // conta antiga sem resumo
+    // Conta antiga sem resumo guardou o hash dos bytes como foram
+    // digitados na criação — compostos ou decompostos. Conferir as
+    // duas formas (NFC e NFD) entra dos dois jeitos sem trancar
+    // quem criou de um e digita do outro. A segunda conferência só
+    // acontece quando as formas diferem (senha com acento que
+    // decompõe): senha comum não paga nada a mais, e o tempo
+    // continua igual com ou sem conta, porque o hash falso passa
+    // pelo mesmo caminho.
+    const bruta = String(senha);
+    const formas = [...new Set(
+      [bruta.normalize('NFC'), bruta.normalize('NFD')])];
+    for (const forma of formas) {
+      if (await bcryptCompare(forma, alvo)) return !!hash;
+    }
+    return false;
   }, rede);
 }
 

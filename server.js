@@ -996,6 +996,287 @@ function detectarTipoImagem(buffer) {
     || validarGif(buffer) || validarWebp(buffer);
 }
 
+// ---------------------------------------------------------------------------
+// Foto sem metadados: o que sobe para /uploads é público, então EXIF
+// (GPS, câmera, data), XMP, comentário e texto embutido NÃO vão para
+// o disco — nem na foto pequena que o site manda original, nem na
+// animada. A limpeza é estrutural (tira segmentos/pedaços de
+// metadado, sem recomprimir): a imagem e a animação ficam idênticas
+// e só a ORIENTAÇÃO do EXIF é preservada, num EXIF mínimo só com
+// ela — sem isso a foto de celular deitada viraria de lado na
+// vitrine. Perfil de cor (ICC) e o transform do Adobe ficam: são
+// da cor da foto, não dado pessoal. Depois de limpar, o arquivo é
+// revalidado inteiro; se algo não conferir, nada é gravado.
+function orientacaoDoExif(tiff) {
+  // TIFF do EXIF: "II"/"MM", 42, deslocamento do IFD0 e as entradas
+  // dele; a orientação é a tag 0x0112 (SHORT, 1 valor).
+  try {
+    if (!tiff || tiff.length < 8) return null;
+    const ordem = tiff.subarray(0, 2).toString('ascii');
+    if (ordem !== 'II' && ordem !== 'MM') return null;
+    const le = ordem === 'II';
+    const u16 = (p) => (le ? tiff.readUInt16LE(p) : tiff.readUInt16BE(p));
+    const u32 = (p) => (le ? tiff.readUInt32LE(p) : tiff.readUInt32BE(p));
+    if (u16(2) !== 42) return null;
+    const ifd = u32(4);
+    if (ifd + 2 > tiff.length) return null;
+    const total = u16(ifd);
+    for (let i = 0; i < total; i++) {
+      const entrada = ifd + 2 + i * 12;
+      if (entrada + 12 > tiff.length) return null;
+      if (u16(entrada) === 0x0112 && u16(entrada + 2) === 3
+          && u32(entrada + 4) === 1) {
+        const valor = u16(entrada + 8);
+        return valor >= 1 && valor <= 8 ? valor : null;
+      }
+    }
+  } catch { /* EXIF torto: sem orientação para preservar */ }
+  return null;
+}
+function tiffMinimoOrientacao(orientacao) {
+  // TIFF mínimo (little-endian) com uma entrada só: a orientação.
+  const tiff = Buffer.alloc(26);
+  tiff.write('II', 0, 'ascii');
+  tiff.writeUInt16LE(42, 2);
+  tiff.writeUInt32LE(8, 4); // IFD0 logo depois do cabeçalho
+  tiff.writeUInt16LE(1, 8); // uma entrada
+  tiff.writeUInt16LE(0x0112, 10); // tag da orientação
+  tiff.writeUInt16LE(3, 12); // tipo SHORT
+  tiff.writeUInt32LE(1, 14); // um valor
+  tiff.writeUInt16LE(orientacao, 18);
+  tiff.writeUInt32LE(0, 22); // sem próximo IFD
+  return tiff;
+}
+function limparMetadadosJpeg(buffer) {
+  const partes = [buffer.subarray(0, 2)]; // SOI
+  let orientacao = null;
+  let pos = 2;
+  while (pos + 1 < buffer.length) {
+    if (buffer[pos] !== 0xff) return null;
+    let marcador = buffer[pos + 1];
+    while (marcador === 0xff && pos + 2 < buffer.length) {
+      pos++;
+      marcador = buffer[pos + 1];
+    }
+    if (marcador === 0xd9) { // EOI
+      partes.push(buffer.subarray(pos, pos + 2));
+      pos += 2;
+      break;
+    }
+    if (marcador === 0x01) { // TEM, sem segmento
+      partes.push(buffer.subarray(pos, pos + 2));
+      pos += 2;
+      continue;
+    }
+    if (pos + 4 > buffer.length) return null;
+    const tamanho = buffer.readUInt16BE(pos + 2);
+    if (tamanho < 2 || pos + 2 + tamanho > buffer.length) return null;
+    const fimSegmento = pos + 2 + tamanho;
+    const dados = buffer.subarray(pos + 4, fimSegmento);
+    if (marcador >= 0xe0 && marcador <= 0xef) { // APPn
+      const ehIcc = marcador === 0xe2
+        && dados.subarray(0, 12).toString('ascii') === 'ICC_PROFILE\0';
+      const ehAdobe = marcador === 0xee
+        && dados.subarray(0, 5).toString('ascii') === 'Adobe';
+      if (marcador === 0xe1
+          && dados.subarray(0, 6).toString('ascii') === 'Exif\0\0') {
+        orientacao = orientacaoDoExif(dados.subarray(6)) ?? orientacao;
+      }
+      // JFIF/EXIF/XMP/Photoshop e afins saem; ICC e Adobe (cor) ficam.
+      if (ehIcc || ehAdobe) partes.push(buffer.subarray(pos, fimSegmento));
+      pos = fimSegmento;
+      continue;
+    }
+    if (marcador === 0xfe) { pos = fimSegmento; continue; } // COM
+    partes.push(buffer.subarray(pos, fimSegmento));
+    pos = fimSegmento;
+    if (marcador === 0xda) { // SOS: o dado da imagem vai como está
+      let p = pos;
+      while (p + 1 < buffer.length) {
+        if (buffer[p] !== 0xff) { p++; continue; }
+        const seguinte = buffer[p + 1];
+        if (seguinte === 0x00 || (seguinte >= 0xd0 && seguinte <= 0xd7)) {
+          p += 2;
+          continue;
+        }
+        if (seguinte === 0xff) { p++; continue; } // enchimento
+        break; // marcador de verdade: o dado acabou aqui
+      }
+      partes.push(buffer.subarray(pos, p));
+      pos = p;
+    }
+  }
+  if (pos !== buffer.length) return null;
+  if (orientacao && orientacao !== 1) {
+    const exif = Buffer.concat([
+      Buffer.from('Exif\0\0', 'ascii'), tiffMinimoOrientacao(orientacao)]);
+    const segmento = Buffer.alloc(4 + exif.length);
+    segmento[0] = 0xff;
+    segmento[1] = 0xe1;
+    segmento.writeUInt16BE(exif.length + 2, 2);
+    exif.copy(segmento, 4);
+    partes.splice(1, 0, segmento); // logo depois do SOI
+  }
+  return Buffer.concat(partes);
+}
+function limparMetadadosPng(buffer) {
+  // Ficam os pedaços da imagem/animação/cor; texto, hora, EXIF e
+  // qualquer outro ancilar saem. Pedaço crítico desconhecido fica
+  // (pode ser da imagem); a orientação do eXIf volta mínima.
+  const MANTER = new Set(['IHDR', 'PLTE', 'tRNS', 'IDAT', 'IEND',
+    'acTL', 'fcTL', 'fdAT', 'gAMA', 'cHRM', 'sRGB', 'iCCP', 'sBIT',
+    'bKGD', 'pHYs']);
+  const partes = [buffer.subarray(0, 8)];
+  let pos = 8;
+  while (pos + 12 <= buffer.length) {
+    const tamanho = buffer.readUInt32BE(pos);
+    const tipo = buffer.subarray(pos + 4, pos + 8).toString('ascii');
+    const fim = pos + 12 + tamanho;
+    if (fim > buffer.length) return null;
+    if (tipo === 'eXIf') {
+      const orientacao = orientacaoDoExif(
+        buffer.subarray(pos + 8, pos + 8 + tamanho));
+      if (orientacao && orientacao !== 1) {
+        const tiff = tiffMinimoOrientacao(orientacao);
+        const pedaco = Buffer.alloc(12 + tiff.length);
+        pedaco.writeUInt32BE(tiff.length, 0);
+        pedaco.write('eXIf', 4, 'ascii');
+        tiff.copy(pedaco, 8);
+        pedaco.writeUInt32BE(
+          crc32(pedaco.subarray(4, 8 + tiff.length)), 8 + tiff.length);
+        partes.push(pedaco);
+      }
+    } else if (MANTER.has(tipo) || (tipo[0] >= 'A' && tipo[0] <= 'Z')) {
+      partes.push(buffer.subarray(pos, fim));
+    }
+    pos = fim;
+    if (tipo === 'IEND') break;
+  }
+  if (pos !== buffer.length) return null;
+  return Buffer.concat(partes);
+}
+function limparMetadadosGif(buffer) {
+  let pos = 13;
+  if (buffer[10] & 0x80) pos += 3 * 2 ** ((buffer[10] & 0x07) + 1);
+  if (pos > buffer.length) return null;
+  const partes = [buffer.subarray(0, pos)]; // cabeçalho + tabela global
+  const fimSubBlocos = (inicio) => {
+    let p = inicio;
+    while (p < buffer.length) {
+      const tamanho = buffer[p];
+      p += 1 + tamanho;
+      if (tamanho === 0) return p <= buffer.length ? p : -1;
+    }
+    return -1;
+  };
+  while (pos < buffer.length) {
+    const bloco = buffer[pos];
+    if (bloco === 0x3b) { // terminador
+      partes.push(buffer.subarray(pos, pos + 1));
+      pos += 1;
+      break;
+    }
+    if (bloco === 0x21) { // extensão
+      const fim = fimSubBlocos(pos + 2);
+      if (fim < 0) return null;
+      const rotulo = buffer[pos + 1];
+      // Fica o controle gráfico (tempo/transparência do quadro) e o
+      // laço da animação; comentário, texto e aplicativo saem.
+      const identificador = rotulo === 0xff && buffer[pos + 2] === 11
+        ? buffer.subarray(pos + 3, pos + 14).toString('ascii') : '';
+      if (rotulo === 0xf9 || identificador === 'NETSCAPE2.0'
+          || identificador === 'ANIMEXTS1.0') {
+        partes.push(buffer.subarray(pos, fim));
+      }
+      pos = fim;
+      continue;
+    }
+    if (bloco === 0x2c) { // imagem (quadro)
+      if (pos + 10 > buffer.length) return null;
+      let p = pos + 10;
+      if (buffer[pos + 9] & 0x80) p += 3 * 2 ** ((buffer[pos + 9] & 0x07) + 1);
+      p += 1; // tamanho mínimo do código LZW
+      const fim = fimSubBlocos(p);
+      if (fim < 0) return null;
+      partes.push(buffer.subarray(pos, fim));
+      pos = fim;
+      continue;
+    }
+    return null;
+  }
+  if (pos !== buffer.length) return null;
+  return Buffer.concat(partes);
+}
+function limparMetadadosWebp(buffer) {
+  // EXIF/XMP saem (a orientação volta num EXIF mínimo, com a marca
+  // do VP8X ajustada); imagem, animação, alfa e ICC ficam. Dentro
+  // do quadro (ANMF) vale o mesmo filtro nos subpedaços.
+  const pedacoWebp = (nome, dados) => {
+    const pedaco = Buffer.alloc(8 + dados.length + (dados.length % 2));
+    pedaco.write(nome, 0, 'ascii');
+    pedaco.writeUInt32LE(dados.length, 4);
+    dados.copy(pedaco, 8);
+    return pedaco;
+  };
+  const filtrar = (inicio, fim, dentroDeQuadro) => {
+    const partes = [];
+    let orientacao = null;
+    let pos = inicio;
+    while (pos < fim) {
+      if (pos + 8 > fim) return null;
+      const nome = buffer.subarray(pos, pos + 4).toString('ascii');
+      const tamanho = buffer.readUInt32LE(pos + 4);
+      const proximo = pos + 8 + tamanho + (tamanho % 2);
+      if (proximo > fim) return null;
+      const dados = buffer.subarray(pos + 8, pos + 8 + tamanho);
+      if (nome === 'EXIF') {
+        const tiff = dados.subarray(0, 6).toString('ascii') === 'Exif\0\0'
+          ? dados.subarray(6) : dados;
+        orientacao = orientacaoDoExif(tiff) ?? orientacao;
+      } else if (nome === 'XMP ') {
+        // metadado: sai
+      } else if (nome === 'ANMF' && !dentroDeQuadro) {
+        const dentro = filtrar(pos + 8 + 16, pos + 8 + tamanho, true);
+        if (!dentro) return null;
+        partes.push(pedacoWebp('ANMF', Buffer.concat([
+          Buffer.from(dados.subarray(0, 16)), ...dentro.partes])));
+      } else {
+        partes.push(buffer.subarray(pos, proximo));
+      }
+      pos = proximo;
+    }
+    return pos === fim ? { partes, orientacao } : null;
+  };
+  const filtrado = filtrar(12, buffer.length, false);
+  if (!filtrado) return null;
+  const partes = filtrado.partes.map((p) => Buffer.from(p));
+  // VP8X: apaga as marcas de EXIF/XMP do que saiu; se a orientação
+  // volta, o EXIF mínimo entra no fim e a marca acende de novo.
+  const vp8x = partes.find(
+    (p) => p.subarray(0, 4).toString('ascii') === 'VP8X');
+  if (vp8x) vp8x[8] &= ~0x0c;
+  if (filtrado.orientacao && filtrado.orientacao !== 1) {
+    partes.push(pedacoWebp(
+      'EXIF', tiffMinimoOrientacao(filtrado.orientacao)));
+    if (vp8x) vp8x[8] |= 0x08;
+  }
+  const corpo = Buffer.concat(partes);
+  const cabecalho = Buffer.alloc(12);
+  cabecalho.write('RIFF', 0, 'ascii');
+  cabecalho.writeUInt32LE(4 + corpo.length, 4);
+  cabecalho.write('WEBP', 8, 'ascii');
+  return Buffer.concat([cabecalho, corpo]);
+}
+function removerMetadadosFoto(buffer, ext) {
+  try {
+    if (ext === '.jpg') return limparMetadadosJpeg(buffer);
+    if (ext === '.png') return limparMetadadosPng(buffer);
+    if (ext === '.gif') return limparMetadadosGif(buffer);
+    if (ext === '.webp') return limparMetadadosWebp(buffer);
+  } catch { /* limpeza falhou: quem chama recusa, não grava o original */ }
+  return null;
+}
+
 const MENSAGEM_FOTO_ANIMACAO_GRANDE = 'Esta imagem animada tem quadros demais e pesaria no celular do cliente. Envie uma animação mais curta (até 240 quadros) ou uma foto parada.';
 const MENSAGEM_FOTO_INVALIDA = 'A foto do produto precisa ser uma imagem de verdade e íntegra (JPG, PNG, WebP ou GIF) — arquivo corrompido ou cortado, que o navegador não abre, é recusado. Envie a foto de novo.';
 // Foto do iPhone em HEIC/HEIF: o navegador do lojista converte para
@@ -1032,9 +1313,21 @@ function uploadFotoProduto(req, res, next) {
     if (!tipo) {
       return erro(res, 400, ehFotoHeic(req.file.buffer) ? MENSAGEM_FOTO_HEIC : MENSAGEM_FOTO_INVALIDA);
     }
+    // Metadado (EXIF com GPS, XMP, comentário) não vai para o disco:
+    // /uploads é público. Limpa preservando orientação/animação e
+    // revalida o resultado inteiro — se a limpeza não conferir, a
+    // foto é recusada em vez de gravar o original com metadado.
+    const bufferLimpo = removerMetadadosFoto(req.file.buffer, tipo.ext);
+    const tipoLimpo = bufferLimpo ? detectarTipoImagem(bufferLimpo) : null;
+    if (!tipoLimpo || tipoLimpo.animacaoGrande
+        || tipoLimpo.ext !== tipo.ext
+        || tipoLimpo.largura !== tipo.largura
+        || tipoLimpo.altura !== tipo.altura) {
+      return erro(res, 400, MENSAGEM_FOTO_INVALIDA);
+    }
     const nomeArquivo = `${Date.now()}-${crypto.randomBytes(8).toString('hex')}${tipo.ext}`;
     try {
-      fs.writeFileSync(path.join(PASTA_UPLOADS, nomeArquivo), req.file.buffer);
+      fs.writeFileSync(path.join(PASTA_UPLOADS, nomeArquivo), bufferLimpo);
     } catch (errEscrita) {
       console.error(errEscrita);
       return erro(res, 500, 'Não foi possível salvar a foto do produto.');
@@ -1069,8 +1362,11 @@ function apagarUploadNovo(req) {
 // ---------------------------------------------------------------------------
 // Utilidades
 // ---------------------------------------------------------------------------
-function erro(res, status, mensagem) {
-  return res.status(status).json({ erro: mensagem });
+function erro(res, status, mensagem, extras = null) {
+  // `extras` carrega dado estruturado do erro (ex.: `campos`, os
+  // campos do formulário de conta que a tela deve destacar/focar)
+  // sem mudar a mensagem que a pessoa lê.
+  return res.status(status).json({ erro: mensagem, ...(extras || {}) });
 }
 
 function numero(valor, padrao = null) {
@@ -1150,6 +1446,53 @@ function dinheiro(valor, maximo = LIMITES.preco) {
     ? Math.round(n * 100) / 100 : null;
 }
 
+// Dado legado/manual (SQL direto, importação antiga) pode ter preço
+// fora dos centavos (2.675, 0.004), acima do teto do painel (1e12),
+// texto ou estoque fracionário/texto ('abc', 2.5): o painel nunca
+// grava isso, mas a venda não pode cobrar arredondando em silêncio
+// nem vender sem limite. Preço só é vendável em centavos inteiros,
+// de R$ 0,01 ao teto; fora disso é "preço em revisão" e o pedido
+// recusa nomeando o produto. Estoque não-inteiro (ou negativo) vale
+// 0: esgotado até o lojista corrigir no painel.
+function centavosExatos(valor) {
+  if (typeof valor !== 'number' || !Number.isFinite(valor)) return null;
+  const centavos = valor * 100;
+  return Math.abs(centavos - Math.round(centavos)) < 1e-6
+    ? Math.round(centavos) : null;
+}
+function precoVendavelCentavos(valor) {
+  const centavos = centavosExatos(valor);
+  return centavos != null && centavos >= 1
+    && centavos <= LIMITES.preco * 100 ? centavos : null;
+}
+function estoqueDisponivel(valor) {
+  return Number.isInteger(valor) && valor > 0 ? valor : 0;
+}
+// Data de promoção guardada só vale no formato canônico do painel
+// ("AAAA-MM-DDTHH:MM", data de verdade): 'lixo', mês 13, 30/02 ou
+// texto com espaço/segundos não é janela — promoção com data assim
+// não vale e a limpeza apaga preço promocional e datas, em vez de
+// comparar texto e a promoção ficar eterna ou entrar na hora.
+function dataPromoValida(valor) {
+  if (typeof valor !== 'string'
+      || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(valor)) return false;
+  const [ano, mes, dia, hora, minuto] = valor.split(/[-T:]/).map(Number);
+  const data = new Date(Date.UTC(ano, mes - 1, dia, hora, minuto));
+  return data.getUTCFullYear() === ano && data.getUTCMonth() === mes - 1
+    && data.getUTCDate() === dia && data.getUTCHours() === hora
+    && data.getUTCMinutes() === minuto;
+}
+function janelaPromoMalformada(item) {
+  if (!item) return false;
+  const inicio = item.promo_inicio;
+  const fim = item.promo_fim;
+  if (inicio != null && inicio !== '' && !dataPromoValida(inicio)) return true;
+  if (fim != null && fim !== '' && !dataPromoValida(fim)) return true;
+  // Fim antes do início (ou igual) também é janela impossível que o
+  // painel recusa: legado assim não vira promoção de um minuto.
+  return !!(inicio && fim && fim <= inicio);
+}
+
 // Validações de entrada compartilhadas. Tipo errado no JSON vira 400
 // claro; texto só com espaços não conta como preenchido.
 function ehTexto(valor) { return typeof valor === 'string'; }
@@ -1177,6 +1520,19 @@ function semBidiInvisivel(valor) {
   return String(valor || '').replace(/\u200b/g, ' ')
     .replace(BIDI_INVISIVEL, '');
 }
+// O mesmo conjunto de invisíveis, mas removendo também o U+200B sem
+// virar espaço: é a limpeza do número da casa e da comparação de
+// cidade, onde o invisível colado dentro do token não era separador
+// de palavra nenhuma — "123\u200bA" exibia "123A" (virar espaço
+// gravava "123 A", e "123\u200b456" viraria o "123 456" recusado) e
+// "Muri\u200baé" exibia "Muriaé". ZWJ (U+200D) e ZWNJ (U+200C)
+// continuam fora do conjunto, igual ao nome: emoji composto e
+// vários alfabetos precisam deles. Tipo errado vira vazio, como no
+// resto da validação de entrada (número/cidade são texto).
+const INVISIVEL = /[\u00ad\u034f\u061c\u180e\u200b\u200e\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g;
+function semInvisivel(valor) {
+  return ehTexto(valor) ? valor.replace(INVISIVEL, '') : '';
+}
 // Texto de uma linha só, para nome/endereço/observações do pedido:
 // quebra de linha digitada pelo cliente não pode enfiar linhas falsas
 // ("Total: R$ 0,01") na mensagem de WhatsApp nem quebrar a leitura no
@@ -1201,6 +1557,16 @@ function textoWhatsAppSeguro(valor) {
   return textoUmaLinha(valor)
     .replace(/\*/g, '＊').replace(/_/g, '＿')
     .replace(/~/g, '～').replace(/`/g, '｀');
+}
+// Primeiro nome para a saudação da mensagem pronta: nome que começa
+// com emoji/símbolo ("🐶 Maria") cumprimentava "Olá, 🐶!". Vale o
+// primeiro trecho que tem letra, sem o símbolo grudado na frente
+// ("🐶Maria" vira "Maria"); nome só de emoji devolve vazio e quem
+// monta a mensagem cumprimenta só "Olá!".
+function primeiroNomeWhatsApp(nome) {
+  const trecho = String(nome || '').trim().split(/\s+/)
+    .find((parte) => /\p{L}/u.test(parte)) || '';
+  return textoWhatsAppSeguro(trecho.replace(/^[^\p{L}\p{N}]+/u, '').replace(/[^\p{L}\p{N}]+$/u, ''));
 }
 // Limites dos campos do pedido, iguais aos maxlength da tela: nome ou
 // observação gigante não entra (a URL do WhatsApp nem abriria).
@@ -1242,21 +1608,57 @@ function bairroEntregaValido(valor) {
 // Cidade de verdade curta passa ("Sé" não é cidade, mas "Iúna",
 // "Ubá" e nome com hífen/apóstrofo têm 2+ letras e passam).
 function cidadeValida(valor) {
-  const t = textoUmaLinha(textoPerfil(valor));
+  // Invisível colado sai antes de validar (e antes do textoPerfil,
+  // para "null\u200b" continuar não sendo cidade): a tela mostra
+  // "Muriaé" e a validação tem que enxergar a mesma palavra.
+  const t = textoUmaLinha(textoPerfil(semInvisivel(valor)));
   return t.length >= 2 && quantidadeLetras(t) >= 2;
+}
+// Número da casa já limpo para validar e gravar: invisível colado
+// sai sem virar espaço ("123\u200bA" é o "123A" que a pessoa viu,
+// não "123 A"), espaço de verdade repetido vira um e "null"/
+// "undefined" (com ou sem invisível) continua não sendo número.
+// É o mesmo texto no cadastro, no perfil e no pedido — antes o
+// cadastro/perfil gravava o número cru, com o invisível dentro.
+function numeroEnderecoLimpo(valor) {
+  return textoUmaLinha(textoPerfil(semInvisivel(valor)));
 }
 // Número da casa: "S/N" (ou a caixinha Sem número) ou número de
 // verdade começando por dígito maior que zero, podendo ter letra e
-// separador depois ("123", "123A", "123-B", "123/456") e terminando
-// em dígito ou letra. "0", "00", "abc!!!", "0123" (zero à esquerda
-// não é número de casa) e "1 - - -" (separador sobrando no fim) são
-// recusados — casa número zero não existe e símbolo solto não ajuda
-// ninguém a achar o endereço.
+// separador depois ("123", "123A", "123-A", "123/456", "1.234") e
+// terminando em dígito ou letra. "0", "00", "abc!!!", "0123" (zero
+// à esquerda não é número de casa) e "1 - - -" (separador sobrando
+// no fim) são recusados — casa número zero não existe e símbolo
+// solto não ajuda ninguém a achar o endereço. Separador repetido
+// ou encostado em outro separador também não passa ("123--A",
+// "123/-A", "123 - - A": um separador só, com ou sem espaço em
+// volta dele, como em "123 - A"), espaço entre dois números não é
+// separador de casa ("123 456" — o espaço vale antes da letra,
+// "123 A") e ponto só vale como milhar ("1.234", "12.345" passam;
+// "12.3", "123.A" e "1234.567" não são milhar e são recusados).
+function numeroCasaTextoValido(t) {
+  if (!/^[1-9]$/.test(t)
+    && !/^[1-9][0-9A-Za-zÀ-ÿ ./-]*[0-9A-Za-zÀ-ÿ]$/.test(t)) return false;
+  if (/[-/.](?:\s*[-/.])+/.test(t)) return false;
+  if (/\d\s+\d/.test(t)) return false;
+  for (let i = 0; i < t.length; i++) {
+    if (t[i] !== '.') continue;
+    // Grupo antes do ponto: 1 a 3 dígitos (o primeiro grupo do
+    // número não começa com zero; grupo depois de outro ponto é
+    // milhar e pode, como o "023" de "1.023").
+    let inicio = i;
+    while (inicio > 0 && /\d/.test(t[inicio - 1])) inicio--;
+    const grupo = t.slice(inicio, i);
+    if (!grupo || grupo.length > 3) return false;
+    if (t[inicio - 1] !== '.' && grupo.startsWith('0')) return false;
+    // Depois do ponto, exatamente 3 dígitos e nenhum dígito a mais.
+    if (!/^\d{3}(?!\d)/.test(t.slice(i + 1))) return false;
+  }
+  return true;
+}
 function numeroEntregaValido(dados) {
   if (semNumeroEndereco(dados)) return true;
-  const t = textoUmaLinha(textoPerfil(dados && dados.numero));
-  return /^[1-9]$/.test(t)
-    || /^[1-9][0-9A-Za-zÀ-ÿ ./-]*[0-9A-Za-zÀ-ÿ]$/.test(t);
+  return numeroCasaTextoValido(numeroEnderecoLimpo(dados && dados.numero));
 }
 // Teto do troco: ninguém precisa de troco para R$ 100 mil num pedido
 // de R$ 17 — valor assim é erro de digitação (ou abuso) e o motoboy
@@ -1265,16 +1667,36 @@ function numeroEntregaValido(dados) {
 // R$ 850 etc.); acima disso, a pessoa corrige o valor.
 const TROCO_ACIMA_DO_TOTAL_MAX = 500;
 // Chave para comparar nomes sem depender de caixa, acento, espaço nem
-// pontuação: só letras e números contam. "Brinquedos", "brinquedos",
-// "BRÍNQUEDOS" e "Brinquedos!" são o mesmo nome, e a opção "15kg" é a
-// mesma que "15 kg" — pontuação/espaço não criam produto, categoria
-// nem opção nova na vitrine.
+// pontuação comum: letras, números, emoji e símbolos contam.
+// "Brinquedos", "brinquedos", "BRÍNQUEDOS" e "Brinquedos!" são o
+// mesmo nome, e a opção "15kg" é a mesma que "15 kg" — pontuação/
+// espaço não criam produto, categoria nem opção nova na vitrine. Mas
+// emoji/símbolo diferencia: "Ração 🐶" e "Ração 🐱" (e "Ração" sem
+// emoji) são nomes diferentes, e "Cães & Gatos" não é "Cães/Gatos"
+// — o & carrega sentido, a barra é só separador.
 function chaveNome(valor) {
   // Letras/números de QUALQUER alfabeto contam (\p{L}/\p{N}): nome em
   // chinês/árabe/cirílico não pode virar chave vazia e colidir com
   // qualquer outro nome fora do alfabeto latino ("狗粮" x "猫粮" são
-  // produtos diferentes, não duplicados).
-  return normalizarBusca(valor).replace(/[^\p{L}\p{N}]+/gu, '');
+  // produtos diferentes, não duplicados). Emoji/símbolo (\p{S}, mais
+  // & % # @ * § e os emoji de pontuação ‼ ⁉ 〰 〽) também fica na
+  // chave; o resto (espaço, pontuação comum, seletor de variação e
+  // ligador de emoji composto) sai, então "❤️" e "❤" são o mesmo.
+  return normalizarBusca(valor)
+    .replace(/[^\p{L}\p{N}\p{S}&%#@*§\u203c\u2049\u3030\u303d]+/gu, '');
+}
+// Comprimento que a pessoa VÊ (grafemas): emoji conta 1, não 2 —
+// nome de 119 letras + 1 emoji tem 120 caracteres, não 121, e o
+// teto de nome de produto/categoria/opção conta assim. Emoji
+// composto (família, bandeira, tom de pele) é 1 grafema também.
+const SEGMENTADOR_GRAFEMAS = typeof Intl.Segmenter === 'function'
+  ? new Intl.Segmenter('pt-BR', { granularity: 'grapheme' }) : null;
+function comprimentoVisivel(valor) {
+  const texto = String(valor || '');
+  if (!SEGMENTADOR_GRAFEMAS) return [...texto].length;
+  let total = 0;
+  for (const _parte of SEGMENTADOR_GRAFEMAS.segment(texto)) total++;
+  return total;
 }
 // Nome só de símbolos ("!!!", "---") não identifica produto, categoria
 // nem opção: precisa ter pelo menos uma letra ou número.
@@ -1383,11 +1805,30 @@ function cidadeEhMuriae(valor) {
   // conta antiga gravada assim) não pode ser recusado nem perder o
   // pré-preenchimento da entrega. Só o sufixo MG sai — "Muriaé - RJ"
   // continua não sendo Muriaé daqui e a coerência cidade/CEP recusa.
-  const limpo = valor.normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+  // Invisível colado sai antes de comparar: "Muriaé\u200b" e
+  // "Muri\u200baé" exibiam "Muriaé" mas não casavam, e o cadastro
+  // com CEP daqui ouvia que a cidade era outra. O U+200B também é
+  // tentado como espaço, porque colado antes da UF ele era o
+  // separador ("Muriaé\u200bMG" é "Muriaé MG").
+  const ehMuriae = (texto) => texto.normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
     .trim().toLowerCase()
     .replace(/[\s]*[-/,()]+[\s]*mg[\s)]*$|[\s]+mg$/, '')
-    .trim();
-  return limpo === 'muriae';
+    .trim() === 'muriae';
+  return ehMuriae(semInvisivel(valor)) || ehMuriae(textoUmaLinha(valor));
+}
+// Cidade pronta para gravar (cadastro, perfil e retirada): uma
+// linha só e sem invisível, do mesmo jeito que a comparação acima
+// enxerga — gravado cru, o invisível voltava no pré-preenchimento
+// e a cidade deixava de ser Muriaé na tela. Quando o invisível
+// estava dentro de "Muriaé", vale a versão sem ele ("Muri\u200baé"
+// grava "Muriaé", não "Muri aé"); nas outras cidades o U+200B
+// continua virando espaço, como no nome ("Belo\u200bHorizonte"
+// grava "Belo Horizonte").
+function cidadeParaGuardar(valor) {
+  const sem = textoUmaLinha(textoPerfil(semInvisivel(valor)));
+  if (cidadeEhMuriae(sem)) return sem;
+  return textoUmaLinha(textoPerfil(valor));
 }
 
 // CEP: no cadastro/perfil vale o CEP de onde a pessoa mora, de qualquer
@@ -1440,23 +1881,45 @@ const MENSAGEM_CEP_ENTREGA = 'O CEP da entrega precisa ser de Muriaé (36880-000
 // "Belo Horizonte, 36880-000" e a entrega pré-preenchia errado.
 // Vale para cadastro/perfil (onde a pessoa mora, qualquer cidade
 // coerente passa) e, na entrega, junto da regra Muriaé-only.
-function problemaCoerenciaEndereco({ cidade = '', cep = '', uf = '' } = {}) {
-  const cidadeLimpa = textoLimpo(cidade);
-  const ufLimpa = textoLimpo(uf).toUpperCase();
+// Devolve { mensagem, campos }: `campos` nomeia os campos do
+// formulário envolvidos, para a tela de conta destacar/focar sem
+// precisar adivinhar pelo texto da mensagem.
+function problemaCoerenciaEnderecoDetalhado({ cidade = '', cep = '', uf = '' } = {}) {
+  // Cidade/UF sem invisível colado, igual à comparação e à
+  // gravação: a mensagem de incoerência não mostra caractere que
+  // a pessoa não vê, e "M\u200bG" continua sendo a UF MG.
+  const cidadeLimpa = cidadeParaGuardar(cidade);
+  const ufLimpa = semInvisivel(textoLimpo(uf)).toUpperCase();
   if (ufLimpa && !/^[A-Z]{2}$/.test(ufLimpa)) {
-    return 'Informe a UF com 2 letras (ex.: MG) ou deixe o campo vazio.';
+    return {
+      mensagem: 'Informe a UF com 2 letras (ex.: MG) ou deixe o campo vazio.',
+      campos: ['uf'],
+    };
   }
   if (!cidadeLimpa || !cepValido(cep)) return null;
   if (cepEhMuriae(cep) && !cidadeEhMuriae(cidadeLimpa)) {
-    return `Este CEP é de Muriaé, mas a cidade informada é ${cidadeLimpa}. Confira a cidade e o CEP: os dois precisam ser do mesmo endereço.`;
+    return {
+      mensagem: `Este CEP é de Muriaé, mas a cidade informada é ${cidadeLimpa}. Confira a cidade e o CEP: os dois precisam ser do mesmo endereço.`,
+      campos: ['cidade', 'cep'],
+    };
   }
   if (cidadeEhMuriae(cidadeLimpa) && !cepEhMuriae(cep)) {
-    return 'A cidade é Muriaé, mas este CEP não é da faixa de Muriaé (36880-000 a 36889-999). Confira a cidade e o CEP: os dois precisam ser do mesmo endereço.';
+    return {
+      mensagem: 'A cidade é Muriaé, mas este CEP não é da faixa de Muriaé (36880-000 a 36889-999). Confira a cidade e o CEP: os dois precisam ser do mesmo endereço.',
+      campos: ['cidade', 'cep'],
+    };
   }
   if (cidadeEhMuriae(cidadeLimpa) && ufLimpa && ufLimpa !== 'MG') {
-    return 'Muriaé fica em MG. Confira a cidade e a UF do endereço.';
+    return {
+      mensagem: 'Muriaé fica em MG. Confira a cidade e a UF do endereço.',
+      campos: ['cidade', 'uf'],
+    };
   }
   return null;
+}
+function problemaCoerenciaEndereco(dados) {
+  const problema = problemaCoerenciaEnderecoDetalhado(dados);
+  return problema ? problema.mensagem : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -1971,10 +2434,17 @@ function emPromocao(p, agora) {
   // maior ou igual ao preço (a tela já ignorava e o servidor
   // cobrava a MAIOR), zero ou negativo (fechava o pedido grátis)
   // não vale — cobra o preço normal, igual ao que o cliente viu.
-  const precoBase = Number(p.preco);
-  const precoPromo = Number(p.preco_promocional);
-  if (!Number.isFinite(precoBase) || !Number.isFinite(precoPromo)
-      || !(precoPromo > 0) || precoPromo >= precoBase) return false;
+  // Base e promocional precisam ser preço vendável (centavos
+  // inteiros, R$ 0,01 ao teto): promocional 2.675/0.004/acima do
+  // teto não cobra arredondado nem grátis — vale o preço normal,
+  // se ele for vendável; base fora dos centavos com promocional
+  // certo também não é promoção (o vigente seria a base inválida
+  // fora da janela, e o pedido recusa como preço em revisão).
+  const baseCentavos = precoVendavelCentavos(p.preco);
+  const promoCentavos = precoVendavelCentavos(p.preco_promocional);
+  if (baseCentavos == null || promoCentavos == null
+      || promoCentavos >= baseCentavos) return false;
+  if (janelaPromoMalformada(p)) return false;
   const a = agora || agoraLocal();
   if (p.promo_inicio && a < p.promo_inicio) return false;
   if (p.promo_fim && a > p.promo_fim) return false;
@@ -1989,31 +2459,52 @@ function limparPromocoesVencidas() {
   const agora = agoraLocal();
   // Checagem barata antes de escrever (índice em promo_fim, ver
   // src/db.js): leitura pública chama isto a cada pedido e, sem
-  // promoção vencida, não pode virar dois UPDATEs varrendo o
-  // catálogo nem segurar o SQLite em flood. Só escreve quando há
-  // vencida de verdade.
-  const temVencida = db.prepare(
-    `SELECT 1 FROM produtos WHERE promo_fim IS NOT NULL AND promo_fim < ?
-     UNION ALL
-     SELECT 1 FROM variantes WHERE promo_fim IS NOT NULL AND promo_fim < ?
-     LIMIT 1`
-  ).get(agora, agora);
-  if (!temVencida) return;
-  db.prepare(
-    `UPDATE produtos
-     SET preco_promocional = NULL, promo_inicio = NULL, promo_fim = NULL
-     WHERE promo_fim IS NOT NULL AND promo_fim < ?`
-  ).run(agora);
-  // A promoção própria da opção vencida some do mesmo jeito. A
-  // limpeza NÃO sobe a versão do produto: promoção que vence com a
-  // edição aberta não pode fazer o salvar (só o estoque, por
-  // exemplo) voltar 409 e perder a edição — validarProduto já
-  // apaga a promoção vencida que a tela mandar de volta.
-  db.prepare(
-    `UPDATE variantes
-     SET preco_promocional = NULL, promo_inicio = NULL, promo_fim = NULL
-     WHERE promo_fim IS NOT NULL AND promo_fim < ?`
-  ).run(agora);
+  // promoção vencida nem data malformada, não pode virar UPDATEs
+  // varrendo o catálogo nem segurar o SQLite em flood. A prévia em
+  // SQL pega vencida, formato fora do canônico, mês/dia/hora fora
+  // da faixa, 29/02-30/02 e 31 de mês curto, e fim <= início; a
+  // conferência final é em JS (dataPromoValida), linha a linha, só
+  // nas candidatas. Promoção vencida E data malformada somem do
+  // mesmo jeito: preço promocional e datas apagados, para o
+  // lojista não ver promoção velha/torta na lista nem ela voltar a
+  // valer por engano. A limpeza NÃO sobe a versão do produto:
+  // promoção que vence com a edição aberta não pode fazer o salvar
+  // (só o estoque, por exemplo) voltar 409 e perder a edição —
+  // validarProduto já apaga a promoção vencida que a tela mandar
+  // de volta.
+  const padrao = '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]';
+  const malformadaSql = (coluna) => `(${coluna} IS NOT NULL AND ${coluna} <> '' AND (
+      ${coluna} NOT GLOB '${padrao}'
+      OR CAST(substr(${coluna}, 6, 2) AS INTEGER) NOT BETWEEN 1 AND 12
+      OR CAST(substr(${coluna}, 9, 2) AS INTEGER) NOT BETWEEN 1 AND 31
+      OR CAST(substr(${coluna}, 12, 2) AS INTEGER) > 23
+      OR CAST(substr(${coluna}, 15, 2) AS INTEGER) > 59
+      OR (substr(${coluna}, 6, 2) = '02'
+        AND CAST(substr(${coluna}, 9, 2) AS INTEGER) > 29)
+      OR (substr(${coluna}, 6, 2) IN ('04', '06', '09', '11')
+        AND CAST(substr(${coluna}, 9, 2) AS INTEGER) > 30)))`;
+  const candidataSql = `(promo_fim IS NOT NULL AND promo_fim < ?)
+    OR ${malformadaSql('promo_inicio')}
+    OR ${malformadaSql('promo_fim')}
+    OR (promo_inicio IS NOT NULL AND promo_inicio <> ''
+      AND promo_fim IS NOT NULL AND promo_fim <> ''
+      AND promo_fim <= promo_inicio)`;
+  for (const tabela of ['produtos', 'variantes']) {
+    const candidatas = db.prepare(
+      `SELECT id, promo_inicio, promo_fim FROM ${tabela}
+       WHERE ${candidataSql}`).all(agora);
+    const apagar = db.prepare(
+      `UPDATE ${tabela}
+       SET preco_promocional = NULL, promo_inicio = NULL, promo_fim = NULL
+       WHERE id = ?`);
+    for (const linha of candidatas) {
+      if ((linha.promo_fim && linha.promo_fim < agora
+            && dataPromoValida(linha.promo_fim))
+          || janelaPromoMalformada(linha)) {
+        apagar.run(linha.id);
+      }
+    }
+  }
 }
 
 // Preço que vale agora para o produto: o promocional, quando a
@@ -2060,6 +2551,10 @@ function fmtDataHoraPromo(s) {
 // "vendendo": volta a vender ao repor o estoque.
 function avisoPromocaoMantida(atual, precoNovo, estoqueAtual, ativoAtual = 1) {
   if (!atual || atual.preco_promocional == null) return null;
+  // Promocional legado fora dos centavos/teto ou janela malformada
+  // não é promoção que vende: nenhum aviso de "mantida" para ela.
+  if (precoVendavelCentavos(atual.preco_promocional) == null
+      || janelaPromoMalformada(atual)) return null;
   const agora = agoraLocal();
   const precoPromo = formatarReais(atual.preco_promocional);
   const desconto = descontoPercentual(precoNovo, atual.preco_promocional);
@@ -2072,7 +2567,7 @@ function avisoPromocaoMantida(atual, precoNovo, estoqueAtual, ativoAtual = 1) {
   if (!ativoAtual) {
     return `promoção mantida, mas o produto está inativo: volta a vender por ${precoPromo} ao reativar${janela} (desconto de ${desconto}% sobre o preço novo)`;
   }
-  return estoqueAtual > 0
+  return estoqueDisponivel(estoqueAtual) > 0
     ? `promoção mantida: continua vendendo por ${precoPromo}${janela} (desconto de ${desconto}% sobre o preço novo)`
     : `promoção mantida, mas o produto está esgotado: volta a vender por ${precoPromo} ao repor o estoque${janela} (desconto de ${desconto}% sobre o preço novo)`;
 }
@@ -2099,7 +2594,7 @@ function descontoPercentual(preco, precoPromocional) {
 // etiqueta PROMOÇÃO nem entra na grade de promoções. `em_promocao`
 // da API é esta vitrine; quem cobra é emPromocao/precoVigente.
 function promocaoAcendeVitrine(item, agora) {
-  return !!(item && item.estoque > 0 && emPromocao(item, agora)
+  return !!(item && estoqueDisponivel(item.estoque) > 0 && emPromocao(item, agora)
     && descontoPercentual(item.preco, item.preco_promocional) >= 1);
 }
 // Opção pronta para a API: preço vigente e desconto já calculados no
@@ -2118,13 +2613,20 @@ function variantePublica(v, agora, publico = false) {
   // preço promocional no cartão/detalhe (igual à regra do produto).
   // Preço promocional vigente com estoque vale como preço mesmo com
   // desconto arredondado 0%; só a vitrine (em_promocao) exige 1%+.
-  const precoVale = v.estoque > 0 && emPromocao(v, agora);
+  const estoque = estoqueDisponivel(v.estoque);
+  const precoVale = estoque > 0 && emPromocao(v, agora);
   const emPromo = promocaoAcendeVitrine(v, agora);
-  const vigente = precoVale ? Number(v.preco_promocional) : v.preco;
+  const vigenteBruto = precoVale ? v.preco_promocional : v.preco;
+  // Vigente fora dos centavos/teto vai nulo e marcado em revisão:
+  // a tela não anuncia preço arredondado que o pedido recusaria.
+  const vigenteCentavos = precoVendavelCentavos(vigenteBruto);
+  const vigente = vigenteCentavos == null ? null : vigenteCentavos / 100;
   const desconto = precoVale ? descontoPercentual(v.preco, vigente) : 0;
   const esconderPromo = publico && !emPromocao(v, agora);
   return {
     ...v,
+    estoque,
+    preco_em_revisao: vigenteCentavos == null,
     ...(esconderPromo
       ? { preco_promocional: null, promo_inicio: null, promo_fim: null }
       : {}),
@@ -2166,25 +2668,45 @@ function montarProduto(p, variantes, agora, publico = false) {
   let emPromo;
   let precoAPartirDe;
   let desconto;
+  let precoEmRevisao = false;
   if (vars.length) {
     const comEstoque = vars.filter((v) => v.estoque > 0);
-    const base = comEstoque.length ? comEstoque : vars;
+    // "A partir de" só de opção com estoque E preço vendável: opção
+    // em revisão não anuncia o menor preço que ninguém consegue
+    // pagar. Com estoque mas nenhuma vendável, o produto inteiro
+    // está em revisão; todas esgotadas, o exibido é o menor
+    // vendável entre elas (o cartão mostra esgotado de qualquer
+    // forma), ou revisão se nenhuma presta.
+    const vendaveis = (comEstoque.length ? comEstoque : vars)
+      .filter((v) => v.preco_vigente != null);
     emPromo = comEstoque.some((v) => v.em_promocao);
-    precoAPartirDe = Math.min(...base.map((v) => v.preco_vigente));
+    precoAPartirDe = vendaveis.length
+      ? Math.min(...vendaveis.map((v) => v.preco_vigente)) : null;
+    precoEmRevisao = precoAPartirDe == null;
     desconto = comEstoque.length
       ? Math.max(0, ...comEstoque.map((v) => v.desconto_percentual)) : 0;
   } else {
     // Produto sem opções ESGOTADO não acende oferta: banner, seção de
     // promoções e selo só com estoque (antes só a opção conferia).
     // Desconto arredondado 0% idem: preço vale, vitrine não acende.
-    const precoVale = p.estoque > 0 && emPromocao(p, a);
+    const precoVale = estoqueDisponivel(p.estoque) > 0 && emPromocao(p, a);
     emPromo = promocaoAcendeVitrine(p, a);
-    precoAPartirDe = precoVale ? p.preco_promocional : p.preco;
+    const vigenteCentavos = precoVendavelCentavos(
+      precoVale ? p.preco_promocional : p.preco);
+    precoAPartirDe = vigenteCentavos == null ? null : vigenteCentavos / 100;
+    precoEmRevisao = vigenteCentavos == null;
     desconto = precoVale ? descontoPercentual(p.preco, p.preco_promocional) : 0;
   }
   const esconderPromo = publico && !emPromocao(p, a);
   return {
     ...p,
+    // Estoque legado texto/fracionário/negativo vale 0 também na
+    // API (vitrine, detalhe, conferência e painel): esgotado na
+    // tela igual ao pedido, e o formulário de edição abre com 0
+    // para o lojista corrigir, em vez de 'abc'/2,5 travando o
+    // salvar. Inteiro acima do teto (devolução) continua inteiro.
+    estoque: estoqueDisponivel(p.estoque),
+    preco_em_revisao: precoEmRevisao,
     ...(esconderPromo
       ? { preco_promocional: null, promo_inicio: null, promo_fim: null }
       : {}),
@@ -2215,15 +2737,17 @@ function descontoRealDoProduto(p, variantes, agora) {
   const real = (preco, promo) => (preco > 0 && promo != null
     ? Math.max(0, (1 - promo / preco) * 100) : 0);
   if (variantes && variantes.length) {
-    const comEstoque = variantes.filter((v) => v.estoque > 0 && emPromocao(v, a));
+    const comEstoque = variantes.filter((v) => estoqueDisponivel(v.estoque) > 0 && emPromocao(v, a));
     return comEstoque.length
       ? Math.max(...comEstoque.map((v) => real(v.preco, v.preco_promocional))) : 0;
   }
-  return p.estoque > 0 && emPromocao(p, a) ? real(p.preco, p.preco_promocional) : 0;
+  return estoqueDisponivel(p.estoque) > 0 && emPromocao(p, a) ? real(p.preco, p.preco_promocional) : 0;
 }
 function produtoEsgotado(p, variantes) {
-  if (variantes && variantes.length) return variantes.every((v) => !(v.estoque > 0));
-  return !(p.estoque > 0);
+  if (variantes && variantes.length) {
+    return variantes.every((v) => !(estoqueDisponivel(v.estoque) > 0));
+  }
+  return !(estoqueDisponivel(p.estoque) > 0);
 }
 
 // Valida o array de variações vindo do formulário do lojista. Aceita
@@ -2283,7 +2807,7 @@ function lerVariantes(valor, rotulosExistentes = new Set(), estoquesExistentes =
     if (!temLetraOuNumero(rotulo) && !rotulosExistentes.has(chaveNome(rotulo))) {
       return { lista: [], erro: `O rótulo da opção "${rotulo}" precisa ter pelo menos uma letra ou número (ex.: 1kg, 15kg, 37, Amarela).` };
     }
-    if (rotulo.length > LIMITES.rotuloVariante
+    if (comprimentoVisivel(rotulo) > LIMITES.rotuloVariante
         && !rotulosExistentes.has(chaveNome(rotulo))) {
       return { lista: [], erro: `O rótulo da opção precisa ter no máximo ${LIMITES.rotuloVariante} caracteres.` };
     }
@@ -2738,6 +3262,14 @@ function singularizarPalavraBusca(palavra) {
   if (p.endsWith('ais')) return `${p.slice(0, -3)}al`; // animais -> animal
   if (p.endsWith('ois')) return `${p.slice(0, -3)}ol`;
   if (p.endsWith('ens')) return `${p.slice(0, -3)}em`; // itens -> item
+  // Plural em -es de palavra terminada em -r/-z: tirar só o "s"
+  // deixava "arranhadore"/"cicatrize", que não casam com o singular
+  // do catálogo ("arranhadores" achava 1 de 20, "cicatrizes" 0).
+  if (p.endsWith('ores')) return `${p.slice(0, -4)}or`; // arranhadores -> arranhador, sabores -> sabor
+  if (p.endsWith('zes')) return `${p.slice(0, -3)}z`; // cicatrizes -> cicatriz, luzes -> luz
+  // "Azuis" é plural de azul (o -l vira -is): tirar só o "s"
+  // deixava "azui", que não casa com nada ("azuis" achava 0 de 13).
+  if (p.endsWith('uis')) return `${p.slice(0, -3)}ul`; // azuis -> azul
   if (p.endsWith('s') && !p.endsWith('ss')) return p.slice(0, -1);
   return p;
 }
@@ -2806,6 +3338,10 @@ const SINONIMOS_BUSCA = {
   boi: 'bovino', bovina: 'bovino',
 };
 // Palavra de ligação não filtra nada: "ração pra gato" é "ração gato",
+// "ração ou gato" também (sem o "ou" na lista, ele virava palavra de
+// verdade e a busca caía de 299 para 12; "shampoo ou condicionador"
+// zerava). Vale dos dois lados: o "ou" que o catálogo escreve num
+// nome/descrição também sai do índice, então nada fica inalcançável.
 // "cor preta" é "preta" e "tamanho m" é o tamanho "m" exato ("cores"
 // singulariza para "core", por isso os dois estão na lista).
 // "Pelo" NÃO é ligação aqui: além de "por + o", é o pelo do pet —
@@ -2815,7 +3351,7 @@ const SINONIMOS_BUSCA = {
 // pelo é "pele", palavra própria).
 const PALAVRAS_LIGACAO_BUSCA = new Set([
   'pra', 'para', 'de', 'do', 'da', 'dos', 'das', 'o', 'a', 'os', 'as',
-  'um', 'uma', 'uns', 'umas', 'e', 'em', 'no', 'na', 'nos', 'nas',
+  'um', 'uma', 'uns', 'umas', 'e', 'ou', 'em', 'no', 'na', 'nos', 'nas',
   'por', 'pela', 'ao', 'aos',
   'cor', 'core', 'tamanho',
   // "tam" é o tamanho abreviado ("bota tam 39", "meia tam p"): é
@@ -2934,6 +3470,16 @@ function fracoesParaBusca(texto) {
 // catálogo escreve junto e o cliente, com hífen (e o contrário).
 function tokensParaBusca(s) {
   let texto = normalizarBusca(s);
+  // Vírgula colada entre palavras é separador, igual ao espaço:
+  // "ração,gato" zerava porque a vírgula do decimal ficava grudada
+  // no token ("racao,gato" não casa com nada). Só a vírgula entre
+  // dois dígitos é decimal e fica ("1,5kg", "10,1kg"); qualquer
+  // outra ("ração,gato", "ração,10kg", "gato,") separa. Vale dos
+  // dois lados (índice e busca), então nome de produto com vírgula
+  // continua achável do mesmo jeito.
+  texto = texto.replace(/,/g, (virgula, posicao, inteiro) => (
+    /\d/.test(inteiro[posicao - 1] || '')
+      && /\d/.test(inteiro[posicao + 1] || '') ? virgula : ' '));
   // "p/" do catálogo é "para" (ligação), não tamanho P: "COLEIRA
   // P/ CAES" não pode entrar na busca "coleira p".
   texto = texto.replace(/\bp\/\s*/g, 'para ');
@@ -3123,12 +3669,22 @@ function expansoesIndiceBusca(canonicos) {
   }
   return extras;
 }
+// Cache dos tokens por texto: a busca de pedidos tokenizava nome,
+// itens e endereço de cada pedido a cada tecla (20 mil pedidos =
+// segundos travando o servidor), e os textos se repetem muito
+// (mesmo produto, mesmo bairro/pagamento). Quem recebe a lista só
+// lê (espalha/confere), nunca altera. Teto simples: encheu, limpa
+// e recomeça — memória não cresce sem fim com texto de cliente.
+const cacheTokensBusca = new Map();
 function tokensBuscaIndexados(s, comJuncoes = true) {
+  const chave = `${comJuncoes ? 'j' : 's'}:${String(s || '')}`;
+  const guardados = cacheTokensBusca.get(chave);
+  if (guardados) return guardados;
   const canonicos = tokensParaBusca(s);
   const brutos = normalizarBusca(s)
     .split(/[^a-z0-9]+/)
     .filter((t) => t && !PALAVRAS_LIGACAO_BUSCA.has(t));
-  return [...new Set([
+  const tokens = [...new Set([
     ...canonicos,
     ...expansoesIndiceBusca(canonicos),
     // As partes da fórmula também entram no índice: quem procura
@@ -3139,6 +3695,13 @@ function tokensBuscaIndexados(s, comJuncoes = true) {
     ...(comJuncoes ? juncoesVizinhasBusca(canonicos) : []),
     ...(comJuncoes ? juncoesVizinhasBusca(brutos) : []),
   ])];
+  // Texto longo (descrição de produto) não entra: a chave guardaria
+  // a descrição inteira na memória pelo ganho de um produto só.
+  if (chave.length <= 240) {
+    if (cacheTokensBusca.size >= 20000) cacheTokensBusca.clear();
+    cacheTokensBusca.set(chave, tokens);
+  }
+  return tokens;
 }
 function juncoesBuscaDe(s) {
   const canonicos = tokensParaBusca(s);
@@ -3545,17 +4108,52 @@ function entradasComOpcoes(entradas, agora, publico = false) {
   return entradas.map((e) => montarProduto(e.p, variantes.get(e.p.id) || [], agora, publico));
 }
 
-// Relevância da busca: quem tem o termo no começo do nome vem
-// primeiro, depois quem tem no nome, depois quem casou pela
-// descrição/opções e só então quem só casou pela categoria/apelido.
-// Sem isso, a ordem alfabética enterrava o produto procurado atrás
-// de quem só estava na categoria ("ração cachorro" sugeria 8 ALCON
-// de "Rações para Outros Animais", sem nenhuma ração de cachorro;
-// "coleira" começava por ARGOLA). Dentro de cada grupo, quem dá
-// para comprar vem antes de quem está esgotado (as 8 sugestões de
-// "coleira" já foram todas esgotadas, com dezenas disponíveis
-// atrás) e depois vale a ordem alfabética de sempre; em ofertas, o
-// maior desconto desempata dentro do grupo.
+// Relevância da busca: palavra inteira no nome vem antes de quem
+// só casa pelo começo de outra palavra — "cola" é a MOSCAWAY COLA,
+// não os COLAR, e "mel" é o BISCOITO ... MEL, não os MELOXI, mesmo
+// com o prefixo abrindo o nome e a palavra inteira no meio dele.
+// Dentro da palavra inteira e dentro do prefixo vale a ordem de
+// sempre: quem tem o termo no começo do nome primeiro, depois quem
+// tem no nome, depois quem casou pela descrição/opções e só então
+// quem só casou pela categoria/apelido. Sem isso, a ordem
+// alfabética enterrava o produto procurado atrás de quem só estava
+// na categoria ("ração cachorro" sugeria 8 ALCON de "Rações para
+// Outros Animais", sem nenhuma ração de cachorro; "coleira"
+// começava por ARGOLA). Dentro de cada grupo, quem dá para comprar
+// vem antes de quem está esgotado (as 8 sugestões de "coleira" já
+// foram todas esgotadas, com dezenas disponíveis atrás) e depois
+// vale a ordem alfabética de sempre; em ofertas, o maior desconto
+// desempata dentro do grupo. A chave reserva do cursor do
+// "Mostrar mais" usa esta mesma função (vitrine e painel), então
+// a paginação por instantâneo continua na ordem mostrada.
+// Palavra inteira é o token igual ao termo já normalizado dos dois
+// lados (singular, sinônimo e gênero já viram o mesmo token no
+// índice: "coleiras"/"cachorro"/"castrada" casam exatos), o
+// diminutivo da mesma palavra ("sapato" no SAPATINHO, "coleirinha"
+// na COLEIRA — palavra de verdade, não prefixo de outra) e o
+// casamento que já é exato por natureza: medida equivalente
+// ("1000g" no 1KG), número na medida ("15" no 15KG), unidade
+// sozinha ("kg" no 15KG) e dimensão com todos os lados ("50x65"
+// no 50X65CM, mas não no 50X65X30, que é dimensão maior). Fórmula
+// com hífen ainda incompleta ("10-10" no 10-10-10) e palavra
+// terminada em número com continuação ("racao10" no RACAO10KG)
+// continuam valendo como prefixo, igual ao casamento da busca.
+function tokenExatoPalavraBusca(token, palavra) {
+  if (token === palavra) return true;
+  if (diminutivoCasaBusca(token, palavra)) return true;
+  if (palavra.length === 1) return false;
+  if (UNIDADES_BUSCA.has(palavra) || /^\d+(,\d+)?$/.test(palavra)
+    || ehMedidaOuNumeroBusca(palavra)) {
+    return tokenCasaPalavraBusca(token, palavra);
+  }
+  const dimensao = partesDimensaoBusca(palavra);
+  if (dimensao) {
+    const doToken = partesDimensaoBusca(token);
+    return !!doToken && doToken.lados.length === dimensao.lados.length
+      && dimensaoCasaBusca(token, palavra);
+  }
+  return false;
+}
 function relevanciaBusca(entrada, palavras) {
   const tokensNome = entrada.tokensNome;
   // Nome começando pelo termo procurado (na busca de várias palavras,
@@ -3569,17 +4167,31 @@ function relevanciaBusca(entrada, palavras) {
         && entrada.inicioNomeJunto.some((junto) => junto === palavras[0])))
     && palavras.slice(1).every((palavra) =>
       correspondePalavraBusca(tokensNome, palavra, palavras.length));
-  if (comecaComTermo) return 0;
+  // Todas as palavras procuradas como palavra inteira no nome
+  // (marca junta no meio do nome também conta, igual ao grupo do
+  // nome abaixo). Na busca de várias palavras, uma só pelo prefixo
+  // já tira do grupo da palavra inteira: "COLA MELOXI" não passa
+  // na frente de quem tem "cola" e "mel" inteiros no nome.
+  const todasExatasNoNome = palavras.every((palavra) =>
+    tokensNome.some((token) => tokenExatoPalavraBusca(token, palavra))
+      || (entrada.juncoesNome || []).includes(palavra));
+  const comecaExato = todasExatasNoNome && tokensNome.length > 0
+    && (tokenExatoPalavraBusca(tokensNome[0], palavras[0])
+      || (palavras[0].length >= 4
+        && entrada.inicioNomeJunto.some((junto) => junto === palavras[0])));
+  if (comecaExato) return 0;
+  if (todasExatasNoNome) return 1;
+  if (comecaComTermo) return 2;
   if (palavras.every((palavra) =>
     correspondePalavraBusca(tokensNome, palavra, palavras.length)
-      || (entrada.juncoesNome || []).includes(palavra))) return 1;
+      || (entrada.juncoesNome || []).includes(palavra))) return 3;
   // Nome + descrição/opções fecham a busca sem precisar da
   // categoria: é quem fala do assunto, antes de quem só está
   // pendurado na categoria certa.
   const nomeEDescricao = [...tokensNome, ...entrada.tokensDescricao];
   if (palavras.every((palavra) =>
-    correspondePalavraBusca(nomeEDescricao, palavra, palavras.length))) return 2;
-  return 3;
+    correspondePalavraBusca(nomeEDescricao, palavra, palavras.length))) return 4;
+  return 5;
 }
 function ordenarPorRelevancia(entradas, palavras, desempate = null) {
   return entradas
@@ -3969,7 +4581,7 @@ app.get('/api/produtos/:id', (req, res) => {
      FROM produtos p LEFT JOIN categorias c ON c.id = p.categoria_id
      WHERE p.id = ?`
   ).get(req.params.id);
-  if (!linha || !linha.ativo) return erro(res, 404, 'Produto não encontrado.');
+  if (!linha || linha.ativo !== 1) return erro(res, 404, 'Produto não encontrado.');
   res.json(comVariantes(linha, undefined, true));
 });
 
@@ -4008,7 +4620,7 @@ app.post('/api/produtos/lote', (req, res) => {
   const agora = agoraLocal();
   return res.json({
     produtos: ids.filter((id) => porId.has(id))
-      .map((id) => (porId.get(id).ativo
+      .map((id) => (porId.get(id).ativo === 1
         ? montarProduto(porId.get(id), variantes.get(id) || [], agora, true)
         : { id, ativo: 0 })),
     nao_encontrados: ids.filter((id) => !porId.has(id)),
@@ -4034,60 +4646,75 @@ app.post('/api/produtos/lote', (req, res) => {
 function semNumeroEndereco(dados) {
   if (!dados || typeof dados !== 'object') return false;
   if (dados.sem_numero === true) return true;
-  return /^s\/?n$/i.test(textoPerfil(dados.numero));
+  // "S\u200b/N" digitado/colado também é S/N: o invisível sai
+  // antes de comparar, igual ao número de verdade.
+  return /^s\/?n$/i.test(numeroEnderecoLimpo(dados.numero));
 }
 function numeroEnderecoParaGuardar(dados) {
-  return semNumeroEndereco(dados) ? 'S/N' : textoPerfil(dados && dados.numero);
+  // Grava o número já limpo (sem invisível, uma linha só), igual
+  // no cadastro, no perfil e no pedido.
+  return semNumeroEndereco(dados)
+    ? 'S/N' : numeroEnderecoLimpo(dados && dados.numero);
 }
 // Tamanho máximo dos dados da pessoa, igual no cadastro e no perfil:
 // campo gigante é recusado dizendo qual é o teto, em vez de gravado.
+// Devolve { mensagem, campos } para a tela destacar o campo certo.
 function problemaLimitesCliente(corpo, { incluirConta = false } = {}) {
   const dados = corpo && typeof corpo === 'object' ? corpo : {};
   const campos = [
-    ['nome', dados.nome, LIMITES.nomePessoa],
-    ['endereço', dados.endereco, LIMITES.endereco],
-    ['número', dados.numero, LIMITES.numeroEndereco],
-    ['complemento', dados.complemento, LIMITES.complemento],
-    ['ponto de referência', dados.ponto_referencia, LIMITES.pontoReferencia],
-    ['bairro', dados.bairro, LIMITES.bairro],
-    ['cidade', dados.cidade, LIMITES.cidade],
+    ['nome', 'nome', dados.nome, LIMITES.nomePessoa],
+    ['endereço', 'endereco', dados.endereco, LIMITES.endereco],
+    ['número', 'numero', dados.numero, LIMITES.numeroEndereco],
+    ['complemento', 'complemento', dados.complemento, LIMITES.complemento],
+    ['ponto de referência', 'ponto_referencia', dados.ponto_referencia, LIMITES.pontoReferencia],
+    ['bairro', 'bairro', dados.bairro, LIMITES.bairro],
+    ['cidade', 'cidade', dados.cidade, LIMITES.cidade],
   ];
-  for (const [rotulo, valor, limite] of campos) {
+  for (const [rotulo, campo, valor, limite] of campos) {
     if (ehTexto(valor) && valor.trim().length > limite) {
-      return `O campo ${rotulo} precisa ter no máximo ${limite} caracteres.`;
+      return {
+        mensagem: `O campo ${rotulo} precisa ter no máximo ${limite} caracteres.`,
+        campos: [campo],
+      };
     }
   }
   if (incluirConta && ehTexto(dados.email) && dados.email.trim().length > LIMITES.email) {
-    return `O e-mail precisa ter no máximo ${LIMITES.email} caracteres.`;
+    return {
+      mensagem: `O e-mail precisa ter no máximo ${LIMITES.email} caracteres.`,
+      campos: ['email'],
+    };
   }
   if (incluirConta && ehTexto(dados.senha) && dados.senha.length > LIMITES.senhaNova) {
-    return MENSAGEM_SENHA_NOVA;
+    return { mensagem: MENSAGEM_SENHA_NOVA, campos: ['senha'] };
   }
   return null;
 }
-function camposClienteFaltando(corpo, { incluirConta = false } = {}) {
+// Lista do que falta com o campo de cada item: o rótulo monta a
+// mensagem, o campo diz à tela onde destacar/focar.
+function camposClienteFaltandoDetalhado(corpo, { incluirConta = false } = {}) {
   const dados = corpo && typeof corpo === 'object' ? corpo : {};
   // Nome e endereço de verdade, com o mesmo rigor do pedido e da
   // equipe: nome "A"/"12345"/só emoji, rua "x", bairro "x" e número
   // "abc!!!" não viram conta — depois esse dado pré-preenche a
   // entrega e o motoboy não acha a casa.
   const campos = [
-    ['nome completo (pelo menos duas letras)', () => nomeEquipeValido(dados.nome)],
+    ['nome', 'nome completo (pelo menos duas letras)', () => nomeEquipeValido(dados.nome)],
     ...(incluirConta ? [
-      ['e-mail válido', () => emailValidoEntrada(dados.email)],
+      ['email', 'e-mail válido', () => emailValidoEntrada(dados.email)],
     ] : []),
-    ['celular válido com DDD', () => !!telefoneCanonico(textoPerfil(dados.telefone))],
-    ['endereço de verdade (rua/avenida)', () => ruaEntregaValida(dados.endereco)],
-    ['número válido (ou marque Sem número)', () => numeroEntregaValido(dados)],
-    ['bairro de verdade', () => bairroEntregaValido(dados.bairro)],
-    ['cidade de verdade (pelo menos duas letras)', () => cidadeValida(dados.cidade)],
-    ['CEP com 8 dígitos', () => cepValido(textoPerfil(dados.cep))],
+    ['telefone', 'celular válido com DDD', () => !!telefoneCanonico(textoPerfil(dados.telefone))],
+    ['endereco', 'endereço de verdade (rua/avenida)', () => ruaEntregaValida(dados.endereco)],
+    ['numero', 'número válido (ou marque Sem número)', () => numeroEntregaValido(dados)],
+    ['bairro', 'bairro de verdade', () => bairroEntregaValido(dados.bairro)],
+    ['cidade', 'cidade de verdade (pelo menos duas letras)', () => cidadeValida(dados.cidade)],
+    ['cep', 'CEP com 8 dígitos', () => cepValido(textoPerfil(dados.cep))],
     ...(incluirConta ? [
-      ['senha válida (pelo menos 6 caracteres, sem espaço nas pontas e não óbvia)', () => senhaNovaValida(dados.senha,
+      ['senha', 'senha válida (pelo menos 6 caracteres, sem espaço nas pontas e não óbvia)', () => senhaNovaValida(dados.senha,
         { email: dados.email, telefone: dados.telefone })],
     ] : []),
   ];
-  return campos.filter(([, valido]) => !valido()).map(([rotulo]) => rotulo);
+  return campos.filter(([, , valido]) => !valido())
+    .map(([campo, rotulo]) => ({ campo, rotulo }));
 }
 function mensagemCamposFaltando(inicio, faltando) {
   const lista = faltando.length === 1
@@ -4112,13 +4739,22 @@ app.post('/api/auth/registro', async (req, res) => {
     return erro(res, 400, 'Confira os dados informados e tente de novo.');
   }
   const problemaLimites = problemaLimitesCliente(req.body, { incluirConta: true });
-  if (problemaLimites) return erro(res, 400, problemaLimites);
-  const faltando = camposClienteFaltando(req.body, { incluirConta: true });
-  if (faltando.length) {
-    return erro(res, 400, mensagemCamposFaltando('Para criar sua conta,', faltando));
+  if (problemaLimites) {
+    return erro(res, 400, problemaLimites.mensagem,
+      { campos: problemaLimites.campos });
   }
-  const problemaEndereco = problemaCoerenciaEndereco({ cidade, cep, uf });
-  if (problemaEndereco) return erro(res, 400, problemaEndereco);
+  const faltando = camposClienteFaltandoDetalhado(req.body, { incluirConta: true });
+  if (faltando.length) {
+    return erro(res, 400,
+      mensagemCamposFaltando('Para criar sua conta,',
+        faltando.map((f) => f.rotulo)),
+      { campos: faltando.map((f) => f.campo) });
+  }
+  const problemaEndereco = problemaCoerenciaEnderecoDetalhado({ cidade, cep, uf });
+  if (problemaEndereco) {
+    return erro(res, 400, problemaEndereco.mensagem,
+      { campos: problemaEndereco.campos });
+  }
   // Formulário incompleto corrigido campo a campo não conta como
   // falha. E-mail duplicado conta (é a tentativa de enumeração);
   // cadastro válido conta só no teto folgado de sucessos da rede e
@@ -4128,7 +4764,8 @@ app.post('/api/auth/registro', async (req, res) => {
   if (db.prepare('SELECT 1 FROM clientes WHERE email = ?').get(emailNormalizado)) {
     registrarFalhaTentativa(req, 'registro-cliente', email, 5, 15 * 60 * 1000);
     registrarFalhaTentativa(req, 'registro-cliente-ip', '', 20, 15 * 60 * 1000);
-    return erro(res, 409, 'Já existe uma conta com este e-mail.');
+    return erro(res, 409, 'Já existe uma conta com este e-mail.',
+      { campos: ['email'] });
   }
   // Reserva a vaga do teto de cadastros ANTES do hash: simultâneos
   // não furam o teto conferindo todos antes de qualquer registrar.
@@ -4146,7 +4783,7 @@ app.post('/api/auth/registro', async (req, res) => {
   try {
     r = db.prepare(
       'INSERT INTO clientes (nome, email, senha_hash, telefone, endereco, numero, complemento, ponto_referencia, bairro, cidade, cep) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
-    ).run(textoUmaLinha(nome), emailNormalizado, senhaHashRegistro, telefoneCanonico(telefone) || '', textoUmaLinha(endereco), numeroEnderecoParaGuardar(req.body), textoUmaLinha(textoPerfil(complemento)), textoUmaLinha(textoPerfil(ponto_referencia)), textoUmaLinha(bairro), textoUmaLinha(cidade), cepDigitos(cep));
+    ).run(textoUmaLinha(nome), emailNormalizado, senhaHashRegistro, telefoneCanonico(telefone) || '', textoUmaLinha(endereco), numeroEnderecoParaGuardar(req.body), textoUmaLinha(textoPerfil(complemento)), textoUmaLinha(textoPerfil(ponto_referencia)), textoUmaLinha(bairro), cidadeParaGuardar(cidade), cepDigitos(cep));
   } catch (e) {
     // Dois cadastros simultâneos com o mesmo e-mail: quem perde a
     // corrida ouve que é o e-mail, não um genérico.
@@ -4154,7 +4791,8 @@ app.post('/api/auth/registro', async (req, res) => {
     if (/UNIQUE constraint failed/i.test(e.message || '')) {
       registrarFalhaTentativa(req, 'registro-cliente', email, 5, 15 * 60 * 1000);
       registrarFalhaTentativa(req, 'registro-cliente-ip', '', 20, 15 * 60 * 1000);
-      return erro(res, 409, 'Já existe uma conta com este e-mail.');
+      return erro(res, 409, 'Já existe uma conta com este e-mail.',
+      { campos: ['email'] });
     }
     throw e;
   }
@@ -4177,7 +4815,7 @@ app.post('/api/auth/login', async (req, res) => {
   const { email, senha } = req.body;
   if (!textoLimpo(email) || !ehTexto(senha) || !senha || senha.length > 1000
       || textoLimpo(email).length > LIMITES.email) {
-    return erro(res, 400, 'Informe e-mail e senha.');
+    return erro(res, 400, 'Informe e-mail e senha.', { campos: ['email', 'senha'] });
   }
   // Rede nova com limite estourado espera sem conferir a senha.
   if (loginBloqueadoAntesSenha(req, res, 'login-cliente', email)) return;
@@ -4205,7 +4843,7 @@ app.post('/api/auth/login', async (req, res) => {
   }
   if (!cliente || !senhaClienteOk) {
     finalizarTentativaLogin(req, 'login-cliente', email, 'falha');
-    return erro(res, 401, 'E-mail ou senha incorretos.');
+    return erro(res, 401, 'E-mail ou senha incorretos.', { campos: ['senha', 'email'] });
   }
   finalizarTentativaLogin(req, 'login-cliente', email, 'sucesso');
   reconhecerLogin(req, 'login-cliente', email);
@@ -4243,7 +4881,8 @@ function emailValido(email) {
 
 // Troca de e-mail igual para cliente e lojista, cada um na sua tabela
 // ('clientes' ou 'admins' — nome fixo do código, nunca vindo do pedido).
-// Devolve { status, mensagem } se não trocou; se trocou, devolve
+// Devolve { status, mensagem, campos? } se não trocou (`campos`
+// nomeia o campo do formulário para a tela destacar/focar); se trocou, devolve
 // { tokenVersao } — trocar o e-mail encerra as sessões dos outros
 // aparelhos igual à troca de senha, porque sessão aberta com o
 // e-mail antigo não pode continuar valendo depois da troca.
@@ -4251,17 +4890,17 @@ async function trocarEmail(req, tabela, id, corpo, mensagemJaExiste) {
   const { novo_email, confirmar_novo_email, senha_atual } = corpo;
   if (!textoLimpo(novo_email) || !ehTexto(senha_atual) || !senha_atual
       || senha_atual.length > 1000) {
-    return { status: 400, mensagem: 'Informe o novo e-mail e a sua senha atual.' };
+    return { status: 400, mensagem: 'Informe o novo e-mail e a sua senha atual.', campos: ['novo_email', 'senha_atual'] };
   }
   const emailNormalizado = String(novo_email).trim().toLowerCase();
-  if (!emailValido(emailNormalizado)) return { status: 400, mensagem: 'Informe um e-mail válido.' };
+  if (!emailValido(emailNormalizado)) return { status: 400, mensagem: 'Informe um e-mail válido.', campos: ['novo_email'] };
   // Confirmar o novo e-mail é obrigatório, igual à senha: sem
   // recuperação de senha, um erro de digitação aqui perderia a conta
   // ao sair. A conferência vem antes da senha atual para erro de
   // digitação não contar como tentativa de senha errada.
   if (!textoLimpo(confirmar_novo_email)
       || String(confirmar_novo_email).trim().toLowerCase() !== emailNormalizado) {
-    return { status: 400, mensagem: 'O novo e-mail e a confirmação não são iguais. Confira os dois e tente de novo — o e-mail não foi trocado.' };
+    return { status: 400, mensagem: 'O novo e-mail e a confirmação não são iguais. Confira os dois e tente de novo — o e-mail não foi trocado.', campos: ['confirmar_novo_email'] };
   }
   const conta = db.prepare(`SELECT * FROM ${tabela} WHERE id = ?`).get(id);
   if (!conta) return { status: 401, mensagem: 'Conta não encontrada.' };
@@ -4296,14 +4935,14 @@ async function trocarEmail(req, tabela, id, corpo, mensagemJaExiste) {
       return { status: 429, mensagem: 'Muitas tentativas com a senha atual errada. Tente de novo em alguns minutos.' };
     }
     finalizarTentativaChave(chaveSenhaAtual, MAX_FALHAS_SENHA_ATUAL, 15 * 60 * 1000, true);
-    return { status: 400, mensagem: 'Senha atual incorreta. O e-mail não foi trocado.' };
+    return { status: 400, mensagem: 'Senha atual incorreta. O e-mail não foi trocado.', campos: ['senha_atual'] };
   }
   finalizarTentativaChave(chaveSenhaAtual, MAX_FALHAS_SENHA_ATUAL, 15 * 60 * 1000, false, true);
   if (emailNormalizado === conta.email) {
-    return { status: 400, mensagem: 'Este já é o seu e-mail atual.' };
+    return { status: 400, mensagem: 'Este já é o seu e-mail atual.', campos: ['novo_email'] };
   }
   if (db.prepare(`SELECT 1 FROM ${tabela} WHERE email = ? AND id != ?`).get(emailNormalizado, id)) {
-    return { status: 409, mensagem: mensagemJaExiste };
+    return { status: 409, mensagem: mensagemJaExiste, campos: ['novo_email'] };
   }
   // Lojista trocando para o e-mail de um pedido de acesso pendente
   // deixaria o pedido impossível de aprovar: recusa igual ao protótipo.
@@ -4311,7 +4950,7 @@ async function trocarEmail(req, tabela, id, corpo, mensagemJaExiste) {
   if (tabela === 'admins'
       && db.prepare("SELECT 1 FROM solicitacoes_acesso WHERE email = ? AND status = 'pendente'")
         .get(emailNormalizado)) {
-    return { status: 409, mensagem: 'Este e-mail tem um pedido de acesso de lojista pendente. O administrador total precisa aprovar ou recusar o pedido antes de você usar este e-mail.' };
+    return { status: 409, mensagem: 'Este e-mail tem um pedido de acesso de lojista pendente. O administrador total precisa aprovar ou recusar o pedido antes de você usar este e-mail.', campos: ['novo_email'] };
   }
   // UPDATE condicionado à versão lida: trocar em duas abas ao mesmo
   // tempo — a segunda recebe 409 em vez de "trocado" com token morto.
@@ -4321,7 +4960,7 @@ async function trocarEmail(req, tabela, id, corpo, mensagemJaExiste) {
       .run(emailNormalizado, id, conta.token_versao || 0);
   } catch (e) {
     if (/UNIQUE constraint failed/i.test(e.message || '')) {
-      return { status: 409, mensagem: mensagemJaExiste };
+      return { status: 409, mensagem: mensagemJaExiste, campos: ['novo_email'] };
     }
     throw e;
   }
@@ -4336,17 +4975,18 @@ async function trocarEmail(req, tabela, id, corpo, mensagemJaExiste) {
 }
 
 // Troca de senha igual para cliente e lojista, cada um na sua tabela.
-// Devolve { status, mensagem } se não trocou; se trocou, devolve
+// Devolve { status, mensagem, campos? } se não trocou (`campos`
+// nomeia o campo do formulário para a tela destacar/focar); se trocou, devolve
 // { tokenVersao } com a versão nova para reemitir o token desta sessão
 // (os tokens dos outros aparelhos param de valer na hora).
 async function trocarSenha(req, tabela, id, corpo) {
   const { senha_atual, nova_senha } = corpo;
   if (!ehTexto(senha_atual) || !senha_atual || senha_atual.length > 1000
       || !ehTexto(nova_senha) || !nova_senha) {
-    return { status: 400, mensagem: 'Informe a senha atual e a nova senha.' };
+    return { status: 400, mensagem: 'Informe a senha atual e a nova senha.', campos: ['senha_atual', 'nova_senha'] };
   }
   if (!senhaNovaValida(nova_senha)) {
-    return { status: 400, mensagem: MENSAGEM_SENHA_NOVA.replace('A senha', 'A nova senha') };
+    return { status: 400, mensagem: MENSAGEM_SENHA_NOVA.replace('A senha', 'A nova senha'), campos: ['nova_senha'] };
   }
   const conta = db.prepare(`SELECT * FROM ${tabela} WHERE id = ?`).get(id);
   if (!conta) return { status: 401, mensagem: 'Conta não encontrada.' };
@@ -4355,7 +4995,7 @@ async function trocarSenha(req, tabela, id, corpo) {
   // reservar tentativa, para senha óbvia não gastar palpite.
   if (!senhaNovaValida(nova_senha,
     { email: conta.email, telefone: conta.telefone })) {
-    return { status: 400, mensagem: MENSAGEM_SENHA_NOVA.replace('A senha', 'A nova senha') };
+    return { status: 400, mensagem: MENSAGEM_SENHA_NOVA.replace('A senha', 'A nova senha'), campos: ['nova_senha'] };
   }
   // Contador único da conta, o mesmo do login e da troca de e-mail.
   const chaveSenhaAtual = chaveSenhaAtualConta(tabela, conta.email);
@@ -4385,14 +5025,14 @@ async function trocarSenha(req, tabela, id, corpo) {
       return { status: 429, mensagem: 'Muitas tentativas com a senha atual errada. Tente de novo em alguns minutos.' };
     }
     finalizarTentativaChave(chaveSenhaAtual, MAX_FALHAS_SENHA_ATUAL, 15 * 60 * 1000, true);
-    return { status: 400, mensagem: 'Senha atual incorreta. A senha não foi trocada.' };
+    return { status: 400, mensagem: 'Senha atual incorreta. A senha não foi trocada.', campos: ['senha_atual'] };
   }
   finalizarTentativaChave(chaveSenhaAtual, MAX_FALHAS_SENHA_ATUAL, 15 * 60 * 1000, false, true);
   // Nova senha igual à atual não é troca: recusar em vez de "trocar"
   // para a mesma e encerrar as sessões dos outros aparelhos à toa
   // (a pessoa acha que trocou e continua com a senha de sempre).
   if (nova_senha === senha_atual) {
-    return { status: 400, mensagem: 'A nova senha precisa ser diferente da senha atual. A senha não foi trocada.' };
+    return { status: 400, mensagem: 'A nova senha precisa ser diferente da senha atual. A senha não foi trocada.', campos: ['nova_senha'] };
   }
   const r = db.prepare(`UPDATE ${tabela} SET senha_hash = ?, token_versao = token_versao + 1 WHERE id = ? AND token_versao = ?`)
     .run(await hashSenha(nova_senha, ipDaRequisicao(req)), id, conta.token_versao || 0);
@@ -4467,12 +5107,14 @@ function fotoPerfilCliente(dados) {
     telefone: telefoneCanonico(textoPerfil(d.telefone))
       || textoUmaLinha(textoPerfil(d.telefone)),
     endereco: textoUmaLinha(textoPerfil(d.endereco)),
-    numero: /^s\/?n$/i.test(textoPerfil(d.numero))
-      ? 'S/N' : textoUmaLinha(textoPerfil(d.numero)),
+    // Número/cidade na mesma forma limpa em que são gravados:
+    // invisível colado no enviado ou no gravado antigo não vira
+    // conflito falso de tela velha nem esconde o já-salvo igual.
+    numero: numeroEnderecoParaGuardar(d),
     complemento: textoUmaLinha(textoPerfil(d.complemento)),
     ponto_referencia: textoUmaLinha(textoPerfil(d.ponto_referencia)),
     bairro: textoUmaLinha(textoPerfil(d.bairro)),
-    cidade: textoUmaLinha(textoPerfil(d.cidade)),
+    cidade: cidadeParaGuardar(d.cidade),
     cep: cepDigitos(textoPerfil(d.cep)),
   };
 }
@@ -4493,17 +5135,26 @@ app.put('/api/auth/perfil', exigirCliente, (req, res) => {
     return erro(res, 400, 'Confira os dados informados e tente de novo.');
   }
   const problemaLimites = problemaLimitesCliente(req.body);
-  if (problemaLimites) return erro(res, 400, problemaLimites);
+  if (problemaLimites) {
+    return erro(res, 400, problemaLimites.mensagem,
+      { campos: problemaLimites.campos });
+  }
   // Salvar o perfil exige o cadastro completo, igual à criação da
   // conta. Quem já tinha conta incompleta não perde nada — continua
   // entrando normalmente —, mas ao salvar precisa completar o que
   // falta (a mensagem diz exatamente quais campos).
-  const faltando = camposClienteFaltando(req.body);
+  const faltando = camposClienteFaltandoDetalhado(req.body);
   if (faltando.length) {
-    return erro(res, 400, mensagemCamposFaltando('Para salvar seus dados,', faltando));
+    return erro(res, 400,
+      mensagemCamposFaltando('Para salvar seus dados,',
+        faltando.map((f) => f.rotulo)),
+      { campos: faltando.map((f) => f.campo) });
   }
-  const problemaEndereco = problemaCoerenciaEndereco({ cidade, cep, uf });
-  if (problemaEndereco) return erro(res, 400, problemaEndereco);
+  const problemaEndereco = problemaCoerenciaEnderecoDetalhado({ cidade, cep, uf });
+  if (problemaEndereco) {
+    return erro(res, 400, problemaEndereco.mensagem,
+      { campos: problemaEndereco.campos });
+  }
   // Trava de tela velha (igual ao protótipo): com `esperado` na tela,
   // salvar por cima de alteração feita em outro aparelho é recusado
   // com os dados atuais, para a tela recarregar — o endereço novo do
@@ -4537,7 +5188,7 @@ app.put('/api/auth/perfil', exigirCliente, (req, res) => {
   ).run(
     textoUmaLinha(nome), telefoneCanonico(textoPerfil(telefone)) || '', textoUmaLinha(endereco),
     numeroEnderecoParaGuardar(req.body), textoUmaLinha(textoPerfil(complemento)),
-    textoUmaLinha(textoPerfil(ponto_referencia)), textoUmaLinha(bairro), textoUmaLinha(cidade),
+    textoUmaLinha(textoPerfil(ponto_referencia)), textoUmaLinha(bairro), cidadeParaGuardar(cidade),
     cepDigitos(textoPerfil(cep)),
     req.cliente.id
   );
@@ -4548,7 +5199,8 @@ app.put('/api/auth/perfil', exigirCliente, (req, res) => {
 
 app.put('/api/auth/email', exigirCliente, async (req, res) => {
   const r = await trocarEmail(req, 'clientes', req.cliente.id, req.body, 'Já existe uma conta com este e-mail.');
-  if (r.status) return erro(res, r.status, r.mensagem);
+  if (r.status) return erro(res, r.status, r.mensagem,
+    r.campos ? { campos: r.campos } : null);
   const cliente = db.prepare('SELECT * FROM clientes WHERE id = ?').get(req.cliente.id);
   res.json({
     ...clientePublico(cliente),
@@ -4559,7 +5211,8 @@ app.put('/api/auth/email', exigirCliente, async (req, res) => {
 
 app.put('/api/auth/senha', exigirCliente, async (req, res) => {
   const r = await trocarSenha(req, 'clientes', req.cliente.id, req.body);
-  if (r.status) return erro(res, r.status, r.mensagem);
+  if (r.status) return erro(res, r.status, r.mensagem,
+    r.campos ? { campos: r.campos } : null);
   const cliente = db.prepare('SELECT * FROM clientes WHERE id = ?').get(req.cliente.id);
   res.json({
     ok: true,
@@ -4679,6 +5332,9 @@ function itemEspelhoResolvido(item) {
   // opções, o "a partir de" (não o base escondido); opção esgotada
   // em promoção volta pelo preço normal, sem selo — igual à
   // vitrine. A mescla não mostra subtotal/frete transitório errado.
+  // Preço em revisão (legado fora dos centavos/teto) vai nulo no
+  // espelho: a conferência do carrinho marca o item indisponível
+  // nomeando a revisão, em vez de somar preço arredondado.
   const precoEspelho = variante
     ? variantePublica(variante).preco_vigente
     : montarProduto(produto, variantesDe(produto.id)).preco_vigente;
@@ -4784,7 +5440,7 @@ app.put('/api/carrinho', exigirCliente, (req, res) => {
     // edição) não pode quebrar a sincronização inteira: aceita se
     // ele é mesmo o rótulo de uma opção deste produto hoje.
     if (ehTexto(item.variante_rotulo)
-        && item.variante_rotulo.trim().length > LIMITES.rotuloVariante) {
+        && comprimentoVisivel(item.variante_rotulo.trim()) > LIMITES.rotuloVariante) {
       const existente = varianteDoCarrinho(item.produto_id,
         inteiroValido(item.variante_id, 1) ? item.variante_id : null,
         item.variante_rotulo);
@@ -4802,13 +5458,51 @@ app.put('/api/carrinho', exigirCliente, (req, res) => {
     });
   }
   limparPromocoesVencidas();
+  // Produto INATIVO só continua no espelho de quem já tinha esse
+  // item (mesma opção) guardado antes de ele sair da vitrine —
+  // quem já tinha continua vendo nome/preço e o item reaparece se
+  // reativar. Inativo novo no PUT é ignorado (sai, igual a produto
+  // que não existe): sem isso, conta de cliente varria ids pelo
+  // espelho e lia nome/preço/opção de produto fora da vitrine que
+  // o detalhe (404) e a conferência em lote (só id+ativo) escondem.
+  const guardado = db.prepare(
+    'SELECT itens FROM carrinhos_clientes WHERE cliente_id = ?')
+    .get(req.cliente.id);
+  const chavesGuardadas = new Set();
+  if (guardado) {
+    try {
+      const salvos = JSON.parse(guardado.itens);
+      if (Array.isArray(salvos)) {
+        for (const salvo of salvos) {
+          if (!salvo || !inteiroValido(salvo.produto_id, 1)) continue;
+          const resolvidoSalvo = itemEspelhoResolvido({
+            produto_id: salvo.produto_id,
+            variante_id: salvo.variante_id || null,
+            variante_rotulo: salvo.variante_rotulo || '',
+            quantidade: 1,
+          });
+          if (resolvidoSalvo) {
+            chavesGuardadas.add(
+              `${resolvidoSalvo.produto_id}|${resolvidoSalvo.variante_id || ''}`);
+          }
+        }
+      }
+    } catch { /* espelho corrompido: nenhum inativo é "já tinha" */ }
+  }
   // Resolve no banco de hoje (remapeando opção recriada pelo
   // rótulo) e só então soma repetidos: item com id morto e item já
-  // com id novo da mesma opção viram uma linha só. Inativo fica.
+  // com id novo da mesma opção viram uma linha só. Inativo que já
+  // estava guardado fica; inativo novo sai (acima).
   const porChave = new Map();
   for (const bruto of brutosValidados) {
     const resolvido = itemEspelhoResolvido(bruto);
     if (!resolvido) continue; // produto/rótulo não existe mais: sai
+    const chaveResolvido = `${resolvido.produto_id}|${resolvido.variante_id || ''}`;
+    if (!chavesGuardadas.has(chaveResolvido)) {
+      const linhaProduto = db.prepare(
+        'SELECT ativo FROM produtos WHERE id = ?').get(resolvido.produto_id);
+      if (!linhaProduto || linhaProduto.ativo !== 1) continue;
+    }
     const chave = `${resolvido.produto_id}|${resolvido.variante_id || ''}`;
     const existente = porChave.get(chave);
     if (existente) {
@@ -4931,7 +5625,10 @@ function pedidoPorChave(chave) {
   expirarChavesPedido();
   const pedido = db.prepare('SELECT * FROM pedidos WHERE chave_idempotencia = ?').get(chave);
   if (!pedido) return null;
-  pedido.itens = JSON.parse(pedido.itens);
+  // Itens corrompidos de pedido legado/manual não derrubam a
+  // repetição do checkout: sem itens legíveis o resumo não confere
+  // e a resposta é o conflito de chave, nunca um 500.
+  try { pedido.itens = JSON.parse(pedido.itens); } catch { pedido.itens = []; }
   return pedido;
 }
 
@@ -5010,7 +5707,7 @@ function resumoCorpoPedido(corpo, clienteId, opcoes = {}) {
       entrega ? textoUmaLinha(textoPerfil(dados.ponto_referencia)) : '',
     ] : []),
     entrega ? textoUmaLinha(dados.bairro) : '',
-    entrega ? 'Muriaé' : (textoUmaLinha(dados.cidade) || 'Muriaé'),
+    entrega ? 'Muriaé' : (cidadeParaGuardar(dados.cidade) || 'Muriaé'),
     entrega ? cepDigitos(dados.cep) : '',
     ...(opcoes.incluirObservacoes ? [textoUmaLinha(dados.observacoes)] : []),
     pagamentoCanonico(dados.pagamento) || (ehTexto(dados.pagamento) ? dados.pagamento : ''),
@@ -5055,17 +5752,27 @@ function prepararPedido(pedido) {
   if (ehTexto(itens)) {
     try { itens = JSON.parse(itens); } catch { itens = []; }
   }
-  resto.itens = (Array.isArray(itens) ? itens : []).map((item) => {
-    const preco = Number(item.preco) || 0;
-    const quantidade = Number(item.quantidade) || 0;
-    const valorItem = Math.round(preco * quantidade * 100) / 100;
-    return {
-      ...item,
-      preco_unitario: preco,
-      valor_total_item: valorItem,
-      subtotal_item: valorItem,
-    };
-  });
+  resto.itens = (Array.isArray(itens) ? itens : [])
+    .filter((item) => item && typeof item === 'object')
+    .map((item) => {
+      const preco = Number(item.preco) || 0;
+      const quantidade = Number(item.quantidade) || 0;
+      // Linha em centavos inteiros, igual à soma do subtotal:
+      // preço gravado exato multiplica em centavos e a linha bate
+      // com o subtotal/WhatsApp. Item legado fora dos centavos
+      // (pedido antigo) mantém o arredondamento de antes.
+      const precoCentavos = centavosExatos(item.preco);
+      const valorItem = precoCentavos != null
+        && Number.isInteger(quantidade)
+        ? (precoCentavos * quantidade) / 100
+        : Math.round(preco * quantidade * 100) / 100;
+      return {
+        ...item,
+        preco_unitario: preco,
+        valor_total_item: valorItem,
+        subtotal_item: valorItem,
+      };
+    });
   const data = new Date(String(resto.criado_em || '').replace(' ', 'T'));
   resto.criado_em_iso = Number.isNaN(data.getTime()) ? null : data.toISOString();
   return resto;
@@ -5295,14 +6002,23 @@ app.post('/api/pedidos', (req, res) => {
     }
     // O preço é o vigente na hora do pedido: promocional só quando a
     // promoção está dentro da janela agendada; fora dela, o normal.
-    const preco = precoVarianteVigente(produto, variante);
-    // Preço vigente zero/negativo só existe em dado legado/manual
-    // (o painel não grava): pedido não fecha grátis nem com total
-    // negativo — o cliente é avisado e a loja corrige o cadastro.
-    if (!Number.isFinite(Number(preco)) || !(Number(preco) > 0)) {
+    const precoBruto = precoVarianteVigente(produto, variante);
+    // Preço vigente fora dos centavos inteiros (0.004, 2.675),
+    // zero/negativo ou acima do teto do painel (1e12) só existe em
+    // dado legado/manual: pedido não fecha grátis, arredondado nem
+    // astronômico — o cliente é avisado e a loja corrige o
+    // cadastro. Promocional torto com base certa não cai aqui:
+    // emPromocao já ignora e cobra a base.
+    const precoCentavos = precoVendavelCentavos(precoBruto);
+    if (precoCentavos == null) {
       return erro(res, 400, `${produto.nome} está com o preço em revisão na loja e não pode ser pedido agora. Tente de novo mais tarde ou fale com a loja.`);
     }
-    const disponivel = Math.max(0, variante ? variante.estoque : produto.estoque);
+    const preco = precoCentavos / 100;
+    // Estoque texto/fracionário/negativo legado vale 0 (esgotado),
+    // nunca "sem limite" (Math.max com 'abc' virava NaN e 999
+    // fechava) nem "Restam 2.5" com sobra invendável.
+    const disponivel = estoqueDisponivel(
+      variante ? variante.estoque : produto.estoque);
     const chaveItem = `${produto.id}|${variante ? variante.id : ''}`;
     const totalPedidoItem = (pedidoPorItem.get(chaveItem) || 0) + quantidade;
     pedidoPorItem.set(chaveItem, totalPedidoItem);
@@ -5312,7 +6028,7 @@ app.post('/api/pedidos', (req, res) => {
     if (totalPedidoItem > disponivel) {
       return erro(res, 400, `Estoque insuficiente para ${produto.nome}${varianteRotulo ? ` (${varianteRotulo})` : ''}. Restam ${disponivel}.`);
     }
-    subtotal += Math.round(preco * 100) * quantidade; // soma em centavos
+    subtotal += precoCentavos * quantidade; // soma em centavos exatos
     itensPedido.push({
       produto_id: produto.id,
       variante_id: variante ? variante.id : null,
@@ -5437,7 +6153,7 @@ app.post('/api/pedidos', (req, res) => {
       tipo_entrega === 'entrega' ? textoUmaLinha(textoPerfil(complemento)) : '',
       tipo_entrega === 'entrega' ? textoUmaLinha(textoPerfil(ponto_referencia)) : '',
       tipo_entrega === 'entrega' ? textoUmaLinha(bairro) : '',
-      tipo_entrega === 'entrega' ? 'Muriaé' : (textoUmaLinha(cidade) || 'Muriaé'),
+      tipo_entrega === 'entrega' ? 'Muriaé' : (cidadeParaGuardar(cidade) || 'Muriaé'),
       tipo_entrega === 'entrega' ? cepDigitos(cep) : '',
       textoUmaLinha(observacoes),
       pagamentoFinal, trocoPara, subtotal, taxaEntrega, total, chaveIdempotencia,
@@ -5499,87 +6215,12 @@ function semUfDaBusca(palavras) {
   return palavras.length > 1
     ? palavras.filter((palavra) => !UFS_BUSCA.has(palavra)) : palavras;
 }
-function pedidoCasaBusca(p, busca) {
-  // "+55" explícito é código do país, não DDD/pedaço do número:
-  // sai ANTES das regras de telefone, senão "+55 32 2033" (8
-  // dígitos) não casava com nada, embora "32 2033" achasse.
-  // Sem o "+", "55 ..." continua podendo ser DDD 55.
-  const textoBruto = String(busca || '').trim()
-    .replace(/(^|\s)\+\s*55(?=[\s(]|$)/g, '$1')
-    .replace(/\s+/g, ' ').trim();
-  // Só "+55" não é busca: ninguém, em vez da lista inteira.
-  if (!textoBruto) return !/\d/.test(String(busca || ''));
-  // Data do pedido também é buscável, em Meus pedidos e no painel
-  // (mesmo mecanismo): "05/11/2026", "05/11", "5/11/26",
-  // "2026-11-05", "novembro", "novembro 2026", "05 novembro" e só
-  // "2026" acham o pedido daquele dia/mês/ano. A data escrita com
-  // barra (ou ISO) é conferida contra o criado_em e sai do resto
-  // da busca, para os dígitos dela não virarem telefone/CEP/número
-  // de item. Fórmula com hífen ("10-10-10") não é data e continua
-  // buscando o item.
-  const criado = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(p.criado_em || ''));
-  const dataPedido = criado
-    ? { ano: Number(criado[1]), mes: Number(criado[2]), dia: Number(criado[3]) }
-    : null;
-  let textoBusca = textoBruto;
-  let dataEscrita = /\b(\d{4})-(\d{1,2})-(\d{1,2})\b/.exec(textoBusca)
-    || /\b(\d{1,2})\/(\d{1,2})(?:\/(\d{2}|\d{4}))?\b/.exec(textoBusca)
-    || /\b(\d{1,2})-(\d{1,2})-(\d{4})\b/.exec(textoBusca);
-  if (!dataEscrita) {
-    // "13-11-26" também é data (dia-mês-ano curto), igual a
-    // "13/11/26". Só vale como data quando casa com a data DESTE
-    // pedido: fórmula de adubo "10-10-10" continua buscando o item,
-    // porque não é a data do pedido e cai na busca de texto abaixo.
-    const curta = /\b(\d{1,2})-(\d{1,2})-(\d{2})\b/.exec(textoBusca);
-    if (curta && dataPedido
-        && Number(curta[1]) === dataPedido.dia
-        && Number(curta[2]) === dataPedido.mes
-        && 2000 + Number(curta[3]) === dataPedido.ano) {
-      dataEscrita = curta;
-    }
-  }
-  if (dataEscrita) {
-    const iso = /^\d{4}-/.test(dataEscrita[0]);
-    const dia = Number(iso ? dataEscrita[3] : dataEscrita[1]);
-    const mes = Number(dataEscrita[2]);
-    let ano = iso ? Number(dataEscrita[1])
-      : (dataEscrita[3] ? Number(dataEscrita[3]) : null);
-    if (ano != null && ano < 100) ano += 2000;
-    if (dia < 1 || dia > 31 || mes < 1 || mes > 12) return false;
-    if (!dataPedido || dataPedido.dia !== dia || dataPedido.mes !== mes
-        || (ano != null && dataPedido.ano !== ano)) return false;
-    textoBusca = (textoBusca.slice(0, dataEscrita.index)
-      + ' ' + textoBusca.slice(dataEscrita.index + dataEscrita[0].length))
-      .replace(/\s+/g, ' ').trim();
-    if (!textoBusca) return true;
-  }
-  const itens = JSON.parse(p.itens || '[]');
-  // Mesma normalização da vitrine: plural, sinônimo, começo de
-  // palavra e marca junta — "racoes" e "royalcanin" acham o item
-  // em Meus pedidos igual à loja.
-  const rotuloTipo = p.tipo_entrega === 'retirada'
-    ? 'retirada na loja' : 'entrega';
-  const rotuloStatus = p.status === 'a_caminho'
-    ? 'a caminho acaminho' : String(p.status || '');
-  const texto = [
-    ...tokensBuscaIndexados(p.cliente_nome),
-    ...itens.flatMap((i) => tokensBuscaIndexados(`${i.nome} ${i.variante_rotulo || ''}`)),
-    ...tokensBuscaIndexados([
-      p.endereco, p.numero, p.complemento,
-      p.ponto_referencia || p.referencia, p.bairro, p.cidade,
-      p.pagamento, rotuloTipo, rotuloStatus, p.observacoes,
-      p.previsao_recebimento,
-    ].filter(Boolean).join(' ')),
-    // Mês do pedido por extenso/abreviado: "novembro" e "nov"
-    // acham os pedidos de novembro.
-    ...(dataPedido ? MESES_BUSCA_PEDIDO[dataPedido.mes - 1] : []),
-  ];
+// Análise do termo buscado, igual para todos os pedidos da mesma
+// busca: antes ela era refeita pedido a pedido (20 mil vezes por
+// tecla). Cache pequeno por termo; encheu, limpa e recomeça.
+const cacheAnaliseBuscaPedido = new Map();
+function analisarTextoBuscaPedido(textoBusca) {
   const palavras = semUfDaBusca(palavrasDaBusca(textoBusca));
-  // Só ligação/símbolo ("para", "!!!") não é busca: nenhum pedido,
-  // em vez de despejar a lista inteira. Número/telefone continua
-  // valendo pelos dígitos, logo abaixo.
-  if (!palavras.length && !/\d/.test(textoBusca)) return false;
-  const querNumeroPedido = palavras.includes('pedido');
   // Fórmula com hífen ("10-10-10", partes curtas) é palavra de
   // item, não número solto: entra na conferência de texto, exata.
   // Sequência longa ("99138-2020", "36880-000") continua sendo
@@ -5587,8 +6228,173 @@ function pedidoCasaBusca(p, busca) {
   const palavrasTexto = palavras.filter((palavra) =>
     (/[a-z]/.test(palavra) || /^\d{1,3}(?:-\d{1,3})+$/.test(palavra))
     && palavra !== 'pedido');
-  if (!palavrasTexto.every((palavra) => correspondePalavraBusca(texto, palavra, palavras.length))) return false;
   const digitosBusca = textoBusca.replace(/\D/g, '');
+  return {
+    textoBusca,
+    palavras,
+    palavrasTexto,
+    digitosBusca,
+    querNumeroPedido: palavras.includes('pedido'),
+    partesNumero: palavras.filter((palavra) => /^\d+$/.test(palavra)),
+    pareceTelefone: digitosBusca.length >= 9
+      || (digitosBusca.length >= 8 && /[()+\-]/.test(textoBusca)),
+    // Sequência numérica longa com hífen ("99999-999" CEP que não
+    // existe, "9999-9999", "99999-99") que não casou como telefone
+    // nem CEP NÃO some da busca: ela não é palavra de texto (parte
+    // longa demais para fórmula) nem número solto, e o
+    // numeros.every vazio devolvia TODOS os pedidos. Só passa se o
+    // texto do pedido tiver a sequência exata (código de item com
+    // hífen); senão reprova este pedido.
+    sequenciasHifen: palavras.filter((palavra) =>
+      /^\d+(?:-\d+)+$/.test(palavra)
+      && !/^\d{1,3}(?:-\d{1,3})+$/.test(palavra)),
+    numeros: palavras.filter((palavra) => /^\d+$/.test(palavra)),
+    // Ano de 4 dígitos sozinho ("2026") é busca por ano; dia/ano
+    // junto do nome do mês ("05 novembro", "novembro 26") conferem
+    // contra a data do pedido. Número curto sozinho continua sendo
+    // nº do pedido/item como antes ("11" não vira novembro inteiro).
+    temNomeMes: palavrasTexto.some((palavra) =>
+      MESES_BUSCA_PEDIDO.some(([nome, abrev]) =>
+        palavra === nome || palavra === abrev)),
+  };
+}
+function analisarBuscaPedido(busca) {
+  const chave = String(busca || '');
+  const guardada = cacheAnaliseBuscaPedido.get(chave);
+  if (guardada) return guardada;
+  // "+55" explícito é código do país, não DDD/pedaço do número:
+  // sai ANTES das regras de telefone, senão "+55 32 2033" (8
+  // dígitos) não casava com nada, embora "32 2033" achasse.
+  // Sem o "+", "55 ..." continua podendo ser DDD 55.
+  const textoBruto = chave.trim()
+    .replace(/(^|\s)\+\s*55(?=[\s(]|$)/g, '$1')
+    .replace(/\s+/g, ' ').trim();
+  const analise = {
+    textoBruto,
+    // Só "+55" não é busca: ninguém, em vez da lista inteira.
+    retornoVazio: !/\d/.test(chave),
+    data: null,
+    semData: textoBruto ? analisarTextoBuscaPedido(textoBruto) : null,
+    comData: null,
+  };
+  if (textoBruto) {
+    // Data do pedido também é buscável, em Meus pedidos e no painel
+    // (mesmo mecanismo): "05/11/2026", "05/11", "5/11/26",
+    // "2026-11-05", "novembro", "novembro 2026", "05 novembro" e só
+    // "2026" acham o pedido daquele dia/mês/ano. A data escrita com
+    // barra (ou ISO) é conferida contra o criado_em e sai do resto
+    // da busca, para os dígitos dela não virarem telefone/CEP/número
+    // de item. Fórmula com hífen ("10-10-10") não é data e continua
+    // buscando o item.
+    let dataEscrita = /\b(\d{4})-(\d{1,2})-(\d{1,2})\b/.exec(textoBruto)
+      || /\b(\d{1,2})\/(\d{1,2})(?:\/(\d{2}|\d{4}))?\b/.exec(textoBruto)
+      || /\b(\d{1,2})-(\d{1,2})-(\d{4})\b/.exec(textoBruto);
+    let curta = false;
+    if (!dataEscrita) {
+      // "13-11-26" também é data (dia-mês-ano curto), igual a
+      // "13/11/26". Só vale como data quando casa com a data DESTE
+      // pedido: fórmula de adubo "10-10-10" continua buscando o
+      // item, porque não é a data do pedido e cai na busca de
+      // texto. Por isso as duas variantes ficam prontas aqui.
+      dataEscrita = /\b(\d{1,2})-(\d{1,2})-(\d{2})\b/.exec(textoBruto);
+      curta = !!dataEscrita;
+    }
+    if (dataEscrita) {
+      const iso = /^\d{4}-/.test(dataEscrita[0]);
+      const dia = Number(iso ? dataEscrita[3] : dataEscrita[1]);
+      const mes = Number(dataEscrita[2]);
+      let ano = iso ? Number(dataEscrita[1])
+        : (dataEscrita[3] ? Number(dataEscrita[3]) : null);
+      if (ano != null && ano < 100) ano += 2000;
+      const resto = (textoBruto.slice(0, dataEscrita.index)
+        + ' ' + textoBruto.slice(dataEscrita.index + dataEscrita[0].length))
+        .replace(/\s+/g, ' ').trim();
+      analise.data = {
+        dia, mes, ano, curta,
+        invalida: dia < 1 || dia > 31 || mes < 1 || mes > 12,
+        resto,
+      };
+      analise.comData = resto ? analisarTextoBuscaPedido(resto) : null;
+    }
+  }
+  if (cacheAnaliseBuscaPedido.size >= 50) cacheAnaliseBuscaPedido.clear();
+  cacheAnaliseBuscaPedido.set(chave, analise);
+  return analise;
+}
+function pedidoCasaBusca(p, busca) {
+  const analise = analisarBuscaPedido(busca);
+  if (!analise.textoBruto) return analise.retornoVazio;
+  const criado = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(p.criado_em || ''));
+  const dataPedido = criado
+    ? { ano: Number(criado[1]), mes: Number(criado[2]), dia: Number(criado[3]) }
+    : null;
+  let termo = analise.semData;
+  if (analise.data) {
+    const { dia, mes, ano, curta, invalida, resto } = analise.data;
+    const casaData = !!dataPedido && dataPedido.dia === dia
+      && dataPedido.mes === mes
+      && (ano == null || dataPedido.ano === ano);
+    if (curta) {
+      if (casaData) {
+        if (!resto) return true;
+        termo = analise.comData;
+      }
+    } else {
+      if (invalida || !casaData) return false;
+      if (!resto) return true;
+      termo = analise.comData;
+    }
+  }
+  const {
+    textoBusca, palavras, palavrasTexto, digitosBusca,
+    querNumeroPedido, partesNumero, pareceTelefone,
+    sequenciasHifen, numeros, temNomeMes,
+  } = termo;
+  // Só ligação/símbolo ("para", "!!!") não é busca: nenhum pedido,
+  // em vez de despejar a lista inteira. Número/telefone continua
+  // valendo pelos dígitos, logo abaixo.
+  if (!palavras.length && !/\d/.test(textoBusca)) return false;
+  // Texto indexado do pedido, montado só se a busca precisar dele
+  // (busca por telefone/data/número não tokeniza nome/itens/
+  // endereço de cada pedido). Mesma normalização da vitrine:
+  // plural, sinônimo, começo de palavra e marca junta — "racoes" e
+  // "royalcanin" acham o item em Meus pedidos igual à loja.
+  let texto = null;
+  const textoDoPedido = () => {
+    if (texto) return texto;
+    // Itens corrompidos de pedido legado/manual: busca pelo resto
+    // (nome, número, telefone, data) continua achando o pedido; só
+    // o nome do item some da busca, igual aos irmãos que já
+    // protegem o JSON.parse. Sem isto o pedido sumia de qualquer
+    // busca.
+    let itensBrutos = [];
+    try { itensBrutos = JSON.parse(p.itens || '[]'); } catch { itensBrutos = []; }
+    const itens = (Array.isArray(itensBrutos) ? itensBrutos : [])
+      .filter((i) => i && typeof i === 'object');
+    const rotuloTipo = p.tipo_entrega === 'retirada'
+      ? 'retirada na loja' : 'entrega';
+    const rotuloStatus = p.status === 'a_caminho'
+      ? 'a caminho acaminho' : String(p.status || '');
+    texto = [
+      ...tokensBuscaIndexados(p.cliente_nome),
+      ...itens.flatMap((i) => tokensBuscaIndexados(`${i.nome} ${i.variante_rotulo || ''}`)),
+      ...tokensBuscaIndexados([
+        p.endereco, p.numero, p.complemento,
+        p.ponto_referencia || p.referencia, p.bairro, p.cidade,
+        p.pagamento, rotuloTipo, rotuloStatus, p.observacoes,
+        p.previsao_recebimento,
+      ].filter(Boolean).join(' ')),
+      // Mês do pedido por extenso/abreviado: "novembro" e "nov"
+      // acham os pedidos de novembro.
+      ...(dataPedido ? MESES_BUSCA_PEDIDO[dataPedido.mes - 1] : []),
+    ];
+    return texto;
+  };
+  if (palavrasTexto.length
+      && !palavrasTexto.every((palavra) =>
+        correspondePalavraBusca(textoDoPedido(), palavra, palavras.length))) {
+    return false;
+  }
   // "pedido 2" é o pedido nº 2 exato, não qualquer um com 2 no meio.
   if (querNumeroPedido && digitosBusca) return Number(digitosBusca) === p.id;
   // Sequência longa de dígitos (ou telefone com pontuação) é busca
@@ -5608,15 +6414,12 @@ function pedidoCasaBusca(p, busca) {
         && semPaisTel.includes(digitosBusca.slice(2))) return true;
     // DDD + pedaço separado ("32 2033", "(32) 2033"): o DDD casa o
     // começo do número e o pedaço casa em qualquer parte dele.
-    const partesNumero = palavras.filter((palavra) => /^\d+$/.test(palavra));
     if (partesNumero.length >= 2 && partesNumero[0].length === 2) {
       const pedaco = partesNumero.slice(1).join('');
       if (pedaco.length >= 4 && semPaisTel.startsWith(partesNumero[0])
           && semPaisTel.includes(pedaco)) return true;
     }
   }
-  const pareceTelefone = digitosBusca.length >= 9
-    || (digitosBusca.length >= 8 && /[()+\-]/.test(textoBusca));
   if (pareceTelefone) {
     const digitosPedido = String(p.telefone || '').replace(/\D/g, '');
     const semPais = digitosPedido.startsWith('55') ? digitosPedido.slice(2) : digitosPedido;
@@ -5637,40 +6440,23 @@ function pedidoCasaBusca(p, busca) {
   const cepDigitos = String(p.cep || '').replace(/\D/g, '');
   if (cepDigitos && digitosBusca.length >= 5
       && cepDigitos.startsWith(digitosBusca)) return true;
-  // Sequência numérica longa com hífen ("99999-999" CEP que não
-  // existe, "9999-9999", "99999-99") que não casou como telefone
-  // nem CEP acima NÃO some da busca: ela não é palavra de texto
-  // (parte longa demais para fórmula) nem número solto, e o
-  // numeros.every abaixo, vazio, devolvia TODOS os pedidos. Só
-  // passa se o texto do pedido tiver a sequência exata (código de
-  // item com hífen); senão reprova este pedido.
-  const sequenciasHifen = palavras.filter((palavra) =>
-    /^\d+(?:-\d+)+$/.test(palavra)
-    && !/^\d{1,3}(?:-\d{1,3})+$/.test(palavra));
-  if (!sequenciasHifen.every((sequencia) =>
-    correspondePalavraBusca(texto, sequencia, palavras.length))) {
+  if (sequenciasHifen.length
+      && !sequenciasHifen.every((sequencia) =>
+        correspondePalavraBusca(textoDoPedido(), sequencia, palavras.length))) {
     return false;
   }
-  const numeros = palavras.filter((palavra) => /^\d+$/.test(palavra));
-  // Ano de 4 dígitos sozinho ("2026") é busca por ano; dia/ano
-  // junto do nome do mês ("05 novembro", "novembro 26") conferem
-  // contra a data do pedido. Número curto sozinho continua sendo
-  // nº do pedido/item como antes ("11" não vira novembro inteiro).
-  const temNomeMes = palavrasTexto.some((palavra) =>
-    MESES_BUSCA_PEDIDO.some(([nome, abrev]) =>
-      palavra === nome || palavra === abrev));
   const digitosTelefonePedido = String(p.telefone || '').replace(/\D/g, '');
   return numeros.every((n) => Number(n) === p.id
     // Final do telefone (4+ dígitos) casa como pedaço, igual a
     // Clientes: "98853", "2033" e "vitin 2033" acham o pedido.
     || (n.length >= 4 && digitosTelefonePedido.includes(n))
-    || correspondePalavraBusca(texto, n, palavras.length)
     || (cepDigitos && n.length >= 4 && cepDigitos.startsWith(n))
     || (!!dataPedido && n.length === 4 && Number(n) === dataPedido.ano)
     || (!!dataPedido && temNomeMes
       && (Number(n) === dataPedido.dia || Number(n) === dataPedido.mes
         || Number(n) === dataPedido.ano
-        || (n.length === 2 && Number(n) === dataPedido.ano % 100))));
+        || (n.length === 2 && Number(n) === dataPedido.ano % 100)))
+    || correspondePalavraBusca(textoDoPedido(), n, palavras.length));
 }
 
 // A busca normalizada (acento/plural/sinônimo) não cabe em SQL puro,
@@ -5752,9 +6538,6 @@ function consultarPedidos(req, condicoesBase, paramsBase, pag) {
   }
   const cursor = cursorPedidos(req);
   if (buscaPedidoNoSql) {
-    // Uma consulta só: a CTE filtra e conta o total do filtro; fora
-    // dela, o cursor/deslocamento e o LIMIT pegam só esta página
-    // (+1 linha para saber se tem mais, sem contar de novo).
     const condicaoPagina = cursor
       ? (cursor.id == null
         ? 'COALESCE(aviso_seq, id) < ?'
@@ -5766,30 +6549,50 @@ function consultarPedidos(req, condicoesBase, paramsBase, pag) {
         ? [cursor.marco] : [cursor.marco, cursor.marco, cursor.id])
       : [];
     const deslocamento = cursor ? 0 : (pag.pagina - 1) * pag.porPagina;
-    const linhas = db.prepare(
-      `WITH filtrados AS (
-         SELECT *, COUNT(*) OVER () AS _total_filtro
-           FROM pedidos WHERE ${onde}
-       )
-       SELECT * FROM filtrados WHERE ${condicaoPagina}
-        ORDER BY ${ordem} LIMIT ? OFFSET ?`)
-      .all(...params, ...paramsPagina, pag.porPagina + 1, deslocamento);
-    const temMais = linhas.length > pag.porPagina;
-    const pagina = linhas.slice(0, pag.porPagina);
-    let total = linhas.length ? Number(linhas[0]._total_filtro) : null;
-    if (total == null) {
-      // Página vazia não traz o total na janela: conta à parte
-      // (busca sem resultado ou página além do fim).
-      total = db.prepare(
+    if (!temBusca) {
+      // Sem busca: COUNT direto e página pelo índice da ordem
+      // (COALESCE(aviso_seq, id)) — antes a CTE com COUNT(*) OVER ()
+      // materializava e ordenava a tabela inteira a cada recarga
+      // de 10s da aba (~140ms com 20 mil pedidos).
+      const total = db.prepare(
         `SELECT COUNT(*) AS n FROM pedidos WHERE ${onde}`).get(...params).n;
+      const linhas = db.prepare(
+        `SELECT * FROM pedidos WHERE ${onde} AND ${condicaoPagina}
+          ORDER BY ${ordem} LIMIT ? OFFSET ?`)
+        .all(...params, ...paramsPagina, pag.porPagina + 1, deslocamento);
+      return {
+        pedidos: linhas.slice(0, pag.porPagina)
+          .map((p) => prepararPedido(p)),
+        total,
+        temMais: linhas.length > pag.porPagina,
+      };
     }
+    // Com busca: uma passada só, devolvendo id+marco de quem casa
+    // (antes a CTE trazia SELECT * de TODOS os que casavam e
+    // ordenava linha larga — busca de produto com 20 mil
+    // resultados levava ~2s). Total é o tamanho dessa lista; a
+    // página cheia vem depois, só pelos ids dela.
+    const casados = db.prepare(
+      `SELECT id, COALESCE(aviso_seq, id) AS marco
+         FROM pedidos WHERE ${onde} ORDER BY ${ordem}`).all(...params);
+    const total = casados.length;
+    const restantes = cursor
+      ? casados.filter((p) => (cursor.id == null
+        ? p.marco < cursor.marco
+        : p.marco < cursor.marco
+          || (p.marco === cursor.marco && p.id < cursor.id)))
+      : casados.slice(deslocamento);
+    const paginaIds = restantes.slice(0, pag.porPagina).map((p) => p.id);
+    const porId = new Map((paginaIds.length
+      ? db.prepare(
+        `SELECT * FROM pedidos WHERE id IN (${paginaIds.map(() => '?').join(',')})`)
+        .all(...paginaIds)
+      : []).map((p) => [p.id, p]));
     return {
-      pedidos: pagina.map((p) => {
-        const { _total_filtro, ...resto } = p;
-        return prepararPedido(resto);
-      }),
+      pedidos: paginaIds.map((id) => prepararPedido(porId.get(id)))
+        .filter(Boolean),
       total,
-      temMais,
+      temMais: restantes.length > pag.porPagina,
     };
   }
   // Reserva sem função SQL: filtra em memória, mas já só com as
@@ -6172,7 +6975,8 @@ app.put('/api/admin/perfil', exigirAdmin, async (req, res) => {
 
 app.put('/api/admin/email', exigirAdmin, async (req, res) => {
   const r = await trocarEmail(req, 'admins', req.admin.id, req.body, 'Já existe um lojista com este e-mail.');
-  if (r.status) return erro(res, r.status, r.mensagem);
+  if (r.status) return erro(res, r.status, r.mensagem,
+    r.campos ? { campos: r.campos } : null);
   const admin = db.prepare('SELECT * FROM admins WHERE id = ?').get(req.admin.id);
   res.json({
     ...adminPublico(admin),
@@ -6183,7 +6987,8 @@ app.put('/api/admin/email', exigirAdmin, async (req, res) => {
 
 app.put('/api/admin/senha', exigirAdmin, async (req, res) => {
   const r = await trocarSenha(req, 'admins', req.admin.id, req.body);
-  if (r.status) return erro(res, r.status, r.mensagem);
+  if (r.status) return erro(res, r.status, r.mensagem,
+    r.campos ? { campos: r.campos } : null);
   const admin = db.prepare('SELECT * FROM admins WHERE id = ?').get(req.admin.id);
   res.json({
     ok: true,
@@ -6206,7 +7011,7 @@ function problemaNomeCategoria(nome, nomeAtual = null) {
   }
   // Nome antigo acima do teto novo (60), sem alteração, não trava.
   if (nomeAtual != null && textoUmaLinha(nome) === nomeAtual) return null;
-  if (!textoDentroDoLimite(nome, LIMITES.nomeCategoria)) {
+  if (comprimentoVisivel(textoLimpo(nome)) > LIMITES.nomeCategoria) {
     return `O nome da categoria precisa ter no máximo ${LIMITES.nomeCategoria} caracteres.`;
   }
   return null;
@@ -6964,7 +7769,7 @@ function lerProdutoDoForm(req, atual = null) {
     descricao: descricaoLimpa,
     erro_tipos: (!textoOpcionalValido(nome) || !textoOpcionalValido(descricao))
       ? 'Confira o nome e a descrição do produto.'
-      : nomeLimpo.length > LIMITES.nomeProduto
+      : comprimentoVisivel(nomeLimpo) > LIMITES.nomeProduto
           && !(atual && nomeLimpo === atual.nome)
         ? `O nome do produto precisa ter no máximo ${LIMITES.nomeProduto} caracteres.`
         : descricaoLimpa.length > LIMITES.descricaoProduto
@@ -7053,10 +7858,16 @@ function validarProduto(dados, atual = null) {
   // recusado na criação e ao renomear; editar um produto antigo que
   // já tinha um xará no catálogo continua permitido sem trocar o nome.
   if (!atual || chaveNome(dados.nome) !== chaveNome(atual.nome)) {
-    const xara = db.prepare('SELECT id, nome FROM produtos WHERE id != ?').all(atual ? atual.id : -1)
+    const xara = db.prepare('SELECT id, nome, ativo FROM produtos WHERE id != ?').all(atual ? atual.id : -1)
       .find((p) => chaveNome(p.nome) === chaveNome(dados.nome));
     if (xara) {
-      return `Já existe um produto chamado "${xara.nome}". Confira se não é o mesmo produto antes de cadastrar de novo.`;
+      // Xará inativo não aparece na vitrine e some da lista filtrada
+      // por ativos: a recusa diz que ele está inativo e manda
+      // reativar, em vez de o lojista procurar um produto "que não
+      // existe" e cadastrar duplicado com outro nome.
+      return xara.ativo
+        ? `Já existe um produto chamado "${xara.nome}". Confira se não é o mesmo produto antes de cadastrar de novo.`
+        : `Já existe um produto chamado "${xara.nome}", mas ele está INATIVO (fora da vitrine). Busque esse nome na lista de Produtos, abra em Editar e reative esse produto em vez de cadastrar de novo.`;
     }
   }
   if (dados.erro_variantes) return dados.erro_variantes;
@@ -7445,9 +8256,12 @@ function normalizarValorCampo(campo, valor) {
 }
 function valorAtualCampo(atual, campo) {
   if (campo === 'categoria_id') return atual.categoria_id ?? null;
-  if (campo === 'ativo') return atual.ativo ? 1 : 0;
-  if (campo === 'preco') return Math.round(atual.preco * 100);
-  return atual.estoque;
+  if (campo === 'ativo') return atual.ativo === 1 ? 1 : 0;
+  // Preço legado fora dos centavos não tem centavos atuais: volta
+  // null para o esperado igual ao gravado (2.675) não virar
+  // conflito nem "sem mudança" — gravar o digitado corrige.
+  if (campo === 'preco') return centavosExatos(atual.preco);
+  return estoqueDisponivel(atual.estoque);
 }
 const ROTULOS_CAMPO_PRODUTO = {
   categoria_id: 'a categoria', ativo: 'o ativo/inativo',
@@ -7460,6 +8274,15 @@ function conflitoEsperadoCampo(atual, corpo, campo) {
   const valorEsperado = normalizarValorCampo(campo, esperado[campo]);
   const valorAtual = valorAtualCampo(atual, campo);
   if (valorEsperado !== null && valorEsperado === valorAtual) return null;
+  // Esperado é exatamente o valor legado gravado (preço 2.675,
+  // estoque 2.5/'abc', ativo torto): a tela leu o que está lá, não
+  // houve mudança de outro aparelho — corrigir não pode travar em
+  // "alterado em outro aparelho" para sempre.
+  if ((campo === 'preco' || campo === 'estoque')
+      && esperado[campo] === atual[campo]) return null;
+  if (campo === 'estoque'
+      && Number(esperado[campo]) === estoqueDisponivel(atual.estoque)
+      && !Number.isInteger(atual.estoque)) return null;
   if (campo === 'categoria_id' && valorEsperado === null
       && (esperado[campo] === '' || esperado[campo] == null)
       && valorAtual === null) return null;
@@ -7469,7 +8292,8 @@ function conflitoEsperadoCampo(atual, corpo, campo) {
     motivo: `${ROTULOS_CAMPO_PRODUTO[campo]} de "${atual.nome}" foi alterado em outro aparelho depois que esta tela abriu — não sobrescrevi. Recarregue a lista e confira o valor atual antes de mudar de novo`,
     esperado: campo === 'preco' && valorEsperado != null
       ? valorEsperado / 100 : valorEsperado,
-    atual: campo === 'preco' ? valorAtual / 100 : valorAtual,
+    atual: campo === 'preco'
+      ? (valorAtual == null ? atual.preco : valorAtual / 100) : valorAtual,
   };
 }
 function aplicarCamposProduto(atual, corpo) {
@@ -7508,12 +8332,12 @@ function aplicarCamposProduto(atual, corpo) {
       // nomeando o pedido e só grava com confirmação: volta o aviso
       // sem aplicar campo nenhum deste produto, a tela pergunta e
       // reenvia com confirmar_aviso se o lojista confirmar.
-      if (ativoNovo !== (atual.ativo ? 1 : 0)) {
+      if (ativoNovo !== (atual.ativo === 1 ? 1 : 0)) {
         const conflito = conflitoEsperadoCampo(atual, corpo, 'ativo');
         if (conflito) {
           recusados.push(conflito);
         } else {
-          if (atual.ativo && !ativoNovo
+          if (atual.ativo === 1 && !ativoNovo
               && !confirmarAvisoRecebido(corpo.confirmar_aviso)) {
             const aviso = avisoInativarComPedidoAberto(atual);
             if (aviso) return { aviso };
@@ -7531,9 +8355,15 @@ function aplicarCamposProduto(atual, corpo) {
       const preco = dinheiro(corpo.preco);
       if (preco == null || !(preco > 0)) {
         recusados.push({ campo: 'preco', motivo: 'preço precisa ser maior que zero' });
-      } else if (Math.round(preco * 100) === Math.round(atual.preco * 100)) {
-        // Preço igual ao atual: sem mudança, sem gravar/subir versão.
-      } else if (atual.preco_promocional != null && atual.preco_promocional >= preco) {
+      } else if (centavosExatos(atual.preco) != null
+          && Math.round(preco * 100) === centavosExatos(atual.preco)) {
+        // Preço igual ao atual EXATO em centavos: sem mudança, sem
+        // gravar/subir versão. Gravado legado fora dos centavos
+        // (2.675) com digitado 2,68 NÃO é sem_mudanca: grava o
+        // digitado e corrige o cadastro.
+      } else if (precoVendavelCentavos(atual.preco_promocional) != null
+          && atual.preco_promocional >= preco
+          && !janelaPromoMalformada(atual)) {
         recusados.push({ campo: 'preco',
           motivo: `preço novo ficaria menor ou igual ao promocional atual (${formatarReais(atual.preco_promocional)})` });
       } else {
@@ -7556,7 +8386,11 @@ function aplicarCamposProduto(atual, corpo) {
       if (estoque == null) {
         recusados.push({ campo: 'estoque',
           motivo: `estoque precisa ser inteiro de 0 a ${LIMITES.estoque}` });
-      } else if (estoque !== atual.estoque) {
+      } else if (estoque !== atual.estoque
+          || !Number.isInteger(atual.estoque)) {
+        // Estoque legado texto/fracionário: gravar o digitado
+        // corrige, mesmo digitando o 0 que ele já vale — sem isso
+        // o valor torto ficava para sempre como sem_mudanca.
         const conflito = conflitoEsperadoCampo(atual, corpo, 'estoque');
         if (conflito) recusados.push(conflito);
         else { sets.push('estoque = ?'); params.push(estoque); }
@@ -7651,8 +8485,13 @@ app.post('/api/admin/produtos/resumos', exigirAdmin, (req, res) => {
   const naoEncontrados = [];
   for (const id of ids) {
     const linha = buscar.get(id);
-    if (linha) resumos.push(linha);
-    else naoEncontrados.push(id);
+    // Estoque/ativo legados normalizados igual ao resto da API
+    // (texto/fracionário vale 0, ativo só o 1): o esperado da
+    // massa nasce do valor que vale, sem conflito fantasma.
+    if (linha) {
+      resumos.push({ ...linha, estoque: estoqueDisponivel(linha.estoque),
+        ativo: linha.ativo === 1 ? 1 : 0 });
+    } else naoEncontrados.push(id);
   }
   res.json({ resumos, nao_encontrados: naoEncontrados });
 });
@@ -8057,6 +8896,7 @@ app.get('/api/admin/pedidos/novos', exigirAdmin, (req, res) => {
 function ajustarEstoquePedido(itens, sinal, pedidoId = null) {
   const somas = new Map();
   for (const item of itens) {
+    if (!item || typeof item !== 'object') continue;
     const chave = `${item.produto_id}|${item.variante_id || ''}|${item.variante_rotulo || ''}`;
     const atual = somas.get(chave) || { ...item, quantidade: 0 };
     atual.quantidade += Math.max(0, Math.floor(Number(item.quantidade) || 0));
@@ -8090,16 +8930,23 @@ function ajustarEstoquePedido(itens, sinal, pedidoId = null) {
         const temOpcoesHoje = produtoBase
           && db.prepare('SELECT 1 FROM variantes WHERE produto_id = ? LIMIT 1').get(item.produto_id);
         if (produtoBase && !temOpcoesHoje) {
-          db.prepare('UPDATE produtos SET estoque = estoque + ?, versao = versao + 1 WHERE id = ?')
-            .run(sinal * item.quantidade, item.produto_id);
+          // Devolução normaliza estoque legado texto/fracionário:
+          // vale 0 + devolvido, em vez de 'abc' + qtd ou 2,5 + qtd
+          // perpetuando o valor torto.
+          db.prepare('UPDATE produtos SET estoque = ?, versao = versao + 1 WHERE id = ?')
+            .run(estoqueDisponivel(produtoBase.estoque) + item.quantidade,
+              item.produto_id);
         }
         continue;
       }
-      if (sinal < 0 && item.quantidade > variante.estoque) {
-        return `Estoque insuficiente para reativar o pedido: ${item.nome} (${item.variante_rotulo}). Restam ${variante.estoque}.`;
+      // Reabrir com estoque texto/fracionário legado: vale 0 e
+      // recusa nomeando (Restam 0), nunca baixa sem limite.
+      const disponivelVariante = estoqueDisponivel(variante.estoque);
+      if (sinal < 0 && item.quantidade > disponivelVariante) {
+        return `Estoque insuficiente para reativar o pedido: ${item.nome} (${item.variante_rotulo}). Restam ${disponivelVariante}.`;
       }
-      db.prepare('UPDATE variantes SET estoque = estoque + ? WHERE id = ?')
-        .run(sinal * item.quantidade, variante.id);
+      db.prepare('UPDATE variantes SET estoque = ? WHERE id = ?')
+        .run(disponivelVariante + sinal * item.quantidade, variante.id);
       db.prepare('UPDATE produtos SET versao = versao + 1 WHERE id = ?').run(item.produto_id);
     } else {
       const produto = db.prepare('SELECT * FROM produtos WHERE id = ?').get(item.produto_id);
@@ -8123,11 +8970,14 @@ function ajustarEstoquePedido(itens, sinal, pedidoId = null) {
             .get(item.produto_id)) {
         return `Não dá para reabrir o pedido${pedidoId ? ` #${pedidoId}` : ''}: "${produto.nome}" ganhou opções depois desse pedido e o item não tem opção escolhida. Reabrir baixaria o estoque errado, sem mexer no estoque das opções. Confirme a opção com o cliente e crie um pedido novo com essa opção.`;
       }
-      if (sinal < 0 && item.quantidade > produto.estoque) {
-        return `Estoque insuficiente para reativar o pedido: ${item.nome}. Restam ${produto.estoque}.`;
+      const disponivelProduto = estoqueDisponivel(produto.estoque);
+      if (sinal < 0 && item.quantidade > disponivelProduto) {
+        return `Estoque insuficiente para reativar o pedido: ${item.nome}. Restam ${disponivelProduto}.`;
       }
-      db.prepare('UPDATE produtos SET estoque = estoque + ?, versao = versao + 1 WHERE id = ?')
-        .run(sinal * item.quantidade, item.produto_id);
+      // Grava a partir do disponível válido: cancelar normaliza
+      // estoque legado texto/fracionário (vale 0 + devolvido).
+      db.prepare('UPDATE produtos SET estoque = ?, versao = versao + 1 WHERE id = ?')
+        .run(disponivelProduto + sinal * item.quantidade, item.produto_id);
     }
   }
   return null;
@@ -8253,8 +9103,15 @@ app.patch('/api/admin/pedidos/:id', exigirAdmin, (req, res) => {
   db.exec('BEGIN');
   try {
     if (devolve || baixa) {
+      // Itens corrompidos de pedido legado/manual: cancelar/reabrir
+      // não pode dar 500 nem inventar estoque — sem itens legíveis
+      // não há o que devolver/baixar, e o status muda mesmo assim
+      // (o lojista confere o estoque na mão se precisar).
+      let itensPedido = [];
+      try { itensPedido = JSON.parse(atual.itens); } catch { itensPedido = []; }
       const problema = ajustarEstoquePedido(
-        JSON.parse(atual.itens), devolve ? 1 : -1, atual.id);
+        Array.isArray(itensPedido) ? itensPedido : [],
+        devolve ? 1 : -1, atual.id);
       if (problema) {
         db.exec('ROLLBACK');
         return erro(res, 400, problema);
@@ -8415,6 +9272,7 @@ function hashConferencia(dados) {
     .update(JSON.stringify(dados)).digest('hex');
 }
 function conferenciaLembrete(grupo, situacao) {
+  comItensUltimaCompra(grupo);
   const p = grupo.ultimaCompra;
   let itens = [];
   try { itens = JSON.parse(p.itens); } catch { itens = []; }
@@ -8422,26 +9280,59 @@ function conferenciaLembrete(grupo, situacao) {
     chave: grupo.chave,
     cliente_id: grupo.cliente_id,
     nome: grupo.nome,
-    telefone: telefoneCanonico(grupo.telefone),
+    telefone: grupo.telefone_canonico ?? telefoneCanonico(grupo.telefone),
     pedido_id: p.id,
     ultima_compra: dataCompraPedido(p),
     dias_sem_comprar: situacao.dias,
     total: p.total,
-    itens: (Array.isArray(itens) ? itens : []).map((i) => [
-      i.nome, i.variante_rotulo || '', i.quantidade, i.preco]),
+    itens: (Array.isArray(itens) ? itens : [])
+      .filter((i) => i && typeof i === 'object')
+      .map((i) => [i.nome, i.variante_rotulo || '', i.quantidade, i.preco]),
   });
 }
+// Itens da última compra só quando a tela/registro precisa (página
+// da lista e conferência): o mapa abaixo lê só colunas leves dos
+// pedidos, sem baixar o JSON de itens de anos de pedidos a cada
+// ciclo do contador (~1min, mesmo com a aba fechada).
+function comItensUltimaCompra(grupo) {
+  const p = grupo && grupo.ultimaCompra;
+  if (p && p.itens === undefined) {
+    const linha = db.prepare('SELECT itens FROM pedidos WHERE id = ?')
+      .get(p.id);
+    p.itens = linha ? linha.itens : '[]';
+  }
+  return grupo;
+}
 function mapaLembretes() {
+  // Colunas leves e pré-filtro no SQL: cadastro sem pedido não
+  // cancelado nunca forma grupo, então nem vem do banco.
   const pedidos = db.prepare(
-    "SELECT * FROM pedidos WHERE status <> 'cancelado' ORDER BY criado_em DESC, id DESC"
+    `SELECT id, cliente_id, cliente_nome, telefone, status, total,
+            entregue_em, criado_em
+       FROM pedidos WHERE status <> 'cancelado'
+      ORDER BY criado_em DESC, id DESC`
   ).all();
   const cadastros = new Map(db.prepare(
-    'SELECT id, nome, telefone FROM clientes').all()
+    `SELECT id, nome, telefone FROM clientes
+      WHERE id IN (SELECT cliente_id FROM pedidos
+                    WHERE status <> 'cancelado'
+                      AND cliente_id IS NOT NULL)`).all()
     .map((c) => [c.id, c]));
   const grupos = new Map();
+  // Telefone canônico memoizado por texto gravado: o mesmo número
+  // se repete em anos de pedidos do mesmo cliente e a conversão
+  // (validação completa) rodava pedido a pedido a cada ciclo.
+  const canonicos = new Map();
+  const canonicoDe = (telefone) => {
+    const chave = String(telefone || '');
+    if (!canonicos.has(chave)) {
+      canonicos.set(chave, telefoneCanonico(telefone));
+    }
+    return canonicos.get(chave);
+  };
   const grupoDe = (pedido) => {
     const cadastro = pedido.cliente_id ? cadastros.get(pedido.cliente_id) : null;
-    const telefonePedido = telefoneCanonico(pedido.telefone)
+    const telefonePedido = canonicoDe(pedido.telefone)
       || soDigitos(pedido.telefone);
     const chave = cadastro
       ? `cliente:${cadastro.id}` : `telefone:${telefonePedido}`;
@@ -8463,7 +9354,7 @@ function mapaLembretes() {
     const grupo = grupos.get(chave);
     if (telefonePedido) grupo.telefones.add(telefonePedido);
     if (cadastro) {
-      const atual = telefoneCanonico(cadastro.telefone)
+      const atual = canonicoDe(cadastro.telefone)
         || soDigitos(cadastro.telefone);
       if (atual) grupo.telefones.add(atual);
     }
@@ -8488,21 +9379,60 @@ function mapaLembretes() {
       }
     }
   }
+  // Último lembrete de cada grupo, indexado por conta e por
+  // telefone (antes: cada lembrete varria todos os grupos e cada
+  // grupo varria todos os outros — quadrático, ~1,8s com 20 mil
+  // pedidos/5 mil clientes travando o servidor a cada ciclo). O
+  // SQL já pré-filtra o mais recente por conta e, nos antigos sem
+  // conta, por telefone gravado; a conferência do telefone
+  // canônico continua aqui, igual a antes.
+  const lembretePorCliente = new Map();
+  const lembretePorTelefone = new Map();
   for (const l of db.prepare(
-    'SELECT id, telefone, cliente_id, criado_em FROM lembretes_enviados ORDER BY criado_em DESC, id DESC'
+    `SELECT id, telefone, cliente_id, criado_em FROM (
+       SELECT id, telefone, cliente_id, criado_em,
+              ROW_NUMBER() OVER (PARTITION BY cliente_id
+                ORDER BY criado_em DESC, id DESC) AS rn
+         FROM lembretes_enviados WHERE cliente_id IS NOT NULL
+     ) WHERE rn = 1
+     UNION ALL
+     SELECT id, telefone, cliente_id, criado_em FROM (
+       SELECT id, telefone, cliente_id, criado_em,
+              ROW_NUMBER() OVER (PARTITION BY telefone
+                ORDER BY criado_em DESC, id DESC) AS rn
+         FROM lembretes_enviados WHERE cliente_id IS NULL
+     ) WHERE rn = 1
+     ORDER BY criado_em DESC, id DESC`
   ).all()) {
-    const canonico = telefoneCanonico(l.telefone) || soDigitos(l.telefone);
-    for (const grupo of grupos.values()) {
-      if (grupo.ultimoLembrete) continue;
-      const daConta = l.cliente_id != null
-        && grupo.cliente_id === l.cliente_id;
+    if (l.cliente_id != null) {
+      if (!lembretePorCliente.has(l.cliente_id)) {
+        lembretePorCliente.set(l.cliente_id, l);
+      }
+    } else {
+      const canonico = canonicoDe(l.telefone) || soDigitos(l.telefone);
+      if (canonico && !lembretePorTelefone.has(canonico)) {
+        lembretePorTelefone.set(canonico, l);
+      }
+    }
+  }
+  for (const grupo of grupos.values()) {
+    if (grupo.cliente_id != null) {
       // Lembrete DE CONTA só suprime aquela conta: outra conta (ou
-      // convidado) com o mesmo telefone continua na lista. Telefone
-      // só casa lembrete antigo sem cliente_id, e só no grupo de
-      // convidado — sem conta gravada não dá para saber de quem era.
-      const doTelefone = l.cliente_id == null && grupo.cliente_id == null
-        && canonico && grupo.telefones.has(canonico);
-      if (daConta || doTelefone) grupo.ultimoLembrete = l;
+      // convidado) com o mesmo telefone continua na lista.
+      grupo.ultimoLembrete = lembretePorCliente.get(grupo.cliente_id) || null;
+    } else {
+      // Telefone só casa lembrete antigo sem cliente_id, e só no
+      // grupo de convidado — sem conta gravada não dá para saber de
+      // quem era. Vale o mais recente entre os telefones do grupo.
+      let ultimo = null;
+      for (const telefone of grupo.telefones) {
+        const l = lembretePorTelefone.get(telefone);
+        if (l && (!ultimo || l.criado_em > ultimo.criado_em
+            || (l.criado_em === ultimo.criado_em && l.id > ultimo.id))) {
+          ultimo = l;
+        }
+      }
+      grupo.ultimoLembrete = ultimo;
     }
   }
   // Convidado x conta com o MESMO telefone de destino: quem comprou
@@ -8510,28 +9440,39 @@ function mapaLembretes() {
   // recebe lembrete dizendo "faz 40 dias" — a compra recente e o
   // pedido aberto do outro grupo seguram este. Duas CONTAS com o
   // mesmo telefone continuam separadas (família dividindo número):
-  // lembrete e compra de uma não suprimem a outra.
-  const listaGrupos = [...grupos.values()];
-  for (const grupo of listaGrupos) {
-    const destino = telefoneCanonico(grupo.telefone)
-      || soDigitos(grupo.telefone);
-    grupo.compraOutroGrupo = null;
-    grupo.pedidoAbertoOutroGrupo = null;
-    if (!destino) continue;
-    for (const outro of listaGrupos) {
-      if (outro === grupo) continue;
-      const cruzado = (grupo.cliente_id == null)
-        !== (outro.cliente_id == null);
-      if (!cruzado || !outro.telefones.has(destino)) continue;
-      if (outro.pedidoAberto && !grupo.pedidoAbertoOutroGrupo) {
-        grupo.pedidoAbertoOutroGrupo = outro.pedidoAberto;
+  // lembrete e compra de uma não suprimem a outra. O cruzamento é
+  // sempre conta x convidado, então basta o resumo por telefone de
+  // cada lado (compra mais recente e primeiro pedido aberto, na
+  // mesma ordem de antes) em vez de comparar grupo com grupo.
+  const resumoPorTelefone = { conta: new Map(), convidado: new Map() };
+  for (const grupo of grupos.values()) {
+    const resumos = grupo.cliente_id == null
+      ? resumoPorTelefone.convidado : resumoPorTelefone.conta;
+    for (const telefone of grupo.telefones) {
+      let resumo = resumos.get(telefone);
+      if (!resumo) {
+        resumo = { compra: null, pedidoAberto: null };
+        resumos.set(telefone, resumo);
       }
-      if (outro.ultimaCompra && (!grupo.compraOutroGrupo
-          || dataCompraPedido(outro.ultimaCompra)
-            > dataCompraPedido(grupo.compraOutroGrupo))) {
-        grupo.compraOutroGrupo = outro.ultimaCompra;
+      if (grupo.pedidoAberto && !resumo.pedidoAberto) {
+        resumo.pedidoAberto = grupo.pedidoAberto;
+      }
+      if (grupo.ultimaCompra && (!resumo.compra
+          || dataCompraPedido(grupo.ultimaCompra)
+            > dataCompraPedido(resumo.compra))) {
+        resumo.compra = grupo.ultimaCompra;
       }
     }
+  }
+  for (const grupo of grupos.values()) {
+    grupo.telefone_canonico = canonicoDe(grupo.telefone);
+    const destino = grupo.telefone_canonico
+      || soDigitos(grupo.telefone);
+    const outroLado = grupo.cliente_id == null
+      ? resumoPorTelefone.conta : resumoPorTelefone.convidado;
+    const resumo = destino ? outroLado.get(destino) : null;
+    grupo.compraOutroGrupo = resumo ? resumo.compra : null;
+    grupo.pedidoAbertoOutroGrupo = resumo ? resumo.pedidoAberto : null;
   }
   return grupos;
 }
@@ -8547,7 +9488,7 @@ function situacaoLembrete(grupo) {
   if (!grupo || !compra) {
     return { elegivel: false, motivo: 'sem_compra_entregue', compra, aberto, lembrado, grupo };
   }
-  if (!telefoneCanonico(grupo.telefone)) {
+  if (!(grupo.telefone_canonico ?? telefoneCanonico(grupo.telefone))) {
     return { elegivel: false, motivo: 'sem_telefone', compra, aberto, lembrado, grupo };
   }
   const dataCompra = new Date(String(dataCompraPedido(compra)).replace(' ', 'T'));
@@ -8689,6 +9630,10 @@ app.get('/api/admin/lembretes', exigirAdmin, (req, res) => {
     const situacao = situacaoLembrete(grupo);
     if (situacao.elegivel) elegiveis.push({ grupo, situacao });
   }
+  const totalGeral = elegiveis.length;
+  if (req.query.somente_total === '1') {
+    return res.json({ total: totalGeral });
+  }
   // Quem está há mais tempo sem comprar aparece primeiro; empate
   // desempata pela compra mais antiga e pela chave, para o cursor
   // do "Mostrar mais" não pular nem repetir ninguém entre páginas.
@@ -8696,10 +9641,6 @@ app.get('/api/admin/lembretes', exigirAdmin, (req, res) => {
     || String(dataCompraPedido(a.grupo.ultimaCompra))
       .localeCompare(String(dataCompraPedido(b.grupo.ultimaCompra)))
     || String(a.grupo.chave).localeCompare(String(b.grupo.chave)));
-  const totalGeral = elegiveis.length;
-  if (req.query.somente_total === '1') {
-    return res.json({ total: totalGeral });
-  }
   const busca = String(req.query.busca || '').trim();
   let filtrados = busca
     ? elegiveis.filter(({ grupo }) =>
@@ -8721,19 +9662,21 @@ app.get('/api/admin/lembretes', exigirAdmin, (req, res) => {
     : filtrados.slice((pag.pagina - 1) * pag.porPagina);
   const paginaItens = restantes.slice(0, pag.porPagina);
   const lista = paginaItens.map(({ grupo, situacao }) => {
+    comItensUltimaCompra(grupo);
     const p = grupo.ultimaCompra;
     const dias = situacao.dias;
     const compra = new Date(String(dataCompraPedido(p)).replace(' ', 'T'));
     let itens = [];
     try { itens = JSON.parse(p.itens); } catch { itens = []; }
-    const primeiroNome = textoWhatsAppSeguro(String(grupo.nome || '').trim().split(/\s+/)[0] || '');
+    const primeiroNome = primeiroNomeWhatsApp(grupo.nome);
+    const ola = primeiroNome ? `Olá, ${primeiroNome}!` : 'Olá!';
     return {
       conferencia: conferenciaLembrete(grupo, situacao),
       chave: grupo.chave,
       cliente_id: grupo.cliente_id,
       nome: grupo.nome,
       telefone: grupo.telefone,
-      telefone_digitos: telefoneCanonico(grupo.telefone),
+      telefone_digitos: grupo.telefone_canonico,
       ultima_compra: dataCompraPedido(p),
       ultima_compra_iso: compra.toISOString(),
       // Dias REAIS desde a última compra (não só "faz um mês"): a
@@ -8742,13 +9685,15 @@ app.get('/api/admin/lembretes', exigirAdmin, (req, res) => {
       dias: dias,
       // Texto neutro, igual à tela: nada de prometer entrega para
       // quem retira na loja ou mora fora de Muriaé.
-      mensagem_sugerida: `Olá, ${primeiroNome}! Aqui é da S/A Armazém Pet 🐾 Faz ${dias} dias da sua última compra com a gente. Está precisando de ração ou de alguma coisa para o seu pet? É só chamar por aqui!`,
+      mensagem_sugerida: `${ola} Aqui é da S/A Armazém Pet 🐾 Faz ${dias} dias da sua última compra com a gente. Está precisando de ração ou de alguma coisa para o seu pet? É só chamar por aqui!`,
       pedido_id: p.id,
-      itens: (Array.isArray(itens) ? itens : []).map((i) => ({
-        nome: i.variante_rotulo ? `${i.nome} — ${i.variante_rotulo}` : i.nome,
-        quantidade: i.quantidade,
-        preco: i.preco,
-      })),
+      itens: (Array.isArray(itens) ? itens : [])
+        .filter((i) => i && typeof i === 'object')
+        .map((i) => ({
+          nome: i.variante_rotulo ? `${i.nome} — ${i.variante_rotulo}` : i.nome,
+          quantidade: i.quantidade,
+          preco: i.preco,
+        })),
       total: p.total,
     };
   });
@@ -8812,12 +9757,12 @@ app.post('/api/admin/lembretes', exigirAdmin, (req, res) => {
   const telefoneVisto = corpo.telefone == null ? null
     : telefoneCanonico(corpo.telefone);
   const divergiu = (telefoneVisto
-      && telefoneVisto !== telefoneCanonico(grupo.telefone))
+      && telefoneVisto !== grupo.telefone_canonico)
     || (nome && nome !== textoUmaLinha(grupo.nome))
     || (situacao.elegivel
       && corpo.conferencia !== conferenciaLembrete(grupo, situacao));
   const aposMudanca = divergiu || !situacao.elegivel;
-  const telefoneRegistro = telefoneCanonico(grupo.telefone)
+  const telefoneRegistro = grupo.telefone_canonico
     || telefoneVisto || telefone || soDigitos(grupo.telefone);
   // Compra entregue recente DEPOIS do envio: gravar com a hora de
   // agora (depois dessa compra) esconderia o lembrete de daqui a
@@ -8919,12 +9864,20 @@ function prepararCarrinhoEsquecido(linha) {
     const precisaOpcao = opcoes.length > 0;
     let preco = Number(item.preco) || 0;
     let estoque = 0;
+    // "A partir de" só com 2+ preços vigentes distintos em estoque
+    // (igual ao cartão/carrinho do cliente): opção única ou preços
+    // iguais são valor fechado, mesmo faltando escolher a opção.
+    let precosDistintosOpcoes = 0;
     if (produto && produto.ativo === 1 && !opcaoRemovida) {
       if (variante) {
-        estoque = variante ? Math.max(0, variante.estoque || 0) : 0;
-        if (variante) preco = precoVarianteVigente(produto, variante);
+        estoque = estoqueDisponivel(variante.estoque);
+        preco = precoVarianteVigente(produto, variante);
       } else if (precisaOpcao) {
-        const comEstoque = opcoes.filter((v) => v.estoque > 0);
+        const comEstoque = opcoes.filter(
+          (v) => estoqueDisponivel(v.estoque) > 0
+            && precoVendavelCentavos(precoVarianteVigente(produto, v)) != null);
+        precosDistintosOpcoes = new Set(comEstoque.map(
+          (v) => Math.round(precoVarianteVigente(produto, v) * 100))).size;
         if (comEstoque.length) {
           // O preço mostrado é o da opção mais barata ("a partir
           // de"), então a quantidade prometida é o estoque DELA:
@@ -8937,10 +9890,10 @@ function prepararCarrinhoEsquecido(linha) {
           estoque = comEstoque
             .filter((v) => Math.round(precoVarianteVigente(produto, v) * 100)
               === Math.round(preco * 100))
-            .reduce((soma, v) => soma + Math.max(0, v.estoque || 0), 0);
+            .reduce((soma, v) => soma + estoqueDisponivel(v.estoque), 0);
         }
       } else {
-        estoque = Math.max(0, produto.estoque || 0);
+        estoque = estoqueDisponivel(produto.estoque);
         preco = precoVigente(produto);
       }
     }
@@ -8949,11 +9902,12 @@ function prepararCarrinhoEsquecido(linha) {
     // 10x com estoque 1 mostra, soma e sugere só 1, avisando o
     // corte — a mensagem não pede para separar o que não existe.
     const quantidadeDisponivel = Math.min(quantidade, estoque);
-    // Preço legado zero/negativo não é oferecido como grátis na
-    // mensagem: item fica indisponível nomeado, fora do total,
-    // igual ao checkout que recusa fechar com esse preço.
+    // Preço legado zero/negativo/fora dos centavos/acima do teto
+    // não é oferecido na mensagem: item fica indisponível
+    // nomeado, fora do total, igual ao checkout que recusa como
+    // preço em revisão.
     const disponivel = quantidadeDisponivel > 0
-      && Number.isFinite(Number(preco)) && Number(preco) > 0;
+      && precoVendavelCentavos(preco) != null;
     const subtotalCentavos = disponivel
       ? Math.round(preco * 100) * quantidadeDisponivel : 0;
     totalCentavos += subtotalCentavos;
@@ -8974,16 +9928,19 @@ function prepararCarrinhoEsquecido(linha) {
       subtotal: subtotalCentavos / 100,
       disponivel,
       precisa_opcao: precisaOpcao,
-      // Preço "a partir de": vale para a opção mais barata; outra
-      // opção pode custar mais, e a tela/mensagem dizem isso.
-      preco_a_partir_de: precisaOpcao && disponivel,
+      // Preço "a partir de": vale para a opção mais barata quando
+      // outra opção em estoque pode custar mais; a tela/mensagem
+      // dizem isso. Preço único não ganha o prefixo.
+      preco_a_partir_de: precisaOpcao && disponivel
+        && precosDistintosOpcoes > 1,
     };
   });
   const total = totalCentavos / 100;
-  const primeiroNome = textoWhatsAppSeguro(String(linha.nome || '').trim().split(/\s+/)[0] || '');
+  const primeiroNome = primeiroNomeWhatsApp(linha.nome);
+  const ola = primeiroNome ? `Olá, ${primeiroNome}!` : 'Olá!';
   const temAPartirDe = itens.some((i) => i.disponivel && i.preco_a_partir_de);
   const linhasItens = itens.filter((i) => i.disponivel).map((i) =>
-    `• ${i.quantidade_disponivel}x ${textoWhatsAppSeguro(i.nome)}${i.variante_rotulo ? ` — ${textoWhatsAppSeguro(i.variante_rotulo)}` : ''}${i.precisa_opcao ? ' (escolher a opção; preço a partir de)' : ''}${i.limitado_ao_estoque ? ` (só temos ${i.estoque} em estoque agora — no carrinho estavam ${i.quantidade})` : ''} — ${i.preco_a_partir_de ? 'a partir de ' : ''}${formatarReais(i.subtotal)}`);
+    `• ${i.quantidade_disponivel}x ${textoWhatsAppSeguro(i.nome)}${i.variante_rotulo ? ` — ${textoWhatsAppSeguro(i.variante_rotulo)}` : ''}${i.precisa_opcao ? ` (escolher a opção${i.preco_a_partir_de ? '; preço a partir de' : ''})` : ''}${i.limitado_ao_estoque ? ` (só temos ${i.estoque} em estoque agora — no carrinho estavam ${i.quantidade})` : ''} — ${i.preco_a_partir_de ? 'a partir de ' : ''}${formatarReais(i.subtotal)}`);
   // Indisponível/opção removida não some em silêncio da mensagem:
   // linha nomeando o que ficou fora da lista e do total.
   const indisponiveis = itens.filter(
@@ -9036,7 +9993,7 @@ function prepararCarrinhoEsquecido(linha) {
     ultima_atividade_em_iso: Number.isNaN(ultimaAtividade.getTime())
       ? null : ultimaAtividade.toISOString(),
     total_a_partir_de: temAPartirDe,
-    mensagem_sugerida: `Olá, ${primeiroNome}! Aqui é da S/A Armazém Pet 🐾 Vi que você montou um carrinho na nossa loja e não finalizou:\n${linhasItens.join('\n')}${linhaIndisponiveis}\nTotal dos itens: ${temAPartirDe ? 'a partir de ' : ''}${formatarReais(total)} (sem a entrega). Quer que eu separe para você ou prefere finalizar pelo site? É só chamar por aqui!`,
+    mensagem_sugerida: `${ola} Aqui é da S/A Armazém Pet 🐾 Vi que você montou um carrinho na nossa loja e não finalizou:\n${linhasItens.join('\n')}${linhaIndisponiveis}\nTotal dos itens: ${temAPartirDe ? 'a partir de ' : ''}${formatarReais(total)} (sem a entrega). Quer que eu separe para você ou prefere finalizar pelo site? É só chamar por aqui!`,
   };
 }
 
@@ -9216,23 +10173,28 @@ app.get('/api/admin/clientes', exigirAdmin, (req, res) => {
   }
   const problema = problemaPaginacao(req);
   if (problema) return erro(res, 400, problema);
+  if (req.query.somente_total != null
+      && req.query.somente_total !== '1') {
+    return erro(res, 400, 'Pedido inválido. Recarregue a lista e tente de novo.');
+  }
+  // Contador da aba: COUNT direto, sem montar lista nenhuma (antes
+  // ele pedia uma página de 1 e o servidor juntava clientes x
+  // pedidos inteiros para responder — ~0,2s a cada ciclo).
+  if (req.query.somente_total === '1' && !String(busca).trim()
+      && req.query.depois_de == null) {
+    const total = db.prepare('SELECT COUNT(*) AS n FROM clientes').get().n;
+    return res.json({ total, total_geral: total });
+  }
   // Sem ?pagina vem a primeira página (30): a lista inteira nunca é
   // a resposta padrão, igual aos produtos/pedidos do painel.
   const pag = lerPaginacao(req, 30) || { pagina: 1, porPagina: 30 };
+  // Só colunas leves de todos os cadastros (busca/ordem alfabética
+  // pt-BR continuam em memória, iguais a antes); o resumo de
+  // pedidos (contagem/gasto/último) é buscado depois, só para a
+  // página mostrada — não para a base inteira a cada abertura.
   const linhas = db.prepare(
-    `SELECT c.id, c.nome, c.telefone, c.email, c.cidade, c.criado_em,
-            COUNT(p.id) AS total_pedidos,
-            COALESCE(SUM(CASE WHEN p.status <> 'cancelado'
-                              THEN p.total ELSE 0 END), 0) AS total_gasto,
-            MAX(p.criado_em) AS ultimo_pedido_em
-       FROM clientes c
-       LEFT JOIN pedidos p ON p.cliente_id = c.id
-      GROUP BY c.id`).all()
-    .map((c) => ({
-      ...c,
-      total_pedidos: Number(c.total_pedidos) || 0,
-      total_gasto: Math.round((Number(c.total_gasto) || 0) * 100) / 100,
-    }));
+    `SELECT id, nome, telefone, email, cidade, criado_em
+       FROM clientes`).all();
   const totalGeral = linhas.length;
   // Busca palavra a palavra, em qualquer ordem, igual à de pedidos:
   // "Silva Maria" e "maria teste" acham "Maria Silva Teste" (antes
@@ -9291,15 +10253,21 @@ app.get('/api/admin/clientes', exigirAdmin, (req, res) => {
         || numerosBusca.every((numero) =>
           correspondePalavraBusca(tokens, numero, palavras.length));
     })
-    : linhas)
-    .sort((a, b) => String(a.nome).localeCompare(String(b.nome), 'pt-BR',
-      { sensitivity: 'base' }) || a.id - b.id);
+    : linhas);
+  // Um Collator só para ordenar e para o cursor: localeCompare com
+  // opções a cada comparação remontava o comparador milhares de
+  // vezes por abertura da aba. Mesma ordem pt-BR de antes.
+  const comparadorNomeCliente = new Intl.Collator('pt-BR',
+    { sensitivity: 'base' });
+  const compararCliente = (a, b) => comparadorNomeCliente
+    .compare(String(a.nome), String(b.nome)) || a.id - b.id;
+  filtrados.sort(compararCliente);
   const total = filtrados.length;
   // Cursor do "Mostrar mais" (nome+id do último cliente já
   // mostrado, na mesma ordem alfabética da lista): cadastro novo
   // entre páginas não repete nem esconde ninguém, igual ao cursor
   // de pedidos. Sem cursor vale a página por deslocamento, como
-  // antes (o contador da aba pede pagina=1&por_pagina=1).
+  // antes (o contador da aba usa somente_total=1).
   // Limite aceito (tarde 25/12): cliente que TROCA DE NOME entre
   // uma página e outra pode pular/repetir nesta lista até o ciclo
   // de ~1 min da aba recarregar — nome é a ordem da lista, não há
@@ -9316,13 +10284,30 @@ app.get('/api/admin/clientes', exigirAdmin, (req, res) => {
       return erro(res, 400, 'Página inválida. Recarregue a lista e tente de novo.');
     }
   }
-  const compararCliente = (a, b) => String(a.nome)
-    .localeCompare(String(b.nome), 'pt-BR', { sensitivity: 'base' })
-    || a.id - b.id;
   const restantes = cursor
     ? filtrados.filter((c) => compararCliente(c, cursor) > 0)
     : filtrados.slice((pag.pagina - 1) * pag.porPagina);
-  const clientes = restantes.slice(0, pag.porPagina);
+  const paginaLeve = restantes.slice(0, pag.porPagina);
+  const resumos = new Map((paginaLeve.length
+    ? db.prepare(
+      `SELECT cliente_id, COUNT(*) AS total_pedidos,
+              COALESCE(SUM(CASE WHEN status <> 'cancelado'
+                                THEN total ELSE 0 END), 0) AS total_gasto,
+              MAX(criado_em) AS ultimo_pedido_em
+         FROM pedidos
+        WHERE cliente_id IN (${paginaLeve.map(() => '?').join(',')})
+        GROUP BY cliente_id`).all(...paginaLeve.map((c) => c.id))
+    : []).map((r) => [r.cliente_id, r]));
+  const clientes = paginaLeve.map((c) => {
+    const resumo = resumos.get(c.id);
+    return {
+      ...c,
+      total_pedidos: resumo ? Number(resumo.total_pedidos) || 0 : 0,
+      total_gasto: resumo
+        ? Math.round((Number(resumo.total_gasto) || 0) * 100) / 100 : 0,
+      ultimo_pedido_em: resumo ? resumo.ultimo_pedido_em : null,
+    };
+  });
   const ultimo = clientes[clientes.length - 1];
   return res.json(envelopePagina('clientes', clientes, total, pag, {
     total_geral: totalGeral,
@@ -9921,6 +10906,49 @@ app.put('/api/admin/config', exigirAdminTotal, async (req, res) => {
     if (passadaNova) {
       const dataBR = `${passadaNova.slice(8, 10)}/${passadaNova.slice(5, 7)}/${passadaNova.slice(0, 4)}`;
       return erro(res, 400, `A data fechada ${dataBR} já passou e não fecha dia nenhum daqui para frente. Confira o ano (feriado que se quer fechar é o próximo, não o do ano passado), tire ou corrija essa linha e salve de novo — nada foi salvo.`);
+    }
+  }
+  // Fechar a data de HOJE em Feriados também confirma o efeito,
+  // igual ao especial/semanal de hoje já encerrado e à pausa de
+  // agora: sem isso, aplicar "fechada o dia todo" numa data que é
+  // hoje fechava a loja pelo resto do dia em silêncio. Só pede
+  // quando hoje ainda atenderia em algum tipo (pelo horário
+  // gravado — especial de hoje ou semanal — ou pelo semanal novo
+  // deste salvamento, que fecharia junto): depois do fechamento
+  // dos dois tipos, ou com hoje já fechado, não há resto de hoje
+  // para fechar e salvar outra coisa não pede de novo.
+  if (novos.datas_fechadas != null
+      && req.body.confirmar_data_hoje_fechada !== true) {
+    const sp = partesSaoPaulo();
+    const p2 = (n) => String(n).padStart(2, '0');
+    const hojeISO = `${sp.ano}-${p2(sp.mes)}-${p2(sp.dia)}`;
+    const fechadasNovas = JSON.parse(novos.datas_fechadas);
+    const fechadasAtuais = normalizarDatasFechadas(atual.datas_fechadas);
+    if (fechadasNovas.includes(hojeISO)
+        && !fechadasAtuais.includes(hojeISO)) {
+      const minutosFim = (periodo) => Number(periodo[1].slice(0, 2)) * 60
+        + Number(periodo[1].slice(3, 5));
+      const especialAtualHoje = normalizarHorariosEspeciais(
+        atual.horarios_especiais).find((e) => e.data === hojeISO);
+      const horariosAtuais = normalizarHorarios(atual.horarios);
+      const horariosFinais = novos.horarios_funcionamento != null
+        ? JSON.parse(novos.horarios_funcionamento) : horariosAtuais;
+      const aindaAtendeHoje = ['entrega', 'retirada'].filter((tipo) => {
+        const gravado = especialAtualHoje
+          ? especialAtualHoje[tipo]
+          : horariosAtuais[tipo].dias[sp.diaSemana];
+        const novoSemanal = horariosFinais[tipo].dias[sp.diaSemana];
+        return (gravado && sp.minutos < minutosFim(gravado))
+          || (novoSemanal && sp.minutos < minutosFim(novoSemanal));
+      });
+      if (aindaAtendeHoje.length) {
+        const dataBR = `${hojeISO.slice(8, 10)}/${hojeISO.slice(5, 7)}/${hojeISO.slice(0, 4)}`;
+        return res.status(400).json({
+          erro: `Fechar hoje (${dataBR}) em Feriados fecha a loja para ${aindaAtendeHoje.join(' e ')} pelo resto de hoje: nenhum pedido de hoje sai mais nesse atendimento, e a previsão pula para o próximo dia aberto. Se é isso mesmo, confirme na tela (confirmar_data_hoje_fechada) e salve de novo — nada foi salvo.`,
+          codigo: 'data_hoje_fechada',
+          confirmar_data_hoje_fechada: true,
+        });
+      }
     }
   }
   // Fechar só um tipo num dia (sábado sem entrega, especial sem

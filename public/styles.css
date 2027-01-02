@@ -793,6 +793,9 @@ legend { font-weight: 700; color: var(--azul); }
   border-color: #fff; color: #fff;
 }
 .admin-header .btn-ghost:hover { background: rgba(255, 255, 255, .14); }
+/* Rótulo curto do botão só aparece em tela bem estreita (≤380px,
+   no bloco de celular abaixo); no notebook vale o texto inteiro. */
+.admin-header .voltar-curto { display: none; }
 /* "ÁREA DO LOJISTA" centralizada embaixo da logo no cabeçalho do lojista. */
 .admin-header .brand-sub { color: #ffb37a; }
 
@@ -1718,7 +1721,8 @@ body { overflow-x: clip; }
   input, select, textarea { font-size: 16px; }
   .btn-primary, .btn-ghost, .btn-cart, .btn-menu,
   .tab, .btn-small, .btn-filtro-sem-foto, .variante-btn, .banner-btn,
-  .btn-ver-mais, .menu-item, .categoria-admin-toggle, .btn-whatsapp {
+  .btn-ver-mais, .menu-item, .categoria-admin-toggle, .btn-whatsapp,
+  .btn-status-pedido, .btn-som-pedidos {
     min-height: 44px;
   }
   .btn-small, .variante-btn {
@@ -1867,6 +1871,17 @@ body { overflow-x: clip; }
 
 @media (max-width: 380px) {
   .logo { height: 40px; }
+  /* Cabeçalho do painel em 320–380px (ou zoom forte): botão
+     inteiro (~144px) + logo (~139px) estourava a grade
+     1fr/auto/1fr e a logo cortava/saía do centro já em 360px.
+     Botão curto "← Loja" (~76px) + logo de 32px (~111px de
+     largura) cabem em 320px com a logo no centro exato:
+     76 + 76 + 111 + 16 de gaps + 24 de padding = 303px. */
+  .admin-header .logo { height: 32px; }
+  .admin-header .brand-sub { font-size: 9px; letter-spacing: .5px; white-space: nowrap; }
+  .admin-header .btn-ghost { padding: 8px 10px; }
+  .admin-header .voltar-longo { display: none; }
+  .admin-header .voltar-curto { display: inline; }
   .btn-ghost { padding: 8px 10px; font-size: 15px; }
   .banner-slide h1 { font-size: 25px; }
   .barra-exclusao .btn-small { flex-basis: 100%; }
@@ -2241,6 +2256,15 @@ input.campo-faltando, select.campo-faltando, textarea.campo-faltando {
   border-color: #ff9a9a;
   box-shadow: 0 0 0 3px rgba(255, 154, 154, .25);
 }
+/* Motivo do erro do servidor embaixo do campo da conta (ligado por
+   aria-describedby): mesmo vermelho do destaque, nos dois temas. */
+.erro-campo {
+  margin: 4px 0 10px;
+  color: #c0392b;
+  font-size: 14px;
+  font-weight: 600;
+}
+[data-tema="escuro"] .erro-campo { color: #ff9a9a; }
 
 /* "Mostrar mais" das listas pesadas (grade da loja e produtos do
    lojista): contador do total + botão para desenhar o próximo lote. */
@@ -2299,7 +2323,10 @@ input:disabled { opacity: .55; cursor: not-allowed; }
 .seta-categorias { width: 44px; height: 44px; }
 .qtd button, .produto-acao .qtd button { width: 40px; height: 40px; min-width: 40px; min-height: 40px; }
 .btn-small { min-height: 40px; display: inline-flex; align-items: center; justify-content: center; }
-.btn-status-pedido { min-height: 40px; }
+/* Andamento do pedido e silenciar o apito também são alvo de
+   44px (estão na lista do media de toque acima; aqui a altura
+   vale em qualquer largura e não é anulada por vir depois). */
+.btn-status-pedido, .btn-som-pedidos { min-height: 44px; }
 button:focus-visible, a:focus-visible, input:focus-visible,
 select:focus-visible, textarea:focus-visible, .produto:focus-visible {
   outline: 3px solid var(--azul); outline-offset: 2px;

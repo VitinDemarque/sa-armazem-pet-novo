@@ -52,8 +52,8 @@
 // seed ao produto do banco (excluído fica marcado e é pulado, com
 // aviso na prévia; renomeado atualiza o mesmo produto mantendo o nome
 // do painel). Seed defeituoso é validado item a item: nome repetido,
-// preço/estoque tortos, preço que arredonda para R$ 0,00 (ex.:
-// 0,004), ativo sem vir explícito (true/false ou 1/0 — sem o campo
+// preço/estoque tortos, preço fora dos centavos inteiros (ex.:
+// 2.675, 0,004 — não arredonda em silêncio), ativo sem vir explícito (true/false ou 1/0 — sem o campo
 // não nasce inativo nem inativa quem existe), categoria com slug
 // colidindo, descrição com mais de 2.000 caracteres (não corta
 // calado), imagem que não é link http/https nem arquivo /uploads/
@@ -90,7 +90,7 @@ if (!Array.isArray(produtos)) {
   process.exit(1);
 }
 
-const { db, categoriaId, slugCategoria, chaveNomeSeed, chaveNomePainel, nomeSeedValido, DB_PATH } = require('../src/db');
+const { db, categoriaId, slugCategoria, chaveNomeSeed, chaveNomePainel, nomeSeedValido, comprimentoVisivelDb, DB_PATH } = require('../src/db');
 const { caminhoDoProjeto } = require('../src/env');
 const PASTA_UPLOADS = caminhoDoProjeto(process.env.UPLOADS_DIR,
   path.join(__dirname, '..', 'uploads'));
@@ -207,6 +207,18 @@ function agoraLocalPromo() {
 // legíveis; esgotado não está "vendendo".
 function avisoPromocaoMantida(atual, precoNovo, estoqueAtual, ativoAtual = 1) {
   if (atual.preco_promocional == null) return null;
+  // Promocional legado fora dos centavos/teto ou janela malformada
+  // não vende (servidor ignora): nenhum aviso de "mantida".
+  const promoCentavos = Number(atual.preco_promocional) * 100;
+  const dataOk = (d) => d == null || d === ''
+    || /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(d);
+  if (typeof atual.preco_promocional !== 'number'
+      || Math.abs(promoCentavos - Math.round(promoCentavos)) >= 1e-6
+      || Math.round(promoCentavos) < 1
+      || atual.preco_promocional > 1000000
+      || !dataOk(atual.promo_inicio) || !dataOk(atual.promo_fim)
+      || (atual.promo_inicio && atual.promo_fim
+        && atual.promo_fim <= atual.promo_inicio)) return null;
   const agora = agoraLocalPromo();
   const desconto = Math.min(99, Math.max(0,
     Math.round((1 - atual.preco_promocional / precoNovo) * 100)));
@@ -218,7 +230,7 @@ function avisoPromocaoMantida(atual, precoNovo, estoqueAtual, ativoAtual = 1) {
   if (!ativoAtual) {
     return `promoção mantida, mas o produto está inativo: volta a vender por ${fmtReais(atual.preco_promocional)} ao reativar${janela} (desconto de ${desconto}% sobre o preço novo)`;
   }
-  return estoqueAtual > 0
+  return Number.isInteger(estoqueAtual) && estoqueAtual > 0
     ? `promoção mantida: continua vendendo por ${fmtReais(atual.preco_promocional)}${janela} (desconto de ${desconto}% sobre o preço novo)`
     : `promoção mantida, mas o produto está esgotado: volta a vender por ${fmtReais(atual.preco_promocional)} ao repor o estoque${janela} (desconto de ${desconto}% sobre o preço novo)`;
 }
@@ -251,12 +263,16 @@ for (const p of produtos) {
   }
   if (typeof p.preco !== 'number' || !Number.isFinite(p.preco)
       || !(p.preco > 0) || p.preco > 1000000) { invalido(`preço inválido (${p.preco})`); continue; }
-  const preco = Math.round(Number(p.preco) * 100) / 100;
-  // Preço que arredonda para R$ 0,00 (ex.: 0,004) não entra:
-  // nasceria ativo e vendável por zero, total do pedido R$ 0,00.
-  if (!(preco >= 0.01)) {
-    invalido(`preço ${p.preco} arredonda para R$ 0,00 — o mínimo é R$ 0,01`); continue;
+  // Preço fora dos centavos inteiros (2.675, 0.004) NÃO arredonda
+  // em silêncio para 2,68/R$ 0,00: é inválido nomeando o valor,
+  // igual ao estoque fracionário — quem corrige é o seed. Só
+  // ruído binário de valor com 2 casas passa.
+  const precoCentavos = Number(p.preco) * 100;
+  if (Math.abs(precoCentavos - Math.round(precoCentavos)) >= 1e-6
+      || Math.round(precoCentavos) < 1) {
+    invalido(`preço ${p.preco} fora dos centavos inteiros — precisa ser valor exato de R$ 0,01 a R$ 1.000.000,00, sem arredondar`); continue;
   }
+  const preco = Math.round(precoCentavos) / 100;
   // Ativo precisa vir explícito (true/false ou 1/0): sem o campo,
   // produto novo nascia inativo e existente era inativado em
   // silêncio. Item torto é relatado e pulado, sem tocar no banco.
@@ -273,7 +289,7 @@ for (const p of produtos) {
     invalido(`estoque inválido (${p.estoque}) — precisa ser número inteiro de 0 a 1.000.000`); continue;
   }
   if (p.categoria != null && (typeof p.categoria !== 'string'
-      || p.categoria.trim().length > 80
+      || comprimentoVisivelDb(p.categoria.trim()) > 80
       || /[\u0000-\u001f\u007f]/.test(p.categoria)
       || (p.categoria.trim() && !/[\p{L}\p{N}]/u.test(p.categoria)))) {
     invalido('categoria inválida (precisa ser texto de até 80 caracteres, sem quebra de linha e com pelo menos uma letra ou número — categoria só de símbolos não entra)'); continue;
@@ -343,7 +359,7 @@ for (const p of produtos) {
   if (!atual) {
     const xara = bancoPorChavePainel.get(chavePainel);
     if (xara) {
-      invalido(`já existe "${xara.nome}" no banco — nome igual só mudando pontuação/espaço é o mesmo produto no painel`);
+      invalido(`já existe "${xara.nome}" no banco${xara.ativo ? '' : ' (INATIVO, fora da vitrine — reative esse produto no painel em vez de importar de novo)'} — nome igual só mudando pontuação/espaço é o mesmo produto no painel`);
       continue;
     }
     plano.push({

@@ -341,14 +341,33 @@ function cepEhMuriaeCliente(valor) {
   const prefixo = Number(d.slice(0, 5));
   return prefixo >= 36880 && prefixo <= 36889;
 }
+// Invisível colado de copiar/colar (largura zero, hífen suave,
+// ligador de palavra, BOM, bidi) sai antes de validar/comparar
+// número e cidade, igual ao servidor: "123\u200bA" exibia "123A"
+// mas a tela dizia faltar número válido, e "Muriaé\u200b" não era
+// Muriaé no pré-preenchimento. ZWJ/ZWNJ ficam, igual ao nome:
+// emoji composto e vários alfabetos precisam deles.
+function semInvisiveisCliente(valor) {
+  return String(valor ?? '')
+    .replace(/[\u00ad\u034f\u061c\u180e\u200b\u200e\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, '');
+}
+function ehSemNumeroCliente(valor) {
+  return /^s\/?n$/i.test(semInvisiveisCliente(valor)
+    .replace(/\s+/g, ' ').trim());
+}
 function cidadeEhMuriaeCliente(valor) {
   // Igual ao servidor: "Muriaé - MG"/"Muriaé/MG" é Muriaé (conta
   // antiga gravada assim pré-preenche a entrega); só o sufixo MG
-  // sai, "Muriaé - RJ" não vira Muriaé daqui.
-  const limpo = String(valor || '').normalize('NFD')
+  // sai, "Muriaé - RJ" não vira Muriaé daqui. Invisível colado sai
+  // antes de comparar ("Muriaé\u200b", "Muri\u200baé"), e o
+  // U+200B também é tentado como espaço, porque colado antes da
+  // UF ele era o separador ("Muriaé\u200bMG" é "Muriaé MG").
+  const ehMuriae = (texto) => texto.normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '').trim().toLowerCase()
-    .replace(/[\s]*[-/,()]+[\s]*mg[\s)]*$|[\s]+mg$/, '').trim();
-  return limpo === 'muriae';
+    .replace(/[\s]*[-/,()]+[\s]*mg[\s)]*$|[\s]+mg$/, '').trim() === 'muriae';
+  return ehMuriae(semInvisiveisCliente(valor))
+    || ehMuriae(semInvisiveisCliente(
+      String(valor || '').replace(/\u200b/g, ' ')));
 }
 function formatarCepCliente(valor) {
   const d = cepDigitosCliente(valor);
@@ -1183,6 +1202,7 @@ function limparDadosClienteDOM(opcoes = {}) {
   if (!preservarCheckout) {
     checkoutAguardandoLogin = false;
     checkoutAguardandoLoginDesde = 0;
+    contaAdotaRascunhoConvidado = null;
     // Só a memória desta aba: a chave guardada da compra continua
     // valendo para outra aba confirmando a mesma compra.
     chavePedidoAtual = null;
@@ -1591,6 +1611,45 @@ function entrarComoCliente(token, nome = '') {
   const saiuLojista = encerrarSessaoAdmin(true);
   perfilClienteEsperado = null; // foto do perfil é da conta anterior
   localStorage.setItem('token_cliente', token);
+  // Entrada pelo checkout (dentro do prazo) continua a mesma compra:
+  // o digitado como convidado fica e o rascunho é adotado ao voltar
+  // ao checkout. Entrada por qualquer outro caminho NÃO herda
+  // checkout de convidado nem de outra conta: rascunho guardado de
+  // outra identidade (ou campo de checkout preenchido sem marca de
+  // perfil, digitado como convidado) sai do DOM ao entrar, igual à
+  // troca de conta — o perfil da conta nova preenche do zero.
+  // Rascunho da MESMA conta (sessão expirada no meio da compra e
+  // entrada de novo) é preservado, com os campos como estavam.
+  const entrouPeloCheckout = checkoutAguardandoLogin
+    && Date.now() - checkoutAguardandoLoginDesde
+      <= VALIDADE_ENTRAR_DO_CHECKOUT_MS;
+  if (!entrouPeloCheckout) {
+    contaAdotaRascunhoConvidado = null;
+    let rascunhoGuardado = null;
+    try {
+      rascunhoGuardado = JSON.parse(
+        sessionStorage.getItem('rascunho_checkout_convidado') || 'null');
+    } catch (e) { rascunhoGuardado = null; }
+    const contaRascunhoGuardado = rascunhoGuardado
+      && typeof rascunhoGuardado === 'object'
+      ? (rascunhoGuardado.conta_id ?? null) : undefined;
+    const rascunhoDaMesmaConta = contaRascunhoGuardado !== undefined
+      && contaRascunhoGuardado !== null
+      && contaRascunhoGuardado === idContaClienteAtual();
+    const campoCheckoutPreenchido = [
+      'ck-nome', 'ck-telefone', 'ck-endereco', 'ck-observacoes',
+    ].some((id) => {
+      const campo = document.getElementById(id);
+      return campo && campo.value.trim();
+    });
+    const checkoutVeioDoPerfil = !!(nomePerfilAplicado
+      || telefonePerfilAplicado || enderecoPerfilAplicado);
+    if (!rascunhoDaMesmaConta
+        && (contaRascunhoGuardado !== undefined
+          || (campoCheckoutPreenchido && !checkoutVeioDoPerfil))) {
+      limparDadosClienteDOM();
+    }
+  }
   // Carrinho já montado neste aparelho entra no espelho da conta que
   // acabou de entrar; carrinho vazio NÃO apaga o espelho de outro
   // aparelho (carrinhoMexidoNestaSessao recomeça nesta conta).
@@ -2417,6 +2476,19 @@ function tituloCategoriasRota(ids) {
 // Põe a vitrine no estado que o endereço pede (voltar/avançar do
 // navegador e abertura/atualização da página com # no endereço).
 async function aplicarRotaAtual(opcoes = {}) {
+  // Voltar/avançar do navegador (ou endereço editado) com checkout
+  // ou carrinho abertos: os painéis fecham e a tela de trás é a que
+  // muda — antes a rota trocava atrás do modal aberto. O rascunho
+  // do checkout é guardado antes de fechar (o digitado continua
+  // lá ao reabrir) e checkout travado conferindo/enviando NÃO
+  // fecha no meio: o envio termina e mostra o resultado.
+  const backdropCheckoutRota = document.getElementById('checkout-backdrop');
+  if (backdropCheckoutRota && !backdropCheckoutRota.hidden
+      && !checkoutTravado) {
+    salvarRascunhoCheckoutConvidado();
+    fecharCheckout();
+  }
+  fecharCarrinho();
   const bruto = String(location.hash || '#/').replace(/^#\/?/, '');
   const partes = bruto.split('/').filter((p) => p !== '');
   const decodificar = (s) => { try { return decodeURIComponent(s); } catch (e) { return s; } };
@@ -2466,7 +2538,23 @@ async function aplicarRotaAtual(opcoes = {}) {
     if (partes[0] === 'conta') {
       // Atualizar/voltar para a Minha conta: abre a conta (na aba do
       // endereço), com a vitrine carregada atrás igual ao produto.
-      const aba = ['dados', 'senha'].includes(partes[1]) ? partes[1] : 'pedidos';
+      // Aba que não existe (#/conta/xyz, endereço velho digitado):
+      // avisa e limpa o endereço igual ao produto/categoria — antes
+      // abria Meus pedidos em silêncio com o endereço errado preso
+      // na barra (atualizar repetia o mesmo nada).
+      const abaValida = partes.length === 1
+        || (partes.length === 2
+          && ['pedidos', 'dados', 'senha'].includes(partes[1]));
+      if (!abaValida) {
+        toast('Página da conta não encontrada. Mostramos Meus pedidos.',
+          false, 7000);
+        try {
+          history.replaceState(
+            { ...(history.state || {}), loja: true }, '', '#/conta');
+        } catch (e) { /* sem histórico: a tela já está limpa */ }
+      }
+      const aba = abaValida && ['dados', 'senha'].includes(partes[1])
+        ? partes[1] : 'pedidos';
       if (opcoes.prepararVitrine) {
         sairModoOfertas();
         categoriaFiltro = '';
@@ -2595,9 +2683,31 @@ window.addEventListener('hashchange', () => { aplicarRotaAtual(); });
 // comparação é por minuto, igual à do servidor — o minuto do fim
 // inteiro ainda vale). Valor fora do formato não é janela válida.
 function normalizarDataPromoCliente(valor) {
-  const m = String(valor || '').trim()
-    .match(/^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})/);
-  return m ? `${m[1]}T${m[2]}` : null;
+  // Só o formato canônico do servidor ("AAAA-MM-DDTHH:MM", data de
+  // verdade): 'lixo', mês 13, 30/02, espaço no lugar do T ou
+  // segundos sobrando não é janela válida — igual ao servidor, que
+  // ignora e limpa promoção com data assim.
+  const texto = String(valor || '').trim();
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(texto)) return null;
+  const [ano, mes, dia, hora, minuto] = texto.split(/[-T:]/).map(Number);
+  const data = new Date(Date.UTC(ano, mes - 1, dia, hora, minuto));
+  const valida = data.getUTCFullYear() === ano
+    && data.getUTCMonth() === mes - 1 && data.getUTCDate() === dia
+    && data.getUTCHours() === hora && data.getUTCMinutes() === minuto;
+  return valida ? texto : null;
+}
+// Preço/estoque legado fora do padrão (igual ao servidor): preço só
+// vende em centavos inteiros de R$ 0,01 ao teto do painel — fora
+// disso é "preço em revisão", nunca preço arredondado na tela que o
+// pedido recusaria. Estoque não-inteiro/negativo vale 0 (esgotado).
+function precoVendavelCliente(valor) {
+  if (typeof valor !== 'number' || !Number.isFinite(valor)) return false;
+  const centavos = valor * 100;
+  return Math.abs(centavos - Math.round(centavos)) < 1e-6
+    && Math.round(centavos) >= 1 && Math.round(centavos) <= 100000000;
+}
+function estoqueDisponivelCliente(valor) {
+  return Number.isInteger(valor) && valor > 0 ? valor : 0;
 }
 // "Agora" na hora da LOJA (America/Sao_Paulo, igual aos horários e
 // ao servidor), no mesmo formato da janela, para comparar por
@@ -2628,13 +2738,21 @@ function promoDoItemCliente(item, agora = new Date()) {
   if (!item || item.preco_promocional == null) return null;
   const base = Number(item.preco);
   const promo = Number(item.preco_promocional);
-  if (!Number.isFinite(base) || !Number.isFinite(promo) || promo <= 0 || promo >= base) return null;
+  if (!precoVendavelCliente(item.preco)
+      || !precoVendavelCliente(item.preco_promocional)
+      || promo >= base) return null;
+  // Data preenchida mas malformada não é "sem janela": promoção
+  // não vale, igual ao servidor (que ainda limpa os campos).
+  if ((item.promo_inicio && !normalizarDataPromoCliente(item.promo_inicio))
+      || (item.promo_fim && !normalizarDataPromoCliente(item.promo_fim))
+      || (item.promo_inicio && item.promo_fim
+        && item.promo_fim <= item.promo_inicio)) return null;
   const temJanela = !!(normalizarDataPromoCliente(item.promo_inicio)
     || normalizarDataPromoCliente(item.promo_fim));
   // Estoque conhecido e zerado: fora da promoção, mesmo dentro da
   // janela. Sem campo de estoque (objeto montado na tela), não trava.
   const estoque = Number(item.estoque);
-  const temEstoque = item.estoque == null || !Number.isFinite(estoque) || estoque > 0;
+  const temEstoque = item.estoque == null || estoqueDisponivelCliente(item.estoque) > 0;
   // `vigente` é só a janela (sem datas, vale na hora); `valePreco` é
   // o preço promocional cobrável agora (janela + estoque) e `ativa`
   // é a vitrine de ofertas (valePreco + desconto arredondado de
@@ -2675,9 +2793,12 @@ function precoVigente(p) {
   if (!p) return 0;
   const variantes = p.variantes || [];
   if (variantes.length) {
-    const comEstoque = variantes.filter((v) => v.estoque > 0);
-    const lista = comEstoque.length ? comEstoque : variantes;
-    return Math.min(...lista.map((v) => precoVarianteVigente(p, v)));
+    const comEstoque = variantes.filter(
+      (v) => estoqueDisponivelCliente(v.estoque) > 0);
+    const lista = (comEstoque.length ? comEstoque : variantes)
+      .filter((v) => precoVendavelCliente(precoVarianteVigente(p, v)));
+    return lista.length
+      ? Math.min(...lista.map((v) => precoVarianteVigente(p, v))) : null;
   }
   const promo = promoDoItemCliente(p);
   return promo && promo.valePreco ? promo.preco : p.preco;
@@ -2695,7 +2816,9 @@ function precoVarianteVigente(p, v) {
 function produtoEsgotado(p) {
   if (!p) return true;
   const variantes = p.variantes || [];
-  return variantes.length ? !variantes.some((v) => v.estoque > 0) : !(p.estoque > 0);
+  return variantes.length
+    ? !variantes.some((v) => estoqueDisponivelCliente(v.estoque) > 0)
+    : !(estoqueDisponivelCliente(p.estoque) > 0);
 }
 // Seções da home: quem dá para comprar vem primeiro, esgotado vai
 // para o fim da seção (ordem estável dentro de cada grupo).
@@ -2704,22 +2827,29 @@ function ordenarSemEsgotadosPrimeiro(lista) {
     Number(produtoEsgotado(a)) - Number(produtoEsgotado(b)));
 }
 
-// Resumo de preço para cartão/sugestão: o "a partir de" é o menor
-// preço vigente entre as opções COM estoque, e riscado/selo/"Só até"
-// são dessa mesma opção. Se a mais barata não está em promoção mas
-// outra opção está, `outraPromo` conta isso sem fingir que o preço
-// exibido é o promocional.
+// Resumo de preço para cartão/sugestão: o preço exibido é o menor
+// vigente entre as opções COM estoque, e riscado/selo/"Só até" são
+// dessa mesma opção. O "a partir de" (`aPartirDe`) só aparece com
+// 2+ preços vigentes DISTINTOS em estoque: opção única (ou várias
+// pelo mesmo preço) tem preço fechado, e "A partir de R$ 42,00"
+// fazia o cliente achar que podia pagar mais. Se a mais barata não
+// está em promoção mas outra opção está, `outraPromo` conta isso
+// sem fingir que o preço exibido é o promocional.
 function resumoPrecoProduto(p) {
   const variantes = p.variantes || [];
   if (!variantes.length) {
     const promo = promoDoItemCliente(p);
     const ativa = !!(promo && promo.ativa) && !produtoEsgotado(p);
+    const vigente = promo && promo.valePreco && !produtoEsgotado(p)
+      ? promo.preco : p.preco;
     return {
-      temVariantes: false, esgotado: produtoEsgotado(p),
+      temVariantes: false, aPartirDe: false, esgotado: produtoEsgotado(p),
+      // Vigente legado fora dos centavos/teto: preço em revisão,
+      // sem anunciar valor arredondado (servidor recusa o pedido).
+      emRevisao: !produtoEsgotado(p) && !precoVendavelCliente(vigente),
       // Preço promocional de desconto 0% continua sendo o preço
       // exibido/cobrado; riscado, etiqueta e "Só até" é que somem.
-      preco: promo && promo.valePreco && !produtoEsgotado(p)
-        ? promo.preco : p.preco,
+      preco: vigente,
       base: ativa ? promo.base : null,
       promocao: ativa,
       desconto: ativa ? promo.desconto : 0,
@@ -2727,11 +2857,26 @@ function resumoPrecoProduto(p) {
       outraPromo: null,
     };
   }
-  const comEstoque = variantes.filter((v) => v.estoque > 0);
-  if (!comEstoque.length) {
-    return { temVariantes: true, esgotado: true, preco: null, base: null,
+  const comEstoqueTodas = variantes.filter(
+    (v) => estoqueDisponivelCliente(v.estoque) > 0);
+  if (!comEstoqueTodas.length) {
+    return { temVariantes: true, aPartirDe: false, esgotado: true,
+      preco: null, base: null,
       promocao: false, desconto: 0, fim: null, outraPromo: null };
   }
+  // "A partir de" só de opção com estoque E preço vendável; com
+  // estoque mas nenhuma vendável, o cartão diz preço em revisão.
+  const comEstoque = comEstoqueTodas.filter(
+    (v) => precoVendavelCliente(precoVarianteVigente(p, v)));
+  if (!comEstoque.length) {
+    return { temVariantes: true, aPartirDe: false, esgotado: false,
+      emRevisao: true, preco: null, base: null,
+      promocao: false, desconto: 0, fim: null, outraPromo: null };
+  }
+  // Preços vigentes distintos (em centavos) entre as opções que dá
+  // para comprar: 1 só = preço fechado, sem "a partir de".
+  const precosDistintos = new Set(comEstoque.map(
+    (v) => Math.round(precoVarianteVigente(p, v) * 100)));
   const ordenadas = [...comEstoque].sort((a, b) =>
     precoVarianteVigente(p, a) - precoVarianteVigente(p, b)
     || Number(opcaoEmPromocao(b)) - Number(opcaoEmPromocao(a)));
@@ -2750,7 +2895,8 @@ function resumoPrecoProduto(p) {
     }
   }
   return {
-    temVariantes: true, esgotado: false,
+    temVariantes: true, aPartirDe: precosDistintos.size > 1,
+    esgotado: false,
     preco: precoVarianteVigente(p, escolhida),
     base: ativa ? promo.base : null,
     promocao: ativa,
@@ -5157,9 +5303,17 @@ function aplicarConfig(cfg) {
       const dados = JSON.parse(
         sessionStorage.getItem('rascunho_checkout_convidado') || 'null');
       const contaAtual = idContaClienteAtual();
+      // Rascunho de convidado só volta para convidado ou para a
+      // conta que entrou pelo checkout (adoção): conta que entrou
+      // por outro caminho não herda nem a forma de pagamento.
+      const rascunhoDestaIdentidade = dados
+        && (dados.conta_id === contaAtual
+          || (dados.conta_id == null && contaAtual == null)
+          || (dados.conta_id == null
+            && contaAdotaRascunhoConvidado === contaAtual));
       if (dados && typeof dados['ck-pagamento'] === 'string'
           && habilitados.includes(dados['ck-pagamento'])
-          && (dados.conta_id == null || dados.conta_id === contaAtual)
+          && rascunhoDestaIdentidade
           && Number.isFinite(Number(dados.quando))
           && Date.now() - Number(dados.quando) <= 24 * 60 * 60 * 1000) {
         sel.value = dados['ck-pagamento'];
@@ -5857,7 +6011,7 @@ function fecharSugestoes() {
 // desconto nunca vêm de opção esgotada: anunciar o preço da que acabou
 // é chamar o cliente para um valor que ele não consegue pagar.
 function opcoesComEstoque(p) {
-  return (p.variantes || []).filter((v) => v.estoque > 0);
+  return (p.variantes || []).filter((v) => estoqueDisponivelCliente(v.estoque) > 0);
 }
 function menorPrecoOpcoes(p) {
   const disponiveis = opcoesComEstoque(p);
@@ -5873,7 +6027,8 @@ function menorPrecoOpcoes(p) {
 function precoSugestao(p) {
   const resumo = resumoPrecoProduto(p);
   if (resumo.esgotado) return '<span class="preco">Esgotado</span>';
-  const prefixo = resumo.temVariantes ? '<small class="muted">A partir de </small>' : '';
+  if (resumo.emRevisao) return '<span class="preco">Preço em revisão</span>';
+  const prefixo = resumo.aPartirDe ? '<small class="muted">A partir de </small>' : '';
   const outra = resumo.outraPromo
     ? `<small class="promo-ate">Opção ${esc(resumo.outraPromo.rotulo)} em promoção${resumo.outraPromo.desconto > 0 ? ` (-${resumo.outraPromo.desconto}%)` : ''}${resumo.outraPromo.fim ? ` · só até ${fmtDataHora(resumo.outraPromo.fim)}` : ''}</small>`
     : (resumo.promocao && resumo.fim
@@ -6372,8 +6527,9 @@ function acaoCard(p) {
       <button type="button" onclick="event.stopPropagation(); alterarQtdCard(${p.id}, 1)" aria-label="Aumentar a quantidade de ${esc(p.nome)}" ${noLimite ? 'disabled' : ''}>+</button>
     </span>`;
   }
-  const esgotado = p.estoque <= 0;
-  return `<button class="btn-primary" type="button" onclick="event.stopPropagation(); adicionarAoCarrinho(${p.id})" ${esgotado ? 'disabled' : ''}>${esgotado ? 'Esgotado' : 'Adicionar ao carrinho'}</button>`;
+  const esgotado = !(estoqueDisponivelCliente(p.estoque) > 0);
+  const emRevisao = !esgotado && resumoPrecoProduto(p).emRevisao;
+  return `<button class="btn-primary" type="button" onclick="event.stopPropagation(); adicionarAoCarrinho(${p.id})" ${esgotado || emRevisao ? 'disabled' : ''}>${esgotado ? 'Esgotado' : emRevisao ? 'Preço em revisão' : 'Adicionar ao carrinho'}</button>`;
 }
 
 function alterarQtdCard(id, delta) {
@@ -6436,15 +6592,17 @@ function cartaoProduto(p) {
   let precoHtml;
   if (esgotado) {
     precoHtml = '<span class="preco">Esgotado</span>';
+  } else if (resumo.emRevisao) {
+    precoHtml = '<span class="preco">Preço em revisão</span>';
   } else {
     precoHtml = `${resumo.base != null ? `<span class="preco-antigo">${fmt(resumo.base)}</span>` : ''}
-      <span class="preco${resumo.promocao ? ' promo' : ''}">${temVariantes ? '<small class="muted">A partir de </small>' : ''}${fmt(resumo.preco)}</span>`;
+      <span class="preco${resumo.promocao ? ' promo' : ''}">${resumo.aPartirDe ? '<small class="muted">A partir de </small>' : ''}${fmt(resumo.preco)}</span>`;
   }
   // Selo/riscado/"Só até" são da opção do preço exibido; promoção de
   // outra opção aparece escrita, sem selo fingindo desconto no
   // preço "a partir de". Esgotado não anuncia desconto nenhum.
   const desconto = !esgotado && resumo.promocao ? resumo.desconto : 0;
-  const linhaPromo = esgotado ? ''
+  const linhaPromo = esgotado || resumo.emRevisao ? ''
     : resumo.promocao && resumo.fim
       ? `<small class="promo-ate">Só até ${fmtDataHora(resumo.fim)}</small>`
       : resumo.outraPromo
@@ -6464,7 +6622,7 @@ function cartaoProduto(p) {
       ${p.descricao ? `<p class="desc">${esc(p.descricao)}</p>` : ''}
       ${precoHtml}
       ${linhaPromo}
-      ${temVariantes ? `<small class="muted produto-opcoes">${p.variantes.length} opções: ${esc(p.variantes.map((v) => (v.estoque > 0 ? v.rotulo : `${v.rotulo} (esgotada)`)).join(', '))}</small>` : ''}
+      ${temVariantes ? `<small class="muted produto-opcoes">${p.variantes.length} ${p.variantes.length === 1 ? 'opção' : 'opções'}: ${esc(p.variantes.map((v) => (v.estoque > 0 ? v.rotulo : `${v.rotulo} (esgotada)`)).join(', '))}</small>` : ''}
       <div class="produto-acao">${acaoCard(p)}</div>
     </div>
   </article>`;
@@ -6807,16 +6965,18 @@ function renderDetalhe() {
   const promo = promoDoItemCliente(v || p);
   const promocao = !!(promo && promo.ativa);
   const preco = precoVarianteVigente(p, v);
+  const precoEmRevisao = !precoVendavelCliente(preco);
   const precoBase = v ? v.preco : p.preco;
-  const estoque = v ? v.estoque : p.estoque;
+  const estoque = estoqueDisponivelCliente(v ? v.estoque : p.estoque);
   const estoqueTotal = variantes.length
-    ? variantes.reduce((soma, x) => soma + Math.max(0, Number(x.estoque) || 0), 0)
+    ? variantes.reduce((soma, x) => soma + estoqueDisponivelCliente(x.estoque), 0)
     : estoque;
-  const opcoesDisponiveis = variantes.filter((x) => x.estoque > 0).length;
+  const opcoesDisponiveis = variantes.filter(
+    (x) => estoqueDisponivelCliente(x.estoque) > 0).length;
   const resumoEstoque = variantes.length
     ? (estoque > 0
-      ? `Em estoque nesta opção: ${estoque} · ${opcoesDisponiveis} de ${variantes.length} opções disponíveis (${estoqueTotal} no total)`
-      : `Opção esgotada no momento${opcoesDisponiveis ? ` · ${opcoesDisponiveis} outra(s) opção(ões) disponível(is)` : ''}`)
+      ? `Em estoque nesta opção: ${estoque} · ${opcoesDisponiveis} de ${variantes.length} ${variantes.length === 1 ? 'opção disponível' : 'opções disponíveis'} (${estoqueTotal} no total)`
+      : `Opção esgotada no momento${opcoesDisponiveis ? ` · ${opcoesDisponiveis} ${opcoesDisponiveis === 1 ? 'outra opção disponível' : 'outras opções disponíveis'}` : ''}`)
     : (estoque > 0 ? `Em estoque: ${estoque}` : 'Produto esgotado no momento');
   // Escolher uma opção pelo teclado redesenha o detalhe e derrubava
   // o foco no corpo da página: guarda o botão focado (opção, −/+,
@@ -6844,21 +7004,23 @@ function renderDetalhe() {
           <div class="variantes" role="group" aria-labelledby="detalhe-opcoes-rotulo">
             ${variantes.map((x) => {
               const promoX = promoDoItemCliente(x);
-              const emPromoX = !!(promoX && promoX.ativa) && x.estoque > 0;
+              const estoqueX = estoqueDisponivelCliente(x.estoque);
+              const emPromoX = !!(promoX && promoX.ativa) && estoqueX > 0;
               const precoX = precoVarianteVigente(p, x);
+              const revisaoX = !precoVendavelCliente(precoX);
               return `
-              <button type="button" class="variante-btn ${x.id === detalheVarianteId ? 'selecionada' : ''}${x.estoque <= 0 ? ' esgotada' : ''}"
+              <button type="button" class="variante-btn ${x.id === detalheVarianteId ? 'selecionada' : ''}${estoqueX <= 0 ? ' esgotada' : ''}"
                       aria-pressed="${x.id === detalheVarianteId}"
-                      aria-label="${esc(x.rotulo)}, ${fmt(precoX)}${emPromoX ? `, em promoção, de ${fmt(x.preco)}` : ''}${x.estoque <= 0 ? ', esgotado' : `, ${x.estoque} em estoque`}"
+                      aria-label="${esc(x.rotulo)}, ${revisaoX ? 'preço em revisão' : fmt(precoX)}${emPromoX ? `, em promoção, de ${fmt(x.preco)}` : ''}${estoqueX <= 0 ? ', esgotado' : `, ${estoqueX} em estoque`}"
                       onclick="escolherVariante(${x.id})">
                 <span class="variante-rotulo">${esc(x.rotulo)}</span>
-                <span class="variante-preco">${emPromoX ? `<span class="preco-antigo">${fmt(x.preco)}</span> ` : ''}${fmt(precoX)}${emPromoX && promoX.desconto > 0 ? ` <span class="variante-selo">-${promoX.desconto}%</span>` : ''}</span>
-                <span class="variante-estoque">${x.estoque <= 0 ? 'Esgotado' : `${x.estoque} em estoque`}</span>
+                <span class="variante-preco">${revisaoX ? 'Preço em revisão' : `${emPromoX ? `<span class="preco-antigo">${fmt(x.preco)}</span> ` : ''}${fmt(precoX)}${emPromoX && promoX.desconto > 0 ? ` <span class="variante-selo">-${promoX.desconto}%</span>` : ''}`}</span>
+                <span class="variante-estoque">${estoqueX <= 0 ? 'Esgotado' : `${estoqueX} em estoque`}</span>
               </button>`;
             }).join('')}
           </div>` : ''}
         ${promocao ? `<span class="preco-antigo">${fmt(precoBase)}</span>` : ''}
-        <span class="preco detalhe-preco${promocao ? ' promo' : ''}">${fmt(preco)}${promocao ? `<span class="etiqueta">PROMOÇÃO${promo.desconto ? ` -${promo.desconto}%` : ''}</span>` : ''}</span>
+        <span class="preco detalhe-preco${promocao ? ' promo' : ''}">${precoEmRevisao ? 'Preço em revisão' : fmt(preco)}${promocao ? `<span class="etiqueta">PROMOÇÃO${promo.desconto ? ` -${promo.desconto}%` : ''}</span>` : ''}</span>
         ${promocao && promo.fim ? `<p class="muted small promo-ate">Só até ${fmtDataHora(promo.fim)}</p>` : ''}
         <p class="estoque-info ${estoque > 0 ? 'disponivel' : 'esgotado'}">${resumoEstoque}</p>
         <div class="detalhe-compra">
@@ -6867,7 +7029,7 @@ function renderDetalhe() {
             <span id="detalhe-qtd" aria-live="polite" aria-label="Quantidade escolhida">${detalheQtd}</span>
             <button type="button" onclick="alterarQtdDetalhe(1)" aria-label="Aumentar a quantidade" ${estoque <= 0 ? 'disabled' : ''}>+</button>
           </span>
-          <button class="btn-primary btn-block" type="button" onclick="adicionarDetalheAoCarrinho()" ${estoque <= 0 ? 'disabled' : ''}>${estoque <= 0 ? 'Esgotado' : 'Adicionar ao carrinho'}</button>
+          <button class="btn-primary btn-block" type="button" onclick="adicionarDetalheAoCarrinho()" ${estoque <= 0 || precoEmRevisao ? 'disabled' : ''}>${estoque <= 0 ? 'Esgotado' : precoEmRevisao ? 'Preço em revisão' : 'Adicionar ao carrinho'}</button>
         </div>
         <button class="btn-ghost btn-block" type="button" onclick="fecharDetalhe()">← Voltar à loja</button>
       </div>
@@ -6893,8 +7055,12 @@ function adicionarDetalheAoCarrinho() {
   const p = detalheProduto;
   if (!p) return;
   const v = (p.variantes || []).find((x) => x.id === detalheVarianteId) || null;
-  const estoque = v ? v.estoque : p.estoque;
+  const estoque = estoqueDisponivelCliente(v ? v.estoque : p.estoque);
   if (estoque <= 0) { toast('Produto esgotado no momento.'); return; }
+  if (!precoVendavelCliente(precoVarianteVigente(p, v))) {
+    toast(`"${p.nome}" está com o preço em revisão na loja e não pode ser pedido agora.`);
+    return;
+  }
   const existente = carrinho.find(
     (i) => i.produto_id === p.id && (i.variante_id || null) === (v ? v.id : null));
   const jaNoCarrinho = existente ? existente.quantidade : 0;
@@ -7054,6 +7220,76 @@ function observarFotos() {
 // ---------------------------------------------------------------------------
 // Carrinho
 // ---------------------------------------------------------------------------
+// Chave do rótulo da opção só com letras/números, igual à do
+// servidor: "15kg" recriada como "15 kg" é a MESMA opção para
+// remapear, mesclar e fundir — comparar o texto exato duplicava a
+// linha do carrinho.
+function chaveRotuloVarianteCliente(rotulo) {
+  // Mesma chave do servidor: emoji/símbolo diferencia a opção
+  // ("15kg 🐶" não é "15kg 🐱"), pontuação comum/espaço não
+  // ("15kg" é "15 kg").
+  return normalizarBusca(rotulo)
+    .replace(/[^\p{L}\p{N}\p{S}&%#@*§\u203c\u2049\u3030\u303d]+/gu, '');
+}
+// Funde linhas repetidas do mesmo produto+opção numa só, somando as
+// quantidades: opção removida e recriada (id novo) remapeava a linha
+// antiga para o id novo sem fundir com a linha que já era da opção
+// nova — 5+5 com estoque 5 somava 10 no total e o servidor recusava
+// todo confirmar até o F5. A soma respeita o teto de 999 e, quando
+// pedido, o estoque conhecido (avisando o corte uma vez por
+// produto), sem nunca ficar abaixo da quantidade da tentativa
+// pendente. Item indisponível só soma: o corte pelo estoque espera
+// ele voltar ao ar e a conferência rodar.
+function fundirLinhasDuplicadasCarrinho(lista, avisos, pendentes,
+  opcoes = {}) {
+  const porChave = new Map();
+  const resultado = [];
+  let fundiu = false;
+  for (const item of lista) {
+    const chave = `${item.produto_id}|${item.variante_id || ''}`;
+    const existente = porChave.get(chave);
+    if (!existente) {
+      porChave.set(chave, item);
+      resultado.push(item);
+      continue;
+    }
+    fundiu = true;
+    const soma = existente.quantidade + item.quantidade;
+    const estoque = [existente.estoque_conhecido, item.estoque_conhecido]
+      .find((v) => Number.isFinite(Number(v)) && Number(v) > 0);
+    let teto = 999;
+    if (opcoes.limitarEstoque !== false && estoque != null
+        && !existente.indisponivel && !item.indisponivel) {
+      teto = Math.min(999, Number(estoque));
+    }
+    const qtdPendente = pendentes
+      ? quantidadePendenteDoItem(existente, pendentes) : 0;
+    const alvo = Math.min(soma, Math.max(teto, Math.min(soma, qtdPendente)));
+    if (alvo < soma && avisos) {
+      const nome = existente.nome || item.nome || 'Um produto';
+      const aviso = teto >= 999
+        ? `O máximo de "${nome}" por item é 999; ajustei a quantidade.`
+        : `Só temos ${Number(estoque)} de "${nome}" em estoque; ajustei a quantidade.`;
+      if (!avisos.includes(aviso)) avisos.push(aviso);
+    }
+    existente.quantidade = alvo;
+    if (item.precisa_opcao && !existente.precisa_opcao) {
+      existente.precisa_opcao = true;
+      existente.opcoes_disponiveis = item.opcoes_disponiveis;
+    }
+    if (item.indisponivel) existente.indisponivel = true;
+    if (existente.estoque_conhecido == null
+        && item.estoque_conhecido != null) {
+      existente.estoque_conhecido = item.estoque_conhecido;
+    }
+    if (!existente.variante_rotulo && item.variante_rotulo) {
+      existente.variante_rotulo = item.variante_rotulo;
+    }
+    if (!existente.nome && item.nome) existente.nome = item.nome;
+  }
+  return { lista: resultado, fundiu };
+}
+
 // Carrinho igual nas abas abertas da loja: o que uma aba adiciona,
 // tira ou limpa (pedido fechado) aparece nas outras, e nenhuma aba
 // salva por cima apagando item que a outra acabou de pôr. A adoção
@@ -7064,6 +7300,7 @@ function adotarCarrinhoGuardado(textoGuardado) {
   carrinho = interpretarCarrinhoSalvo(textoGuardado);
   carrinhoConhecido = JSON.stringify(carrinho);
   atualizarCarrinho();
+  atualizarResumoCheckoutSeAberto();
   carrinhoMexidoNestaSessao = true;
   agendarSincronizacaoCarrinhoServidor();
   const ids = new Set([...idsAntes, ...carrinho.map((i) => i.produto_id)]);
@@ -7091,6 +7328,7 @@ function salvarCarrinho() {
   try { localStorage.setItem('carrinho', carrinhoConhecido); }
   catch (e) { /* sem espaço/permissão: o carrinho segue nesta aba */ }
   atualizarCarrinho();
+  atualizarResumoCheckoutSeAberto();
   // Espelho no servidor (aba Carrinhos do lojista): só cliente
   // logado sincroniza, e só a composição — o carrinho local continua
   // mandando aqui no navegador, igual a sempre.
@@ -7443,18 +7681,21 @@ async function restaurarCarrinhoDoServidor(token, tentativa = 0,
         && assinaturaServidor !== assinaturaInicio) {
       // Local velho provado, servidor mais novo: adota o espelho.
       const idsAntes = new Set(carrinho.map((i) => i.produto_id));
-      carrinho = itensServidor.map((itemServidor) => ({
-        produto_id: itemServidor.produto_id,
-        variante_id: itemServidor.variante_id || null,
-        variante_rotulo: itemServidor.variante_rotulo || '',
-        nome: itemServidor.nome || '',
-        preco: Number(itemServidor.preco) || 0,
-        quantidade: Math.min(999, itemServidor.quantidade || 1),
-      }));
+      carrinho = fundirLinhasDuplicadasCarrinho(
+        itensServidor.map((itemServidor) => ({
+          produto_id: itemServidor.produto_id,
+          variante_id: itemServidor.variante_id || null,
+          variante_rotulo: itemServidor.variante_rotulo || '',
+          nome: itemServidor.nome || '',
+          preco: Number(itemServidor.preco) || 0,
+          quantidade: Math.min(999, itemServidor.quantidade || 1),
+        })), null, itensTentativaPendente(),
+        { limitarEstoque: false }).lista;
       carrinhoConhecido = JSON.stringify(carrinho);
       try { localStorage.setItem('carrinho', carrinhoConhecido); }
       catch (e) { /* sem espaço/permissão: segue nesta aba */ }
       atualizarCarrinho();
+      atualizarResumoCheckoutSeAberto();
       carrinhoMexidoNestaSessao = false;
       ultimaAssinaturaCarrinhoSincronizada =
         assinaturaComposicaoCarrinhoLocal();
@@ -7480,8 +7721,9 @@ async function restaurarCarrinhoDoServidor(token, tentativa = 0,
         (i) => i.produto_id === itemServidor.produto_id
           && ((i.variante_id || null) === (itemServidor.variante_id || null)
             || (i.variante_id && itemServidor.variante_id
-              && i.variante_rotulo && itemServidor.variante_rotulo
-              && i.variante_rotulo === itemServidor.variante_rotulo)));
+              && chaveRotuloVarianteCliente(i.variante_rotulo)
+              && chaveRotuloVarianteCliente(i.variante_rotulo)
+                === chaveRotuloVarianteCliente(itemServidor.variante_rotulo))));
       if (existente) {
         const maior = Math.min(999, Math.max(
           existente.quantidade, itemServidor.quantidade || 0));
@@ -7510,6 +7752,19 @@ async function restaurarCarrinhoDoServidor(token, tentativa = 0,
         });
         mudou = true;
       }
+    }
+    // Linha duplicada que já estava neste aparelho (opção antiga
+    // "15kg" + opção recriada "15 kg") funde na mescla também: sem
+    // isso, casar com uma das linhas deixava a outra duplicada até
+    // o F5. Aqui só soma (teto 999); o corte pelo estoque, com
+    // aviso, é da conferência logo abaixo.
+    const avisosFusao = [];
+    const fusaoMescla = fundirLinhasDuplicadasCarrinho(carrinho,
+      avisosFusao, itensTentativaPendente(), { limitarEstoque: false });
+    if (fusaoMescla.fundiu) {
+      carrinho = fusaoMescla.lista;
+      mudou = true;
+      if (avisosFusao.length) toast(avisosFusao.join(' '), false, 7000);
     }
     if (mudou) {
       salvarCarrinho();
@@ -7603,9 +7858,14 @@ function adicionarAoCarrinho(id) {
   // Nunca passa do estoque, nem clicando no cartão repetido da home:
   // o servidor conferiria no pedido, mas o carrinho não pode prometer
   // o que a loja não tem.
-  if (p && p.estoque <= 0) { toast('Produto esgotado no momento.'); atualizaAcaoCard(id); return; }
-  if (p && item && item.quantidade >= p.estoque) {
-    toast(`Você já tem ${item.quantidade} no carrinho e só temos ${p.estoque} em estoque.`);
+  if (p && !(estoqueDisponivelCliente(p.estoque) > 0)) { toast('Produto esgotado no momento.'); atualizaAcaoCard(id); return; }
+  if (p && !precoVendavelCliente(precoVigente(p))) {
+    toast(`"${p.nome}" está com o preço em revisão na loja e não pode ser pedido agora.`);
+    atualizaAcaoCard(id);
+    return;
+  }
+  if (p && item && item.quantidade >= estoqueDisponivelCliente(p.estoque)) {
+    toast(`Você já tem ${item.quantidade} no carrinho e só temos ${estoqueDisponivelCliente(p.estoque)} em estoque.`);
     atualizaAcaoCard(id);
     return;
   }
@@ -7775,18 +8035,35 @@ function totalComEntrega(subtotal, tipo = 'entrega') {
 }
 
 // Item que ainda precisa escolher opção entra no subtotal pelo
-// menor preço das opções: subtotal/total (e a linha do item) são
-// "a partir de", nunca valor fechado. Indisponível fora do total
-// não conta para o aviso.
+// menor preço das opções. Subtotal/total (e a linha do item) só são
+// "a partir de" quando as opções em estoque têm 2+ preços vigentes
+// distintos — opção única ou preços iguais são valor fechado,
+// igual ao cartão (resumoPrecoProduto). Faltar escolher a opção é
+// outra coisa: o seletor e o "(opção a escolher)" continuam mesmo
+// com preço único. Indisponível fora do total não conta no aviso.
 function itemPrecisaOpcaoCarrinho(item) {
   if (!item || item.variante_id) return false;
   if (item.precisa_opcao || (item.opcoes_disponiveis || []).length) return true;
   const p = produtos.find((x) => x.id === item.produto_id);
   return !!(p && (p.variantes || []).length);
 }
+function itemPrecoAPartirDeCarrinho(item) {
+  if (!itemPrecisaOpcaoCarrinho(item)) return false;
+  const p = produtos.find((x) => x.id === item.produto_id);
+  const opcoes = (p && (p.variantes || []).length)
+    ? p.variantes : (item.opcoes_disponiveis || []);
+  // Opções ainda desconhecidas (item antigo aguardando conferência):
+  // o preço pode variar, então o aviso fica até conferir.
+  if (!opcoes.length) return true;
+  const precosDistintos = new Set(opcoes
+    .filter((v) => estoqueDisponivelCliente(v.estoque) > 0
+      && precoVendavelCliente(precoVarianteVigente(p || item, v)))
+    .map((v) => centavosDe(precoVarianteVigente(p || item, v))));
+  return precosDistintos.size > 1;
+}
 function carrinhoTemPrecoAPartirDe() {
   const pendentes = itensTentativaPendente();
-  return carrinho.some((item) => itemPrecisaOpcaoCarrinho(item)
+  return carrinho.some((item) => itemPrecoAPartirDeCarrinho(item)
     && !(item.indisponivel && !itemCobertoPorTentativaPendente(item, pendentes)));
 }
 // Quantidade comprável agora, para o contador do carrinho:
@@ -7875,7 +8152,11 @@ function atualizarCarrinho() {
           <label>Escolha uma opção para continuar:
             <select onchange="selecionarOpcaoCarrinho(${item.produto_id}, this.value)" aria-label="Opção de ${esc(nome)}">
               <option value="">Selecione…</option>
-              ${opcoes.map((v) => `<option value="${v.id}" ${v.estoque <= 0 ? 'disabled' : ''}>${esc(v.rotulo)} — ${fmt(precoVarianteVigente(p || item, v))}${v.estoque <= 0 ? ' (esgotado)' : ''}</option>`).join('')}
+              ${opcoes.map((v) => {
+                const esgotada = !(estoqueDisponivelCliente(v.estoque) > 0);
+                const revisao = !precoVendavelCliente(precoVarianteVigente(p || item, v));
+                return `<option value="${v.id}" ${esgotada || revisao ? 'disabled' : ''}>${esc(v.rotulo)} — ${revisao ? 'preço em revisão' : fmt(precoVarianteVigente(p || item, v))}${esgotada ? ' (esgotado)' : ''}</option>`;
+              }).join('')}
             </select>
           </label>
         </span>` : '';
@@ -7883,7 +8164,7 @@ function atualizarCarrinho() {
       // reenvio da chave): só o indisponível comum fica fora.
       const indisponivel = !!item.indisponivel
         && !itemCobertoPorTentativaPendente(item);
-      const aPartirDe = !indisponivel && itemPrecisaOpcaoCarrinho(item);
+      const aPartirDe = !indisponivel && itemPrecoAPartirDeCarrinho(item);
       return `
       <div class="carrinho-item">
         ${p && p.imagem ? `<img src="${esc(p.imagem)}" alt="" loading="lazy" decoding="async" onerror="this.outerHTML='<span class=&quot;carrinho-sem-foto&quot;>Sem foto</span>'">` : '<span class="carrinho-sem-foto">Sem foto</span>'}
@@ -7929,19 +8210,24 @@ function selecionarOpcaoCarrinho(produtoId, varianteId) {
   const p = produtos.find((x) => x.id === produtoId);
   const opcoes = (p && (p.variantes || []).length) ? p.variantes : (item.opcoes_disponiveis || []);
   const v = opcoes.find((x) => x.id === vid);
-  if (!v || v.estoque <= 0) { toast('Essa opção está esgotada. Escolha outra.'); atualizarCarrinho(); return; }
+  if (!v || !(estoqueDisponivelCliente(v.estoque) > 0)) { toast('Essa opção está esgotada. Escolha outra.'); atualizarCarrinho(); return; }
+  if (!precoVendavelCliente(precoVarianteVigente(p || item, v))) {
+    toast('Essa opção está com o preço em revisão na loja. Escolha outra.');
+    atualizarCarrinho();
+    return;
+  }
   const existente = carrinho.find((i) => i.produto_id === produtoId && i.variante_id === vid);
   const quantidadeAntes = item.quantidade + (existente ? existente.quantidade : 0);
   if (existente) {
-    existente.quantidade = Math.min(v.estoque, 999, existente.quantidade + item.quantidade);
-    existente.estoque_conhecido = v.estoque;
+    existente.quantidade = Math.min(estoqueDisponivelCliente(v.estoque), 999, existente.quantidade + item.quantidade);
+    existente.estoque_conhecido = estoqueDisponivelCliente(v.estoque);
     carrinho = carrinho.filter((i) => i !== item);
   } else {
     item.variante_id = vid;
     item.variante_rotulo = v.rotulo;
     item.preco = precoVarianteVigente(p || item, v);
-    item.quantidade = Math.min(v.estoque, 999, item.quantidade);
-    item.estoque_conhecido = v.estoque;
+    item.quantidade = Math.min(estoqueDisponivelCliente(v.estoque), 999, item.quantidade);
+    item.estoque_conhecido = estoqueDisponivelCliente(v.estoque);
     delete item.opcoes_disponiveis;
     delete item.precisa_opcao;
   }
@@ -8052,7 +8338,7 @@ async function executarConferenciaCarrinho() {
       }
     }
     const avisos = [];
-    const novoCarrinho = [];
+    let novoCarrinho = [];
     let teveFalhaPassageira = false;
     let marcaIndisponivelMudou = false;
     const pendentes = itensTentativaPendente();
@@ -8092,6 +8378,7 @@ async function executarConferenciaCarrinho() {
         novoCarrinho.push(item);
         continue;
       }
+      const eraIndisponivel = !!item.indisponivel;
       if (item.indisponivel) {
         delete item.indisponivel; // reativou: volta a somar e a fechar
         marcaIndisponivelMudou = true;
@@ -8108,10 +8395,9 @@ async function executarConferenciaCarrinho() {
       if (!v && item.variante_rotulo) {
         // Mesma chave do servidor (só letras/números): "15kg"
         // recriada como "15 kg" remapeia aqui igual ao espelho.
-        const chave = normalizarBusca(item.variante_rotulo)
-          .replace(/[^\p{L}\p{N}]+/gu, '');
-        v = (p.variantes || []).find((x) => normalizarBusca(x.rotulo)
-          .replace(/[^\p{L}\p{N}]+/gu, '') === chave) || null;
+        const chave = chaveRotuloVarianteCliente(item.variante_rotulo);
+        v = (p.variantes || []).find((x) => chaveRotuloVarianteCliente(x.rotulo)
+          === chave) || null;
         if (v) item.variante_id = v.id; // opção recriada: remapeia
       }
       // Opção escolhida que sumiu sai avisando — inclusive quando
@@ -8147,9 +8433,26 @@ async function executarConferenciaCarrinho() {
       }
       delete item.precisa_opcao;
       delete item.opcoes_disponiveis;
-      const estoque = v ? v.estoque : p.estoque;
+      const estoque = estoqueDisponivelCliente(v ? v.estoque : p.estoque);
       if (estoque <= 0 && !qtdPendente) {
         avisos.push(`"${nome}" esgotou e saiu do carrinho.`);
+        continue;
+      }
+      // Preço vigente em revisão (legado fora dos centavos/teto):
+      // item fica guardado como indisponível, fora do total, igual
+      // a produto fora do ar — o pedido recusaria esse preço, então
+      // o carrinho não soma valor arredondado. Corrigido o preço, a
+      // próxima conferência tira a marca sozinha.
+      if (!qtdPendente
+          && !precoVendavelCliente(precoVarianteVigente(p, v))) {
+        item.indisponivel = true;
+        marcaIndisponivelMudou = true;
+        if (!eraIndisponivel) {
+          avisos.push(`"${nome}" está com o preço em revisão na loja e ficou guardado no carrinho, fora do total.`);
+        }
+        item.nome = p.nome;
+        if (v) item.variante_rotulo = v.rotulo;
+        novoCarrinho.push(item);
         continue;
       }
       if (item.quantidade > 999) {
@@ -8178,8 +8481,8 @@ async function executarConferenciaCarrinho() {
         // Opção renomeada na loja não troca o item em silêncio:
         // avisa a troca de nome para o cliente conferir.
         if (item.variante_rotulo && !qtdPendente
-            && normalizarBusca(item.variante_rotulo).replace(/[^\p{L}\p{N}]+/gu, '')
-              !== normalizarBusca(v.rotulo).replace(/[^\p{L}\p{N}]+/gu, '')) {
+            && chaveRotuloVarianteCliente(item.variante_rotulo)
+              !== chaveRotuloVarianteCliente(v.rotulo)) {
           avisos.push(`"${nome}": a opção mudou de nome na loja, de "${item.variante_rotulo}" para "${v.rotulo}". Confira o item no carrinho antes de confirmar.`);
         }
         item.variante_rotulo = v.rotulo;
@@ -8189,17 +8492,20 @@ async function executarConferenciaCarrinho() {
     // Outra aba mexeu no carrinho durante a conferência: o dela vale,
     // esta conferência velha não salva por cima apagando item novo.
     if (carrinhoConhecido !== conhecidoAoConferir || sincronizarCarrinhoOutraAba()) return [];
-    const mudou = avisos.length > 0 || marcaIndisponivelMudou
+    // Opção recriada remapeou a linha antiga para o id novo: se a
+    // opção nova já tinha linha, as duas fundem somando e cortando
+    // pelo estoque com aviso, em vez de 5+5 recusado no confirmar.
+    const fusao = fundirLinhasDuplicadasCarrinho(novoCarrinho, avisos,
+      pendentes);
+    novoCarrinho = fusao.lista;
+    const mudou = avisos.length > 0 || marcaIndisponivelMudou || fusao.fundiu
       || novoCarrinho.length !== carrinho.length;
     carrinho = novoCarrinho;
     if (mudou) salvarCarrinho();
     else atualizarCarrinho();
     // Checkout já aberto: o resumo acompanha a conferência assim que
     // ela termina, em vez de ficar com itens/total de antes.
-    const checkoutAberto = document.getElementById('checkout-backdrop');
-    if (checkoutAberto && !checkoutAberto.hidden) {
-      atualizarResumoCheckout(tipoEntregaCheckout());
-    }
+    atualizarResumoCheckoutSeAberto();
     // Falha passageira não entra no reaproveitamento: a próxima
     // abertura tenta conferir de novo. E quem chamou fica sabendo
     // (falhaPassageira): confirmar pedido sem ter conferido preço/
@@ -8298,6 +8604,13 @@ function fecharCarrinho() {
 // depois do login, com tudo o que já tinha digitado no lugar.
 let checkoutAguardandoLogin = false;
 let checkoutAguardandoLoginDesde = 0;
+// Conta que pode adotar o rascunho de checkout do convidado: só a
+// que acabou de entrar PELO checkout (mesma pessoa, mesma compra).
+// Entrar pela conta/menu não adota rascunho de convidado nenhum —
+// ele é descartado ao entrar, para o pedido não sair na conta nova
+// com nome/endereço/telefone de quem comprou como convidado antes
+// neste aparelho.
+let contaAdotaRascunhoConvidado = null;
 // O "entrar pelo checkout" vale só para aquela ida à conta: desiste
 // quem volta para a loja (mostrarLoja limpa) e expira sozinho depois
 // de alguns minutos — entrar bem depois, pela conta, abre a conta,
@@ -8317,6 +8630,7 @@ function voltarAoCheckoutAposLogin() {
   checkoutAguardandoLogin = false;
   checkoutAguardandoLoginDesde = 0;
   if (!dentroDoPrazo) return false;
+  contaAdotaRascunhoConvidado = idContaClienteAtual();
   mostrarLoja({ registrar: true });
   abrirCheckout();
   return true;
@@ -8335,7 +8649,7 @@ let nomePerfilAplicado = '';
 let telefonePerfilAplicado = '';
 
 function enderecoDoPerfil(c) {
-  const semNumero = /^s\/?n$/i.test(String(c.numero || '').trim());
+  const semNumero = ehSemNumeroCliente(c.numero);
   return {
     endereco: String(c.endereco || '').trim(),
     numero: semNumero ? '' : String(c.numero || '').trim(),
@@ -8520,9 +8834,16 @@ function restaurarRascunhoCheckoutConvidado() {
   // apagado; como convidado (sessão expirou), ele espera a mesma
   // conta entrar de novo, sem preencher nada agora.
   const contaRascunho = dados.conta_id == null ? null : dados.conta_id;
-  // Rascunho de convidado é adotado pela conta que acabou de entrar
-  // pelo checkout (mesma pessoa, mesma compra) e passa a ser dela.
-  const adotarDeConvidado = contaRascunho == null && contaAtual != null;
+  // Rascunho de convidado só é adotado pela conta que acabou de
+  // entrar pelo checkout (marca de voltarAoCheckoutAposLogin) e
+  // passa a ser dela. Qualquer outra conta que abrir o checkout
+  // depois descarta o rascunho em vez de herdar os dados.
+  const adotarDeConvidado = contaRascunho == null && contaAtual != null
+    && contaAdotaRascunhoConvidado === contaAtual;
+  if (contaAdotaRascunhoConvidado != null
+      && contaAdotaRascunhoConvidado !== contaAtual) {
+    contaAdotaRascunhoConvidado = null; // marca de outra conta não vale
+  }
   if (contaRascunho !== contaAtual && !adotarDeConvidado) {
     if (contaAtual != null) limparRascunhoCheckoutConvidado();
     rascunhoCheckoutRestauradoPara = chaveConta;
@@ -8564,7 +8885,10 @@ function restaurarRascunhoCheckoutConvidado() {
   cepBuscaBemSucedida.ck = cepUltimaBusca.ck.length === 8;
   atualizarCampoTroco();
   atualizarContadoresCheckout();
-  if (adotarDeConvidado) salvarRascunhoCheckoutConvidado();
+  if (adotarDeConvidado) {
+    contaAdotaRascunhoConvidado = null; // adoção é uma vez só
+    salvarRascunhoCheckoutConvidado();
+  }
 }
 function iniciarRascunhoCheckoutConvidado() {
   const modal = document.querySelector('.modal-checkout');
@@ -8600,12 +8924,35 @@ function bairroPedidoValidoCliente(valor) {
   return t.length >= 2 && ((t.match(/\p{L}/gu) || []).length) >= 2;
 }
 function numeroPedidoValidoCliente(valor) {
-  // Igual ao servidor: começa maior que zero (sem zero à esquerda,
-  // "0123" não é número de casa) e termina em dígito ou letra
-  // ("1 - - -" com separador sobrando não passa).
-  const t = String(valor || '').replace(/\s+/g, ' ').trim();
-  return /^[1-9]$/.test(t)
-    || /^[1-9][0-9A-Za-zÀ-ÿ ./-]*[0-9A-Za-zÀ-ÿ]$/.test(t);
+  // Igual ao servidor: "S/N" digitado também vale (o servidor
+  // guarda "S/N"), invisível colado sai antes de validar
+  // ("123\u200bA" é o "123A" que a pessoa viu), começa maior que
+  // zero (sem zero à esquerda, "0123" não é número de casa) e
+  // termina em dígito ou letra ("1 - - -" com separador sobrando
+  // não passa). Separador repetido ou encostado em outro não
+  // passa ("123--A", "123/-A", "123 - - A"; um separador só, com
+  // ou sem espaço em volta, como "123 - A"), espaço entre dois
+  // números não é separador ("123 456"; o espaço vale antes da
+  // letra, "123 A") e ponto só vale como milhar ("1.234" passa;
+  // "12.3", "123.A" e "1234.567" são recusados).
+  const t = semInvisiveisCliente(valor)
+    .replace(/[\u0000-\u001f\u007f]+/g, ' ')
+    .replace(/\s+/g, ' ').trim();
+  if (/^s\/?n$/i.test(t)) return true;
+  if (!/^[1-9]$/.test(t)
+    && !/^[1-9][0-9A-Za-zÀ-ÿ ./-]*[0-9A-Za-zÀ-ÿ]$/.test(t)) return false;
+  if (/[-/.](?:\s*[-/.])+/.test(t)) return false;
+  if (/\d\s+\d/.test(t)) return false;
+  for (let i = 0; i < t.length; i++) {
+    if (t[i] !== '.') continue;
+    let inicio = i;
+    while (inicio > 0 && /\d/.test(t[inicio - 1])) inicio--;
+    const grupo = t.slice(inicio, i);
+    if (!grupo || grupo.length > 3) return false;
+    if (t[inicio - 1] !== '.' && grupo.startsWith('0')) return false;
+    if (!/^\d{3}(?!\d)/.test(t.slice(i + 1))) return false;
+  }
+  return true;
 }
 
 // Composição do pedido exibida no checkout: itens, opções,
@@ -8630,8 +8977,9 @@ function atualizarResumoCheckout(tipo) {
       const rotulo = item.variante_rotulo ? ` — ${esc(item.variante_rotulo)}` : '';
       const indisponivelFora = item.indisponivel
         && !itemCobertoPorTentativaPendente(item);
-      const aPartirDe = !indisponivelFora && itemPrecisaOpcaoCarrinho(item);
-      return `<div class="linha"><span>${item.quantidade}x ${esc(nome)}${rotulo}${indisponivelFora ? ' (indisponível — fora do total)' : aPartirDe ? ' (opção a escolher)' : ''}</span>`
+      const aPartirDe = !indisponivelFora && itemPrecoAPartirDeCarrinho(item);
+      const precisaOpcao = !indisponivelFora && itemPrecisaOpcaoCarrinho(item);
+      return `<div class="linha"><span>${item.quantidade}x ${esc(nome)}${rotulo}${indisponivelFora ? ' (indisponível — fora do total)' : precisaOpcao ? ' (opção a escolher)' : ''}</span>`
         + `<strong>${indisponivelFora ? '—' : `${aPartirDe ? 'a partir de ' : ''}${fmt(precoItemCarrinho(item) * item.quantidade)}`}</strong></div>`;
     }).join('');
   }
@@ -8651,6 +8999,16 @@ function atualizarResumoCheckout(tipo) {
   totalExibidoCheckoutCentavos = centavosDe(total);
   composicaoExibidaCheckout = composicaoCarrinho();
   atualizarTrocoCalculado();
+}
+
+// Resumo do checkout aberto acompanha qualquer mexida no carrinho
+// (outra aba, mescla ao entrar, conferência): sem isso, itens,
+// total e troco calculado ficavam velhos até o Confirmar avisar.
+function atualizarResumoCheckoutSeAberto() {
+  const backdrop = document.getElementById('checkout-backdrop');
+  if (backdrop && !backdrop.hidden) {
+    atualizarResumoCheckout(tipoEntregaCheckout());
+  }
 }
 
 // Endereço da loja na retirada + horário de retirada: o que a
@@ -8876,7 +9234,7 @@ async function abrirCheckoutConferido() {
       // em Belo Horizonte e está de passagem), a entrega fica em
       // branco para ela informar o endereço daqui — sem apagar o perfil.
       const perfilEhMuriae = (cidadeEhMuriaeCliente(c.cidade) && (!c.cep || cepEhMuriaeCliente(c.cep)))
-        || (!String(c.cidade || '').trim() && cepEhMuriaeCliente(c.cep));
+        || (!semInvisiveisCliente(c.cidade).trim() && cepEhMuriaeCliente(c.cep));
       const avisoEndereco = document.getElementById('ck-aviso-endereco');
       const atual = enderecoCheckoutAtual();
       if (perfilEhMuriae) {
@@ -8943,8 +9301,11 @@ function fecharCheckout(forcar = false) {
 }
 
 // Troco só para pagamento em dinheiro: o campo aparece quando a
-// forma escolhida contém "dinheiro" e some (limpo) nas outras, para
-// troco digitado não ir parar num pedido pago no Pix/cartão.
+// forma escolhida contém "dinheiro" e some nas outras. Alternar a
+// forma só esconde o campo, sem apagar o valor: Dinheiro -> Pix ->
+// Dinheiro devolve o troco digitado (ele só vai no pedido se a
+// forma final for dinheiro — finalizarPedido nem lê o campo nas
+// outras formas).
 function pagamentoEhDinheiroCliente(pagamento) {
   return normalizarBusca(pagamento).includes('dinheiro');
 }
@@ -9008,11 +9369,6 @@ function atualizarCampoTroco() {
   if (!campo || !select) return;
   const emDinheiro = pagamentoEhDinheiroCliente(select.value);
   campo.hidden = !emDinheiro;
-  if (!emDinheiro) {
-    const troco = document.getElementById('ck-troco');
-    if (troco) troco.value = '';
-    atualizarPreviasDinheiro();
-  }
   atualizarTrocoCalculado();
 }
 
@@ -9062,7 +9418,21 @@ let assinaturaPedidoAtual = '';
 // além dos 5 mais recentes sai: repetir a mesma compra no dia
 // seguinte é compra nova, com chave nova.
 const CHAVE_IDEMPOTENCIA_PEDIDO = 'pedido_idempotencia';
-function assinaturaPedido(corpo) {
+// Identidade que entra na assinatura da compra. Quem envia prende
+// ESTA identidade no começo do envio e passa ela de volta ao marcar/
+// limpar a chave: se a conta trocar (ou sair/entrar) em outra aba
+// durante o envio, recalcular a assinatura com a identidade nova não
+// achava o registro e a chave ficava pendente por 24h — repetir a
+// mesma compra devolvia o pedido antigo em vez de criar um novo.
+function identidadeAssinaturaPedido() {
+  try {
+    const t = tokenCliente();
+    if (!t) return 'convidado';
+    return 'cliente:' + (JSON.parse(atob(t.split('.')[1]
+      .replace(/-/g, '+').replace(/_/g, '/'))).id || 'logado');
+  } catch (e) { return tokenCliente() ? 'cliente:logado' : 'convidado'; }
+}
+function assinaturaPedido(corpo, identidade = identidadeAssinaturaPedido()) {
   // Observação/complemento/referência/troco fora da assinatura e opção
   // pelo rótulo (não pelo id): editar a observação ou a opção ser
   // remapeada entre resposta perdida e nova tentativa é a MESMA
@@ -9076,11 +9446,6 @@ function assinaturaPedido(corpo) {
   }));
   // Identidade entra: convidado x conta são envios diferentes para o
   // servidor; mesma chave nos dois travava em loop de 409.
-  let identidade = 'convidado';
-  try {
-    const t = tokenCliente();
-    if (t) identidade = 'cliente:' + (JSON.parse(atob(t.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).id || 'logado');
-  } catch (e) { identidade = tokenCliente() ? 'cliente:logado' : 'convidado'; }
   return JSON.stringify({ identidade, ...dadosDaCompra });
 }
 function resumoAssinaturaPedido(assinatura) {
@@ -9161,8 +9526,8 @@ function quantidadePendenteDoItem(item, pendentes) {
   return pendentes.get(`${item.produto_id}|${rotulo}`)
     || pendentes.get(`${item.produto_id}|`) || 0;
 }
-function marcarTentativaPedido(corpo, chaveUsada, pendente) {
-  const resumo = resumoAssinaturaPedido(assinaturaPedido(corpo));
+function marcarTentativaPedido(corpo, chaveUsada, pendente, identidade) {
+  const resumo = resumoAssinaturaPedido(assinaturaPedido(corpo, identidade));
   const guardadas = lerChavesPedidoGuardadas();
   if (guardadas[resumo] && guardadas[resumo].chave === chaveUsada) {
     guardadas[resumo].pendente = !!pendente;
@@ -9170,8 +9535,8 @@ function marcarTentativaPedido(corpo, chaveUsada, pendente) {
     guardarChavesPedido(guardadas);
   }
 }
-function chaveParaPedido(corpo) {
-  const assinatura = assinaturaPedido(corpo);
+function chaveParaPedido(corpo, identidade) {
+  const assinatura = assinaturaPedido(corpo, identidade);
   const resumo = resumoAssinaturaPedido(assinatura);
   // Outra aba já criou a chave desta mesma compra: é ela que vale.
   const guardadas = lerChavesPedidoGuardadas();
@@ -9206,20 +9571,20 @@ function chaveParaPedido(corpo) {
 // entre as abas, para nenhuma criar uma segunda chave da mesma
 // compra antes de a primeira guardar a dela. Sem a trava, a leitura
 // do localStorage logo antes de enviar já resolve o caso comum.
-async function obterChavePedido(corpo) {
+async function obterChavePedido(corpo, identidade) {
   if (navigator.locks && navigator.locks.request) {
     try {
       return await navigator.locks.request('pedido-idempotencia',
-        () => chaveParaPedido(corpo));
+        () => chaveParaPedido(corpo, identidade));
     } catch (e) { /* trava indisponível: segue sem ela */ }
   }
-  return chaveParaPedido(corpo);
+  return chaveParaPedido(corpo, identidade);
 }
 // Pedido fechado (ou cancelado já conhecido): a chave DESTA compra
 // sai da memória e do armazenamento — sem apagar a chave de outra
 // compra que esteja em andamento em outra aba.
-function limparChavePedido(corpo, chaveUsada) {
-  const resumo = resumoAssinaturaPedido(assinaturaPedido(corpo));
+function limparChavePedido(corpo, chaveUsada, identidade) {
+  const resumo = resumoAssinaturaPedido(assinaturaPedido(corpo, identidade));
   const guardadas = lerChavesPedidoGuardadas();
   if (guardadas[resumo] && guardadas[resumo].chave === chaveUsada) {
     delete guardadas[resumo];
@@ -9305,6 +9670,10 @@ async function finalizarPedido(event) {
   // novo da MESMA conta (troca de senha/e-mail em outra aba) não
   // para nada: a comparação é pelo id da conta, não pelo token.
   const contaInicioPedido = idContaClienteAtual();
+  // A mesma identidade presa na assinatura da chave: marcar/limpar a
+  // chave depois da resposta usa ela, nunca a identidade de quem
+  // estiver logado quando a resposta voltar.
+  const identidadeInicioPedido = identidadeAssinaturaPedido();
   const identidadeTrocouPedido = () =>
     idContaClienteAtual() !== contaInicioPedido;
   const pararSeIdentidadeTrocou = () => {
@@ -9567,48 +9936,89 @@ async function finalizarPedido(event) {
       quantidade: i.quantidade,
     })),
   };
-  corpo.chave_idempotencia = await obterChavePedido(corpo);
+  corpo.chave_idempotencia = await obterChavePedido(corpo, identidadeInicioPedido);
   if (identidadeTrocouPedido()) {
     // Trocou durante a espera da chave: nada de tentativa pendente
     // nem pedido na conta nova com dados da anterior.
-    limparChavePedido(corpo, corpo.chave_idempotencia);
+    limparChavePedido(corpo, corpo.chave_idempotencia, identidadeInicioPedido);
     pararSeIdentidadeTrocou();
     return;
   }
-  marcarTentativaPedido(corpo, corpo.chave_idempotencia, true);
+  marcarTentativaPedido(corpo, corpo.chave_idempotencia, true,
+    identidadeInicioPedido);
   const tokenPedido = tokenCliente();
   try {
     const pedido = await api('/api/pedidos', { metodo: 'POST', corpo, token: tokenPedido });
-    limparChavePedido(corpo, corpo.chave_idempotencia);
+    limparChavePedido(corpo, corpo.chave_idempotencia, identidadeInicioPedido);
     // Tira do carrinho só o que entrou neste pedido: item que outra
-    // aba adicionou durante o envio continua no carrinho.
+    // aba adicionou durante o envio continua no carrinho. A baixa
+    // anda por TODAS as linhas do mesmo produto/opção (linha
+    // duplicada de outra aba antiga, opção recriada com id novo e
+    // mesmo rótulo): tirar tudo da primeira linha deixava a segunda
+    // com quantidade que já foi comprada.
     sincronizarCarrinhoOutraAba();
     for (const pedidoItem of corpo.itens) {
-      const item = carrinho.find((i) => i.produto_id === pedidoItem.produto_id
-        && (i.variante_id || null) === (pedidoItem.variante_id || null));
-      if (item) item.quantidade -= pedidoItem.quantidade;
+      let restante = pedidoItem.quantidade;
+      const rotuloPedido = chaveRotuloVarianteCliente(
+        pedidoItem.variante_rotulo || '');
+      for (const item of carrinho) {
+        if (restante <= 0) break;
+        if (item.produto_id !== pedidoItem.produto_id) continue;
+        const mesmaOpcao = (item.variante_id || null)
+            === (pedidoItem.variante_id || null)
+          || (!!rotuloPedido
+            && chaveRotuloVarianteCliente(item.variante_rotulo || '')
+              === rotuloPedido);
+        if (!mesmaOpcao) continue;
+        const tira = Math.min(item.quantidade, restante);
+        item.quantidade -= tira;
+        restante -= tira;
+      }
     }
     carrinho = carrinho.filter((i) => i.quantidade > 0);
     salvarCarrinho();
     limparCheckoutAposPedido();
     fecharCheckout(true);
-    mostrarConfirmacao(pedido);
+    // A conta trocou (ou saiu/entrou) em outra aba DURANTE o envio:
+    // o pedido nasceu para a identidade anterior, e a confirmação
+    // dela (nome, endereço, telefone, total e link de WhatsApp) não
+    // aparece para quem está logado agora. Aviso sem dado nenhum, só
+    // para a pessoa não achar que o pedido falhou e pedir de novo.
+    if (identidadeTrocouPedido()) {
+      toast('O pedido foi enviado, mas a conta mudou durante o envio, '
+        + 'então a confirmação não foi mostrada aqui.', false, 9000);
+    } else {
+      mostrarConfirmacao(pedido);
+    }
   } catch (e) {
     // Resposta definitiva do servidor (4xx): o pedido não nasceu
     // nesta tentativa, a conferência volta a poder ajustar o
     // carrinho. Sem resposta ou 5xx: continua pendente, porque o
     // pedido pode ter sido criado e a resposta se perdido.
     if (e && e.status && e.status < 500) {
-      marcarTentativaPedido(corpo, corpo.chave_idempotencia, false);
+      marcarTentativaPedido(corpo, corpo.chave_idempotencia, false,
+        identidadeInicioPedido);
     }
-    if (e && e.status === 409 && e.dados && e.dados.chave_conflito) {
-      limparChavePedido(corpo, corpo.chave_idempotencia);
+    if (e && e.status === 409 && e.dados
+        && (e.dados.chave_conflito || e.dados.pedido_cancelado)) {
+      limparChavePedido(corpo, corpo.chave_idempotencia,
+        identidadeInicioPedido);
+    }
+    if (identidadeTrocouPedido()) {
+      // Erro do envio da identidade anterior não mexe no checkout de
+      // quem entrou depois (resumo, total, sessão) nem mostra o
+      // motivo/total dela aqui. A chave já foi marcada/limpa acima
+      // pela identidade presa; sem resposta/5xx ela continua
+      // pendente, igual ao caminho sem troca.
+      toast('A conta mudou durante o envio, então a resposta deste '
+        + 'pedido não foi mostrada aqui. Confira o carrinho e os '
+        + 'dados antes de confirmar de novo.', false, 9000);
+    } else if (e && e.status === 409 && e.dados && e.dados.chave_conflito) {
       toast(e.message, false, 9000);
     } else if (e && e.status === 409 && e.dados && e.dados.pedido_cancelado) {
       // Envio repetido de pedido que a loja já cancelou: nada de
       // "confirmado" nem WhatsApp — carrinho fica, chave nova no
       // próximo confirmar se a pessoa quiser pedir de novo.
-      limparChavePedido(corpo, corpo.chave_idempotencia);
       toast(e.message, false, 9000);
     } else if (e && e.status === 409 && e.dados && e.dados.previsao_mudou) {
       // Horário virou no envio: aviso novo na tela e confirmação de
@@ -9699,6 +10109,16 @@ function textoWhatsAppSeguroCliente(valor) {
     .replace(/\*/g, '＊').replace(/_/g, '＿')
     .replace(/~/g, '～').replace(/`/g, '｀');
 }
+// Primeiro nome para a saudação da mensagem pronta, igual ao
+// servidor: nome que começa com emoji/símbolo ("🐶 Maria") vale o
+// primeiro trecho que tem letra, sem o símbolo grudado na frente
+// ("🐶Maria" vira "Maria"); nome só de emoji devolve vazio e a
+// mensagem cumprimenta só "Olá!".
+function primeiroNomeWhatsAppCliente(nome) {
+  const trecho = String(nome || '').trim().split(/\s+/)
+    .find((parte) => /\p{L}/u.test(parte)) || '';
+  return textoWhatsAppSeguroCliente(trecho.replace(/^[^\p{L}\p{N}]+/u, '').replace(/[^\p{L}\p{N}]+$/u, ''));
+}
 // Previsão gravada para mostrar de novo (Meus pedidos, painel,
 // confirmação, WhatsApp reenviado): pedido encerrado (entregue ou
 // cancelado) não mostra previsão — ela já não vale e "amanhã"
@@ -9773,7 +10193,7 @@ function mensagemWhatsApp(pedido) {
   }
   linhas.push('', 'Itens:');
   for (const item of pedido.itens) {
-    linhas.push(`- ${item.quantidade}x ${textoWhatsAppSeguroCliente(nomeItemPedido(item))} — ${fmt(item.preco * item.quantidade)}`);
+    linhas.push(`- ${item.quantidade}x ${textoWhatsAppSeguroCliente(nomeItemPedido(item))} — ${fmt(item.valor_total_item != null ? item.valor_total_item : item.preco * item.quantidade)}`);
   }
   linhas.push('', `Subtotal: ${fmt(pedido.subtotal)}`);
   if (pedido.tipo_entrega === 'retirada') {
@@ -10138,7 +10558,10 @@ function emailClienteValido(email) {
 // "A", "1" e "null" entram na lista do que falta em vez de virarem
 // cadastro que o servidor recusa no envio.
 function cidadeClienteValida(valor) {
-  const t = String(valor || '').replace(/\s+/g, ' ').trim();
+  // Invisível colado sai antes de validar, igual ao servidor
+  // ("Muri\u200baé" é Muriaé; "null\u200b" continua não sendo
+  // cidade).
+  const t = semInvisiveisCliente(valor).replace(/\s+/g, ' ').trim();
   if (/^(null|undefined)$/i.test(t)) return false;
   return t.length >= 2 && ((t.match(/\p{L}/gu) || []).length) >= 2;
 }
@@ -10150,9 +10573,74 @@ function cepClienteValido(valor) {
   const d = cepDigitosCliente(valor);
   return d.length === 8 && !/^(\d)\1{7}$/.test(d);
 }
-function senhaClienteValida(senha) {
+// Mesma regra de senha nova do servidor (src/validacao.js
+// senhaNovaValida), inteira: tamanho, espaço nas pontas e senha
+// óbvia (123456, sequência, palavra da loja/cidade, repetição, o
+// próprio telefone e o começo do próprio e-mail). Antes a tela só
+// conferia tamanho/espaço: "123456" passava na lista do que falta
+// e o servidor recusava no envio com "falta preencher: senha
+// válida", sem a pessoa entender o motivo. Contexto é o e-mail e o
+// telefone do próprio formulário, igual ao que o servidor recebe.
+const MENSAGEM_SENHA_CLIENTE = 'A senha precisa ter de 6 a 256 caracteres, sem espaço no começo ou no fim e não pode ser uma senha óbvia (ex.: 123456, loja123, seu telefone ou o começo do seu e-mail).';
+function formaFracaSenhaCliente(valor) {
+  return String(valor || '').normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '').toLowerCase()
+    .replace(/[^a-z0-9]/g, '');
+}
+function ehSequenciaObviaSenhaCliente(fraca) {
+  if (fraca.length < 6) return false;
+  const trechos = fraca.match(/[a-z]+|\d+/g) || [];
+  if (trechos.join('') !== fraca) return false;
+  return trechos.every((trecho) => {
+    if (trecho.length < 3) return false;
+    const passos = [...trecho].slice(1)
+      .map((c, i) => c.charCodeAt(0) - trecho.charCodeAt(i));
+    return passos.every((p) => p === 1) || passos.every((p) => p === -1);
+  });
+}
+const PALAVRAS_LOJA_SENHA_CLIENTE = [
+  'muriae', 'armazem', 'petshop', 'loja', 'agropecuaria',
+  'saarmazempet', 'armazempet', 'pet',
+];
+function senhaClienteValida(senha, contexto = {}) {
   const s = String(senha || '');
-  return s.length >= 6 && s.length <= 256 && s === s.trim() && s.trim().length >= 6;
+  if (s.length < 6 || s.length > 256 || s !== s.trim()
+      || s.trim().length < 6) return false;
+  const fraca = formaFracaSenhaCliente(s);
+  if (/^(123456|1234567|12345678|123456789|1234567890|123123|654321|111111|000000|senha|senha1|senha123|loja123|loja1234|armazem|pet123|qwerty|qwerty123|abc123|admin|admin123)$/.test(fraca)) return false;
+  if (ehSequenciaObviaSenhaCliente(fraca)) return false;
+  if (PALAVRAS_LOJA_SENHA_CLIENTE.some((palavra) =>
+    new RegExp(`^${palavra}\\d*$`).test(fraca))) return false;
+  const dados = contexto && typeof contexto === 'object' ? contexto : {};
+  const digitosTelefone = String(dados.telefone || '').replace(/\D/g, '');
+  if (digitosTelefone.length >= 8) {
+    const variantes = new Set([digitosTelefone]);
+    if ((digitosTelefone.length === 12 || digitosTelefone.length === 13)
+        && digitosTelefone.startsWith('55')) {
+      variantes.add(digitosTelefone.slice(2));
+    }
+    for (const variante of [...variantes]) {
+      if (variante.length === 10 || variante.length === 11) {
+        variantes.add(variante.slice(2)); // sem o DDD
+        variantes.add(`55${variante}`); // com o código do país
+      }
+    }
+    if (variantes.has(fraca)) return false;
+  }
+  const comecoEmail = formaFracaSenhaCliente(
+    String(dados.email || '').split('@')[0]);
+  const primeiraParteEmail = formaFracaSenhaCliente(
+    String(dados.email || '').split('@')[0].split(/[._-]/)[0]);
+  for (const base of new Set([comecoEmail, primeiraParteEmail])) {
+    if (base.length >= 3
+        && new RegExp(`^${base}\\d*$`).test(fraca)) return false;
+  }
+  if (/^(.)\1+$/.test(fraca)) return false;
+  const caracteres = [...s.toLowerCase()];
+  if (new Set(caracteres).size <= 2) return false;
+  if (/^(.{1,3})\1+$/u.test(s.toLowerCase())) return false;
+  if (fraca && /^(.{1,3})\1+$/.test(fraca)) return false;
+  return true;
 }
 function camposObrigatoriosCliente(prefixo, incluirConta) {
   const valor = (sufixo) => document.getElementById(`${prefixo}-${sufixo}`)?.value || '';
@@ -10171,7 +10659,7 @@ function camposObrigatoriosCliente(prefixo, incluirConta) {
     { id: `${prefixo}-bairro`, rotulo: 'bairro de verdade', valido: () => bairroPedidoValidoCliente(valor('bairro')) },
     { id: `${prefixo}-cidade`, rotulo: 'cidade de verdade (pelo menos duas letras)', valido: () => cidadeClienteValida(valor('cidade')) },
     ...(incluirConta ? [
-      { id: `${prefixo}-senha`, rotulo: 'senha válida (pelo menos 6 caracteres, sem espaço nas pontas e não óbvia)', valido: () => senhaClienteValida(valor('senha')) },
+      { id: `${prefixo}-senha`, rotulo: 'senha válida (pelo menos 6 caracteres, sem espaço nas pontas e não óbvia)', valido: () => senhaClienteValida(valor('senha'), { email: valor('email'), telefone: telefoneDoCampo(`${prefixo}-telefone`) }) },
       { id: `${prefixo}-confirmar-senha`, rotulo: 'confirmação da senha igual à senha', valido: () => valor('senha').length >= 6 && document.getElementById(`${prefixo}-confirmar-senha`)?.value === valor('senha') },
     ] : []),
   ];
@@ -10206,6 +10694,100 @@ function atualizarFaltandoCliente(prefixo, incluirConta) {
   }
   return faltando;
 }
+// Erro que voltou do servidor num formulário de conta: o servidor
+// diz QUAIS campos são (`campos` no JSON do erro — e-mail duplicado,
+// senha atual incorreta, cidade×CEP incoerentes...), e a tela
+// destaca cada um, escreve o motivo embaixo do campo ligado por
+// aria-describedby e leva o foco ao primeiro. Antes era só o toast:
+// quem usa teclado/leitor de tela não sabia qual campo corrigir, e
+// o destaque da lista do que falta não cobria erro do servidor.
+// Editar o campo limpa a marca dele (o motivo velho não fica
+// pendurado depois da correção).
+function limparErroCampoConta(campo) {
+  if (!campo) return;
+  campo.classList.remove('campo-faltando');
+  campo.removeAttribute('aria-invalid');
+  const erroId = `${campo.id}-erro`;
+  const descritos = (campo.getAttribute('aria-describedby') || '')
+    .split(/\s+/).filter((id) => id && id !== erroId);
+  if (descritos.length) {
+    campo.setAttribute('aria-describedby', descritos.join(' '));
+  } else {
+    campo.removeAttribute('aria-describedby');
+  }
+  const aviso = document.getElementById(erroId);
+  if (aviso) { aviso.textContent = ''; aviso.hidden = true; }
+}
+function marcarErroCampoConta(idCampo, mensagem) {
+  const campo = document.getElementById(idCampo);
+  if (!campo) return null;
+  campo.classList.add('campo-faltando');
+  campo.setAttribute('aria-invalid', 'true');
+  let aviso = document.getElementById(`${idCampo}-erro`);
+  if (!aviso) {
+    aviso = document.createElement('p');
+    aviso.id = `${idCampo}-erro`;
+    aviso.className = 'erro-campo';
+    aviso.setAttribute('role', 'status');
+    aviso.setAttribute('aria-live', 'polite');
+    const rotulo = campo.closest('label');
+    if (rotulo) rotulo.insertAdjacentElement('afterend', aviso);
+    else campo.insertAdjacentElement('afterend', aviso);
+  }
+  aviso.textContent = mensagem;
+  aviso.hidden = false;
+  const descritos = (campo.getAttribute('aria-describedby') || '')
+    .split(/\s+/).filter(Boolean);
+  if (!descritos.includes(aviso.id)) descritos.push(aviso.id);
+  campo.setAttribute('aria-describedby', descritos.join(' '));
+  if (!campo.dataset.erroContaLigado) {
+    campo.dataset.erroContaLigado = '1';
+    campo.addEventListener('input', () => limparErroCampoConta(campo));
+  }
+  return campo;
+}
+// mapa: nome do campo no servidor -> id do campo nesta tela.
+// Devolve true se destacou algum campo (quem chamou mostra o toast
+// do mesmo jeito: o motivo aparece nos dois lugares).
+function destacarErroServidorConta(erro, mapa) {
+  const dados = (erro && erro.dados) || {};
+  const campos = Array.isArray(dados.campos) ? dados.campos
+    : (dados.campo ? [dados.campo] : []);
+  const ids = campos.map((campo) => mapa[campo]).filter(Boolean);
+  if (!ids.length) return false;
+  // Marca anterior de outro campo do mesmo formulário sai: só o
+  // erro de agora fica destacado.
+  const form = document.getElementById(ids[0])?.closest('form');
+  if (form) {
+    form.querySelectorAll('[aria-invalid="true"]').forEach((campo) => {
+      if (!ids.includes(campo.id)) limparErroCampoConta(campo);
+    });
+  }
+  let primeiro = null;
+  for (const id of ids) {
+    const campo = marcarErroCampoConta(id, erro.message);
+    if (campo && !primeiro) primeiro = campo;
+  }
+  if (primeiro) {
+    primeiro.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    primeiro.focus({ preventScroll: true });
+  }
+  return !!primeiro;
+}
+// Mapas dos formulários de conta do cliente (cadastro e Meus dados
+// compartilham os sufixos; login e trocas têm os próprios ids).
+function mapaErroContaCliente(prefixo) {
+  return {
+    nome: `${prefixo}-nome`, email: `${prefixo}-email`,
+    telefone: `${prefixo}-telefone`, cep: `${prefixo}-cep`,
+    endereco: `${prefixo}-endereco`, numero: `${prefixo}-numero`,
+    bairro: `${prefixo}-bairro`, cidade: `${prefixo}-cidade`,
+    complemento: `${prefixo}-complemento`,
+    ponto_referencia: `${prefixo}-referencia`,
+    senha: `${prefixo}-senha`,
+  };
+}
+
 // Antes de enviar: se falta algo, não chama o servidor, destaca os
 // campos, mostra a lista e leva a pessoa ao primeiro que falta.
 function conferirCadastroCompleto(prefixo, incluirConta) {
@@ -10521,7 +11103,7 @@ function capturarRascunhoPerfilCliente() {
   const esperado = perfilClienteEsperado;
   const texto = (v) => String(v || '').trim();
   const digitos = (v) => String(v || '').replace(/\D/g, '');
-  const semNumeroEsperado = /^s\/?n$/i.test(texto(esperado.numero));
+  const semNumeroEsperado = ehSemNumeroCliente(esperado.numero);
   const sujo = texto(valores.nome) !== texto(esperado.nome)
     || digitos(valores.telefone) !== digitos(esperado.telefone)
     || valores.cep !== cepDigitosCliente(esperado.cep)
@@ -10600,7 +11182,7 @@ function preencherPerfilCliente(c) {
   document.getElementById('perfil-nome').value = c.nome || '';
   preencherTelefone('perfil-telefone', c.telefone || '');
   document.getElementById('perfil-endereco').value = c.endereco || '';
-  document.getElementById('perfil-sem-numero').checked = /^s\/?n$/i.test(String(c.numero || '').trim());
+  document.getElementById('perfil-sem-numero').checked = ehSemNumeroCliente(c.numero);
   document.getElementById('perfil-numero').value = document.getElementById('perfil-sem-numero').checked ? '' : (c.numero || '');
   alternarSemNumero('perfil');
   document.getElementById('perfil-bairro').value = c.bairro || '';
@@ -10614,6 +11196,52 @@ function preencherPerfilCliente(c) {
   // Conta antiga incompleta: a lista já mostra o que falta completar
   // para conseguir salvar o perfil (entrar e ver pedidos segue normal).
   atualizarFaltandoCliente('perfil', false);
+}
+
+// Depois de salvar Meus dados, o formulário repovoa com a resposta
+// do servidor nos campos que a pessoa NÃO mexeu durante o envio: o
+// servidor normaliza (espaço duplo/invisível colapsa, telefone/CEP
+// canonizam) e, sem repovoar, a tela ficava diferente do esperado
+// novo — Sair pedia descartar "alterações não salvas" e o F5
+// restaurava o aviso sem a pessoa ter mexido em nada (rascunho
+// fantasma). Campo digitado durante o envio fica como digitado e
+// vira rascunho de verdade na captura seguinte.
+function repovoarPerfilClienteAposSalvar(c, enviados) {
+  const simples = [
+    ['perfil-nome', 'nome', c.nome],
+    ['perfil-endereco', 'endereco', c.endereco],
+    ['perfil-bairro', 'bairro', c.bairro],
+    ['perfil-cidade', 'cidade', c.cidade],
+    ['perfil-complemento', 'complemento', c.complemento],
+    ['perfil-referencia', 'ponto_referencia',
+      c.ponto_referencia || c.referencia],
+  ];
+  for (const [id, chave, valor] of simples) {
+    const campo = document.getElementById(id);
+    if (campo && campo.value === enviados[chave]) {
+      campo.value = valor || '';
+    }
+  }
+  if (telefoneDoCampo('perfil-telefone') === enviados.telefone) {
+    preencherTelefone('perfil-telefone', c.telefone || '');
+  }
+  const campoCep = document.getElementById('perfil-cep');
+  if (cepDigitosCliente(campoCep.value) === enviados.cep) {
+    cancelarBuscaCep('perfil');
+    cepUltimaBusca.perfil = cepDigitosCliente(c.cep);
+    cepBuscaBemSucedida.perfil = cepUltimaBusca.perfil.length === 8;
+    campoCep.value = c.cep ? formatarCepCliente(c.cep) : '';
+  }
+  const campoNumero = document.getElementById('perfil-numero');
+  if (semNumeroMarcado('perfil') === enviados.sem_numero
+      && (enviados.sem_numero || campoNumero.value === enviados.numero)) {
+    document.getElementById('perfil-sem-numero').checked =
+      ehSemNumeroCliente(c.numero);
+    campoNumero.value = ehSemNumeroCliente(c.numero) ? '' : (c.numero || '');
+    alternarSemNumero('perfil');
+  }
+  atualizarFaltandoCliente('perfil', false);
+  atualizarContadoresConta();
 }
 
 async function atualizarConta(abaDesejada = null) {
@@ -11095,7 +11723,11 @@ async function loginCliente(event) {
       : `Bem-vindo(a), ${r.cliente.nome}!`, false, saiuLojista ? 6000 : 3500);
     atualizarBotaoConta();
     if (!voltarAoCheckoutAposLogin()) atualizarConta();
-  } catch (e) { toast(e.message); }
+  } catch (e) {
+    destacarErroServidorConta(e,
+      { email: 'login-email', senha: 'login-senha' });
+    toast(e.message);
+  }
 }
 
 async function registrarCliente(event) {
@@ -11132,7 +11764,10 @@ async function registrarCliente(event) {
       : 'Conta criada com sucesso!', false, saiuLojista ? 6000 : 3500);
     atualizarBotaoConta();
     if (!voltarAoCheckoutAposLogin()) atualizarConta();
-  } catch (e) { toast(e.message); }
+  } catch (e) {
+    destacarErroServidorConta(e, mapaErroContaCliente('reg'));
+    toast(e.message);
+  }
   finally {
     enviosEnderecoEmAndamento.reg = false;
     atualizarBotaoEnvioCep('reg');
@@ -11175,6 +11810,10 @@ async function salvarDadosCliente(event) {
     await aguardarBuscaCep('perfil');
     if (tokenCliente() !== token) return;
     if (!conferirCadastroCompleto('perfil', false)) return;
+    // Foto do que vai ser enviado: ao voltar, só repovoa com a
+    // resposta o campo que continuar igual a ela (o digitado
+    // durante o envio não é sobrescrito).
+    const valoresEnviados = valoresPerfilClienteDaTela();
     const c = await api('/api/auth/perfil', { metodo: 'PUT', corpo: {
       nome: document.getElementById('perfil-nome').value,
       telefone: telefoneDoCampo('perfil-telefone'),
@@ -11194,6 +11833,7 @@ async function salvarDadosCliente(event) {
     if (tokenCliente() !== token) return; // conta trocou: tela é da nova
     perfilClienteEsperado = fotoPerfilClienteTela(c);
     tokenPerfilClienteTela = token;
+    repovoarPerfilClienteAposSalvar(c, valoresEnviados);
     capturarRascunhoPerfilCliente(); // salvou: rascunho some (ou guarda o que digitou durante)
     document.getElementById('conta-titulo').textContent = `Olá, ${c.nome}!`;
     guardarNomeCliente(c.nome);
@@ -11218,6 +11858,7 @@ async function salvarDadosCliente(event) {
       guardarNomeCliente(e.dados.perfil_atual.nome);
       toast(e.message, false, 9000);
     } else {
+      destacarErroServidorConta(e, mapaErroContaCliente('perfil'));
       toast(e.message);
     }
   }
@@ -11317,7 +11958,9 @@ async function trocarEmailCliente(event) {
   const novoEmail = document.getElementById('perfil-novo-email').value.trim();
   const confirmarEmail = document.getElementById('perfil-confirmar-novo-email').value.trim();
   if (novoEmail.toLowerCase() !== confirmarEmail.toLowerCase()) {
-    toast('O novo e-mail e a confirmação não são iguais. Confira os dois — sem recuperação de senha, e-mail errado perde a conta.');
+    const mensagem = 'O novo e-mail e a confirmação não são iguais. Confira os dois — sem recuperação de senha, e-mail errado perde a conta.';
+    marcarErroCampoConta('perfil-confirmar-novo-email', mensagem);
+    toast(mensagem);
     document.getElementById('perfil-confirmar-novo-email').focus();
     return;
   }
@@ -11347,7 +11990,14 @@ async function trocarEmailCliente(event) {
     if (!await tratarFalhaTrocaCredencial({
       erro: e, token, tipo: 'email', ehAdmin: false,
       form: event.target, novoEmail,
-    }) && tokenCliente() === token) toast(e.message);
+    }) && tokenCliente() === token) {
+      destacarErroServidorConta(e, {
+        novo_email: 'perfil-novo-email',
+        confirmar_novo_email: 'perfil-confirmar-novo-email',
+        senha_atual: 'perfil-email-senha',
+      });
+      toast(e.message);
+    }
   }
 }
 
@@ -11355,11 +12005,29 @@ async function trocarSenhaCliente(event) {
   event.preventDefault();
   const nova = document.getElementById('perfil-nova-senha').value;
   if (nova !== document.getElementById('perfil-confirmar-senha').value) {
+    marcarErroCampoConta('perfil-confirmar-senha',
+      'A nova senha e a confirmação não são iguais.');
     toast('A nova senha e a confirmação não são iguais.');
+    document.getElementById('perfil-confirmar-senha').focus();
     return;
   }
   if (nova && nova === document.getElementById('perfil-senha-atual').value) {
+    marcarErroCampoConta('perfil-nova-senha',
+      'A nova senha precisa ser diferente da senha atual.');
     toast('A nova senha precisa ser diferente da senha atual.');
+    document.getElementById('perfil-nova-senha').focus();
+    return;
+  }
+  // Senha óbvia conferida na tela igual ao cadastro (contexto: o
+  // e-mail atual da conta; o telefone o servidor confere com o
+  // gravado). Sem isso, "123456" só era recusada depois do envio.
+  if (!senhaClienteValida(nova, {
+    email: document.getElementById('perfil-email-atual')?.textContent || '',
+  })) {
+    const mensagem = MENSAGEM_SENHA_CLIENTE.replace('A senha', 'A nova senha');
+    marcarErroCampoConta('perfil-nova-senha', mensagem);
+    toast(mensagem);
+    document.getElementById('perfil-nova-senha').focus();
     return;
   }
   const token = tokenCliente();
@@ -11384,7 +12052,13 @@ async function trocarSenhaCliente(event) {
   } catch (e) {
     if (!await tratarFalhaTrocaCredencial({
       erro: e, token, tipo: 'senha', ehAdmin: false, form: event.target,
-    }) && tokenCliente() === token) toast(e.message);
+    }) && tokenCliente() === token) {
+      destacarErroServidorConta(e, {
+        senha_atual: 'perfil-senha-atual',
+        nova_senha: 'perfil-nova-senha',
+      });
+      toast(e.message);
+    }
   }
 }
 
@@ -11399,6 +12073,17 @@ async function solicitarAcesso(event) {
       !== document.getElementById('sol-confirmar-senha').value) {
     toast('A senha e a confirmação não são iguais.');
     document.getElementById('sol-confirmar-senha').focus();
+    return;
+  }
+  // Mesma conferência de senha óbvia do cadastro do cliente, com o
+  // e-mail/telefone deste formulário (igual ao servidor).
+  if (!senhaClienteValida(document.getElementById('sol-senha').value, {
+    email: document.getElementById('sol-email').value,
+    telefone: telefoneDoCampo('sol-telefone'),
+  })) {
+    marcarErroCampoConta('sol-senha', MENSAGEM_SENHA_CLIENTE);
+    toast(MENSAGEM_SENHA_CLIENTE);
+    document.getElementById('sol-senha').focus();
     return;
   }
   const foto = fotoFormulario(event.target);
@@ -12277,9 +12962,10 @@ function resumoOpcoesAdmin(p) {
     const promo = promoDoItemCliente(v);
     const emPromo = !!(promo && promo.ativa);
     const promoVigente = !!(promo && promo.vigente);
-    return `${esc(v.rotulo)}: ${promoVigente ? `<span class="preco-antigo">${fmt(v.preco)}</span> ${fmt(v.preco_promocional)}` : fmt(precoVarianteVigente(p, v))} · estoque ${v.estoque}${emPromo && !(p.ativo === 0 || p.ativo === false) ? ' · em promoção' : promoVigente ? (p.ativo === 0 || p.ativo === false) ? ' · promoção vigente, produto inativo' : !(v.estoque > 0) ? ' · promoção vigente, esgotado' : ' · preço promocional vigente, desconto menor que 1% (fora das ofertas)' : ''}`;
+    const revisaoOpcao = !precoVendavelCliente(precoVarianteVigente(p, v));
+    return `${esc(v.rotulo)}: ${revisaoOpcao ? 'preço em revisão (corrija o preço da opção)' : promoVigente ? `<span class="preco-antigo">${fmt(v.preco)}</span> ${fmt(v.preco_promocional)}` : fmt(precoVarianteVigente(p, v))} · estoque ${estoqueDisponivelCliente(v.estoque)}${emPromo && !(p.ativo === 0 || p.ativo === false) ? ' · em promoção' : promoVigente ? (p.ativo === 0 || p.ativo === false) ? ' · promoção vigente, produto inativo' : !(v.estoque > 0) ? ' · promoção vigente, esgotado' : ' · preço promocional vigente, desconto menor que 1% (fora das ofertas)' : ''}`;
   }).join(' · ');
-  return `<br><small class="muted opcoes-admin">${variantes.length} opção(ões) · estoque total ${estoqueTotal} — ${opcoes}</small>`;
+  return `<br><small class="muted opcoes-admin">${variantes.length} ${variantes.length === 1 ? 'opção' : 'opções'} · estoque total ${estoqueTotal} — ${opcoes}</small>`;
 }
 // Preço na lista do lojista (NÃO é o cartão do cliente — esse usa
 // resumoPrecoProduto direto e não muda aqui): promoção VIGENTE
@@ -12294,11 +12980,19 @@ function precoAdminHtml(p) {
     if (promo && promo.vigente) {
       return `<span class="preco-antigo">${fmt(promo.base)}</span> <strong>${fmt(promo.preco)}</strong>`;
     }
+    // Preço legado fora dos centavos/teto: o lojista vê que precisa
+    // corrigir, em vez do valor arredondado que não vende.
+    if (!precoVendavelCliente(precoVigente(p))) {
+      return '<strong>Preço em revisão</strong> <small class="muted">· corrija o preço para voltar a vender</small>';
+    }
     return `<strong>${fmt(precoVigente(p))}</strong>`;
   }
   const resumo = resumoPrecoProduto(p);
+  if (resumo.emRevisao) {
+    return '<strong>Preço em revisão</strong> <small class="muted">· corrija o preço das opções para voltar a vender</small>';
+  }
   if (!resumo.esgotado) {
-    return `${resumo.base != null ? `<span class="preco-antigo">${fmt(resumo.base)}</span> ` : ''}<strong><small class="muted">a partir de </small>${fmt(resumo.preco)}</strong>`;
+    return `${resumo.base != null ? `<span class="preco-antigo">${fmt(resumo.base)}</span> ` : ''}<strong>${resumo.aPartirDe ? '<small class="muted">a partir de </small>' : ''}${fmt(resumo.preco)}</strong>`;
   }
   // Todas as opções esgotadas: "Esgotado" sem esconder o preço —
   // "a partir de" o menor entre as opções, contando a promoção
@@ -12314,7 +13008,10 @@ function precoAdminHtml(p) {
   }).sort((a, b) => a.preco - b.preco
     || Number(b.base != null) - Number(a.base != null));
   const menor = opcoes[0];
-  return `<strong>Esgotado</strong> · ${menor.base != null ? `<span class="preco-antigo">${fmt(menor.base)}</span> ` : ''}<strong><small class="muted">a partir de </small>${fmt(menor.preco)}</strong>`;
+  // Mesmo critério do cartão: "a partir de" só com 2+ preços
+  // distintos (aqui entre todas, porque nenhuma tem estoque).
+  const precosDistintos = new Set(opcoes.map((o) => centavosDe(o.preco)));
+  return `<strong>Esgotado</strong> · ${menor.base != null ? `<span class="preco-antigo">${fmt(menor.base)}</span> ` : ''}<strong>${precosDistintos.size > 1 ? '<small class="muted">a partir de </small>' : ''}${fmt(menor.preco)}</strong>`;
 }
 
 // Lista do lojista paginada no servidor (etapa 3): busca, filtro
@@ -13655,7 +14352,9 @@ function limparFormProduto() {
 // ---------------------------------------------------------------------------
 // Editor de variações do produto (área do lojista): linhas com rótulo,
 // preço e estoque. O lojista adiciona e remove linhas à vontade; ao
-// salvar, as linhas viram o array `variantes` do produto.
+// salvar, as linhas viram o array `variantes` do produto. O
+// maxlength do rótulo é dobrado (120): o navegador conta emoji
+// como 2, mas o teto é 60 caracteres visíveis (servidor confere).
 // ---------------------------------------------------------------------------
 function renderEditorVariantes(lista) {
   const el = document.getElementById('variantes-editor');
@@ -13667,7 +14366,7 @@ function linhaVariante(v = {}) {
   const valorData = (valor) => esc(String(valor || '').replace(' ', 'T').slice(0, 16));
   return `
   <div class="variante-linha" data-variante-id="${v.id ?? ''}">
-    <label class="variante-campo">Opção <input type="text" class="var-rotulo" placeholder="Rótulo (ex.: 15kg)" maxlength="60" value="${esc(v.rotulo ?? '')}"></label>
+    <label class="variante-campo">Opção <input type="text" class="var-rotulo" placeholder="Rótulo (ex.: 15kg)" maxlength="120" value="${esc(v.rotulo ?? '')}"></label>
     <label class="variante-campo">Preço (R$) <span class="campo-dinheiro-wrap"><input type="text" inputmode="decimal" autocomplete="off" class="campo-dinheiro var-preco" placeholder="0,00" value="${textoDinheiro(v.preco)}"><small class="previa-dinheiro"></small></span></label>
     <label class="variante-campo">Preço promocional da opção (R$, opcional) <span class="campo-dinheiro-wrap"><input type="text" inputmode="decimal" autocomplete="off" class="campo-dinheiro var-promo" placeholder="0,00" value="${textoDinheiro(v.preco_promocional)}"><small class="previa-dinheiro"></small></span></label>
     <label class="variante-campo">Estoque <input type="number" class="var-estoque" min="0" max="${Math.max(1000000, Number(v.estoque) || 0)}" step="1" placeholder="0" value="${v.estoque ?? ''}"></label>
@@ -13753,6 +14452,7 @@ async function editarProduto(id, opcoes = {}) {
   // Busca a versão atual no servidor: a lista paginada pode não ter
   // este produto baixado, e a versão precisa ser a de agora.
   let p = produtosAdminCache.get(id);
+  const avisosAbertura = [];
   try {
     p = await api(`/api/admin/produtos/${id}`, { token });
     if (aberturaDescartada()) return;
@@ -13781,6 +14481,12 @@ async function editarProduto(id, opcoes = {}) {
       return;
     }
     if (!p) { toast(e.message); return; }
+    // Busca falhou (rede/servidor, não 404) e o formulário abre com
+    // a cópia deste aparelho: avisa que a versão NÃO foi confirmada
+    // no servidor — ela pode estar velha, e salvar por cima de
+    // edição de outro aparelho pode ser recusado ou desfazer o
+    // outro. Sem o aviso, parecia a versão de agora.
+    avisosAbertura.push('não consegui confirmar a versão atual deste produto no servidor — o formulário abriu com a cópia que já estava neste aparelho, que pode estar desatualizada. Confira os dados antes de salvar e, se puder, toque em Editar de novo quando a conexão voltar');
   }
   document.getElementById('prod-id').value = p.id;
   versaoProdutoEditando = p.versao ?? null;
@@ -13790,7 +14496,24 @@ async function editarProduto(id, opcoes = {}) {
   definirCampoDinheiro('prod-promo', p.preco_promocional);
   document.getElementById('prod-promo-inicio').value = p.promo_inicio || '';
   document.getElementById('prod-promo-fim').value = p.promo_fim || '';
-  document.getElementById('prod-categoria').value = p.categoria_id ?? '';
+  // Categoria criada em outro aparelho pode não estar no seletor
+  // deste (a lista daqui é anterior): pôr o id num seletor sem a
+  // opção caía para "Sem categoria" como base do formulário, e
+  // salvar tirava o produto da categoria nova em silêncio. A
+  // categoria entra como opção temporária com o nome que a API
+  // mandou (categoria_nome), escolhida — quando a lista recarregar,
+  // a opção de verdade assume o lugar dela.
+  const selCategoriaProduto = document.getElementById('prod-categoria');
+  if (p.categoria_id != null && p.categoria_id !== ''
+      && ![...selCategoriaProduto.options]
+        .some((o) => o.value === String(p.categoria_id))) {
+    const opcao = document.createElement('option');
+    opcao.value = String(p.categoria_id);
+    opcao.textContent = p.categoria_nome || 'Categoria atual do produto';
+    selCategoriaProduto.appendChild(opcao);
+    avisosAbertura.push(`a categoria "${p.categoria_nome || 'atual'}" deste produto ainda não estava na lista deste aparelho — ela ficou escolhida no formulário, confira antes de salvar`);
+  }
+  selCategoriaProduto.value = p.categoria_id ?? '';
   // Estoque atual acima do teto (devolução de cancelamento) não
   // trava o formulário: o max do campo acompanha o valor atual
   // para salvar só o preço com o estoque inalterado; o servidor
@@ -13811,6 +14534,9 @@ async function editarProduto(id, opcoes = {}) {
   assinaturaBaseFormProduto = assinaturaFormProduto();
   capturarRascunhosProdutosAdmin();
   window.scrollTo(0, 0);
+  if (avisosAbertura.length) {
+    toast(`Atenção: ${avisosAbertura.join('; ')}.`, false, 12000);
+  }
   // Teclado acompanha: Editar leva o foco para o formulário (nome),
   // não só rola a página largando o foco na lista.
   document.getElementById('prod-nome').focus({ preventScroll: true });
@@ -14243,7 +14969,8 @@ async function reduzirFoto(arquivo) {
   if (!pareceImagem) return arquivo; // o servidor recusa com mensagem clara
   // Foto animada (GIF, PNG animado e WebP animado) vai ORIGINAL,
   // igual ao protótipo: reduzir pelo canvas viraria JPEG parado sem
-  // aviso. Até 2 MB sobe como está; acima disso recusa avisando,
+  // aviso. Até 2 MB sobe como está (o servidor tira EXIF/metadados
+  // sem matar a animação); acima disso recusa avisando,
   // em vez de matar a animação calado.
   // Quem decide é o CONTEÚDO, nunca o nome/tipo: foto parada
   // renomeada para .gif reduz como foto, e GIF de 1 quadro também.
@@ -14280,7 +15007,9 @@ async function reduzirFoto(arquivo) {
     const altura = bitmap.height || bitmap.naturalHeight;
     const maiorLado = Math.max(largura, altura);
     const escala = Math.min(1, 1200 / maiorLado);
-    // Já é JPEG, já cabe no limite e não precisa reduzir: vai como está.
+    // Já é JPEG, já cabe no limite e não precisa reduzir: vai como
+    // está — o servidor tira EXIF (GPS/câmera) preservando a
+    // orientação antes de gravar em /uploads, que é público.
     if (escala === 1 && arquivo.type === 'image/jpeg'
         && arquivo.size <= LIMITE_FOTO_BYTES) return arquivo;
     const canvas = document.createElement('canvas');
@@ -15861,8 +16590,7 @@ function previsaoGravadaVencidaCliente(texto, agora = new Date()) {
   return false;
 }
 function mensagemWhatsAppStatus(pedido, status, agora = new Date()) {
-  const nome = textoWhatsAppSeguroCliente(
-    String((pedido && pedido.cliente_nome) || '').trim().split(/\s+/)[0] || '');
+  const nome = primeiroNomeWhatsAppCliente(pedido && pedido.cliente_nome);
   const ola = nome ? `Olá, ${nome}!` : 'Olá!';
   const id = pedido && pedido.id;
   const tipo = pedido && pedido.tipo_entrega === 'retirada'
@@ -16485,15 +17213,15 @@ function fmtData(s) {
 }
 
 function mensagemLembreteCliente(c) {
-  const primeiroNome = textoWhatsAppSeguroCliente(
-    String((c && c.nome) || '').trim().split(/\s+/)[0] || '');
+  const primeiroNome = primeiroNomeWhatsAppCliente(c && c.nome);
   const dias = Math.floor(Number(c && c.dias_sem_comprar));
   const tempo = Number.isFinite(dias) && dias > 0
     ? `Faz ${dias} dias da sua última compra com a gente.`
     : 'Faz um tempo da sua última compra com a gente.';
   // Texto neutro: quem comprou retirando ou mora fora de Muriaé
   // não ouve promessa de entrega na casa dele.
-  return `Olá, ${primeiroNome}! Aqui é da S/A Armazém Pet 🐾 ${tempo} Está precisando de ração ou de alguma coisa para o seu pet? É só chamar por aqui!`;
+  const ola = primeiroNome ? `Olá, ${primeiroNome}!` : 'Olá!';
+  return `${ola} Aqui é da S/A Armazém Pet 🐾 ${tempo} Está precisando de ração ou de alguma coisa para o seu pet? É só chamar por aqui!`;
 }
 
 // Desabilitar o botão Lembrar focado larga o foco no corpo:
@@ -16572,7 +17300,7 @@ async function lembrarClienteInterno(chave, botao) {
     toast('Os dados deste cliente mudaram depois que a lista carregou (nome, telefone ou dias da última compra). Nada foi aberto: a lista foi recarregada — confira a mensagem nova e toque em Lembrar de novo.', false, 10000);
     return;
   }
-  const primeiroNome = String(fresco.nome || '').trim().split(/\s+/)[0] || '';
+  const primeiroNome = primeiroNomeWhatsAppCliente(fresco.nome);
   const mensagem = mensagemLembreteCliente(fresco);
   const digitos = telefoneCanonicoCliente(
     fresco.telefone_digitos || fresco.telefone);
@@ -16855,7 +17583,7 @@ function renderAdminCarrinhos() {
         <div class="item-info">
           <strong>${esc(c.nome)}</strong> · ${esc(formatarTelefone(c.telefone))}<br>
           <small class="muted"><span data-tempos-carrinho="${Number(c.cliente_id)}">${esc(textoTemposCarrinhoAdmin(c))}</span> (${fmtData(c.ultima_atividade_em || c.atualizado_em)}) · Total dos itens: ${c.total_a_partir_de ? 'a partir de ' : ''}${fmt(c.total)} <span class="small">(sem a entrega)</span></small>
-          ${c.itens && c.itens.length ? `<br><small>${c.itens.map((item) => `${item.disponivel ? (item.quantidade_disponivel ?? item.quantidade) : item.quantidade}x ${esc(item.nome)}${item.variante_rotulo ? ` — ${esc(item.variante_rotulo)}` : ''}${item.precisa_opcao ? ' (opção a escolher; preço a partir de)' : ''}${item.limitado_ao_estoque ? ` (só ${item.estoque} em estoque — no carrinho estavam ${item.quantidade})` : ''}${item.disponivel ? '' : item.opcao_removida ? ' (opção removida — indisponível agora, nomeado na mensagem e fora do total)' : ' (indisponível agora, nomeado na mensagem e fora do total)'}`).join(' · ')}</small>` : ''}
+          ${c.itens && c.itens.length ? `<br><small>${c.itens.map((item) => `${item.disponivel ? (item.quantidade_disponivel ?? item.quantidade) : item.quantidade}x ${esc(item.nome)}${item.variante_rotulo ? ` — ${esc(item.variante_rotulo)}` : ''}${item.precisa_opcao ? ` (opção a escolher${item.preco_a_partir_de ? '; preço a partir de' : ''})` : ''}${item.limitado_ao_estoque ? ` (só ${item.estoque} em estoque — no carrinho estavam ${item.quantidade})` : ''}${item.disponivel ? '' : item.opcao_removida ? ' (opção removida — indisponível agora, nomeado na mensagem e fora do total)' : ' (indisponível agora, nomeado na mensagem e fora do total)'}`).join(' · ')}</small>` : ''}
         </div>
         <div class="acoes">
           <button class="btn-lembrete-whats" type="button" data-foco-admin="lembrar-carrinho-${Number(c.cliente_id)}" ${temDisponivel ? '' : 'disabled title="Nenhum item deste carrinho está disponível agora"'} onclick="lembrarCarrinho(${Number(c.cliente_id)}, this)">Lembrar no WhatsApp</button>
@@ -16930,7 +17658,7 @@ async function lembrarCarrinhoInterno(clienteId, botao) {
     toast('Preço, estoque, telefone ou os itens deste carrinho mudaram depois que a lista carregou. Nada foi aberto: a lista foi recarregada — confira a mensagem nova e toque em Lembrar de novo.', false, 10000);
     return;
   }
-  const primeiroNome = String(fresco.nome || '').trim().split(/\s+/)[0] || '';
+  const primeiroNome = primeiroNomeWhatsAppCliente(fresco.nome);
   const mensagem = fresco.mensagem_sugerida || '';
   const digitos = telefoneCanonicoCliente(
     fresco.telefone_digitos || fresco.telefone);
@@ -17029,10 +17757,10 @@ function atualizarContadorTabClientes(totalGeral) {
 }
 
 // Contador da aba na entrada do painel, sem baixar a lista toda:
-// uma página de 1 já traz o total geral de cadastrados.
+// somente_total pede só o COUNT ao servidor, sem montar a lista.
 async function atualizarContadorClientesAdmin() {
   const token = tokenAdmin();
-  const r = await api('/api/admin/clientes?pagina=1&por_pagina=1', { token });
+  const r = await api('/api/admin/clientes?somente_total=1', { token });
   if (tokenAdmin() !== token) return; // resposta de antes do Sair
   atualizarContadorTabClientes(r.total_geral ?? r.total);
 }
@@ -19620,13 +20348,17 @@ async function salvarConfig(event) {
   };
   try {
     let cfg;
-    // Horário de hoje já encerrado — especial ou semanal (aplicar
-    // seg–sex encurtando hoje fecha o resto do dia): confirma
+    // Efeito sobre o resto de hoje — especial ou semanal de hoje
+    // já encerrado (aplicar seg–sex encurtando hoje fecha o resto
+    // do dia) e fechar a data de hoje em Feriados: confirma
     // nomeando o efeito e só então reenvia com a flag; nada foi
-    // salvo antes. Os dois podem vir um depois do outro.
+    // salvo antes. Podem vir um depois do outro, cada um uma vez
+    // (fechar hoje suprime o semanal, que nem vale com a data
+    // fechada — não confirma o mesmo efeito duas vezes).
     const confirmacoesHojeEncerrado = {
       especial_hoje_encerrado: ['confirmar_especial_hoje_encerrado', 'feriados'],
       horario_hoje_encerrado: ['confirmar_horario_hoje_encerrado', 'horarios'],
+      data_hoje_fechada: ['confirmar_data_hoje_fechada', 'feriados'],
     };
     for (;;) {
       try {
@@ -19887,28 +20619,63 @@ function senhaAtualEquipeAdmin() {
   const campo = document.getElementById('equipe-senha-atual');
   return campo ? campo.value : '';
 }
-function exigirSenhaAtualEquipeAdmin() {
-  if (senhaAtualEquipeAdmin()) return true;
-  toast('Informe a sua senha atual no campo da aba Equipe para confirmar esta alteração.');
+// Ação da Equipe já confirmada e só esperando a senha atual:
+// aprovar/recusar/remover/adicionar com o campo vazio guarda aqui
+// como repetir (sem pedir a confirmação de novo) e leva o foco
+// para a senha; Enter nela continua a ação. Clicar em outra ação
+// troca/limpa a pendente, e ela só vale para a mesma sessão.
+let acaoEquipePendenteSenha = null;
+function exigirSenhaAtualEquipeAdmin(repetir = null) {
+  if (senhaAtualEquipeAdmin()) {
+    acaoEquipePendenteSenha = null;
+    return true;
+  }
+  acaoEquipePendenteSenha = repetir
+    ? { token: tokenAdmin(), repetir } : null;
+  toast(repetir
+    ? 'Informe a sua senha atual no campo da aba Equipe e toque Enter para continuar esta alteração.'
+    : 'Informe a sua senha atual no campo da aba Equipe para confirmar esta alteração.');
   document.getElementById('equipe-senha-atual')?.focus();
   return false;
 }
-async function recusarTodasSolicitacoes(botao) {
+// Enter na senha atual da Equipe (campo fora de formulário, não
+// fazia nada): com ação pendente, continua ela; sem pendente,
+// avisa que falta tocar na ação — nunca aprova/remove sozinho.
+function confirmarSenhaAtualEquipe(event) {
+  if (event.key !== 'Enter' || event.isComposing) return;
+  event.preventDefault();
+  if (!senhaAtualEquipeAdmin()) {
+    toast('Informe a sua senha atual para aprovar, recusar, adicionar ou remover lojista.');
+    return;
+  }
+  const pendente = acaoEquipePendenteSenha;
+  acaoEquipePendenteSenha = null;
+  if (pendente && pendente.token === tokenAdmin()) {
+    pendente.repetir();
+    return;
+  }
+  toast('Senha atual preenchida. Agora toque em Aprovar, Recusar, Adicionar lojista ou Remover para concluir — o Enter sozinho não altera a equipe.', false, 9000);
+}
+async function recusarTodasSolicitacoes(botao, jaConfirmado = false,
+  idsConfirmados = null) {
+  acaoEquipePendenteSenha = null;
   // Só os pedidos que estão na tela, com a quantidade na confirmação:
   // pedido que chegou depois da lista aberta (ou além do "Mostrar
-  // mais") não é recusado sem o total ter visto.
-  const ids = solicitacoesAdmin.itens.map((s) => s.id);
+  // mais") não é recusado sem o total ter visto. Na repetição pelo
+  // Enter da senha valem os ids já confirmados, não a lista nova.
+  const ids = idsConfirmados || solicitacoesAdmin.itens.map((s) => s.id);
   if (!ids.length) {
     toast('Nenhum pedido na tela para recusar. Recarregue a lista e tente de novo.');
     return;
   }
   const naoMostrados = Math.max(0,
     (solicitacoesAdmin.total || ids.length) - ids.length);
-  if (!confirm(`Recusar os ${ids.length} pedido(s) de acesso pendentes que estão na tela? Quem quiser entrar precisa pedir de novo.`
+  if (!jaConfirmado && !confirm(`Recusar os ${ids.length} pedido(s) de acesso pendentes que estão na tela? Quem quiser entrar precisa pedir de novo.`
     + (naoMostrados
       ? ` Pedido que não está na tela (${naoMostrados} além destes, ou que chegar agora) NÃO é recusado.`
       : ' Pedido que chegar depois desta confirmação não é recusado.'))) return;
-  if (!exigirSenhaAtualEquipeAdmin()) return;
+  if (!exigirSenhaAtualEquipeAdmin(
+    () => recusarTodasSolicitacoes(botao, true, ids))) return;
   await comBotaoCarregando(botao, 'Recusando…', async () => {
     await acaoEquipeComRecarga(
       () => api('/api/admin/solicitacoes/recusar-pendentes',
@@ -19934,13 +20701,15 @@ function identificacaoEquipeAdmin(pessoa) {
     .filter(Boolean);
   return partes.length ? ` (${partes.join(' · ')})` : '';
 }
-async function aprovarSolicitacao(id, botao) {
+async function aprovarSolicitacao(id, botao, jaConfirmado = false) {
+  acaoEquipePendenteSenha = null;
   const solicitacao = solicitacoesAdmin.itens
     .find((s) => String(s.id) === String(id));
   const nome = (solicitacao && solicitacao.nome)
     || (botao && botao.dataset.nome) || 'esta pessoa';
-  if (!confirm(`Aprovar o acesso de ${nome}${identificacaoEquipeAdmin(solicitacao)}? A pessoa passa a entrar como lojista.`)) return;
-  if (!exigirSenhaAtualEquipeAdmin()) return;
+  if (!jaConfirmado && !confirm(`Aprovar o acesso de ${nome}${identificacaoEquipeAdmin(solicitacao)}? A pessoa passa a entrar como lojista.`)) return;
+  if (!exigirSenhaAtualEquipeAdmin(
+    () => aprovarSolicitacao(id, botao, true))) return;
   await comBotaoCarregando(botao, 'Aprovando…', async () => {
     await acaoEquipeComRecarga(
       () => api(`/api/admin/solicitacoes/${id}/aprovar`,
@@ -19951,13 +20720,15 @@ async function aprovarSolicitacao(id, botao) {
   });
 }
 
-async function recusarSolicitacao(id, botao) {
+async function recusarSolicitacao(id, botao, jaConfirmado = false) {
+  acaoEquipePendenteSenha = null;
   const solicitacao = solicitacoesAdmin.itens
     .find((s) => String(s.id) === String(id));
   const nome = (solicitacao && solicitacao.nome)
     || (botao && botao.dataset.nome) || 'esta pessoa';
-  if (!confirm(`Recusar o pedido de acesso de ${nome}${identificacaoEquipeAdmin(solicitacao)}?`)) return;
-  if (!exigirSenhaAtualEquipeAdmin()) return;
+  if (!jaConfirmado && !confirm(`Recusar o pedido de acesso de ${nome}${identificacaoEquipeAdmin(solicitacao)}?`)) return;
+  if (!exigirSenhaAtualEquipeAdmin(
+    () => recusarSolicitacao(id, botao, true))) return;
   await comBotaoCarregando(botao, 'Recusando…', async () => {
     await acaoEquipeComRecarga(
       () => api(`/api/admin/solicitacoes/${id}/recusar`,
@@ -19969,13 +20740,15 @@ async function recusarSolicitacao(id, botao) {
 }
 
 let equipeAdmin = [];
-async function removerLojista(id, botao) {
+async function removerLojista(id, botao, jaConfirmado = false) {
+  acaoEquipePendenteSenha = null;
   // Só o id no onclick (nome ali era XSS armazenado); o nome para a
   // confirmação vem da lista da equipe já carregada.
   const pessoa = equipeAdmin.find((a) => String(a.id) === String(id));
   const nome = pessoa?.nome || '';
-  if (!confirm(`Remover ${nome}${identificacaoEquipeAdmin(pessoa)} da equipe? Ele não vai mais conseguir entrar.`)) return;
-  if (!exigirSenhaAtualEquipeAdmin()) return;
+  if (!jaConfirmado && !confirm(`Remover ${nome}${identificacaoEquipeAdmin(pessoa)} da equipe? Ele não vai mais conseguir entrar.`)) return;
+  if (!exigirSenhaAtualEquipeAdmin(
+    () => removerLojista(id, botao, true))) return;
   await comBotaoCarregando(botao, 'Removendo…', async () => {
     await acaoEquipeComRecarga(
       () => api(`/api/admin/equipe/${id}`,
@@ -19988,13 +20761,28 @@ async function removerLojista(id, botao) {
 
 async function adicionarLojista(event) {
   event.preventDefault();
+  acaoEquipePendenteSenha = null;
   if (document.getElementById('eq-senha').value
       !== document.getElementById('eq-confirmar-senha').value) {
     toast('A senha e a confirmação não são iguais.');
     document.getElementById('eq-confirmar-senha').focus();
     return;
   }
-  if (!exigirSenhaAtualEquipeAdmin()) return;
+  // Mesma conferência de senha óbvia do cadastro do cliente, com o
+  // e-mail/telefone do novo lojista (igual ao servidor).
+  if (!senhaClienteValida(document.getElementById('eq-senha').value, {
+    email: document.getElementById('eq-email').value,
+    telefone: telefoneDoCampo('eq-telefone'),
+  })) {
+    marcarErroCampoConta('eq-senha', MENSAGEM_SENHA_CLIENTE);
+    toast(MENSAGEM_SENHA_CLIENTE);
+    document.getElementById('eq-senha').focus();
+    return;
+  }
+  const formularioEquipe = event.target;
+  if (!exigirSenhaAtualEquipeAdmin(() => adicionarLojista({
+    preventDefault() {}, target: formularioEquipe,
+  }))) return;
   const foto = fotoFormulario(event.target);
   await acaoEquipeComRecarga(
     () => api('/api/admin/equipe', { metodo: 'POST', corpo: {
@@ -20171,16 +20959,27 @@ async function salvarNomeAdmin(event) {
   // descarta a resposta (sem repovoar painel nem mostrar salvo).
   const token = tokenAdmin();
   seqPerfilAdmin++; // carga em voo de antes não desfaz o salvamento
+  const valoresEnviadosAdmin = valoresPerfilAdminDaTela();
   try {
     const eu = await api('/api/admin/perfil', { metodo: 'PUT', corpo: {
-      nome: document.getElementById('perfil-admin-nome').value,
-      telefone: telefoneDoCampo('perfil-admin-telefone'),
+      nome: valoresEnviadosAdmin.nome,
+      telefone: valoresEnviadosAdmin.telefone,
       esperado: perfilAdminLido,
     }, token });
     if (tokenAdmin() !== token) return;
     seqPerfilAdmin++;
     guardarAdminEu(eu);
     perfilAdminLido = snapshotPerfilAdmin(eu);
+    // Idem Meus dados: repovoa com a resposta normalizada o campo
+    // não mexido durante o envio, senão sobra rascunho fantasma.
+    const campoNomeAdmin = document.getElementById('perfil-admin-nome');
+    if (campoNomeAdmin.value === valoresEnviadosAdmin.nome) {
+      campoNomeAdmin.value = eu.nome || '';
+    }
+    if (telefoneDoCampo('perfil-admin-telefone')
+        === valoresEnviadosAdmin.telefone) {
+      preencherTelefone('perfil-admin-telefone', eu.telefone || '');
+    }
     capturarRascunhoPerfilAdmin(); // novo e-mail digitado continua guardado
     document.getElementById('admin-quem').textContent =
       `Olá, ${eu.nome} · ${eu.papel === 'total' ? 'Administrador total' : 'Lojista'}`;
@@ -20241,6 +21040,17 @@ async function trocarSenhaAdmin(event) {
   }
   if (nova && nova === document.getElementById('perfil-admin-senha-atual').value) {
     toast('A nova senha precisa ser diferente da senha atual.');
+    return;
+  }
+  // Senha óbvia conferida na tela igual à troca do cliente
+  // (contexto: o e-mail atual; telefone o servidor confere).
+  if (!senhaClienteValida(nova, {
+    email: document.getElementById('perfil-admin-email-atual')?.textContent || '',
+  })) {
+    const mensagem = MENSAGEM_SENHA_CLIENTE.replace('A senha', 'A nova senha');
+    marcarErroCampoConta('perfil-admin-nova-senha', mensagem);
+    toast(mensagem);
+    document.getElementById('perfil-admin-nova-senha').focus();
     return;
   }
   const token = tokenAdmin();
