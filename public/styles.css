@@ -2547,3 +2547,21 @@ select:focus-visible, textarea:focus-visible, .produto:focus-visible {
 #aviso-whats-status { display: flex; flex-direction: column; gap: 8px; max-height: 60vh; overflow-y: auto; }
 #aviso-whats-status[hidden] { display: none; }
 .btn-whats-cliente { text-decoration: none; text-align: center; }
+
+/* Alvos de toque de 44px REAFIRMADOS no fim do arquivo: a regra
+   base .btn-small/.pausa-rapida-config (min-height: 40px) vem
+   DEPOIS do media de toque e, com a mesma especificidade,
+   anulava os 44px no celular (aprovar/recusar, remover lojista,
+   cancelar pausa, atalhos de pausa, "+ Outra data", editores de
+   feriado/horário). "Lembrar no WhatsApp" (Lembretes/Carrinhos)
+   e o fechar do pop-up de pedido novo (e das ofertas de
+   andamento) nem estavam na lista: ficavam com ~39-40px e
+   ~40x36px. Este bloco vem por último de propósito. */
+@media (max-width: 1024px), (pointer: coarse) {
+  .btn-small, .pausa-rapida-config, .btn-lembrete-whats,
+  .categoria-admin-controles select,
+  .categoria-admin-controles input[type="number"] {
+    min-height: 44px;
+  }
+  .aviso-pedido-fechar { min-width: 44px; min-height: 44px; }
+}

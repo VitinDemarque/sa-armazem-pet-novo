@@ -684,17 +684,27 @@ function getConfig(chave) {
 function getAllConfig() {
   const out = {};
   for (const chave of Object.keys(PADROES)) out[chave] = getConfig(chave);
-  // Dado legado/manual fora da faixa não vira desconto nem total
-  // quebrado: taxa negativa lê como zero (entrega grátis, nunca
-  // desconto no total), taxa não numérica volta ao padrão e limite
-  // de frete grátis zero/negativo/não numérico volta ao padrão
-  // (zero deixaria TODA entrega grátis, o painel recusa gravar).
-  // O painel mostra já o valor lido assim; salvar grava o certo.
-  const taxaLida = Number(out.taxa_entrega);
-  out.taxa_entrega = Number.isFinite(taxaLida) ? Math.max(0, taxaLida) : 7;
-  const freteLido = Number(out.frete_gratis_acima);
-  out.frete_gratis_acima = Number.isFinite(freteLido) && freteLido > 0
-    ? freteLido : 100;
+  // Dado legado/manual fora da faixa não é cobrado como está:
+  // taxa/limite só valem em centavos exatos dentro do teto do
+  // painel (taxa até R$ 10.000, limite até R$ 1.000.000, limite
+  // maior que zero) — igual ao preço vendável. Fora disso (3 casas
+  // decimais, acima do teto, negativo, texto/vazio) a leitura volta
+  // ao padrão (R$ 7,00 / R$ 100,00) em TODO caminho que lê daqui:
+  // painel, checkout e salvamento de configurações enxergam o
+  // mesmo valor, sem o campo mostrar 7,00 cobrando 7,01 nem o
+  // salvar travar num valor que o painel recusa gravar. Salvar
+  // grava o valor lido assim e o legado some do banco.
+  const dinheiroLegado = (bruto, maximo, padrao, minimo) => {
+    const texto = typeof bruto === 'string' ? bruto.trim() : bruto;
+    const n = texto === '' || texto == null ? NaN : Number(texto);
+    if (!Number.isFinite(n) || n < minimo || n > maximo) return padrao;
+    const centavos = n * 100;
+    return Math.abs(centavos - Math.round(centavos)) < 1e-6
+      ? Math.round(centavos) / 100 : padrao;
+  };
+  out.taxa_entrega = dinheiroLegado(out.taxa_entrega, 10000, 7, 0);
+  out.frete_gratis_acima = dinheiroLegado(
+    out.frete_gratis_acima, 1000000, 100, Number.MIN_VALUE);
   try { out.formas_pagamento = normalizarFormasPagamento(JSON.parse(out.formas_pagamento)); }
   catch { out.formas_pagamento = [...FORMAS_PAGAMENTO_FIXAS]; }
   // Os três interruptores, para a tela de configurações ligar/desligar

@@ -205,7 +205,11 @@ function exigirAdmin(req, res, next) {
     if (!admin) throw new Error('admin inexistente');
     if ((dados.tv || 0) !== (admin.token_versao || 0)) throw new Error('sessão encerrada');
     if (sessaoRevogada(dados)) throw new Error('sessão encerrada no servidor');
-    req.admin = { id: admin.id, nome: admin.nome, email: admin.email, papel: admin.papel || 'lojista', tipo: 'admin', jti: dados.jti, exp: dados.exp };
+    // tv guardado: ação sensível reconfere a versão DEPOIS de
+    // conferir a senha atual (o bcrypt demora e a senha pode ser
+    // trocada/revogada no meio) — sem o tv da sessão não havia
+    // com o que comparar.
+    req.admin = { id: admin.id, nome: admin.nome, email: admin.email, papel: admin.papel || 'lojista', tipo: 'admin', jti: dados.jti, exp: dados.exp, tv: dados.tv || 0 };
     next();
   } catch {
     return res.status(401).json({ erro: 'Sessão inválida ou expirada. Faça login novamente.' });

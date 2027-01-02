@@ -332,6 +332,20 @@ function preencherTelefone(idCampo, valor) {
 // CEP: no cadastro/perfil é o de onde a pessoa mora (qualquer cidade);
 // na entrega do pedido tem que ser de Muriaé (36880-000 a 36889-999).
 // O servidor confere de novo — aqui é só máscara e aviso rápido.
+// Comprimento visível (grafemas), igual ao servidor: emoji conta
+// 1, não 2 — teto de nome/endereço/motivo da pausa conta assim
+// na tela também, e o maxlength dos campos é o dobro do teto
+// para o emoji não ser cortado pelo navegador antes da conta.
+const SEGMENTADOR_GRAFEMAS_CLIENTE = typeof Intl !== 'undefined'
+  && typeof Intl.Segmenter === 'function'
+  ? new Intl.Segmenter('pt-BR', { granularity: 'grapheme' }) : null;
+function comprimentoVisivelCliente(valor) {
+  const texto = String(valor || '');
+  if (!SEGMENTADOR_GRAFEMAS_CLIENTE) return [...texto].length;
+  let total = 0;
+  for (const _parte of SEGMENTADOR_GRAFEMAS_CLIENTE.segment(texto)) total++;
+  return total;
+}
 function cepDigitosCliente(valor) {
   return String(valor || '').replace(/\D/g, '').slice(0, 8);
 }
@@ -795,6 +809,24 @@ function formatarTelefone(valor) {
 }
 
 let config = { taxa_entrega: 7, frete_gratis_acima: 100, formas_pagamento: ['Pix', 'Dinheiro', 'Cartão'], whatsapp: '5532988532033' };
+// Taxa/limite legados fora de centavos exatos ou do teto do painel
+// voltam ao padrão na leitura, igual ao servidor (src/db.js):
+// vitrine, checkout e painel mostram/cobram o mesmo valor, nunca
+// 7,00 na tela com 7,01 no total.
+function dinheiroConfigCliente(bruto, maximo, padrao, minimo) {
+  const texto = typeof bruto === 'string' ? bruto.trim() : bruto;
+  const n = texto === '' || texto == null ? NaN : Number(texto);
+  if (!Number.isFinite(n) || n < minimo || n > maximo) return padrao;
+  const centavos = n * 100;
+  return Math.abs(centavos - Math.round(centavos)) < 1e-6
+    ? Math.round(centavos) / 100 : padrao;
+}
+function taxaEntregaConfigCliente(bruto) {
+  return dinheiroConfigCliente(bruto, 10000, 7, 0);
+}
+function limiteFreteConfigCliente(bruto) {
+  return dinheiroConfigCliente(bruto, 1000000, 100, Number.MIN_VALUE);
+}
 let categorias = [];
 // A faixa só sabe dizer "categoria não encontrada" depois de uma
 // carga de categorias que deu certo: falha de rede na abertura não
@@ -2911,6 +2943,20 @@ function resumoPrecoProduto(p) {
 function nomeItemPedido(i) {
   return i.variante_rotulo ? `${i.nome} — ${i.variante_rotulo}` : i.nome;
 }
+// Valor da linha do pedido: o valor_total_item que o servidor
+// calculou (centavos inteiros) manda em toda tela — confirmação,
+// WhatsApp, Meus pedidos, Pedidos e Clientes. Multiplicar
+// preço×quantidade na tela divergia em item legado de 3 casas
+// (R$ 0,145: WhatsApp 0,14 × telas 0,15). Sem o campo (pedido
+// antigo montado na tela), volta à multiplicação.
+function valorTotalItemPedido(item) {
+  const valor = item ? Number(item.valor_total_item) : NaN;
+  if (item && item.valor_total_item != null && Number.isFinite(valor)) {
+    return valor;
+  }
+  return (Number(item && item.preco) || 0)
+    * (Number(item && item.quantidade) || 0);
+}
 
 // "2026-12-19 13:17:03" (banco) e "2026-12-10T09:00" (promoção)
 // viram "19/12/2026 às 13:17": data do pedido nunca aparece crua
@@ -3064,16 +3110,15 @@ function textoPagamentos() {
   return `${nomes.slice(0, -1).join(', ')} ou ${nomes[nomes.length - 1]}`;
 }
 function limiteFreteGratis() {
-  const limite = Number(config.frete_gratis_acima);
-  return Number.isFinite(limite) && limite > 0 ? limite : 0;
+  return limiteFreteConfigCliente(config.frete_gratis_acima);
 }
 // Entrega sempre grátis: taxa R$ 0,00 (o modo que a própria tela de
-// configurações sugere) OU limite R$ 0,00 em config antiga. Nesse
-// modo nenhum texto pode dizer "a partir de R$ X" nem "faltam R$ X":
+// configurações sugere). Limite legado zero/torto já voltou ao
+// padrão na leitura, então não é mais um modo à parte. Nesse modo
+// nenhum texto pode dizer "a partir de R$ X" nem "faltam R$ X":
 // é só "frete grátis", sem barra de progresso.
 function entregaSempreGratis() {
-  const taxa = Number(config.taxa_entrega);
-  return !(Number.isFinite(taxa) && taxa > 0) || limiteFreteGratis() <= 0;
+  return !(taxaEntregaConfigCliente(config.taxa_entrega) > 0);
 }
 function fraseFreteGratis() {
   return entregaSempreGratis()
@@ -3084,7 +3129,7 @@ function textoBanner(texto) {
   const frase = fraseFreteGratis();
   return String(texto || '')
     .replaceAll('{freteGratis}', fmt(limiteFreteGratis()))
-    .replaceAll('{taxaEntrega}', fmt(config.taxa_entrega))
+    .replaceAll('{taxaEntrega}', fmt(taxaEntregaConfigCliente(config.taxa_entrega)))
     .replaceAll('{fraseFrete}', frase)
     .replaceAll('{seloFrete}', frase.charAt(0).toUpperCase() + frase.slice(1))
     .replaceAll('{pagamentos}', textoPagamentos());
@@ -3680,19 +3725,28 @@ function validarHorariosEspeciaisCliente(valor) {
 // Leitura da configuração gravada: sem lista gravada (null) vale o
 // padrão (31/12/2026 até as 14h); lista gravada vale como está
 // (vazia fica vazia), só descartando item torto para nunca quebrar
-// a previsão.
-function normalizarHorariosEspeciaisCliente(valor) {
+// a previsão. Especial cuja data já passou (hora de Muriaé) some
+// da leitura — painel, config e previsão — igual ao servidor e ao
+// protótipo: não acumula vencido nem volta ao salvar (a tela manda
+// a lista já sem ele). Hoje e futuro ficam; data fechada passada
+// continua na lista dela.
+function normalizarHorariosEspeciaisCliente(valor, agora = new Date()) {
+  const sp = partesSaoPauloCliente(agora);
+  const hojeISO = `${sp.ano}-${p2HorarioCliente(sp.mes)}-${p2HorarioCliente(sp.dia)}`;
   if (!Array.isArray(valor)) {
-    return HORARIOS_ESPECIAIS_PADRAO_CLIENTE.map((e) => ({
-      data: e.data,
-      entrega: e.entrega ? [...e.entrega] : null,
-      retirada: e.retirada ? [...e.retirada] : null,
-    }));
+    return HORARIOS_ESPECIAIS_PADRAO_CLIENTE
+      .filter((e) => e.data >= hojeISO)
+      .map((e) => ({
+        data: e.data,
+        entrega: e.entrega ? [...e.entrega] : null,
+        retirada: e.retirada ? [...e.retirada] : null,
+      }));
   }
   const porData = new Map();
   for (const item of valor) {
     if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
     const data = dataFechadaISOCliente(item.data);
+    if (data && data < hojeISO) continue;
     const entrega = periodoValidoCliente(item.entrega);
     const retirada = periodoValidoCliente(item.retirada);
     // Um tipo null é fechamento parcial válido; torto (undefined)
@@ -3800,7 +3854,7 @@ function motivoPausaValidoCliente(valor) {
   const limpo = valor
     .replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '')
     .replace(/\s+/g, ' ').trim();
-  if (limpo.length > MAX_MOTIVO_PAUSA_CLIENTE
+  if (comprimentoVisivelCliente(limpo) > MAX_MOTIVO_PAUSA_CLIENTE
       || /[\u0000-\u001f\u007f]/.test(valor)) return null;
   return limpo;
 }
@@ -4259,7 +4313,7 @@ function textoHorarioCliente(tipo, horarios, datasFechadas, horariosEspeciais,
   const limite = somarDiasCliente(sp.ano, sp.mes, sp.dia, 60);
   const limiteISO = `${limite.ano}-${p2HorarioCliente(limite.mes)}-${p2HorarioCliente(limite.dia)}`;
   const fechadas = new Set(normalizarDatasFechadasCliente(datasFechadas));
-  for (const especial of normalizarHorariosEspeciaisCliente(horariosEspeciais)) {
+  for (const especial of normalizarHorariosEspeciaisCliente(horariosEspeciais, agora)) {
     if (especial.data < hojeISO || especial.data > limiteISO
         || fechadas.has(especial.data)) continue;
     const [ano, mes, dia] = especial.data.split('-').map(Number);
@@ -4334,7 +4388,7 @@ function previsaoRecebimentoCliente(tipo, horarios, agora = new Date(), datasFec
   const hOutro = horariosNorm[tipo === 'retirada' ? 'entrega' : 'retirada'];
   const rotulo = tipo === 'retirada' ? 'retirada' : 'entrega';
   const fechadas = new Set(normalizarDatasFechadasCliente(datasFechadas));
-  const especiais = new Map(normalizarHorariosEspeciaisCliente(horariosEspeciais)
+  const especiais = new Map(normalizarHorariosEspeciaisCliente(horariosEspeciais, agora)
     .map((e) => [e.data, e]));
   const agoraSP = partesSaoPauloCliente(agora);
   const dataDe = (deslocamento) => {
@@ -5227,17 +5281,17 @@ function textoHorarioRetiradaCliente() {
 // o cliente confirmar vendo um total e o pedido sair com outro.
 function aplicarConfig(cfg) {
   config = cfg || config;
-  // Número torto da config nunca vira NaN na tela: taxa/limite são
-  // números finitos (limite 0 = frete grátis sempre, sem barra quebrada).
-  const taxa = Number(config.taxa_entrega);
-  config.taxa_entrega = Number.isFinite(taxa) && taxa >= 0 ? taxa : 0;
-  const limite = Number(config.frete_gratis_acima);
-  config.frete_gratis_acima = Number.isFinite(limite) && limite >= 0 ? limite : 0;
+  // Número torto da config nunca vira NaN nem valor quebrado na
+  // tela: taxa/limite fora de centavos exatos/teto voltam ao padrão
+  // (R$ 7,00 / R$ 100,00), igual à leitura do servidor.
+  config.taxa_entrega = taxaEntregaConfigCliente(config.taxa_entrega);
+  config.frete_gratis_acima = limiteFreteConfigCliente(
+    config.frete_gratis_acima);
   if (!Array.isArray(config.formas_pagamento)) {
     config.formas_pagamento = String(config.formas_pagamento || '')
       .split(',').map((f) => f.trim()).filter(Boolean);
   }
-  // Taxa R$ 0,00 (ou limite R$ 0,00): a faixa só diz que é grátis,
+  // Taxa R$ 0,00: a faixa só diz que é grátis,
   // sem "a partir de" — não há valor mínimo para ganhar o frete.
   document.getElementById('topbar').textContent = entregaSempreGratis()
     ? 'Entrega grátis em Muriaé'
@@ -8026,9 +8080,10 @@ function subtotalCarrinho() {
 
 function taxaEntrega(subtotal, tipo = 'entrega') {
   if (tipo === 'retirada') return 0;
-  if (entregaSempreGratis()) return 0; // taxa R$ 0 ou limite R$ 0
+  if (entregaSempreGratis()) return 0; // taxa R$ 0,00
   const limite = limiteFreteGratis();
-  return centavosDe(subtotal) >= centavosDe(limite) ? 0 : config.taxa_entrega;
+  return centavosDe(subtotal) >= centavosDe(limite)
+    ? 0 : taxaEntregaConfigCliente(config.taxa_entrega);
 }
 function totalComEntrega(subtotal, tipo = 'entrega') {
   return (centavosDe(subtotal) + centavosDe(taxaEntrega(subtotal, tipo))) / 100;
@@ -8113,7 +8168,7 @@ function atualizarCarrinho() {
   }
   const limiteFrete = limiteFreteGratis();
   const subtotalSeguro = Number.isFinite(Number(subtotal)) ? Math.max(0, Number(subtotal)) : 0;
-  // Taxa R$ 0,00 (ou limite R$ 0,00): entrega sempre grátis — nada de
+  // Taxa R$ 0,00: entrega sempre grátis — nada de
   // "Faltam R$ X" nem barra de progresso, só o aviso de frete grátis.
   const sempreGratis = entregaSempreGratis();
   const falta = !sempreGratis && limiteFrete > 0
@@ -8723,13 +8778,21 @@ function manterEnderecoDigitado() {
 // conta): sem ele, o maxlength cortava o texto colado em silêncio
 // (observação de 500 letras parava de aceitar sem dizer por quê;
 // nome/e-mail/endereço da conta idem). Cada campo mostra
-// "usado/limite" e, no limite, avisa que não cabe mais.
+// "usado/limite" e, no limite, avisa que não cabe mais. Campo de
+// texto visível (nome/endereço/observação) traz data-limite-visivel
+// com o teto real em grafemas e maxlength com o dobro de folga
+// para emoji não ser cortado pelo navegador: o contador conta
+// grafemas contra o teto real, igual ao servidor. E-mail/senha
+// seguem contando .length contra o maxlength (formato/segurança).
 function atualizarContadoresCampos(seletor) {
   document.querySelectorAll(seletor).forEach((campo) => {
     const contador = document.getElementById(`contador-${campo.id}`);
     if (!contador) return;
-    const limite = Number(campo.getAttribute('maxlength'));
-    const usados = campo.value.length;
+    const limiteVisivel = Number(campo.getAttribute('data-limite-visivel'));
+    const limite = limiteVisivel > 0
+      ? limiteVisivel : Number(campo.getAttribute('maxlength'));
+    const usados = limiteVisivel > 0
+      ? comprimentoVisivelCliente(campo.value) : campo.value.length;
     contador.textContent = usados >= limite
       ? `${usados}/${limite} — limite atingido`
       : `${usados}/${limite}`;
@@ -9432,6 +9495,19 @@ function identidadeAssinaturaPedido() {
       .replace(/-/g, '+').replace(/_/g, '/'))).id || 'logado');
   } catch (e) { return tokenCliente() ? 'cliente:logado' : 'convidado'; }
 }
+// Itens da assinatura/tentativa pendente na MESMA forma do resumo
+// do servidor: ordenados (remover e readicionar um item muda a
+// ordem do carrinho, não a compra) e opção pela chave do rótulo
+// sem acento/espaço/pontuação ("15 kg" recriada é "15kg") — a tela
+// mais estrita que o servidor gerava chave nova na resposta
+// perdida e o confirmar de novo duplicava pedido e estoque.
+function itensAssinaturaPedido(itens) {
+  return (itens || []).map((i) => ({
+    produto_id: i.produto_id,
+    variante_rotulo: chaveRotuloVarianteCliente(i.variante_rotulo || ''),
+    quantidade: i.quantidade,
+  })).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+}
 function assinaturaPedido(corpo, identidade = identidadeAssinaturaPedido()) {
   // Observação/complemento/referência/troco fora da assinatura e opção
   // pelo rótulo (não pelo id): editar a observação ou a opção ser
@@ -9439,13 +9515,24 @@ function assinaturaPedido(corpo, identidade = identidadeAssinaturaPedido()) {
   // compra — chave nova duplicaria pedido e baixa de estoque.
   const { total_esperado, previsao_esperada, chave_idempotencia,
     observacoes, complemento, ponto_referencia, troco_para, itens, ...dadosDaCompra } = corpo || {};
+  dadosDaCompra.itens = itensAssinaturaPedido(itens);
+  // Identidade entra: convidado x conta são envios diferentes para o
+  // servidor; mesma chave nos dois travava em loop de 409.
+  return JSON.stringify({ identidade, ...dadosDaCompra });
+}
+// Assinatura no formato antigo (ordem do carrinho, rótulo só
+// trim+minúsculas): só para achar a chave guardada por uma versão
+// anterior da tela com tentativa pendente e migrar o registro —
+// atualizar a página no meio da resposta perdida não pode perder
+// a chave e duplicar o pedido.
+function assinaturaPedidoLegada(corpo, identidade) {
+  const { total_esperado, previsao_esperada, chave_idempotencia,
+    observacoes, complemento, ponto_referencia, troco_para, itens, ...dadosDaCompra } = corpo || {};
   dadosDaCompra.itens = (itens || []).map((i) => ({
     produto_id: i.produto_id,
     variante_rotulo: String(i.variante_rotulo || '').trim().toLowerCase(),
     quantidade: i.quantidade,
   }));
-  // Identidade entra: convidado x conta são envios diferentes para o
-  // servidor; mesma chave nos dois travava em loop de 409.
   return JSON.stringify({ identidade, ...dadosDaCompra });
 }
 function resumoAssinaturaPedido(assinatura) {
@@ -9478,7 +9565,7 @@ function lerChavesPedidoGuardadas() {
             && Number.isInteger(Number(i.produto_id))
             && Number.isInteger(Number(i.quantidade))).slice(0, 100).map((i) => ({
             produto_id: Number(i.produto_id),
-            variante_rotulo: String(i.variante_rotulo || '').trim().toLowerCase(),
+            variante_rotulo: chaveRotuloVarianteCliente(i.variante_rotulo || ''),
             quantidade: Number(i.quantidade),
           })) : [],
         };
@@ -9499,11 +9586,7 @@ function guardarChavesPedido(registros) {
   } catch (e) { /* sem armazenamento: vale a chave desta aba */ }
 }
 function itensDaTentativa(corpo) {
-  return ((corpo && corpo.itens) || []).map((i) => ({
-    produto_id: i.produto_id,
-    variante_rotulo: String(i.variante_rotulo || '').trim().toLowerCase(),
-    quantidade: i.quantidade,
-  }));
+  return itensAssinaturaPedido(corpo && corpo.itens);
 }
 // Tentativa enviada cuja resposta se perdeu (sem resposta do
 // servidor): o pedido pode já existir. A conferência do carrinho
@@ -9522,16 +9605,31 @@ function itensTentativaPendente() {
   return porChave;
 }
 function quantidadePendenteDoItem(item, pendentes) {
-  const rotulo = String(item.variante_rotulo || '').trim().toLowerCase();
+  const rotulo = chaveRotuloVarianteCliente(item.variante_rotulo || '');
   return pendentes.get(`${item.produto_id}|${rotulo}`)
     || pendentes.get(`${item.produto_id}|`) || 0;
+}
+// Move o registro guardado no resumo antigo para o resumo novo
+// (mesma chave/quando/pendente/itens): a tentativa pendente de
+// antes da atualização continua reenviando a MESMA chave.
+function migrarRegistroLegadoPedido(guardadas, corpo, identidade, resumoNovo) {
+  const resumoLegado = resumoAssinaturaPedido(
+    assinaturaPedidoLegada(corpo, identidade));
+  if (resumoLegado === resumoNovo || !guardadas[resumoLegado]
+      || guardadas[resumoNovo]) return false;
+  guardadas[resumoNovo] = guardadas[resumoLegado];
+  delete guardadas[resumoLegado];
+  return true;
 }
 function marcarTentativaPedido(corpo, chaveUsada, pendente, identidade) {
   const resumo = resumoAssinaturaPedido(assinaturaPedido(corpo, identidade));
   const guardadas = lerChavesPedidoGuardadas();
+  const migrou = migrarRegistroLegadoPedido(guardadas, corpo, identidade, resumo);
   if (guardadas[resumo] && guardadas[resumo].chave === chaveUsada) {
     guardadas[resumo].pendente = !!pendente;
     guardadas[resumo].itens = itensDaTentativa(corpo);
+    guardarChavesPedido(guardadas);
+  } else if (migrou) {
     guardarChavesPedido(guardadas);
   }
 }
@@ -9539,14 +9637,19 @@ function chaveParaPedido(corpo, identidade) {
   const assinatura = assinaturaPedido(corpo, identidade);
   const resumo = resumoAssinaturaPedido(assinatura);
   // Outra aba já criou a chave desta mesma compra: é ela que vale.
+  // Registro de versão anterior da tela (resumo antigo) migra para
+  // o resumo novo com a mesma chave.
   const guardadas = lerChavesPedidoGuardadas();
+  const migrou = migrarRegistroLegadoPedido(guardadas, corpo, identidade, resumo);
   if (guardadas[resumo]) {
     chavePedidoAtual = guardadas[resumo].chave;
     assinaturaPedidoAtual = assinatura;
+    let guardar = migrou;
     if (!guardadas[resumo].itens || !guardadas[resumo].itens.length) {
       guardadas[resumo].itens = itensDaTentativa(corpo);
-      guardarChavesPedido(guardadas);
+      guardar = true;
     }
+    if (guardar) guardarChavesPedido(guardadas);
     return chavePedidoAtual;
   }
   if (chavePedidoAtual && assinatura === assinaturaPedidoAtual) {
@@ -9586,10 +9689,18 @@ async function obterChavePedido(corpo, identidade) {
 function limparChavePedido(corpo, chaveUsada, identidade) {
   const resumo = resumoAssinaturaPedido(assinaturaPedido(corpo, identidade));
   const guardadas = lerChavesPedidoGuardadas();
-  if (guardadas[resumo] && guardadas[resumo].chave === chaveUsada) {
-    delete guardadas[resumo];
-    guardarChavesPedido(guardadas);
+  // Apaga no resumo novo e no antigo: registro legado da mesma
+  // compra não fica pendente por 24h devolvendo o pedido velho.
+  const resumoLegado = resumoAssinaturaPedido(
+    assinaturaPedidoLegada(corpo, identidade));
+  let apagou = false;
+  for (const r of [resumo, resumoLegado]) {
+    if (guardadas[r] && guardadas[r].chave === chaveUsada) {
+      delete guardadas[r];
+      apagou = true;
+    }
   }
+  if (apagou) guardarChavesPedido(guardadas);
   if (chavePedidoAtual === chaveUsada) {
     chavePedidoAtual = null;
     assinaturaPedidoAtual = '';
@@ -10193,7 +10304,7 @@ function mensagemWhatsApp(pedido) {
   }
   linhas.push('', 'Itens:');
   for (const item of pedido.itens) {
-    linhas.push(`- ${item.quantidade}x ${textoWhatsAppSeguroCliente(nomeItemPedido(item))} — ${fmt(item.valor_total_item != null ? item.valor_total_item : item.preco * item.quantidade)}`);
+    linhas.push(`- ${item.quantidade}x ${textoWhatsAppSeguroCliente(nomeItemPedido(item))} — ${fmt(valorTotalItemPedido(item))}`);
   }
   linhas.push('', `Subtotal: ${fmt(pedido.subtotal)}`);
   if (pedido.tipo_entrega === 'retirada') {
@@ -10333,7 +10444,7 @@ function mostrarConfirmacao(pedido) {
   // e totais — a pessoa confere o que pediu e para onde vai.
   const itensHtml = (pedido.itens || []).map((item) =>
     `<div class="linha"><span>${item.quantidade}x ${esc(nomeItemPedido(item))}</span>`
-    + `<strong>${fmt(item.preco * item.quantidade)}</strong></div>`).join('');
+    + `<strong>${fmt(valorTotalItemPedido(item))}</strong></div>`).join('');
   let destinoHtml;
   if (pedido.tipo_entrega === 'retirada') {
     const local = textoLocalLojaCliente();
@@ -11455,7 +11566,7 @@ function renderMeusPedidos() {
             ${p.telefone ? `<br><small>Telefone: ${esc(formatarTelefone(p.telefone))}</small>` : ''}
             ${previsaoExibivelPedido(p) ? `<br><small>${p.tipo_entrega === 'retirada' ? 'Previsão de retirada' : 'Previsão de entrega'}: ${esc(previsaoExibivelPedido(p))}</small>` : ''}
             ${p.observacoes ? `<br><small>Observações: ${esc(p.observacoes)}</small>` : ''}
-            <ul class="pedido-itens">${(p.itens || []).map((i) => `<li>${i.quantidade}x ${esc(nomeItemPedido(i))} — <strong>${fmt((Number(i.preco) || 0) * i.quantidade)}</strong>${i.quantidade > 1 && i.preco != null ? ` <small class="muted">(${fmt(i.preco)} cada)</small>` : ''}</li>`).join('')}</ul>
+            <ul class="pedido-itens">${(p.itens || []).map((i) => `<li>${i.quantidade}x ${esc(nomeItemPedido(i))} — <strong>${fmt(valorTotalItemPedido(i))}</strong>${i.quantidade > 1 && i.preco != null ? ` <small class="muted">(${fmt(i.preco)} cada)</small>` : ''}</li>`).join('')}</ul>
             <small class="muted">Subtotal: ${fmt(p.subtotal)} · ${p.tipo_entrega === 'retirada' ? 'Retirada na loja: Grátis' : `Taxa de entrega: ${p.taxa_entrega === 0 ? 'Grátis' : fmt(p.taxa_entrega)}`}</small><br>
             <button type="button" class="btn-small btn-reenviar-pedido" onclick="reenviarPedidoWhatsApp(${p.id})">Reenviar pedido no WhatsApp</button>
           </div>
@@ -13590,14 +13701,32 @@ async function alternarSelecionarTodos(marcar, checkbox = null) {
   // ainda não foi baixado pelo "mostrar mais". Se a busca/filtro
   // trocar antes da resposta, a resposta velha é descartada:
   // selecionar invisíveis do filtro anterior fazia a massa atingir
-  // produto que o lojista nem está vendo.
-  const filtroDaConsulta = JSON.stringify(corpoAdminProdutos({ ids: true }));
+  // produto que o lojista nem está vendo. Foto quebrada NÃO é
+  // filtro: miniatura que falha durante a consulta mudava o corpo
+  // comparado e a seleção era descartada em silêncio. Com "sem
+  // foto" ligado, quebrada nova entra no filtro — reconsulta até
+  // estabilizar (no máximo 3 vezes) e aplica o último resultado,
+  // nunca descarta calado.
+  const filtroReal = () => {
+    const corpo = corpoAdminProdutos({ ids: true });
+    delete corpo.quebradas;
+    return JSON.stringify(corpo);
+  };
+  const filtroDaConsulta = filtroReal();
   if (checkbox) checkbox.disabled = true;
   try {
-    const r = await consultarAdminProdutos(corpoAdminProdutos({ ids: true }));
-    if (JSON.stringify(corpoAdminProdutos({ ids: true })) !== filtroDaConsulta) {
-      atualizarBarraExclusao();
-      return;
+    let r = null;
+    for (let tentativa = 0; tentativa < 3; tentativa++) {
+      const corpo = corpoAdminProdutos({ ids: true });
+      const quebradasAntes = JSON.stringify(corpo.quebradas);
+      r = await consultarAdminProdutos(corpo);
+      if (filtroReal() !== filtroDaConsulta) {
+        atualizarBarraExclusao();
+        return;
+      }
+      if (!filtroSemFotoAdmin
+          || JSON.stringify(fotosQuebradasAdminConsulta())
+            === quebradasAntes) break;
     }
     for (const id of r.ids || []) {
       if (marcar) selecionadosAdmin.add(id);
@@ -15947,8 +16076,11 @@ async function salvarCategoriaAdmin(id, mudancas) {
       if (cat) {
         const posicaoAtual = ordenarCategorias(cats)
           .findIndex((c) => String(c.id) === String(id)) + 1;
+        // Nome comparado como o servidor grava (uma linha, espaços
+        // repetidos/invisíveis limpos): trim() sozinho dizia "não
+        // bate" para nome colado com espaços que salvou limpo.
         const bate = (mudancas.nome == null
-            || cat.nome === String(mudancas.nome).trim())
+            || cat.nome === textoUmaLinhaCliente(mudancas.nome))
           && (mudancas.icone == null
             || chaveIconeCategoria(cat) === mudancas.icone)
           && (mudancas.posicao == null || posicaoAtual === mudancas.posicao);
@@ -16318,7 +16450,7 @@ function renderAdminPedidos() {
           ${p.tipo_entrega !== 'retirada' && (p.ponto_referencia || p.referencia) ? `<br><small>Ponto de referência: ${esc(p.ponto_referencia || p.referencia)}</small>` : ''}
           ${linhaPrevisaoPedidoAdmin(p)}
           ${p.observacoes ? `<br><small>Observações: ${esc(p.observacoes)}</small>` : ''}
-          <ul class="pedido-itens">${p.itens.map((i) => `<li>${i.quantidade}x ${esc(nomeItemPedido(i))} — ${fmt(i.preco * i.quantidade)}</li>`).join('')}</ul>
+          <ul class="pedido-itens">${p.itens.map((i) => `<li>${i.quantidade}x ${esc(nomeItemPedido(i))} — ${fmt(valorTotalItemPedido(i))}</li>`).join('')}</ul>
           <small>${p.tipo_entrega === 'retirada' ? 'Retirada na loja: Grátis' : `Taxa de entrega: ${p.taxa_entrega === 0 ? 'Grátis' : fmt(p.taxa_entrega)}`}</small>
         </div>
         <div class="acoes pedido-acoes">
@@ -17989,7 +18121,7 @@ function renderDetalheClienteAdmin() {
     <div class="pedido-cliente-admin">
       <strong>Pedido #${p.id}</strong> — <span class="status ${esc(p.status)}">${esc(rotuloStatusPedido(p.status))}</span>
       <small class="muted"> · ${esc(fmtDataHora(p.criado_em))} · ${p.tipo_entrega === 'retirada' ? 'Retirada na loja' : 'Entrega'} · ${esc(p.pagamento)}${p.troco_para != null ? ` · ${esc(textoTrocoPedido(p))}` : ''}</small>
-      <ul class="pedido-itens">${(p.itens || []).map((i) => `<li>${i.quantidade}x ${esc(nomeItemPedido(i))} — ${fmt(i.preco * i.quantidade)}</li>`).join('')}</ul>
+      <ul class="pedido-itens">${(p.itens || []).map((i) => `<li>${i.quantidade}x ${esc(nomeItemPedido(i))} — ${fmt(valorTotalItemPedido(i))}</li>`).join('')}</ul>
       <small>Total do pedido: <strong>${fmt(p.total)}</strong></small>
     </div>`).join('');
   const mostrarMais = detalhe.pedidos_tem_mais
@@ -18025,7 +18157,7 @@ function renderAdminClientes() {
             onclick="abrirClienteAdmin(${Number(c.id)})">
             <strong>${esc(c.nome)}</strong><br>
             <small class="muted">${esc(formatarTelefone(c.telefone))} · ${esc(c.email)}${c.cidade ? ` · ${esc(c.cidade)}` : ''}</small><br>
-            <small class="muted">Cliente desde ${esc(fmtData(c.criado_em))} · ${c.total_pedidos} ${c.total_pedidos === 1 ? 'pedido' : 'pedidos'}${c.total_pedidos ? ` · ${fmt(c.total_gasto)} no total` : ''}${c.ultimo_pedido_em ? ` · último pedido em ${esc(fmtData(c.ultimo_pedido_em))}` : ''}</small>
+            <small class="muted">Cliente desde ${esc(fmtData(c.criado_em))} · ${c.total_pedidos} ${c.total_pedidos === 1 ? 'pedido' : 'pedidos'}${c.total_pedidos ? ` · ${fmt(c.total_gasto)} no total (sem cancelados)` : ''}${c.ultimo_pedido_em ? ` · último pedido em ${esc(fmtData(c.ultimo_pedido_em))}` : ''}</small>
           </button>
           <div class="cliente-admin-detalhe" id="detalhe-cliente-admin-${c.id}"${aberto ? '' : ' hidden'}>${aberto ? renderDetalheClienteAdmin() : ''}</div>
         </div>
@@ -19679,8 +19811,9 @@ function especiaisDeTextoAntigoConfig(texto) {
 function snapshotConfigAdmin(cfg) {
   const habilitadas = new Set(((cfg && cfg.formas_pagamento) || []).map(chavePagamento));
   return {
-    taxa_entrega: Number(cfg && cfg.taxa_entrega) || 0,
-    frete_gratis_acima: Number(cfg && cfg.frete_gratis_acima) || 0,
+    taxa_entrega: taxaEntregaConfigCliente(cfg && cfg.taxa_entrega),
+    frete_gratis_acima: limiteFreteConfigCliente(
+      cfg && cfg.frete_gratis_acima),
     pagamentos: Object.fromEntries(PAGAMENTOS_FIXOS.map((f) => [
       f.chave,
       cfg && cfg.pagamentos ? !!cfg.pagamentos[f.chave] : habilitadas.has(f.chave),
@@ -19703,6 +19836,9 @@ function normalizarSnapshotConfigAdmin(snapshot) {
   if (!snapshot || typeof snapshot !== 'object') return snapshot;
   return {
     ...snapshot,
+    taxa_entrega: taxaEntregaConfigCliente(snapshot.taxa_entrega),
+    frete_gratis_acima: limiteFreteConfigCliente(
+      snapshot.frete_gratis_acima),
     horarios: normalizarHorariosCliente(snapshot.horarios),
     datas_fechadas: normalizarDatasFechadasCliente(snapshot.datas_fechadas),
     horarios_especiais: normalizarHorariosEspeciaisCliente(
@@ -19896,8 +20032,8 @@ function capturarRascunhoPerfilAdmin() {
 function aplicarConfigAdminFresca(cfg) {
   configAdminLida = snapshotConfigAdmin(cfg);
   pausasConfigLidas = configAdminLida.pausas;
-  definirCampoDinheiro('cfg-taxa', cfg.taxa_entrega);
-  definirCampoDinheiro('cfg-gratis', cfg.frete_gratis_acima);
+  definirCampoDinheiro('cfg-taxa', configAdminLida.taxa_entrega);
+  definirCampoDinheiro('cfg-gratis', configAdminLida.frete_gratis_acima);
   const habilitadas = new Set((cfg.formas_pagamento || []).map(chavePagamento));
   for (const forma of PAGAMENTOS_FIXOS) {
     document.getElementById(forma.campo).checked = cfg.pagamentos
@@ -20172,7 +20308,7 @@ async function salvarConfig(event) {
   // Endereço da loja de verdade: "null" e só símbolos não vão para
   // o cliente na retirada (o servidor recusa igual). Vazio pode.
   const enderecoLoja = document.getElementById('cfg-endereco-loja').value.trim();
-  if (enderecoLoja.length > 200) {
+  if (comprimentoVisivelCliente(textoUmaLinhaCliente(enderecoLoja)) > 200) {
     toast('O endereço da loja precisa ter no máximo 200 caracteres.', false, 9000);
     document.getElementById('cfg-endereco-loja').focus();
     return;

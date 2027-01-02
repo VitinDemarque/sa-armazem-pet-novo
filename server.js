@@ -1087,7 +1087,15 @@ function limparMetadadosJpeg(buffer) {
       pos = fimSegmento;
       continue;
     }
-    if (marcador === 0xfe) { pos = fimSegmento; continue; } // COM
+    // Lista branca, igual ao PNG: só os segmentos da imagem que o
+    // validador conferiu (quadro, tabelas, reinício e varredura).
+    // COM e qualquer outro marcador (JPGn, DNL, extensão
+    // desconhecida) saem — segmento desconhecido guardava texto
+    // arbitrário público em /uploads.
+    if (![0xc0, 0xc1, 0xc2, 0xc4, 0xdb, 0xdd, 0xda].includes(marcador)) {
+      pos = fimSegmento;
+      continue;
+    }
     partes.push(buffer.subarray(pos, fimSegmento));
     pos = fimSegmento;
     if (marcador === 0xda) { // SOS: o dado da imagem vai como está
@@ -1120,12 +1128,31 @@ function limparMetadadosJpeg(buffer) {
   return Buffer.concat(partes);
 }
 function limparMetadadosPng(buffer) {
-  // Ficam os pedaços da imagem/animação/cor; texto, hora, EXIF e
-  // qualquer outro ancilar saem. Pedaço crítico desconhecido fica
-  // (pode ser da imagem); a orientação do eXIf volta mínima.
+  // Lista branca: ficam os pedaços da imagem/animação e os
+  // ancilares padrão de cor/transparência (tRNS é a transparência
+  // de paleta/cinza/RGB — sem ele a foto mudava; acTL/fcTL/fdAT
+  // são a animação APNG; gAMA/cHRM/sRGB/iCCP/sBIT/bKGD/pHYs são
+  // cor/fundo/resolução). Texto, hora, EXIF (a orientação volta
+  // mínima), ancilar desconhecido/privado E crítico desconhecido
+  // saem: crítico que o navegador não conhece ele já recusaria a
+  // imagem inteira pela regra do PNG, e guardá-lo era guardar
+  // texto arbitrário público em /uploads (pedaço ABCD com texto
+  // passava e ficava). Ancilar padrão com tamanho fora do padrão
+  // também sai, para o pedaço "de cor" não virar mala de texto.
   const MANTER = new Set(['IHDR', 'PLTE', 'tRNS', 'IDAT', 'IEND',
     'acTL', 'fcTL', 'fdAT', 'gAMA', 'cHRM', 'sRGB', 'iCCP', 'sBIT',
     'bKGD', 'pHYs']);
+  const TAMANHO_PADRAO = {
+    IHDR: [13], IEND: [0], acTL: [8], fcTL: [26], gAMA: [4],
+    cHRM: [32], sRGB: [1], sBIT: [1, 2, 3, 4], bKGD: [1, 2, 6],
+    pHYs: [9],
+  };
+  const tamanhoAceito = (tipo, tamanho) => {
+    if (TAMANHO_PADRAO[tipo]) return TAMANHO_PADRAO[tipo].includes(tamanho);
+    if (tipo === 'PLTE') return tamanho > 0 && tamanho <= 768 && tamanho % 3 === 0;
+    if (tipo === 'tRNS') return tamanho >= 1 && tamanho <= 256;
+    return true; // IDAT/fdAT (dado da imagem) e iCCP (perfil de cor)
+  };
   const partes = [buffer.subarray(0, 8)];
   let pos = 8;
   while (pos + 12 <= buffer.length) {
@@ -1146,7 +1173,7 @@ function limparMetadadosPng(buffer) {
           crc32(pedaco.subarray(4, 8 + tiff.length)), 8 + tiff.length);
         partes.push(pedaco);
       }
-    } else if (MANTER.has(tipo) || (tipo[0] >= 'A' && tipo[0] <= 'Z')) {
+    } else if (MANTER.has(tipo) && tamanhoAceito(tipo, tamanho)) {
       partes.push(buffer.subarray(pos, fim));
     }
     pos = fim;
@@ -1181,12 +1208,23 @@ function limparMetadadosGif(buffer) {
       if (fim < 0) return null;
       const rotulo = buffer[pos + 1];
       // Fica o controle gráfico (tempo/transparência do quadro) e o
-      // laço da animação; comentário, texto e aplicativo saem.
+      // laço da animação, RECONSTRUÍDOS no tamanho padrão;
+      // comentário, texto, aplicativo e sub-bloco extra colado na
+      // extensão padrão saem (texto arbitrário público, igual ao
+      // pedaço desconhecido do PNG).
       const identificador = rotulo === 0xff && buffer[pos + 2] === 11
         ? buffer.subarray(pos + 3, pos + 14).toString('ascii') : '';
-      if (rotulo === 0xf9 || identificador === 'NETSCAPE2.0'
-          || identificador === 'ANIMEXTS1.0') {
-        partes.push(buffer.subarray(pos, fim));
+      if (rotulo === 0xf9 && buffer[pos + 2] === 4 && pos + 8 <= fim) {
+        partes.push(Buffer.from([
+          0x21, 0xf9, 4, buffer[pos + 3], buffer[pos + 4],
+          buffer[pos + 5], buffer[pos + 6], 0]));
+      } else if ((identificador === 'NETSCAPE2.0'
+          || identificador === 'ANIMEXTS1.0')
+          && buffer[pos + 14] === 3 && buffer[pos + 15] === 1
+          && pos + 19 <= fim) {
+        partes.push(Buffer.concat([
+          buffer.subarray(pos, pos + 14),
+          Buffer.from([3, 1, buffer[pos + 16], buffer[pos + 17], 0])]));
       }
       pos = fim;
       continue;
@@ -1240,7 +1278,13 @@ function limparMetadadosWebp(buffer) {
         if (!dentro) return null;
         partes.push(pedacoWebp('ANMF', Buffer.concat([
           Buffer.from(dados.subarray(0, 16)), ...dentro.partes])));
-      } else {
+      } else if (['VP8X', 'VP8 ', 'VP8L', 'ALPH', 'ANIM', 'ICCP']
+          .includes(nome)
+          && !(dentroDeQuadro
+            && !['VP8 ', 'VP8L', 'ALPH'].includes(nome))) {
+        // Lista branca, igual ao PNG: imagem, alfa, animação e
+        // perfil de cor ficam; pedaço desconhecido (texto
+        // arbitrário público) sai. Dentro do quadro só imagem/alfa.
         partes.push(buffer.subarray(pos, proximo));
       }
       pos = proximo;
@@ -1686,9 +1730,13 @@ function chaveNome(valor) {
     .replace(/[^\p{L}\p{N}\p{S}&%#@*§\u203c\u2049\u3030\u303d]+/gu, '');
 }
 // Comprimento que a pessoa VÊ (grafemas): emoji conta 1, não 2 —
-// nome de 119 letras + 1 emoji tem 120 caracteres, não 121, e o
-// teto de nome de produto/categoria/opção conta assim. Emoji
-// composto (família, bandeira, tom de pele) é 1 grafema também.
+// nome de 119 letras + 1 emoji tem 120 caracteres, não 121, e
+// TODO teto de texto que a pessoa digita conta assim (produto/
+// categoria/opção, nome de pessoa/equipe, endereço, observação,
+// descrição, endereço/horário da loja e motivo da pausa, este
+// último em src/horarios.js). Emoji composto (família, bandeira,
+// tom de pele) é 1 grafema também. E-mail/senha/busca/cursor não:
+// são formato/segurança, não texto exibido.
 const SEGMENTADOR_GRAFEMAS = typeof Intl.Segmenter === 'function'
   ? new Intl.Segmenter('pt-BR', { granularity: 'grapheme' }) : null;
 function comprimentoVisivel(valor) {
@@ -1717,7 +1765,12 @@ function lerInteiroEstrito(valor, minimo = 0, maximo = Number.MAX_SAFE_INTEGER) 
   return n != null && Number.isSafeInteger(n) && n >= minimo && n <= maximo ? n : null;
 }
 function textoDentroDoLimite(valor, limite) {
-  return ehTexto(valor) && valor.trim().length <= limite;
+  // Grafemas sobre o texto já limpo (uma linha, espaços repetidos
+  // viram um): emoji conta 1, igual a produto/categoria/opção —
+  // nome da equipe com 104 caracteres visíveis não é recusado
+  // pelo teto de 120 só porque emoji ocupa 2 no .length.
+  return ehTexto(valor)
+    && comprimentoVisivel(textoUmaLinha(valor)) <= limite;
 }
 // Telefone em forma canônica: código do país + número, só dígitos
 // (ex.: 5532988532033). O seletor de país do site já manda assim; um
@@ -1963,7 +2016,56 @@ function podarTentativas(agora = Date.now()) {
 function ipDaRequisicao(req) {
   return req.ip || req.socket?.remoteAddress || 'sem-ip';
 }
+// Chave de REDE para os tetos por IP: IPv6 agrupa pelo /64 (a rede
+// doméstica inteira — rotacionar o endereço dentro do /64 não
+// ganha teto novo de cadastro/acesso/leitura/pedido/login) e
+// IPv4 mapeado em IPv6 (::ffff:1.2.3.4, forma que o Node entrega
+// em socket dual-stack) volta a ser o IPv4, para a mesma rede não
+// ter dois tetos. Só teto usa a chave agrupada: rede RECONHECIDA
+// continua no IP exato (loginReconhecido/reconhecerLogin), senão
+// qualquer vizinho do /64 herdaria a confiança da conta.
+function chaveRedeIp(ipBruto) {
+  const ip = String(ipBruto || '').trim().toLowerCase()
+    .replace(/^\[|\]$/g, '').split('%')[0];
+  const mapeado = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/.exec(ip);
+  if (mapeado) return mapeado[1].split('.').map(Number).join('.');
+  if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(ip)) {
+    return ip.split('.').map(Number).join('.');
+  }
+  if (!ip.includes(':')) return ip || 'sem-ip';
+  // Expande o "::" e pega os 4 primeiros grupos (64 bits).
+  const [esquerda, direita] = ip.split('::');
+  let grupos;
+  if (direita === undefined) {
+    grupos = esquerda.split(':');
+  } else {
+    const e = esquerda ? esquerda.split(':') : [];
+    const d = direita ? direita.split(':') : [];
+    // Cauda em IPv4 pontuado (::ffff:0102:0304 já caiu acima na
+    // forma pontuada; aqui é grupo hex comum) conta como 2 grupos.
+    grupos = [...e, ...Array(Math.max(0, 8 - e.length - d.length)).fill('0'), ...d];
+  }
+  // ::ffff:0102:0304 (mapeado em hex) é o IPv4 1.2.3.4.
+  const numeros = grupos.map((g) => parseInt(g || '0', 16));
+  if (numeros.length === 8 && numeros.slice(0, 5).every((n) => n === 0)
+      && numeros[5] === 0xffff) {
+    return [numeros[6] >> 8, numeros[6] & 0xff,
+      numeros[7] >> 8, numeros[7] & 0xff].join('.');
+  }
+  if (numeros.length < 4 || numeros.some((n) => !Number.isFinite(n))) {
+    return ip;
+  }
+  return `${numeros.slice(0, 4).map((n) => n.toString(16)).join(':')}::/64`;
+}
+function ipAgrupadoDaRequisicao(req) {
+  return chaveRedeIp(ipDaRequisicao(req));
+}
 function chaveTentativa(req, escopo, email) {
+  return `${escopo}|${ipAgrupadoDaRequisicao(req)}|${String(email || '').trim().toLowerCase()}`;
+}
+// Rede reconhecida: IP EXATO, sem agrupar /64 nem desmapear — a
+// confiança é daquele endereço que já entrou com a conta.
+function chaveTentativaExata(req, escopo, email) {
   return `${escopo}|${ipDaRequisicao(req)}|${String(email || '').trim().toLowerCase()}`;
 }
 // Chave SÓ da conta, sem o IP: trocar de rede/IP não zera a contagem
@@ -2175,7 +2277,7 @@ function podarMapaPorIp(mapa, agora, janelaMs) {
   while (mapa.size > 5000) mapa.delete(mapa.keys().next().value);
 }
 function ocupacaoSucessos(controle, req, agora) {
-  const ip = ipDaRequisicao(req);
+  const ip = ipAgrupadoDaRequisicao(req);
   const sucessos = instantesRecentes(controle.sucessos, ip, agora, JANELA_SUCESSOS_MS);
   const reservas = instantesRecentes(controle.reservas, ip, agora, JANELA_RESERVA_SUCESSO_MS);
   return { ip, sucessos, reservas, total: sucessos.length + reservas.length };
@@ -2206,7 +2308,7 @@ function reservarSucesso(controle, maximo, req, res, mensagem) {
 }
 function liberarReservaSucesso(controle, req, reserva) {
   if (reserva == null) return;
-  const ip = ipDaRequisicao(req);
+  const ip = ipAgrupadoDaRequisicao(req);
   const reservas = controle.reservas.get(ip) || [];
   const indice = reservas.indexOf(reserva);
   if (indice >= 0) reservas.splice(indice, 1);
@@ -2216,7 +2318,7 @@ function liberarReservaSucesso(controle, req, reserva) {
 function confirmarSucesso(controle, req, reserva) {
   liberarReservaSucesso(controle, req, reserva);
   const agora = Date.now();
-  const ip = ipDaRequisicao(req);
+  const ip = ipAgrupadoDaRequisicao(req);
   const recentes = instantesRecentes(controle.sucessos, ip, agora, JANELA_SUCESSOS_MS);
   recentes.push(agora);
   controle.sucessos.set(ip, recentes);
@@ -2268,7 +2370,7 @@ function confirmarSucessoRegistroCliente(req, reserva) {
 const MAX_FALHAS_LOGIN_IP = 30;
 const loginsReconhecidos = new Map(); // chave IP+e-mail -> validade
 function loginReconhecido(req, escopo, email) {
-  const chave = chaveTentativa(req, `${escopo}-reconhecido`, email);
+  const chave = chaveTentativaExata(req, `${escopo}-reconhecido`, email);
   const validade = loginsReconhecidos.get(chave) || 0;
   if (validade <= Date.now()) {
     loginsReconhecidos.delete(chave);
@@ -2277,7 +2379,7 @@ function loginReconhecido(req, escopo, email) {
   return true;
 }
 function reconhecerLogin(req, escopo, email) {
-  const chave = chaveTentativa(req, `${escopo}-reconhecido`, email);
+  const chave = chaveTentativaExata(req, `${escopo}-reconhecido`, email);
   // Teto de tamanho igual ao das tentativas: conta nova em flood
   // não enche a memória de rede reconhecida. Vencida sai primeiro;
   // depois, a reconhecida há mais tempo (renovar move para o fim).
@@ -2757,8 +2859,9 @@ function produtoEsgotado(p, variantes) {
 // `rotulosExistentes`: rótulos que o produto já tinha antes do teto
 // baixar para 60 — editar preço/estoque sem mexer no rótulo antigo
 // continua permitido; rótulo novo ou alterado obedece ao teto.
-// `estoquesExistentes` (id -> estoque): devolução de cancelamento
-// pode deixar o estoque da opção acima do teto de 1.000.000;
+// `estoquesExistentes` (id -> estoque): estoque legado/manual pode
+// estar acima do teto de 1.000.000 (devolução de cancelamento
+// não passa mais do teto);
 // salvar a opção com esse estoque INALTERADO continua permitido
 // (senão nem o preço dava para editar), mas mudar para outro valor
 // acima do teto, ou opção nova acima do teto, é recusado.
@@ -2787,7 +2890,7 @@ function lerVariantes(valor, rotulosExistentes = new Set(), estoquesExistentes =
     const estoqueBruto = v.estoque == null || v.estoque === ''
       ? 0 : lerInteiroEstrito(v.estoque, 0);
     // Acima do teto só passa o estoque atual inalterado da MESMA
-    // opção (devolução de cancelamento); id repetido na lista não
+    // opção (legado/manual); id repetido na lista não
     // clona o estoque gigante para uma opção nova.
     const estoqueInalteradoAcimaDoTeto = estoqueBruto != null
       && estoqueBruto > LIMITES.estoque
@@ -4341,7 +4444,7 @@ const MAX_LEITURA_PESADA_IP_MINUTO = 300;
 const leiturasPesadasPorIp = new Map(); // ip -> [instantes]
 function leituraPesadaBloqueada(req, res) {
   const agora = Date.now();
-  const ip = ipDaRequisicao(req);
+  const ip = ipAgrupadoDaRequisicao(req);
   const recentes = (leiturasPesadasPorIp.get(ip) || [])
     .filter((t) => agora - t < 60 * 1000);
   if (recentes.length >= MAX_LEITURA_PESADA_IP_MINUTO) {
@@ -4594,14 +4697,18 @@ app.get('/api/produtos/:id', (req, res) => {
 // o carrinho. Teto de 100 ids por chamada, igual ao protótipo e ao
 // máximo de itens diferentes do carrinho/pedido (a tela manda o
 // carrinho inteiro, que nunca passa de 100); id inválido é erro
-// claro, nunca lote vazio disfarçado.
+// claro. Lote vazio (ids: []) é sucesso com as listas vazias,
+// igual ao protótipo — conferir nada não é erro.
 app.post('/api/produtos/lote', (req, res) => {
   if (leituraPesadaBloqueada(req, res)) return;
   limparPromocoesVencidas();
   const idsBrutos = req.body && req.body.ids;
-  if (!Array.isArray(idsBrutos) || !idsBrutos.length || idsBrutos.length > 100
+  if (!Array.isArray(idsBrutos) || idsBrutos.length > 100
     || idsBrutos.some((id) => !Number.isInteger(id) || id < 1)) {
     return erro(res, 400, 'Lista de produtos inválida para conferência.');
+  }
+  if (!idsBrutos.length) {
+    return res.json({ produtos: [], nao_encontrados: [] });
   }
   const ids = [...new Set(idsBrutos)];
   // Inativo volta MARCADO (ativo=0), não some: o item do espelho do
@@ -4671,7 +4778,14 @@ function problemaLimitesCliente(corpo, { incluirConta = false } = {}) {
     ['cidade', 'cidade', dados.cidade, LIMITES.cidade],
   ];
   for (const [rotulo, campo, valor, limite] of campos) {
-    if (ehTexto(valor) && valor.trim().length > limite) {
+    // Grafemas do texto como ele é gravado (limpo, uma linha):
+    // emoji conta 1 e espaço repetido/invisível colado não estoura
+    // o teto de um nome/endereço que gravado cabe.
+    const limpo = campo === 'numero'
+      ? numeroEnderecoLimpo(valor)
+      : campo === 'cidade' ? cidadeParaGuardar(valor)
+        : textoUmaLinha(textoPerfil(valor));
+    if (ehTexto(valor) && comprimentoVisivel(limpo) > limite) {
       return {
         mensagem: `O campo ${rotulo} precisa ter no máximo ${limite} caracteres.`,
         campos: [campo],
@@ -4773,7 +4887,7 @@ app.post('/api/auth/registro', async (req, res) => {
   if (reservaRegistro == null) return;
   let senhaHashRegistro;
   try {
-    senhaHashRegistro = await hashSenha(senha, ipDaRequisicao(req));
+    senhaHashRegistro = await hashSenha(senha, ipAgrupadoDaRequisicao(req));
   } catch (e) {
     liberarReservaRegistroCliente(req, reservaRegistro);
     if (e && e.filaCheia) return erro(res, 429, 'Muitas tentativas ao mesmo tempo. Tente de novo em instantes.');
@@ -4829,8 +4943,8 @@ app.post('/api/auth/login', async (req, res) => {
   // (fila cheia), a reserva é liberada — vaga presa trancava a conta.
   let senhaClienteOk;
   try {
-    senhaClienteOk = !!cliente && await confereSenha(senha, cliente.senha_hash, ipDaRequisicao(req));
-    if (!cliente) await confereSenha(senha, null, ipDaRequisicao(req));
+    senhaClienteOk = !!cliente && await confereSenha(senha, cliente.senha_hash, ipAgrupadoDaRequisicao(req));
+    if (!cliente) await confereSenha(senha, null, ipAgrupadoDaRequisicao(req));
   } catch (e) {
     finalizarTentativaLogin(req, 'login-cliente', email, 'liberar');
     if (e && e.filaCheia) return erro(res, 429, 'Muitas tentativas ao mesmo tempo. Tente de novo em instantes.');
@@ -4886,6 +5000,23 @@ function emailValido(email) {
 // { tokenVersao } — trocar o e-mail encerra as sessões dos outros
 // aparelhos igual à troca de senha, porque sessão aberta com o
 // e-mail antigo não pode continuar valendo depois da troca.
+// Sessão desta conta ainda vale AGORA? Trocar e-mail/senha demora
+// no bcrypt: Sair (revoga o jti) ou troca em outro aparelho
+// (sobe o token_versao) no meio não pode deixar a troca completar
+// e emitir token novo para uma sessão já encerrada. O UPDATE
+// condicionado à versão lida já pegava a troca concorrente; o
+// Sair, que só revoga o jti, escapava.
+function sessaoDaContaAindaValida(req, tabela, id) {
+  const sessao = tabela === 'admins' ? req.admin : req.cliente;
+  if (!sessao || sessaoRevogada(sessao)) return false;
+  const conta = db.prepare(
+    `SELECT token_versao FROM ${tabela} WHERE id = ?`).get(id);
+  return !!conta && (sessao.tv || 0) === (conta.token_versao || 0);
+}
+const ERRO_SESSAO_CONTA_REVOGADA = {
+  status: 401,
+  mensagem: 'Sua sessão foi encerrada ou os dados da conta foram alterados em outro aparelho enquanto esta alteração era conferida. Nada foi trocado — faça login de novo e tente outra vez.',
+};
 async function trocarEmail(req, tabela, id, corpo, mensagemJaExiste) {
   const { novo_email, confirmar_novo_email, senha_atual } = corpo;
   if (!textoLimpo(novo_email) || !ehTexto(senha_atual) || !senha_atual
@@ -4919,7 +5050,7 @@ async function trocarEmail(req, tabela, id, corpo, mensagemJaExiste) {
   }
   let senhaAtualOk;
   try {
-    senhaAtualOk = await confereSenha(senha_atual, conta.senha_hash, ipDaRequisicao(req));
+    senhaAtualOk = await confereSenha(senha_atual, conta.senha_hash, ipAgrupadoDaRequisicao(req));
   } catch (e) {
     // Fila cheia não prende a reserva nem conta como palpite.
     finalizarTentativaChave(chaveSenhaAtual, MAX_FALHAS_SENHA_ATUAL, 15 * 60 * 1000, false);
@@ -4938,6 +5069,9 @@ async function trocarEmail(req, tabela, id, corpo, mensagemJaExiste) {
     return { status: 400, mensagem: 'Senha atual incorreta. O e-mail não foi trocado.', campos: ['senha_atual'] };
   }
   finalizarTentativaChave(chaveSenhaAtual, MAX_FALHAS_SENHA_ATUAL, 15 * 60 * 1000, false, true);
+  if (!sessaoDaContaAindaValida(req, tabela, id)) {
+    return { ...ERRO_SESSAO_CONTA_REVOGADA };
+  }
   if (emailNormalizado === conta.email) {
     return { status: 400, mensagem: 'Este já é o seu e-mail atual.', campos: ['novo_email'] };
   }
@@ -5009,7 +5143,7 @@ async function trocarSenha(req, tabela, id, corpo) {
   }
   let senhaAtualOk;
   try {
-    senhaAtualOk = await confereSenha(senha_atual, conta.senha_hash, ipDaRequisicao(req));
+    senhaAtualOk = await confereSenha(senha_atual, conta.senha_hash, ipAgrupadoDaRequisicao(req));
   } catch (e) {
     // Fila cheia não prende a reserva nem conta como palpite.
     finalizarTentativaChave(chaveSenhaAtual, MAX_FALHAS_SENHA_ATUAL, 15 * 60 * 1000, false);
@@ -5034,8 +5168,14 @@ async function trocarSenha(req, tabela, id, corpo) {
   if (nova_senha === senha_atual) {
     return { status: 400, mensagem: 'A nova senha precisa ser diferente da senha atual. A senha não foi trocada.', campos: ['nova_senha'] };
   }
+  const novoHash = await hashSenha(nova_senha, ipAgrupadoDaRequisicao(req));
+  // Depois do hash da nova senha, antes de gravar: sessão revogada
+  // no meio não troca a senha nem recebe token novo.
+  if (!sessaoDaContaAindaValida(req, tabela, id)) {
+    return { ...ERRO_SESSAO_CONTA_REVOGADA };
+  }
   const r = db.prepare(`UPDATE ${tabela} SET senha_hash = ?, token_versao = token_versao + 1 WHERE id = ? AND token_versao = ?`)
-    .run(await hashSenha(nova_senha, ipDaRequisicao(req)), id, conta.token_versao || 0);
+    .run(novoHash, id, conta.token_versao || 0);
   if (!r.changes) {
     return { status: 409, mensagem: 'Sua senha ou e-mail foi alterado em outro aparelho enquanto esta tela estava aberta. Nada foi trocado agora — entre de novo com os dados atuais e confira.' };
   }
@@ -5052,13 +5192,29 @@ async function trocarSenha(req, tabela, id, corpo) {
 // que sobrevive à troca de senha do total. Conta no MESMO contador
 // único da conta (login/trocar senha/e-mail), com a mesma regra de
 // rede reconhecida. Devolve null se passou; senão {status,mensagem}.
+// A sessão é reconferida DEPOIS do bcrypt: trocar a senha (ou o
+// Sair revogar) enquanto a conferência rodava não pode deixar a
+// ação sensível completar com a sessão já morta — era aprovar
+// acesso com a senha antiga ~150ms depois da troca, e só a
+// requisição seguinte dava 401.
+function sessaoAdminTotalAindaValida(req) {
+  const conta = db.prepare('SELECT * FROM admins WHERE id = ?')
+    .get(req.admin.id);
+  if (!conta || (conta.papel || 'lojista') !== 'total'
+      || (req.admin.tv || 0) !== (conta.token_versao || 0)
+      || sessaoRevogada(req.admin)) return null;
+  return conta;
+}
+const ERRO_SESSAO_ADMIN_REVOGADA = {
+  status: 401,
+  mensagem: 'Sua sessão foi encerrada ou a senha foi trocada em outro aparelho enquanto esta ação era conferida. Nada foi alterado — faça login de novo e tente outra vez.',
+};
 async function conferirSenhaAtualAdminTotal(req, senhaAtual) {
   if (!ehTexto(senhaAtual) || !senhaAtual || senhaAtual.length > 1000) {
     return { status: 400, mensagem: 'Confirme com a sua senha atual para fazer esta alteração.' };
   }
-  const conta = db.prepare('SELECT * FROM admins WHERE id = ?')
-    .get(req.admin.id);
-  if (!conta) return { status: 401, mensagem: 'Conta não encontrada.' };
+  const conta = sessaoAdminTotalAindaValida(req);
+  if (!conta) return { ...ERRO_SESSAO_ADMIN_REVOGADA };
   const chave = chaveSenhaAtualConta('admins', conta.email);
   const registro = tentativas.get(chave);
   if (senhaAtualBloqueadaAntes(req, 'admins', conta.email, registro)) {
@@ -5070,7 +5226,7 @@ async function conferirSenhaAtualAdminTotal(req, senhaAtual) {
   let ok;
   try {
     ok = await confereSenha(senhaAtual, conta.senha_hash,
-      ipDaRequisicao(req));
+      ipAgrupadoDaRequisicao(req));
   } catch (e) {
     finalizarTentativaChave(chave, MAX_FALHAS_SENHA_ATUAL,
       15 * 60 * 1000, false);
@@ -5089,6 +5245,11 @@ async function conferirSenhaAtualAdminTotal(req, senhaAtual) {
   }
   finalizarTentativaChave(chave, MAX_FALHAS_SENHA_ATUAL,
     15 * 60 * 1000, false, true);
+  // Senha certa, mas a sessão morreu durante o bcrypt (troca de
+  // senha/e-mail ou Sair em outro aparelho): a ação não completa.
+  if (!sessaoAdminTotalAindaValida(req)) {
+    return { ...ERRO_SESSAO_ADMIN_REVOGADA };
+  }
   return null;
 }
 
@@ -5877,7 +6038,14 @@ app.post('/api/pedidos', (req, res) => {
   }
   const camposPedido = { cliente_nome, endereco, numero, complemento, ponto_referencia, bairro, cidade, observacoes };
   for (const [campo, limite] of Object.entries(LIMITES_PEDIDO)) {
-    if (ehTexto(camposPedido[campo]) && camposPedido[campo].length > limite) {
+    // Grafemas do texto limpo que vai ser gravado, igual ao
+    // cadastro/perfil: emoji conta 1 no nome/endereço/observação.
+    const limpoPedido = campo === 'numero'
+      ? numeroEnderecoLimpo(camposPedido[campo])
+      : campo === 'cidade' ? cidadeParaGuardar(camposPedido[campo])
+        : textoUmaLinha(camposPedido[campo]);
+    if (ehTexto(camposPedido[campo])
+        && comprimentoVisivel(limpoPedido) > limite) {
       return erro(res, 400, `Um campo do pedido passou do tamanho permitido (${limite} caracteres). Encurte e tente de novo.`);
     }
   }
@@ -6195,7 +6363,8 @@ app.post('/api/pedidos', (req, res) => {
 // Busca em pedidos: número, nome, telefone, itens, endereço completo
 // (rua, número, complemento, ponto de referência, bairro, cidade),
 // CEP, forma de pagamento, tipo (entrega/retirada), status, data
-// ("05/11/2026", "05/11", "novembro", "2026") e observações. Sem
+// ("05/11/2026", "05/11", "novembro", "2026", dia da semana da
+// criação "sexta"), valor total ("R$ 57,00") e observações. Sem
 // acento nem ordem de palavras, igual à busca de
 // produtos. Telefone pode ser
 // digitado do jeito que a pessoa lê — "(32) 98853-2033",
@@ -6206,6 +6375,17 @@ const MESES_BUSCA_PEDIDO = [
   ['abril', 'abr'], ['maio', 'mai'], ['junho', 'jun'],
   ['julho', 'jul'], ['agosto', 'ago'], ['setembro', 'set'],
   ['outubro', 'out'], ['novembro', 'nov'], ['dezembro', 'dez'],
+];
+// Dia da semana da CRIAÇÃO do pedido (domingo primeiro, igual ao
+// getUTCDay da data gravada): "sexta", "sexta-feira", "sex" e
+// "sextafeira" acham quem foi criado na sexta — antes só a
+// previsão escrita no pedido casava, e criado sexta com previsão
+// sábado aparecia no sábado e não na sexta.
+const DIAS_SEMANA_BUSCA_PEDIDO = [
+  ['domingo', 'dom'], ['segunda', 'seg', 'segundafeira'],
+  ['terca', 'ter', 'tercafeira'], ['quarta', 'qua', 'quartafeira'],
+  ['quinta', 'qui', 'quintafeira'], ['sexta', 'sex', 'sextafeira'],
+  ['sabado', 'sab'],
 ];
 const UFS_BUSCA = new Set(['ac','al','ap','am','ba','ce','df','es','go','ma','mt','ms','mg','pa','pb','pr','pe','pi','rj','rn','rs','ro','rr','sc','sp','se','to']);
 // "Muriaé MG" / "Muriaé/MG": a UF junto da cidade não é palavra de
@@ -6220,7 +6400,30 @@ function semUfDaBusca(palavras) {
 // tecla). Cache pequeno por termo; encheu, limpa e recomeça.
 const cacheAnaliseBuscaPedido = new Map();
 function analisarTextoBuscaPedido(textoBusca) {
-  const palavras = semUfDaBusca(palavrasDaBusca(textoBusca));
+  // Valor total do pedido: "R$ 57,00", "57,00", "R$ 57" e
+  // "57 reais" conferem contra o total gravado. O trecho sai do
+  // resto da análise para os dígitos dele não virarem telefone/
+  // CEP/número de item. Número solto sem R$/centavos continua
+  // sendo nº do pedido/item/telefone, como antes; medida com
+  // unidade grudada ("1,50kg") não é valor.
+  let valorCentavos = null;
+  const textoSemValor = String(textoBusca).replace(
+    /(?:r\$\s*)?(\d{1,3}(?:\.\d{3})+|\d+)(?:,(\d{2}))?\s+reais\b|(?:r\$\s*)?(\d{1,3}(?:\.\d{3})+|\d+),(\d{2})(?![\d\p{L}])|r\$\s*(\d{1,3}(?:\.\d{3})+|\d+)(?![\d.,])/iu,
+    (trecho, reaisInteiro, reaisCentavos, virgulaInteiro,
+      virgulaCentavos, soReaisInteiro) => {
+      const inteiro = reaisInteiro || virgulaInteiro || soReaisInteiro;
+      const centavos = reaisCentavos || virgulaCentavos || '00';
+      valorCentavos = Number(inteiro.replace(/\./g, '')) * 100
+        + Number(centavos);
+      return ' ';
+    });
+  const palavrasBrutas = semUfDaBusca(palavrasDaBusca(textoSemValor));
+  // "sexta-feira" chega em duas palavras e a "feira" não filtra
+  // nada sozinha: sai quando vem depois do dia da semana.
+  const palavras = palavrasBrutas.filter((palavra, i) =>
+    !(palavra === 'feira'
+      && ['segunda', 'terca', 'quarta', 'quinta', 'sexta']
+        .includes(palavrasBrutas[i - 1])));
   // Fórmula com hífen ("10-10-10", partes curtas) é palavra de
   // item, não número solto: entra na conferência de texto, exata.
   // Sequência longa ("99138-2020", "36880-000") continua sendo
@@ -6228,16 +6431,17 @@ function analisarTextoBuscaPedido(textoBusca) {
   const palavrasTexto = palavras.filter((palavra) =>
     (/[a-z]/.test(palavra) || /^\d{1,3}(?:-\d{1,3})+$/.test(palavra))
     && palavra !== 'pedido');
-  const digitosBusca = textoBusca.replace(/\D/g, '');
+  const digitosBusca = textoSemValor.replace(/\D/g, '');
   return {
     textoBusca,
     palavras,
     palavrasTexto,
     digitosBusca,
+    valorCentavos,
     querNumeroPedido: palavras.includes('pedido'),
     partesNumero: palavras.filter((palavra) => /^\d+$/.test(palavra)),
     pareceTelefone: digitosBusca.length >= 9
-      || (digitosBusca.length >= 8 && /[()+\-]/.test(textoBusca)),
+      || (digitosBusca.length >= 8 && /[()+\-]/.test(textoSemValor)),
     // Sequência numérica longa com hífen ("99999-999" CEP que não
     // existe, "9999-9999", "99999-99") que não casou como telefone
     // nem CEP NÃO some da busca: ela não é palavra de texto (parte
@@ -6348,12 +6552,17 @@ function pedidoCasaBusca(p, busca) {
   const {
     textoBusca, palavras, palavrasTexto, digitosBusca,
     querNumeroPedido, partesNumero, pareceTelefone,
-    sequenciasHifen, numeros, temNomeMes,
+    sequenciasHifen, numeros, temNomeMes, valorCentavos,
   } = termo;
   // Só ligação/símbolo ("para", "!!!") não é busca: nenhum pedido,
   // em vez de despejar a lista inteira. Número/telefone continua
   // valendo pelos dígitos, logo abaixo.
   if (!palavras.length && !/\d/.test(textoBusca)) return false;
+  // Valor buscado confere contra o TOTAL do pedido, em centavos
+  // exatos; junto de palavra ("vitin R$ 57,00") os dois precisam
+  // casar.
+  if (valorCentavos != null
+      && Math.round(Number(p.total) * 100) !== valorCentavos) return false;
   // Texto indexado do pedido, montado só se a busca precisar dele
   // (busca por telefone/data/número não tokeniza nome/itens/
   // endereço de cada pedido). Mesma normalização da vitrine:
@@ -6387,6 +6596,18 @@ function pedidoCasaBusca(p, busca) {
       // Mês do pedido por extenso/abreviado: "novembro" e "nov"
       // acham os pedidos de novembro.
       ...(dataPedido ? MESES_BUSCA_PEDIDO[dataPedido.mes - 1] : []),
+      // Dia da semana da criação: "sexta"/"sex" acham quem foi
+      // criado na sexta (a previsão continua no texto acima, como
+      // sempre). Data gravada impossível não ganha dia da semana.
+      ...(() => {
+        if (!dataPedido) return [];
+        const data = new Date(Date.UTC(
+          dataPedido.ano, dataPedido.mes - 1, dataPedido.dia));
+        return data.getUTCFullYear() === dataPedido.ano
+          && data.getUTCMonth() === dataPedido.mes - 1
+          && data.getUTCDate() === dataPedido.dia
+          ? DIAS_SEMANA_BUSCA_PEDIDO[data.getUTCDay()] : [];
+      })(),
     ];
     return texto;
   };
@@ -6470,7 +6691,7 @@ const COLUNAS_BUSCA_PEDIDO = [
   'id', 'cliente_nome', 'telefone', 'tipo_entrega', 'endereco',
   'numero', 'complemento', 'ponto_referencia', 'bairro', 'cidade',
   'cep', 'observacoes', 'pagamento', 'status', 'itens', 'previsao_recebimento',
-  'criado_em',
+  'criado_em', 'total',
 ];
 let buscaPedidoNoSql = false;
 try {
@@ -6624,9 +6845,13 @@ function problemaFiltroPedidos(req) {
   if (status && !STATUS_VALIDOS.includes(status)) return 'Status de pedido inválido.';
   // Cursor do "Mostrar mais" malformado é erro claro, nunca a
   // primeira página disfarçada (que repetiria pedidos já mostrados).
+  // Zerado ("0", "0:0", "1:0") também: marco/id de pedido começa
+  // em 1, e o cursorPedidos trataria o zero como "sem cursor".
   const antesDe = req.query.antes_de;
-  if (antesDe != null && (!ehTexto(antesDe)
-      || !/^[0-9]+(:[0-9]+)?$/.test(antesDe.trim()))) {
+  const cursor = ehTexto(antesDe)
+    ? /^([0-9]+)(?::([0-9]+))?$/.exec(antesDe.trim()) : null;
+  if (antesDe != null && (!cursor || Number(cursor[1]) < 1
+      || (cursor[2] != null && Number(cursor[2]) < 1))) {
     return 'Página inválida. Recarregue a lista e tente de novo.';
   }
   return problemaPaginacao(req);
@@ -6770,7 +6995,7 @@ app.post('/api/admin/solicitar-acesso', async (req, res) => {
   if (reservaSolicitacao == null) return;
   let senhaHashPedido;
   try {
-    senhaHashPedido = await hashSenha(senha, ipDaRequisicao(req));
+    senhaHashPedido = await hashSenha(senha, ipAgrupadoDaRequisicao(req));
   } catch (e) {
     liberarReservaSolicitacaoAcesso(req, reservaSolicitacao);
     if (e && e.filaCheia) return erro(res, 429, 'Muitas tentativas ao mesmo tempo. Tente de novo em instantes.');
@@ -6843,7 +7068,7 @@ app.post('/api/admin/login', async (req, res) => {
   const admin = db.prepare('SELECT * FROM admins WHERE email = ?').get(emailNormalizado);
   let senhaAdminOk; let pedidoPendente; let senhaPendenteOk;
   try {
-    senhaAdminOk = !!admin && await confereSenha(senha, admin.senha_hash, ipDaRequisicao(req));
+    senhaAdminOk = !!admin && await confereSenha(senha, admin.senha_hash, ipAgrupadoDaRequisicao(req));
     // Pedido de acesso ainda pendente: com a senha CERTA do pedido, a
     // pessoa ouve que aguarda aprovação (antes ouvia "incorretos" e
     // achava que tinha esquecido a senha). Com senha errada, continua
@@ -6854,8 +7079,8 @@ app.post('/api/admin/login', async (req, res) => {
                     WHERE email = ? AND status = 'pendente'`).get(emailNormalizado)
       : null;
     senhaPendenteOk = !!pedidoPendente
-      && await confereSenha(senha, pedidoPendente.senha_hash, ipDaRequisicao(req));
-    if (!admin && !pedidoPendente) await confereSenha(senha, null, ipDaRequisicao(req));
+      && await confereSenha(senha, pedidoPendente.senha_hash, ipAgrupadoDaRequisicao(req));
+    if (!admin && !pedidoPendente) await confereSenha(senha, null, ipAgrupadoDaRequisicao(req));
   } catch (e) {
     // Fila cheia libera a reserva: vaga presa trancava a conta.
     finalizarTentativaLogin(req, 'login-lojista', email, 'liberar');
@@ -7011,7 +7236,11 @@ function problemaNomeCategoria(nome, nomeAtual = null) {
   }
   // Nome antigo acima do teto novo (60), sem alteração, não trava.
   if (nomeAtual != null && textoUmaLinha(nome) === nomeAtual) return null;
-  if (comprimentoVisivel(textoLimpo(nome)) > LIMITES.nomeCategoria) {
+  // Teto sobre o nome como ele é gravado (textoUmaLinha): colar
+  // "Rações" + 90 espaços + "Teste" grava 12 caracteres e não pode
+  // ser recusado pelo teto de 80 antes de limpar, igual a
+  // produto/opção.
+  if (comprimentoVisivel(textoUmaLinha(nome)) > LIMITES.nomeCategoria) {
     return `O nome da categoria precisa ter no máximo ${LIMITES.nomeCategoria} caracteres.`;
   }
   return null;
@@ -7124,6 +7353,109 @@ function registrarSalvamentoAdmin(chave, tipo, resumo, id) {
   }
 }
 const ERRO_CHAVE_IDEMPOTENCIA_ADMIN = 'Esta tentativa de salvamento já foi usada para outro cadastro. Recarregue a lista e confira o que já foi salvo antes de tentar de novo.';
+// "Já salvo" só vale se o registro ATUAL ainda bate com a
+// tentativa reenviada: A salva preço 20 e a resposta se perde, B
+// põe 30, o reenvio de A devolvia ja_salvo com 30 e a tela
+// limpava o formulário como se o 20 tivesse entrado. Divergiu,
+// volta 409 nomeando o valor atual e nada é sobrescrito — a tela
+// mantém o formulário para o lojista conferir. Vale nos quatro
+// salvamentos com chave (produto/categoria, criar/editar).
+function dinheiroIgual(a, b) {
+  if (a == null || b == null) return a == null && b == null;
+  return Number.isFinite(Number(a)) && Number.isFinite(Number(b))
+    && Math.round(Number(a) * 100) === Math.round(Number(b) * 100);
+}
+function categoriaTentativaBate(tentativa, atual, parcial) {
+  if (!atual) return false;
+  if (tentativa.nome != null
+      && textoUmaLinha(tentativa.nome) !== atual.nome) return false;
+  const iconeAtual = atual.icone
+    || iconePadraoCategoria(atual.slug, atual.nome);
+  if (tentativa.icone) {
+    if (tentativa.icone !== iconeAtual) return false;
+  } else if (!parcial
+      && iconePadraoCategoria(atual.slug, atual.nome) !== iconeAtual) {
+    // Criar sem ícone grava o padrão pelo nome/slug: ícone atual
+    // diferente do padrão foi troca de outro aparelho depois.
+    return false;
+  }
+  if (tentativa.posicao != null
+      && tentativa.posicao !== posicaoAtualCategoria(atual.id)) return false;
+  return true;
+}
+function conflitoJaSalvoCategoria(atual) {
+  const iconeAtual = atual.icone
+    || iconePadraoCategoria(atual.slug, atual.nome);
+  return {
+    erro: `A resposta da tentativa anterior se perdeu e a categoria já tinha sido salva, mas ela foi alterada depois em outro aparelho: agora ela se chama "${atual.nome}" (ícone ${iconeAtual}, posição ${posicaoAtualCategoria(atual.id)}). Nada foi salvo por cima — recarregue a lista e confira como ela está agora antes de tentar de novo.`,
+    codigo: 'ja_salvo_divergiu',
+    categoria: { ...atual, icone: iconeAtual,
+      posicao: posicaoAtualCategoria(atual.id) },
+  };
+}
+function produtoTentativaBate(dados, req, atual, criando) {
+  if (!atual || !dados) return false;
+  // Promoção vencida entre a tentativa e o reenvio é apagada na
+  // gravação (validarProduto): a comparação apaga igual, senão o
+  // reenvio legítimo divergia da promoção que já morreu.
+  const agora = agoraLocal();
+  const semPromoVencida = (item) => (item.promo_fim && item.promo_fim < agora
+    ? { preco_promocional: null, promo_inicio: null, promo_fim: null }
+    : { preco_promocional: item.preco_promocional ?? null,
+      promo_inicio: item.promo_inicio || null,
+      promo_fim: item.promo_fim || null });
+  const promoTentada = semPromoVencida(dados);
+  const promoAtual = semPromoVencida(atual);
+  if (dados.nome !== atual.nome
+      || dados.descricao !== String(atual.descricao || '')
+      || !dinheiroIgual(dados.preco, atual.preco)
+      || !dinheiroIgual(promoTentada.preco_promocional,
+        promoAtual.preco_promocional)
+      || promoTentada.promo_inicio !== promoAtual.promo_inicio
+      || promoTentada.promo_fim !== promoAtual.promo_fim
+      || (dados.categoria_id ?? null) !== (atual.categoria_id ?? null)
+      || dados.estoque !== atual.estoque
+      || dados.ativo !== atual.ativo) return false;
+  const removerImagem = ['1', 'true', true]
+    .includes(req.body && req.body.remover_imagem);
+  if (req.file) {
+    if (!String(atual.imagem || '').startsWith('/uploads/')) return false;
+  } else if (criando || removerImagem) {
+    if (atual.imagem) return false;
+  }
+  // Editar sem arquivo novo e sem remover: a foto anterior não
+  // vem na tentativa, então troca de foto de outro aparelho não
+  // dá para distinguir aqui — o resto dos campos é conferido.
+  const atuais = variantesDe(atual.id);
+  const tentadas = dados.variantes || [];
+  if (atuais.length !== tentadas.length) return false;
+  return tentadas.every((v, i) => {
+    const a = atuais[i];
+    const promoV = semPromoVencida(v);
+    const promoA = semPromoVencida(a);
+    return (v.id == null || Number(v.id) === Number(a.id))
+      && v.rotulo === a.rotulo
+      && dinheiroIgual(v.preco, a.preco)
+      && dinheiroIgual(promoV.preco_promocional, promoA.preco_promocional)
+      && promoV.promo_inicio === promoA.promo_inicio
+      && promoV.promo_fim === promoA.promo_fim
+      && v.estoque === a.estoque;
+  });
+}
+function conflitoJaSalvoProduto(atual) {
+  const categoria = atual.categoria_id != null
+    ? db.prepare('SELECT nome FROM categorias WHERE id = ?')
+      .get(atual.categoria_id) : null;
+  const opcoes = variantesDe(atual.id);
+  const resumoOpcoes = opcoes.length
+    ? `, opções: ${opcoes.map((v) => `"${v.rotulo}" ${formatarReais(v.preco)} (estoque ${v.estoque})`).join(', ')}`
+    : '';
+  return {
+    erro: `A resposta da tentativa anterior se perdeu e o produto já tinha sido salvo, mas ele foi alterado depois em outro aparelho: agora ele se chama "${atual.nome}" (preço ${formatarReais(atual.preco)}, estoque ${atual.estoque}, ${atual.ativo ? 'ativo' : 'inativo'}, categoria ${categoria ? `"${categoria.nome}"` : 'nenhuma'}${resumoOpcoes}). Nada foi salvo por cima — recarregue a lista, abra o produto e confira como ele está agora antes de tentar de novo.`,
+    codigo: 'ja_salvo_divergiu',
+    produto: comVariantes(atual),
+  };
+}
 app.post('/api/admin/categorias', exigirAdmin, (req, res) => {
   const { nome } = req.body;
   const problema = problemaNomeCategoria(nome);
@@ -7144,6 +7476,9 @@ app.post('/api/admin/categorias', exigirAdmin, (req, res) => {
       'SELECT id, nome, slug, icone, ordem FROM categorias WHERE id = ?')
       .get(jaFeito.id);
     if (criada) {
+      if (!categoriaTentativaBate({ nome, icone, posicao }, criada, false)) {
+        return res.status(409).json(conflitoJaSalvoCategoria(criada));
+      }
       return res.status(201).json({
         ...criada, posicao: posicaoAtualCategoria(criada.id), ja_salvo: true,
       });
@@ -7308,6 +7643,12 @@ app.put('/api/admin/categorias/:id', exigirAdmin, (req, res) => {
     return erro(res, 409, ERRO_CHAVE_IDEMPOTENCIA_ADMIN);
   }
   if (jaFeito) {
+    // Edição parcial: só os campos que esta tentativa mandou são
+    // conferidos (renomear de novo depois diverge; mexer noutro
+    // campo não invalida o já salvo deste).
+    if (!categoriaTentativaBate({ nome, icone, posicao }, atual, true)) {
+      return res.status(409).json(conflitoJaSalvoCategoria(atual));
+    }
     return res.json({
       id: atual.id, nome: atual.nome, slug: atual.slug,
       icone: atual.icone || iconePadraoCategoria(atual.slug, atual.nome),
@@ -7538,8 +7879,15 @@ function consultarAdminProdutos({ busca, categoria, semFoto, quebradas, soIds, p
   // repete ninguém. Chave reserva sem o grupo de estoque
   // (relevância/nome/id na busca, nome/id sem busca), para o
   // instantâneo vencido. A assinatura amarra o instantâneo a
-  // este filtro (busca/categoria/sem foto/quebradas): cursor de
-  // outro filtro não continua nesta lista.
+  // este filtro (busca/categoria/sem foto): cursor de outro
+  // filtro não continua nesta lista. As fotos quebradas NÃO
+  // entram na assinatura: foto que quebra entre uma página e
+  // outra (a miniatura da página 1 falha depois) mudava a
+  // assinatura e o "Mostrar mais" de Produtos e da categoria
+  // aberta devolvia 400 "Página inválida" até recarregar. O
+  // instantâneo já congela os ids da lista que nasceu; quebrada
+  // nova entra no contador/filtro na próxima recarga, e quem
+  // saiu do filtro no meio só é pulado puxando o seguinte.
   const chaveReservaAdmin = (e) => (palavras.length
     ? [relevanciaBusca(e, palavras),
       String(e.p.nome).slice(0, 60), e.p.id]
@@ -7549,7 +7897,6 @@ function consultarAdminProdutos({ busca, categoria, semFoto, quebradas, soIds, p
     : chave);
   const assinaturaAdmin = crypto.createHash('sha256').update(JSON.stringify([
     'admin', palavras.join(' '), categoria || '', !!semFoto,
-    [...quebradas.entries()].sort((a, b) => a[0] - b[0]),
   ])).digest('hex');
   const paginaAdmin = paginarComCursorPagina({
     entradas, pag: pagina, cursorBruto: cursor,
@@ -7732,8 +8079,8 @@ function lerDataPromo(valor) {
 // `atual` (edição): nome/rótulo que já existia acima do teto novo
 // (120/60) não trava a edição se continuar igual — o teto vale para
 // nome novo ou alterado, sem quebrar produto antigo do catálogo.
-// Idem o estoque: devolução de cancelamento pode deixar produto/
-// opção acima do teto de 1.000.000; salvar só o preço, com esse
+// Idem o estoque: legado/manual pode estar acima do teto de
+// 1.000.000 (devolução de cancelamento não passa mais do teto); salvar só o preço, com esse
 // estoque inalterado, continua permitido — mudar para outro valor
 // acima do teto é que é recusado.
 function lerProdutoDoForm(req, atual = null) {
@@ -7772,7 +8119,7 @@ function lerProdutoDoForm(req, atual = null) {
       : comprimentoVisivel(nomeLimpo) > LIMITES.nomeProduto
           && !(atual && nomeLimpo === atual.nome)
         ? `O nome do produto precisa ter no máximo ${LIMITES.nomeProduto} caracteres.`
-        : descricaoLimpa.length > LIMITES.descricaoProduto
+        : comprimentoVisivel(descricaoLimpa) > LIMITES.descricaoProduto
           ? `A descrição do produto precisa ter no máximo ${LIMITES.descricaoProduto} caracteres.`
           : null,
     erro_estoque: estoqueNumero == null
@@ -7907,6 +8254,9 @@ app.post('/api/admin/produtos', exigirAdmin, uploadFotoProduto, (req, res) => {
       .get(jaFeito.id);
     if (criado) {
       apagarUploadNovo(req);
+      if (!produtoTentativaBate(dados, req, criado, true)) {
+        return res.status(409).json(conflitoJaSalvoProduto(criado));
+      }
       return res.status(201).json({ ...comVariantes(criado), ja_salvo: true });
     }
     // Criado e excluído depois: a tentativa vale de novo, do zero.
@@ -8089,6 +8439,9 @@ app.put('/api/admin/produtos/:id', exigirAdmin, uploadFotoProduto, (req, res) =>
   }
   if (jaFeito) {
     apagarUploadNovo(req);
+    if (!produtoTentativaBate(dados, req, atual, false)) {
+      return res.status(409).json(conflitoJaSalvoProduto(atual));
+    }
     return res.json({ ...comVariantes(atual), ja_salvo: true });
   }
   // Tela aberta há muito tempo não salva por cima: se o produto mudou
@@ -8377,7 +8730,7 @@ function aplicarCamposProduto(atual, corpo) {
     if (temOpcoes) {
       ignorados.push('estoque');
     } else {
-      // Estoque atual acima do teto (devolução de cancelamento)
+      // Estoque atual acima do teto (legado/manual)
       // inalterado passa; outro valor acima do teto é recusado.
       const estoqueBruto = lerInteiroEstrito(corpo.estoque, 0);
       const estoque = estoqueBruto != null
@@ -8893,6 +9246,15 @@ app.get('/api/admin/pedidos/novos', exigirAdmin, (req, res) => {
 // rótulo — assim a devolução cai na opção certa. Produto ou variação
 // que não existe mais é ignorado na devolução; na baixa, falta de
 // estoque devolve a mensagem de erro e nada é alterado.
+// Devolução não passa do teto de estoque do painel (1.000.000):
+// cancelar com o estoque já no teto deixava 1.000.999 e depois
+// nem editar mantendo o estoque salvava. Quem já estava acima
+// do teto (legado) não perde o que tinha — só não cresce mais.
+function estoqueAposAjustePedido(disponivel, sinal, quantidade) {
+  if (sinal < 0) return disponivel - quantidade;
+  return Math.min(Math.max(disponivel, LIMITES.estoque),
+    disponivel + quantidade);
+}
 function ajustarEstoquePedido(itens, sinal, pedidoId = null) {
   const somas = new Map();
   for (const item of itens) {
@@ -8934,7 +9296,8 @@ function ajustarEstoquePedido(itens, sinal, pedidoId = null) {
           // vale 0 + devolvido, em vez de 'abc' + qtd ou 2,5 + qtd
           // perpetuando o valor torto.
           db.prepare('UPDATE produtos SET estoque = ?, versao = versao + 1 WHERE id = ?')
-            .run(estoqueDisponivel(produtoBase.estoque) + item.quantidade,
+            .run(estoqueAposAjustePedido(
+              estoqueDisponivel(produtoBase.estoque), 1, item.quantidade),
               item.produto_id);
         }
         continue;
@@ -8946,7 +9309,8 @@ function ajustarEstoquePedido(itens, sinal, pedidoId = null) {
         return `Estoque insuficiente para reativar o pedido: ${item.nome} (${item.variante_rotulo}). Restam ${disponivelVariante}.`;
       }
       db.prepare('UPDATE variantes SET estoque = ? WHERE id = ?')
-        .run(disponivelVariante + sinal * item.quantidade, variante.id);
+        .run(estoqueAposAjustePedido(disponivelVariante, sinal,
+          item.quantidade), variante.id);
       db.prepare('UPDATE produtos SET versao = versao + 1 WHERE id = ?').run(item.produto_id);
     } else {
       const produto = db.prepare('SELECT * FROM produtos WHERE id = ?').get(item.produto_id);
@@ -8977,7 +9341,8 @@ function ajustarEstoquePedido(itens, sinal, pedidoId = null) {
       // Grava a partir do disponível válido: cancelar normaliza
       // estoque legado texto/fracionário (vale 0 + devolvido).
       db.prepare('UPDATE produtos SET estoque = ?, versao = versao + 1 WHERE id = ?')
-        .run(disponivelProduto + sinal * item.quantidade, item.produto_id);
+        .run(estoqueAposAjustePedido(disponivelProduto, sinal,
+          item.quantidade), item.produto_id);
     }
   }
   return null;
@@ -9190,12 +9555,16 @@ app.patch('/api/admin/pedidos/:id', exigirAdmin, (req, res) => {
       }
       return !texto;
     })();
-    // Avançar pedido aberto (confirmar, preparar, pronto, a caminho)
-    // com a previsão vencida também recalcula: o cliente não fica
-    // vendo data passada em Meus pedidos nem na mensagem de
-    // andamento. Entregue/cancelado escondem a previsão, não recalculam.
+    // Avançar pedido aberto (confirmar, preparar, pronto) com a
+    // previsão vencida também recalcula: o cliente não fica vendo
+    // data passada em Meus pedidos nem na mensagem de andamento.
+    // A CAMINHO não recalcula: o pedido já saiu, e recalcular no
+    // feriado prometia sábado para quem já estava na rua (cartão e
+    // Meus pedidos mostravam a data futura errada). Fica a previsão
+    // que valia quando ele ficou pronto. Entregue/cancelado
+    // escondem a previsão, não recalculam.
     if (baixa || (previsaoVencida
-        && !['entregue', 'cancelado'].includes(status))) {
+        && !['entregue', 'cancelado', 'a_caminho'].includes(status))) {
       const cfg = getAllConfig();
       novaPrevisao = previsaoRecebimento(atual.tipo_entrega, cfg.horarios,
         new Date(), cfg.datas_fechadas, cfg.horarios_especiais, cfg.pausas).texto;
@@ -9631,16 +10000,6 @@ app.get('/api/admin/lembretes', exigirAdmin, (req, res) => {
     if (situacao.elegivel) elegiveis.push({ grupo, situacao });
   }
   const totalGeral = elegiveis.length;
-  if (req.query.somente_total === '1') {
-    return res.json({ total: totalGeral });
-  }
-  // Quem está há mais tempo sem comprar aparece primeiro; empate
-  // desempata pela compra mais antiga e pela chave, para o cursor
-  // do "Mostrar mais" não pular nem repetir ninguém entre páginas.
-  elegiveis.sort((a, b) => b.situacao.dias - a.situacao.dias
-    || String(dataCompraPedido(a.grupo.ultimaCompra))
-      .localeCompare(String(dataCompraPedido(b.grupo.ultimaCompra)))
-    || String(a.grupo.chave).localeCompare(String(b.grupo.chave)));
   const busca = String(req.query.busca || '').trim();
   let filtrados = busca
     ? elegiveis.filter(({ grupo }) =>
@@ -9651,6 +10010,19 @@ app.get('/api/admin/lembretes', exigirAdmin, (req, res) => {
       ({ grupo }) => grupo.chave === req.query.chave);
   }
   const total = filtrados.length;
+  // somente_total respeita busca/chave: total é o do filtro e
+  // total_geral o da aba inteira (antes devolvia o geral mesmo
+  // com busca, e quem pedisse o número filtrado recebia errado).
+  if (req.query.somente_total === '1') {
+    return res.json({ total, total_geral: totalGeral });
+  }
+  // Quem está há mais tempo sem comprar aparece primeiro; empate
+  // desempata pela compra mais antiga e pela chave, para o cursor
+  // do "Mostrar mais" não pular nem repetir ninguém entre páginas.
+  filtrados.sort((a, b) => b.situacao.dias - a.situacao.dias
+    || String(dataCompraPedido(a.grupo.ultimaCompra))
+      .localeCompare(String(dataCompraPedido(b.grupo.ultimaCompra)))
+    || String(a.grupo.chave).localeCompare(String(b.grupo.chave)));
   const depoisDoCursor = ({ grupo, situacao }) => !cursor
     || situacao.dias < cursor.dias
     || (situacao.dias === cursor.dias
@@ -9736,7 +10108,7 @@ app.post('/api/admin/lembretes', exigirAdmin, (req, res) => {
   if (!telefone && !lerInteiroEstrito(corpo.cliente_id, 1)) {
     return erro(res, 400, 'Telefone inválido.');
   }
-  if (nome.length > LIMITES.nomePessoa) {
+  if (comprimentoVisivel(nome) > LIMITES.nomePessoa) {
     return erro(res, 400, `O nome precisa ter no máximo ${LIMITES.nomePessoa} caracteres.`);
   }
   const grupo = grupoLembreteDoRegistro(mapaLembretes(), corpo);
@@ -10036,9 +10408,6 @@ app.get('/api/admin/carrinhos-esquecidos', exigirAdmin, (req, res) => {
     .map(prepararCarrinhoEsquecido)
     .filter((carrinho) => carrinho.itens.some((i) => i.disponivel));
   const totalGeral = elegiveis.length;
-  if (req.query.somente_total === '1') {
-    return res.json({ total: totalGeral });
-  }
   const busca = String(req.query.busca || '').trim();
   let filtrados = busca
     ? elegiveis.filter((carrinho) =>
@@ -10049,6 +10418,10 @@ app.get('/api/admin/carrinhos-esquecidos', exigirAdmin, (req, res) => {
       (carrinho) => Number(carrinho.cliente_id) === clienteIdBusca);
   }
   const total = filtrados.length;
+  // somente_total respeita busca/cliente_id, igual aos Lembretes.
+  if (req.query.somente_total === '1') {
+    return res.json({ total, total_geral: totalGeral });
+  }
   const restantes = cursor
     ? filtrados.filter((carrinho) =>
       String(carrinho.ultima_atividade_em) > cursor.atividade
@@ -10283,6 +10656,12 @@ app.get('/api/admin/clientes', exigirAdmin, (req, res) => {
     } catch {
       return erro(res, 400, 'Página inválida. Recarregue a lista e tente de novo.');
     }
+  }
+  // somente_total com busca devolve só o total do filtro (antes
+  // caía no envelope da lista inteira); sem busca o atalho do
+  // COUNT direto acima continua valendo.
+  if (req.query.somente_total === '1') {
+    return res.json({ total, total_geral: totalGeral });
   }
   const restantes = cursor
     ? filtrados.filter((c) => compararCliente(c, cursor) > 0)
@@ -10593,7 +10972,7 @@ app.put('/api/admin/config', exigirAdminTotal, async (req, res) => {
       return erro(res, 400, `${rotulo} precisa ser um texto (pode ficar vazio para não mostrar).`);
     }
     const limpo = textoUmaLinha(valor);
-    if (limpo.length > limite) {
+    if (comprimentoVisivel(limpo) > limite) {
       return erro(res, 400, `${rotulo} precisa ter no máximo ${limite} caracteres.`);
     }
     // Endereço da loja vai para o cliente na retirada: "null"/
@@ -11386,7 +11765,7 @@ app.post('/api/admin/equipe', exigirAdminTotal, async (req, res) => {
     if (!mesmoCadastro) return false;
     try {
       const mesmaSenha = await confereSenha(
-        senha, existente.senha_hash, ipDaRequisicao(req));
+        senha, existente.senha_hash, ipAgrupadoDaRequisicao(req));
       return mesmaSenha ? existente : false;
     } catch (e) {
       if (e && e.filaCheia) return 'fila';
@@ -11399,6 +11778,12 @@ app.post('/api/admin/equipe', exigirAdminTotal, async (req, res) => {
     criado_em: existente.criado_em, ja_estava: true,
   });
   const jaAdicionado = await lojistaJaAdicionado();
+  // A conferência acima pode ter demorado (bcrypt do lojista que
+  // já existe): sessão revogada no meio não completa a ação.
+  if (!sessaoAdminTotalAindaValida(req)) {
+    return erro(res, ERRO_SESSAO_ADMIN_REVOGADA.status,
+      ERRO_SESSAO_ADMIN_REVOGADA.mensagem);
+  }
   if (jaAdicionado === 'fila') {
     return erro(res, 429, 'Muitas tentativas ao mesmo tempo. Tente de novo em instantes.');
   }
@@ -11414,12 +11799,18 @@ app.post('/api/admin/equipe', exigirAdminTotal, async (req, res) => {
     .get(emailNormalizado)) {
     return erro(res, 409, 'Este e-mail tem um pedido de acesso pendente. Aprove ou recuse o pedido na lista acima em vez de adicionar direto, para o pedido não ficar órfão.');
   }
-  const senhaHashEquipe = await hashSenha(senha, ipDaRequisicao(req));
+  const senhaHashEquipe = await hashSenha(senha, ipAgrupadoDaRequisicao(req));
   // Reconferência depois do hash: solicitação simultânea com o
   // mesmo e-mail não vira pedido órfão ao lado da conta nova, e
   // adicionar simultâneo idêntico reconhece o que já entrou.
   expirarSolicitacoesAcesso();
   const jaAdicionadoNaCorrida = await lojistaJaAdicionado();
+  // Hash da senha nova + reconferência demoram: última conferência
+  // da sessão antes de gravar o lojista novo.
+  if (!sessaoAdminTotalAindaValida(req)) {
+    return erro(res, ERRO_SESSAO_ADMIN_REVOGADA.status,
+      ERRO_SESSAO_ADMIN_REVOGADA.mensagem);
+  }
   if (jaAdicionadoNaCorrida === 'fila') {
     return erro(res, 429, 'Muitas tentativas ao mesmo tempo. Tente de novo em instantes.');
   }
@@ -11440,6 +11831,10 @@ app.post('/api/admin/equipe', exigirAdminTotal, async (req, res) => {
   } catch (e) {
     if (/UNIQUE constraint failed/i.test(e.message || '')) {
       const jaAdicionadoNoConflito = await lojistaJaAdicionado();
+      if (!sessaoAdminTotalAindaValida(req)) {
+        return erro(res, ERRO_SESSAO_ADMIN_REVOGADA.status,
+          ERRO_SESSAO_ADMIN_REVOGADA.mensagem);
+      }
       if (jaAdicionadoNoConflito === 'fila') {
         return erro(res, 429, 'Muitas tentativas ao mesmo tempo. Tente de novo em instantes.');
       }

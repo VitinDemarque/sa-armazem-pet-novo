@@ -216,20 +216,20 @@
           <form id="form-criar-conta" novalidate onsubmit="registrarCliente(event)">
             <p class="muted">Preencha todos os campos para criar sua conta.</p>
             <div class="aviso faltando-campos" id="reg-faltando" role="status" aria-live="polite" hidden></div>
-            <label>Nome completo <input type="text" id="reg-nome" autocomplete="name" maxlength="120" required></label>
+            <label>Nome completo <input type="text" id="reg-nome" autocomplete="name" maxlength="240" data-limite-visivel="120" required></label>
             <label>E-mail <input type="email" id="reg-email" autocomplete="email" maxlength="254" required></label>
             <label>Telefone (WhatsApp) <span class="campo-telefone"><select class="pais-telefone" data-telefone-para="reg-telefone" aria-label="País do telefone"></select><input type="tel" inputmode="tel" autocomplete="tel-national" id="reg-telefone" placeholder="(32) 98853-2033" required></span></label>
             <label>CEP <input type="text" class="campo-cep" id="reg-cep" inputmode="numeric" autocomplete="postal-code" placeholder="00000-000" maxlength="24" required></label>
             <p class="cep-status muted small" id="reg-cep-status" role="status" aria-live="polite" hidden></p>
-            <label>Endereço (rua/av.) <input type="text" id="reg-endereco" autocomplete="street-address" maxlength="200" required></label>
+            <label>Endereço (rua/av.) <input type="text" id="reg-endereco" autocomplete="street-address" maxlength="400" data-limite-visivel="200" required></label>
             <div class="grid-2">
-              <div class="campo-numero"><label>Número <input type="text" id="reg-numero" autocomplete="off" maxlength="20" required></label><label class="check sem-numero"><input type="checkbox" id="reg-sem-numero" onchange="alternarSemNumero('reg')"> Sem número</label></div>
-              <label>Bairro <input type="text" id="reg-bairro" autocomplete="address-level3" maxlength="100" required></label>
+              <div class="campo-numero"><label>Número <input type="text" id="reg-numero" autocomplete="off" maxlength="40" data-limite-visivel="20" required></label><label class="check sem-numero"><input type="checkbox" id="reg-sem-numero" onchange="alternarSemNumero('reg')"> Sem número</label></div>
+              <label>Bairro <input type="text" id="reg-bairro" autocomplete="address-level3" maxlength="200" data-limite-visivel="100" required></label>
             </div>
-            <label>Cidade <input type="text" id="reg-cidade" autocomplete="address-level2" maxlength="80" required></label>
+            <label>Cidade <input type="text" id="reg-cidade" autocomplete="address-level2" maxlength="160" data-limite-visivel="80" required></label>
             <div class="grid-2">
-              <label>Complemento (opcional) <input type="text" id="reg-complemento" autocomplete="address-line3" maxlength="120" placeholder="Ex.: apto 101, bloco B, fundos"></label>
-              <label>Ponto de referência (opcional) <input type="text" id="reg-referencia" maxlength="160" placeholder="Ex.: perto da praça, casa com portão verde"></label>
+              <label>Complemento (opcional) <input type="text" id="reg-complemento" autocomplete="address-line3" maxlength="240" data-limite-visivel="120" placeholder="Ex.: apto 101, bloco B, fundos"></label>
+              <label>Ponto de referência (opcional) <input type="text" id="reg-referencia" maxlength="320" data-limite-visivel="160" placeholder="Ex.: perto da praça, casa com portão verde"></label>
             </div>
             <label>Senha (mín. 6 caracteres) <input type="password" id="reg-senha" autocomplete="new-password" minlength="6" maxlength="256" required></label>
             <label>Confirmar senha <input type="password" id="reg-confirmar-senha" autocomplete="new-password" minlength="6" maxlength="256" required></label>
@@ -277,19 +277,19 @@
             </div>
             <form id="form-perfil-cliente" novalidate onsubmit="salvarDadosCliente(event)">
               <div class="aviso faltando-campos" id="perfil-faltando" role="status" aria-live="polite" hidden></div>
-              <label>Nome completo <input type="text" id="perfil-nome" autocomplete="name" maxlength="120" required></label>
+              <label>Nome completo <input type="text" id="perfil-nome" autocomplete="name" maxlength="240" data-limite-visivel="120" required></label>
               <label>Telefone (WhatsApp) <span class="campo-telefone"><select class="pais-telefone" data-telefone-para="perfil-telefone" aria-label="País do telefone"></select><input type="tel" inputmode="tel" autocomplete="tel-national" id="perfil-telefone" placeholder="(32) 98853-2033" required></span></label>
               <label>CEP <input type="text" class="campo-cep" id="perfil-cep" inputmode="numeric" autocomplete="postal-code" placeholder="00000-000" maxlength="24" required></label>
               <p class="cep-status muted small" id="perfil-cep-status" role="status" aria-live="polite" hidden></p>
-              <label>Endereço (rua/av.) <input type="text" id="perfil-endereco" autocomplete="street-address" maxlength="200" required></label>
+              <label>Endereço (rua/av.) <input type="text" id="perfil-endereco" autocomplete="street-address" maxlength="400" data-limite-visivel="200" required></label>
               <div class="grid-2">
-                <div class="campo-numero"><label>Número <input type="text" id="perfil-numero" autocomplete="off" maxlength="20" required></label><label class="check sem-numero"><input type="checkbox" id="perfil-sem-numero" onchange="alternarSemNumero('perfil')"> Sem número</label></div>
-                <label>Bairro <input type="text" id="perfil-bairro" autocomplete="address-level3" maxlength="100" required></label>
+                <div class="campo-numero"><label>Número <input type="text" id="perfil-numero" autocomplete="off" maxlength="40" data-limite-visivel="20" required></label><label class="check sem-numero"><input type="checkbox" id="perfil-sem-numero" onchange="alternarSemNumero('perfil')"> Sem número</label></div>
+                <label>Bairro <input type="text" id="perfil-bairro" autocomplete="address-level3" maxlength="200" data-limite-visivel="100" required></label>
               </div>
-              <label>Cidade <input type="text" id="perfil-cidade" autocomplete="address-level2" maxlength="80" required></label>
+              <label>Cidade <input type="text" id="perfil-cidade" autocomplete="address-level2" maxlength="160" data-limite-visivel="80" required></label>
             <div class="grid-2">
-              <label>Complemento (opcional) <input type="text" id="perfil-complemento" autocomplete="address-line3" maxlength="120" placeholder="Ex.: apto 101, bloco B, fundos"></label>
-              <label>Ponto de referência (opcional) <input type="text" id="perfil-referencia" maxlength="160" placeholder="Ex.: perto da praça, casa com portão verde"></label>
+              <label>Complemento (opcional) <input type="text" id="perfil-complemento" autocomplete="address-line3" maxlength="240" data-limite-visivel="120" placeholder="Ex.: apto 101, bloco B, fundos"></label>
+              <label>Ponto de referência (opcional) <input type="text" id="perfil-referencia" maxlength="320" data-limite-visivel="160" placeholder="Ex.: perto da praça, casa com portão verde"></label>
             </div>
               <button class="btn-primary btn-block" type="submit">Salvar dados</button>
             </form>
@@ -366,7 +366,7 @@
             <li>Você entra com a conta aprovada</li>
           </ol>
           <form novalidate onsubmit="solicitarAcesso(event)">
-            <label>Nome <input type="text" id="sol-nome" autocomplete="name" maxlength="120" required></label>
+            <label>Nome <input type="text" id="sol-nome" autocomplete="name" maxlength="240" data-limite-visivel="120" required></label>
             <label>E-mail <input type="email" id="sol-email" autocomplete="email" maxlength="254" required></label>
             <label>Celular (WhatsApp) <span class="campo-telefone"><select class="pais-telefone" data-telefone-para="sol-telefone" aria-label="País do telefone"></select><input type="tel" inputmode="tel" autocomplete="tel-national" id="sol-telefone" placeholder="(32) 98853-2033" required></span></label>
             <label>Senha (mín. 6 caracteres) <input type="password" id="sol-senha" autocomplete="new-password" minlength="6" maxlength="256" required></label>
@@ -415,7 +415,7 @@
               <input type="hidden" id="prod-id">
               <!-- maxlength dobrado: o navegador conta emoji como 2, mas o teto é 120 caracteres visíveis (quem confere é o servidor) -->
               <label>Nome <input type="text" id="prod-nome" maxlength="240" required></label>
-              <label>Descrição <textarea id="prod-descricao" rows="2" maxlength="2000"></textarea></label>
+              <label>Descrição <textarea id="prod-descricao" rows="2" maxlength="4000" data-limite-visivel="2000"></textarea></label>
               <div class="grid-2">
                 <label>Preço (R$, com vírgula) <input type="text" inputmode="decimal" autocomplete="off" class="campo-dinheiro" id="prod-preco" placeholder="0,00" required><small class="previa-dinheiro" data-previa-para="prod-preco"></small></label>
                 <label>Preço promocional (R$, opcional) <input type="text" inputmode="decimal" autocomplete="off" class="campo-dinheiro" id="prod-promo" placeholder="0,00" ><small class="previa-dinheiro" data-previa-para="prod-promo"></small></label>
@@ -577,7 +577,7 @@
               <label>WhatsApp da loja <span class="campo-telefone"><select class="pais-telefone" data-telefone-para="cfg-whatsapp" aria-label="País do telefone"></select><input type="tel" inputmode="tel" autocomplete="off" id="cfg-whatsapp" placeholder="(32) 98853-2033" required></span></label>
               <p class="muted small">Confira o WhatsApp com calma: é para esse número que o cliente envia o pedido ao finalizar a compra.</p>
               <label id="cfg-senha-atual-rotulo">Sua senha atual (só para trocar WhatsApp, taxa ou limite do frete grátis) <input type="password" id="cfg-senha-atual" autocomplete="current-password" maxlength="1024"></label>
-              <label>Endereço da loja (retirada) <input type="text" autocomplete="street-address" id="cfg-endereco-loja" maxlength="200" placeholder="Ex.: Avenida Constantino Pinto 265, Centro, Muriaé/MG, CEP 36880-003"></label>
+              <label>Endereço da loja (retirada) <input type="text" autocomplete="street-address" id="cfg-endereco-loja" maxlength="400" data-limite-visivel="200" placeholder="Ex.: Avenida Constantino Pinto 265, Centro, Muriaé/MG, CEP 36880-003"></label>
               <fieldset class="horarios-config" id="horario-funcionamento">
                 <legend>Horário de funcionamento</legend>
                 <p class="muted small">Toque num dia para abrir, fechar ou mudar o horário dele — entrega e retirada têm horários próprios. Em <strong>Pausas</strong> dá para pausar o atendimento por um tempo (ex.: 1 hora sem delivery com muitos pedidos) e em <strong>Feriados</strong> fechar ou abrir algumas horas nas datas conhecidas, sem digitar data — e, se precisar, no botão discreto <strong>Outra data</strong> dá para cadastrar uma data fora da lista (ex.: uma reforma numa terça). Pedido feito fora do horário (ou durante uma pausa) não é bloqueado: o checkout avisa o cliente no pop-up de confirmação e o pedido sai no próximo horário de atendimento. Só o administrador total altera; as mudanças de Horários e Feriados valem ao tocar em "Salvar configurações", a pausa vale na hora.</p>
@@ -615,7 +615,7 @@
                       </label>
                     </div>
                     <label>Motivo (opcional, aparece para o cliente)
-                      <input type="text" id="pausa-motivo" maxlength="80" placeholder="Ex.: almoço da equipe">
+                      <input type="text" id="pausa-motivo" maxlength="160" data-limite-visivel="80" placeholder="Ex.: almoço da equipe">
                     </label>
                   </fieldset>
                   <p class="muted small">Dá para agendar até 50 pausas (hoje, amanhã, semana que vem) — cada uma termina sozinha na hora marcada e pode ser cancelada antes, aqui mesmo. Durante a pausa o cliente continua podendo pedir: o pop-up de confirmação avisa a pausa e a hora da volta, e a previsão do pedido sai para depois do retorno.</p>
@@ -661,7 +661,7 @@
             <h3>Adicionar lojista</h3>
             <p class="muted">Só o administrador total adiciona lojistas direto. A nova conta poderá alterar produtos e pedidos; configurações da loja só o administrador total altera.</p>
             <form novalidate onsubmit="adicionarLojista(event)">
-              <label>Nome <input type="text" id="eq-nome" autocomplete="off" maxlength="120" required></label>
+              <label>Nome <input type="text" id="eq-nome" autocomplete="off" maxlength="240" data-limite-visivel="120" required></label>
               <label>E-mail <input type="email" id="eq-email" autocomplete="off" maxlength="254" required></label>
               <label>Celular (WhatsApp, opcional) <span class="campo-telefone"><select class="pais-telefone" data-telefone-para="eq-telefone" aria-label="País do telefone"></select><input type="tel" inputmode="tel" autocomplete="off" id="eq-telefone" placeholder="(32) 98853-2033"></span></label>
               <label>Senha (mín. 6 caracteres) <input type="password" id="eq-senha" autocomplete="new-password" minlength="6" maxlength="256" required></label>
@@ -687,7 +687,7 @@
               <p class="muted">E-mail atual: <strong id="perfil-admin-email-atual"></strong><br>
               Papel: <strong id="perfil-admin-papel"></strong> <span class="small">(o papel não muda pelo perfil)</span></p>
               <form novalidate onsubmit="salvarNomeAdmin(event)">
-                <label>Nome <input type="text" id="perfil-admin-nome" autocomplete="name" maxlength="120" required></label>
+                <label>Nome <input type="text" id="perfil-admin-nome" autocomplete="name" maxlength="240" data-limite-visivel="120" required></label>
                 <label>Celular (WhatsApp, opcional) <span class="campo-telefone"><select class="pais-telefone" data-telefone-para="perfil-admin-telefone" aria-label="País do telefone"></select><input type="tel" inputmode="tel" autocomplete="tel-national" id="perfil-admin-telefone" placeholder="(32) 98853-2033"></span></label>
                 <button class="btn-primary btn-block" type="submit" data-foco-admin="salvar-dados-perfil-admin">Salvar dados</button>
               </form>
@@ -758,25 +758,25 @@
           <label class="check"><input type="radio" name="tipo_entrega" value="entrega" checked onchange="alternarEndereco()"> Entrega</label>
           <label class="check"><input type="radio" name="tipo_entrega" value="retirada" onchange="alternarEndereco()"> Retirada na loja (grátis)</label>
         </fieldset>
-        <label>Nome completo <input type="text" id="ck-nome" autocomplete="name" maxlength="120" required></label>
+        <label>Nome completo <input type="text" id="ck-nome" autocomplete="name" maxlength="240" data-limite-visivel="120" required></label>
         <label>Telefone (WhatsApp) <span class="campo-telefone"><select class="pais-telefone" data-telefone-para="ck-telefone" aria-label="País do telefone"></select><input type="tel" inputmode="tel" autocomplete="tel-national" id="ck-telefone" placeholder="(32) 98853-2033" required></span></label>
         <div id="ck-endereco-campos">
           <div id="ck-aviso-endereco" class="aviso" hidden></div>
           <p class="muted small">Endereço de entrega em Muriaé — mesmo que você more em outra cidade, o pedido é entregue num endereço daqui. Comece pelo CEP que a rua e o bairro preenchem sozinhos.</p>
           <label>CEP da entrega <input type="text" class="campo-cep" id="ck-cep" inputmode="numeric" autocomplete="postal-code" placeholder="36880-000" maxlength="24"></label>
           <p class="cep-status muted small" id="ck-cep-status" role="status" aria-live="polite" hidden></p>
-          <label>Endereço (rua/av.) <input type="text" id="ck-endereco" maxlength="200" autocomplete="street-address"></label>
+          <label>Endereço (rua/av.) <input type="text" id="ck-endereco" maxlength="400" data-limite-visivel="200" autocomplete="street-address"></label>
           <div class="grid-2">
-            <div class="campo-numero"><label>Número <input type="text" id="ck-numero" autocomplete="off" maxlength="20"></label><label class="check sem-numero"><input type="checkbox" id="ck-sem-numero" onchange="alternarSemNumero('ck')"> Sem número</label></div>
-            <label>Bairro <input type="text" id="ck-bairro" maxlength="100"></label>
+            <div class="campo-numero"><label>Número <input type="text" id="ck-numero" autocomplete="off" maxlength="40" data-limite-visivel="20"></label><label class="check sem-numero"><input type="checkbox" id="ck-sem-numero" onchange="alternarSemNumero('ck')"> Sem número</label></div>
+            <label>Bairro <input type="text" id="ck-bairro" maxlength="200" data-limite-visivel="100"></label>
           </div>
           <label>Cidade <input type="text" id="ck-cidade" value="Muriaé" readonly aria-readonly="true" title="A entrega é só em Muriaé"></label>
           <div class="grid-2">
-            <label>Complemento (opcional) <input type="text" id="ck-complemento" maxlength="120" placeholder="Ex.: apto 101, bloco B, fundos"></label>
-            <label>Ponto de referência (opcional) <input type="text" id="ck-referencia" maxlength="160" placeholder="Ex.: perto da praça, casa com portão verde"></label>
+            <label>Complemento (opcional) <input type="text" id="ck-complemento" maxlength="240" data-limite-visivel="120" placeholder="Ex.: apto 101, bloco B, fundos"></label>
+            <label>Ponto de referência (opcional) <input type="text" id="ck-referencia" maxlength="320" data-limite-visivel="160" placeholder="Ex.: perto da praça, casa com portão verde"></label>
           </div>
         </div>
-        <label>Observações (opcional) <textarea id="ck-observacoes" rows="2" maxlength="500" placeholder="Ex.: entregar depois das 18h"></textarea></label>
+        <label>Observações (opcional) <textarea id="ck-observacoes" rows="2" maxlength="1000" data-limite-visivel="500" placeholder="Ex.: entregar depois das 18h"></textarea></label>
         <label>Forma de pagamento <select id="ck-pagamento" required onchange="atualizarCampoTroco()"><option value="">Escolha a forma de pagamento</option></select></label>
         <div id="ck-troco-campo" hidden>
           <label>Precisa de troco para quanto? (opcional)

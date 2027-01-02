@@ -355,19 +355,28 @@ function validarHorariosEspeciais(valor) {
 // Leitura da configuração gravada: sem lista gravada (null) vale o
 // padrão (31/12/2026 até as 14h); lista gravada vale como está
 // (vazia fica vazia), só descartando item torto para nunca quebrar
-// a previsão.
-function normalizarHorariosEspeciais(valor) {
+// a previsão. Especial cuja data já passou (hora de Muriaé) some
+// da leitura — painel, config pública e previsão — igual ao
+// protótipo: não acumula vencido na lista nem volta ao salvar
+// (a tela manda a lista já sem ele). Hoje e futuro ficam; data
+// fechada passada continua na lista dela, como nos dois sites.
+function normalizarHorariosEspeciais(valor, agora = new Date()) {
+  const sp = partesSaoPaulo(agora);
+  const hojeISO = `${sp.ano}-${p2(sp.mes)}-${p2(sp.dia)}`;
   if (!Array.isArray(valor)) {
-    return HORARIOS_ESPECIAIS_PADRAO.map((e) => ({
-      data: e.data,
-      entrega: e.entrega ? [...e.entrega] : null,
-      retirada: e.retirada ? [...e.retirada] : null,
-    }));
+    return HORARIOS_ESPECIAIS_PADRAO
+      .filter((e) => e.data >= hojeISO)
+      .map((e) => ({
+        data: e.data,
+        entrega: e.entrega ? [...e.entrega] : null,
+        retirada: e.retirada ? [...e.retirada] : null,
+      }));
   }
   const porData = new Map();
   for (const item of valor) {
     if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
     const data = dataFechadaISO(item.data);
+    if (data && data < hojeISO) continue;
     const entrega = periodoValido(item.entrega);
     const retirada = periodoValido(item.retirada);
     // Um tipo null é fechamento parcial válido; torto (undefined)
@@ -465,6 +474,18 @@ function instanteComFuso(valor) {
   const data = new Date(texto);
   return Number.isNaN(data.getTime()) ? null : data;
 }
+// Comprimento visível (grafemas): emoji conta 1, não 2 — motivo
+// com 41 emojis cabe no teto de 80, igual aos outros tetos de
+// texto do servidor/tela.
+const SEGMENTADOR_GRAFEMAS_HORARIOS = typeof Intl.Segmenter === 'function'
+  ? new Intl.Segmenter('pt-BR', { granularity: 'grapheme' }) : null;
+function comprimentoVisivelHorarios(valor) {
+  const texto = String(valor || '');
+  if (!SEGMENTADOR_GRAFEMAS_HORARIOS) return [...texto].length;
+  let total = 0;
+  for (const _parte of SEGMENTADOR_GRAFEMAS_HORARIOS.segment(texto)) total++;
+  return total;
+}
 function motivoPausaValido(valor) {
   if (valor == null || valor === '') return '';
   if (typeof valor !== 'string') return null;
@@ -475,7 +496,7 @@ function motivoPausaValido(valor) {
   const limpo = valor
     .replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '')
     .replace(/\s+/g, ' ').trim();
-  if (limpo.length > MAX_MOTIVO_PAUSA
+  if (comprimentoVisivelHorarios(limpo) > MAX_MOTIVO_PAUSA
       || /[\u0000-\u001f\u007f]/.test(valor)) return null;
   return limpo;
 }
@@ -934,7 +955,7 @@ function textoHorario(tipo, horarios, datasFechadas, horariosEspeciais,
   const limite = somarDias(sp.ano, sp.mes, sp.dia, 60);
   const limiteISO = `${limite.ano}-${p2(limite.mes)}-${p2(limite.dia)}`;
   const fechadas = new Set(normalizarDatasFechadas(datasFechadas));
-  for (const especial of normalizarHorariosEspeciais(horariosEspeciais)) {
+  for (const especial of normalizarHorariosEspeciais(horariosEspeciais, agora)) {
     if (especial.data < hojeISO || especial.data > limiteISO
         || fechadas.has(especial.data)) continue;
     const [ano, mes, dia] = especial.data.split('-').map(Number);
@@ -1009,7 +1030,7 @@ function previsaoRecebimento(tipo, horarios, agora = new Date(), datasFechadas,
   const hOutro = horariosNorm[tipo === 'retirada' ? 'entrega' : 'retirada'];
   const rotulo = tipo === 'retirada' ? 'retirada' : 'entrega';
   const fechadas = new Set(normalizarDatasFechadas(datasFechadas));
-  const especiais = new Map(normalizarHorariosEspeciais(horariosEspeciais)
+  const especiais = new Map(normalizarHorariosEspeciais(horariosEspeciais, agora)
     .map((e) => [e.data, e]));
   const agoraSP = partesSaoPaulo(agora);
   const dataDe = (deslocamento) => {
