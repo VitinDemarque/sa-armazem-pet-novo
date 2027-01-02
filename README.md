@@ -262,7 +262,10 @@ WhatsApp da loja.
   **não nasce escolhida** ("Escolha a forma de pagamento" — nada de
   Pix pré-selecionado nem campo de troco aberto sem a pessoa pedir),
   os campos com limite de tamanho mostram **contador usado/limite**
-  (observações 0/500 etc.) e o que a pessoa digitou no
+  (observações 0/500 etc.; teto de texto visível conta **grafemas**
+  — emoji vale 1 — no servidor e na tela, igual a nome de produto/
+  categoria/opção, motivo da pausa, nome da equipe e endereço da
+  loja) e o que a pessoa digitou no
   checkout **sobrevive ao F5** na mesma aba — convidado ou logado
   (rascunho da sessão preso à conta, que
   some ao fechar a aba, ao fechar o pedido ou ao trocar de conta;
@@ -677,7 +680,10 @@ aberta, formulários e a aba aberta: o próximo lojista começa do zero.
   cabeçalho válido não basta; **toda foto sobe sem EXIF/metadados**
   (GPS, câmera, hora), inclusive JPEG pequeno e animada, preservando
   só a orientação — o arquivo público em `/uploads` não entrega onde
-  a foto foi tirada); lista paginada no
+  a foto foi tirada; a limpeza é por **lista branca** nos quatro
+  formatos: ficam imagem, transparência, animação e cor (perfil ICC
+  inclusive), e pedaço/segmento desconhecido, privado ou de texto
+  sai — foto não vira mala de texto público em `/uploads`); lista paginada no
   servidor, busca sem depender de acento, filtro **"Sem foto"** com uma
   definição só no servidor — sem imagem, link inválido, link de rede
   social expirado (Facebook/Instagram) ou arquivo nosso sumido — igual
@@ -751,11 +757,17 @@ aberta, formulários e a aba aberta: o próximo lojista começa do zero.
   pedido em aberto também é recusado** nomeando pedido e opção
   (vender 1kg, renomear para 15kg e cancelar inflaria o estoque do
   15kg); renomear opção sem pedido aberto, ou só a caixa/acento do
-  rótulo, continua livre. Estoque que a devolução de um
-  cancelamento deixou **acima de 1.000.000 não trava a edição**:
+  rótulo, continua livre. **Cancelar não devolve estoque acima do
+  teto de 1.000.000** (no teto, fica no teto; quem já estava acima
+  por legado não perde o que tinha, só não cresce). Estoque legado
+  **acima de 1.000.000 não trava a edição**:
   salvar só o preço, com esse estoque inalterado, é aceito no
   produto e na opção — mudar para outro valor acima do teto é que
-  continua recusado. Preço zero em massa é barrado na
+  continua recusado. Salvar produto/categoria com a **resposta
+  perdida** e tentar de novo só volta "já salvo" se o registro
+  atual ainda bate com a tentativa: outro aparelho mudou depois,
+  volta 409 nomeando como está agora, sem gravar por cima nem
+  limpar o formulário como se tivesse entrado. Preço zero em massa é barrado na
   tela e estoque fracionado é recusado sem arredondar. Categoria, produto ou
   opção repetidos só mudando caixa/acento/espaço/pontuação comum são
   recusados ("Produto!" ao lado de "Produto" e opção "15 kg" ao lado
@@ -844,8 +856,10 @@ aberta, formulários e a aba aberta: o próximo lojista começa do zero.
 - **Pedidos** — lista paginada com busca (número, cliente, produto,
   telefone do jeito que se lê: "(32) 98853-2033", com ou sem +55,
   endereço completo com bairro e CEP — "36880-000", "36880000" ou só
-  o começo —, forma de pagamento, entrega/retirada, status e
-  observações, sem acento e com plural: "cartoes", "retiradas",
+  o começo —, forma de pagamento, entrega/retirada, status,
+  observações, **dia da semana da criação** ("sexta", "sexta-feira",
+  "sex") e **valor total** ("R$ 57,00", "57,00", "57 reais"),
+  sem acento e com plural: "cartoes", "retiradas",
   "entregues"), filtro por status e "Mostrar mais": pedido antigo
   nunca some da vista e o contador de pendentes enxerga todos. A
   busca, o filtro e a página são resolvidos **no banco** (a
@@ -875,7 +889,10 @@ aberta, formulários e a aba aberta: o próximo lojista começa do zero.
   ao abrir, sem repetir o mesmo andamento e sem aviso falso ao trocar
   de conta em outra aba), além de ver em Meus
   **Previsão vencida recalcula ao confirmar/avançar** o pedido em
-  aberto (o cliente não fica vendo data passada em Meus pedidos).
+  aberto (o cliente não fica vendo data passada em Meus pedidos) —
+  menos ao marcar **A caminho**: pedido que já saiu mantém a
+  previsão que valia, sem prometer o próximo dia útil para quem já
+  está na rua.
   Cancelar pede confirmação, **devolve o estoque** e reabrir um
   cancelado **pede confirmação nomeando o pedido** (volta a pendente,
   desconta o estoque de novo e apita como pedido novo), sempre
@@ -1113,7 +1130,10 @@ aberta, formulários e a aba aberta: o próximo lojista começa do zero.
   histórico "recusado" não acontece)
   (adicionar, aprovar, recusar e remover; sessão aberta copiada não
   cria lojista próprio, e palpite errado conta no mesmo contador do
-  login), e só ele vê e-mail e telefone da equipe
+  login; a sessão é **reconferida depois da senha** — trocar a
+  senha ou sair em outro aparelho no meio da conferência não deixa
+  a ação completar com a sessão já encerrada, idem trocar e-mail/
+  senha), e só ele vê e-mail e telefone da equipe
   (lojista comum vê nome e papel de quem tem acesso). Quem foi removido
   pode pedir acesso de novo com o mesmo e-mail, voltando para a aprovação.
   Pedir acesso e adicionar lojista pedem **confirmar a senha**, a aba
@@ -1332,7 +1352,25 @@ Atrás de proxy reverso (Nginx), defina também `TRUST_PROXY=1` **e**
 ela permitiria falsificar IP/HTTPS e furar os limites por rede), feche a
 porta do Node no firewall e rode com `NODE_ENV=production`: nesse modo,
 `JWT_SECRET` fraco (menos de 32 caracteres aleatórios) impede a subida.
-O arquivo `.env` nunca vai para o Git.
+O bloco do Nginx precisa repassar o IP e o esquema do jeito certo —
+use o bloco pronto da seção "Como colocar online" abaixo. Sem ele,
+um `proxy_pass` mínimo repassa o `X-Forwarded-For` que o próprio
+visitante mandar, o site enxerga IP falsificado (os limites por rede
+são contornáveis trocando esse cabeçalho) e, sem `X-Forwarded-Proto`,
+o HSTS nem sai.
+O arquivo `.env` nunca vai para o Git. `.env` e banco guardam
+segredo e os dados da loja inteiros: feche a permissão dos dois
+(só o usuário que roda o site lê) — e repita depois de restaurar
+um backup, que pode voltar com permissão aberta:
+
+```bash
+chmod 600 .env
+chmod 600 data/loja.db data/loja.db-wal data/loja.db-shm 2>/dev/null
+```
+
+(Se `DB_PATH` apontar para outro caminho, feche o arquivo dele e os
+`-wal`/`-shm` ao lado. As fotos em `uploads/` são públicas pelo site
+de propósito e não entram nisso.)
 As promoções agendadas seguem sempre a hora da loja
 (America/Sao_Paulo) por conta própria, mesmo com o servidor em outro
 fuso; `TZ=America/Sao_Paulo` continua recomendado para os registros
@@ -1596,14 +1634,36 @@ servidor**, a partir dos preços do banco — o navegador nunca define o valor.
 rode Node.js serve. O caminho recomendado é uma **VPS**:
 
 1. Instale o Node.js 22+ no servidor e clone o repositório.
-2. `npm ci --omit=dev`, crie o `.env` com `PORT`, `HOST=127.0.0.1`, `TRUST_PROXY=1`, `NODE_ENV=production`, `JWT_SECRET` longo/aleatório (32+ caracteres) e `TZ=America/Sao_Paulo`; feche a porta do Node no firewall (só o Nginx fala com ela).
+2. `npm ci --omit=dev`, crie o `.env` com `PORT`, `HOST=127.0.0.1`, `TRUST_PROXY=1`, `NODE_ENV=production`, `JWT_SECRET` longo/aleatório (32+ caracteres) e `TZ=America/Sao_Paulo`; feche a porta do Node no firewall (só o Nginx fala com ela) e feche a permissão do segredo e do banco: `chmod 600 .env` e, depois da primeira subida (que cria o banco), `chmod 600 data/loja.db data/loja.db-wal data/loja.db-shm 2>/dev/null` — repita após restaurar backup.
 3. Rode com um gerenciador de processos:
    `npm install -g pm2 && pm2 start server.js --name armazem-pet`
 4. Aponte o domínio **saarmazempet.com.br** para o IP do servidor e coloque
-   um proxy reverso (Nginx) com HTTPS (Let's Encrypt / certbot). A
+   um proxy reverso (Nginx) com HTTPS (Let's Encrypt / certbot), com
+   este bloco dentro do `server { ... }` do domínio (troque a porta
+   se o `PORT` do `.env` for outro):
+
+   ```nginx
+   location / {
+       proxy_pass http://127.0.0.1:3000;
+       proxy_http_version 1.1;
+       proxy_set_header Host $host;
+       proxy_set_header X-Real-IP $remote_addr;
+       proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+       proxy_set_header X-Forwarded-Proto $scheme;
+   }
+   ```
+
+   Os três `proxy_set_header` são o que faz o `TRUST_PROXY=1`
+   enxergar o IP real e o HTTPS: o `$proxy_add_x_forwarded_for`
+   **acrescenta** o IP de verdade ao fim da lista, e o site confia
+   só nesse último salto. Nunca repasse o cabeçalho do visitante
+   como veio (`proxy_set_header X-Forwarded-For $http_x_forwarded_for`)
+   nem omita os cabeçalhos: IP falsificado fura os limites por
+   rede (cadastro, login, pedidos, leitura) e sem
+   `X-Forwarded-Proto` o HSTS não sai. A
    compressão gzip já sai do próprio Node; depois de subir, confira
    com `curl -sI -H "Accept-Encoding: gzip" https://saarmazempet.com.br/app.js`
-   (tem que vir `Content-Encoding: gzip`).
+   (tem que vir `Content-Encoding: gzip` e `Strict-Transport-Security`).
 5. Crie o administrador total, confira o catálogo importado e faça um pedido
    de teste como convidado, conferindo a mensagem no WhatsApp da loja.
 6. Atualizações depois disso: `bash scripts/deploy.sh` — e backup regular
